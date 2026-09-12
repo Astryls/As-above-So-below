@@ -28,6 +28,7 @@
   <AB_GoToLevel>{0} (level {1})</AB_GoToLevel>
 
   <AB_LinkNeedsApproach>Must have at least one open cell directly beside it (not diagonal) for pawns to step in from.</AB_LinkNeedsApproach>
+  <AB_OrbitLinkNeedsPlatform>In orbit, only orbital platform ground carries a level above. Gravship decks and open space do not.</AB_OrbitLinkNeedsPlatform>
 
   <AB_GoDown>Go down the stairs</AB_GoDown>
   <AB_GoUp>Go up the stairs</AB_GoUp>
@@ -96,6 +97,7 @@ You can turn this back off at any time; existing colonies keep the size they wer
   <AB_LevelsSuspendedNote>Multiple levels are currently switched off on the map size screen, so new colonies generate as ordinary single-level maps until it is switched back on.</AB_LevelsSuspendedNote>
   <AB_LevelsAbove>Above surface</AB_LevelsAbove>
   <AB_LevelsBelow>Below surface</AB_LevelsBelow>
+  <AB_LevelsBelowOrbit>none (orbital colonies have no basement)</AB_LevelsBelowOrbit>
   <AB_LevelsSummary>{0} levels, {1}x{1} each</AB_LevelsSummary>
   <AB_LevelsCells>{0} cells (budget {1})</AB_LevelsCells>
   <AB_LevelsHeadroom>This size affords up to {0} levels</AB_LevelsHeadroom>

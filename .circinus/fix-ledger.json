@@ -1,0 +1,8 @@
+{
+  "entries": [
+    {
+      "symptom": "Investigating Vanilla Gravships Expanded 2 interaction: camera clipping on orbital levels, and blocking basements / restricting orbital maps to upper levels only. Review and plan, no code yet.",
+      "cause": "Review done, no code changed. Findings filed as #443 (planet backdrop painted over / parallax), #444 (basement-free orbit plan + vacuum blind spots), #445 (VGE2 landing structures pick cells over the whole stack). Plan delivered."
+    }
+  ]
+}

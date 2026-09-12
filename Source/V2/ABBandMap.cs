@@ -348,6 +348,44 @@ namespace AsAboveSoBelow
             // repair any cache that latched a mid-load placeholder (see RebindAfterLoad).
             ABBands.RebindAfterLoad(map, this);
             Patch_MixedBiome_ABBandBiomeAt.Forget();
+
+            // SETTLE UTILITY CARRIERS BEFORE ANY NETWORK LOOKS AT THE MAP (§184).
+            //
+            // Same reasoning as the sky-band repair below: this is the first point at which
+            // Map.FinalizeLoading has finished spawning every saved thing, so it is the
+            // first point at which "is there already a carrier in this cell" can be answered
+            // truthfully. Building_ABColumn.SpawnSetup deliberately no longer answers it
+            // during load, because it was answering it wrong and spawning a duplicate.
+            //
+            // ⚠ AHEAD OF THE `Banded` EARLY-OUT ON PURPOSE. A column on an ordinary,
+            // unbanded map still owns the carrier in its own cell, and nothing else places
+            // it on load any more.
+            try
+            {
+                Building_ABColumn.ReconcileAfterLoad(map);
+            }
+            catch (System.Exception e)
+            {
+                Log.Error(ABLog.Tag + " V2: carrier reconcile threw (carriers left as-is): " + e);
+            }
+
+            // In-flight transits saved with this map, and the post-load repair for pawns
+            // saved mid-crossing. Queued here - the cross-refs are resolved by now - and
+            // applied on the first sweep, which runs after ResetForNewGame (Game.FinalizeInit
+            // comes after every Map.FinalizeInit) has cleared the previous session's statics.
+            if (Scribe.mode == LoadSaveMode.Inactive)
+            {
+                try
+                {
+                    ABWormholePather.QueueRestore(map, transitSave);
+                }
+                catch (System.Exception e)
+                {
+                    Log.Error(ABLog.Tag + " V2: transit restore threw (records dropped): " + e);
+                }
+                transitSave = null;
+            }
+
             if (!Banded)
             {
                 return;
@@ -548,9 +586,26 @@ namespace AsAboveSoBelow
             ABBands.ForgetMemo();
         }
 
+        /// <summary>Pending cross-level trips for pawns on this map, carried across a
+        /// save. Filled just before saving, consumed by FinalizeInit after a load.</summary>
+        private List<ABWormholePather.TransitRecord> transitSave;
+
         public override void ExposeData()
         {
             base.ExposeData();
+            if (Scribe.mode == LoadSaveMode.Saving)
+            {
+                try
+                {
+                    transitSave = ABWormholePather.CollectForSave(map);
+                }
+                catch (System.Exception e)
+                {
+                    Log.Error(ABLog.Tag + " V2: transit collect threw (records not saved): " + e);
+                    transitSave = null;
+                }
+            }
+            Scribe_Collections.Look(ref transitSave, "AB2_transits", LookMode.Deep);
             Scribe_Values.Look(ref bandCount, "AB2_bandCount", 1);
             Scribe_Values.Look(ref bandHeight, "AB2_bandHeight", 0);
             Scribe_Values.Look(ref surfaceBand, "AB2_surfaceBand", 0);

@@ -80,6 +80,18 @@ namespace AsAboveSoBelow
             // least two bands, so there is always another level to serve.
 
             CellRect footprint = GenAdj.OccupiedRect(center, rot, def.Size);
+
+            // IN ORBIT A LINK GOING UP MUST STAND ON PLATFORM GROUND (ABOrbitRules rule
+            // 2). Its far end lands on whatever the ground below projects, and gravship
+            // substructure projects nothing - so a stair on the ship's deck would open onto
+            // open air with nowhere to step, and the ship would leave it behind at launch.
+            // Down never applies in orbit: there is no basement band to refuse.
+            bool rises = ext == null || ext.linksAllLevels || ext.levelDelta > 0;
+            if (rises && !ABOrbitRules.LinkMayRise(map, footprint))
+            {
+                return new AcceptanceReport("AB_OrbitLinkNeedsPlatform".Translate());
+            }
+
             if (AnyApproach(footprint, map, thingToIgnore))
             {
                 return true;

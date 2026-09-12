@@ -28,6 +28,45 @@ namespace AsAboveSoBelow
         {
             try
             {
+                // ⚠ OFF-MAP RENDERS ARE NOT THE MAP. BAIL BEFORE EITHER CHANNEL.
+                //
+                // GetDrawParms is not reached only from the map draw. PawnRenderer.RenderCache
+                // builds parms for the pawn-cache CAMERA, which renders into a RenderTexture
+                // through its own orthographic projection, and it has two callers:
+                //
+                //   PortraitsCache.RenderPortrait   -> Cache | Portrait  (colonist bar, the
+                //                                      social/assign tabs, and every mod that
+                //                                      shows a pawn portrait - LTO Colony
+                //                                      Groups is the one that reported this)
+                //   PawnRenderer (atlas frame bake) -> Cache             (the blit atlas that
+                //                                      Patch_GenDraw_ABBlitScale then scales)
+                //
+                // Both channels below are MAP-SPACE effects and neither has any meaning in
+                // that texture, so both were wrong there in a way that outlived the frame:
+                //
+                //   THE TRANSIT CLIP. Its guard is pawn STATE ("is this pawn on a ladder
+                //   right now"), not draw state, so unlike the depth shrink it was live
+                //   during a portrait render. A portrait taken while a colonist was mid-climb
+                //   baked the clip's offset, squash and rotation - and the facing override -
+                //   into the cached texture. PortraitsCache then serves that texture until
+                //   something dirties it, so a one-second animation became a permanently
+                //   displaced portrait. Two transits in a row caught a deeper phase of the
+                //   sink and pushed the pawn clean out of the frame, which is exactly the
+                //   "offsets it more each level until the character isn't visible" report.
+                //
+                //   THE DEPTH SHRINK. Latent rather than reported, and a double-scale: a
+                //   first-touch atlas bake inside the see-below pass runs while
+                //   BelowDrawScale is armed, so the shrink baked into the atlas frame and
+                //   then Patch_GenDraw_ABBlitScale scaled the blit of it again -> s².
+                //
+                // Vanilla draws this exact line for the same reason - OverrideMaterialIfNeeded
+                // skips the damage flash and the invisibility shader on `Cache || Portrait`.
+                // Testing both (rather than Cache alone, which portraits do also set) keeps
+                // this correct for anything that builds portrait parms by hand.
+                if (__result.Portrait || __result.Cache)
+                {
+                    return;
+                }
                 // ⚠ TWO EFFECTS, ONE MATRIX, ONE PATCH. The depth cue (how far below the
                 // viewed band this pawn is) and the transit clip (is it crossing a level
                 // right now) are both a transform about the pawn's own draw root, and they

@@ -586,12 +586,27 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void Postfix(bool __state)
+        /// <summary>
+        /// A FINALIZER, not a postfix: Harmony does not run postfixes when the original
+        /// throws, so a modded scatterer that threw left the band scope pushed for the rest
+        /// of the session - and `Map.AllCells` / `MapCellsInRandomOrder.GetAll` then
+        /// answered with one band's rect for everything that asked. A finalizer runs on
+        /// both exits and does not swallow the exception (it is returned unchanged).
+        /// </summary>
+        private static Exception Finalizer(Exception __exception, bool __state)
         {
             if (__state)
             {
-                ABBandScope.Pop();
+                try
+                {
+                    ABBandScope.Pop();
+                }
+                catch (Exception e)
+                {
+                    Log.WarningOnce(ABLog.Tag + " V2: band scope pop threw: " + e.Message, 0xAB2F04);
+                }
             }
+            return __exception;
         }
     }
 }

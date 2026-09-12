@@ -292,11 +292,19 @@ namespace AsAboveSoBelow
         private static TerrainDef Resolve(Map map, IntVec3 below)
         {
             RoofDef roof = map.roofGrid.RoofAt(below);
+            // IN VACUUM ONLY PLATFORM GROUND PROJECTS (ABOrbitRules rule 2). A roofed
+            // gravship room and an unroofed hull wall resolve to open air above them: the
+            // ship leaves and nothing built up there could come along. Natural roof is
+            // exempt on purpose - an asteroid's rock mass is the mountain rule, not the
+            // building-up rule. Tested ONCE here and again in ABSkyBandGen's outside-mass
+            // branch, which must agree with this resolver or the load-time full sweep
+            // silently rewrites what generation produced.
+            bool projects = ABOrbitRules.ProjectsUpperLevel(map, below);
             if (roof != null && !roof.isNatural)
             {
                 // A constructed roof covers its walls too - the whole footprint is one
                 // continuous surface to walk on.
-                return ABDefOf.AB_RoofSurface;
+                return projects ? ABDefOf.AB_RoofSurface : ABDefOf.AB_OpenAir;
             }
             if (roof != null)
             {
@@ -309,7 +317,7 @@ namespace AsAboveSoBelow
                 return ABDefOf.AB_MountainTop;
             }
             Building edifice = below.GetEdifice(map);
-            if (edifice != null && edifice.def != null
+            if (projects && edifice != null && edifice.def != null
                 && (edifice.def.passability == Traversability.Impassable
                     || edifice.def.holdsRoof))
             {

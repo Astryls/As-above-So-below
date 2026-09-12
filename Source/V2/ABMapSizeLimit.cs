@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using RimWorld;
+using RimWorld.Planet;
 using UnityEngine;
 using Verse;
 
@@ -220,6 +221,30 @@ namespace AsAboveSoBelow
         /// <summary>Bands stack along +z from the deepest basement, so the surface index is
         /// simply the number of levels below it.</summary>
         public static int SurfaceBand => LowerLevels;
+
+        // ================= THE TILE-AWARE PLAN =================
+        // The plan is a default the settings hold; the TILE decides whether all of it
+        // applies. In orbit there is nothing to dig into, so the lower count reads as zero
+        // there (ABOrbitRules rule 1) and the stack is surface plus upper levels. Every
+        // generation-time reader goes through these rather than the raw properties above,
+        // so the inflated size, the recorded layout and the preview inference agree on the
+        // same tile. The raw properties stay for the settings screen, which describes the
+        // default rather than any one tile.
+
+        public static int LowerLevelsFor(PlanetTile tile)
+        {
+            return ABOrbitRules.IsSpaceTile(tile) ? 0 : LowerLevels;
+        }
+
+        public static int BandCountFor(PlanetTile tile)
+        {
+            return UpperLevels + LowerLevelsFor(tile) + 1;
+        }
+
+        public static int SurfaceBandFor(PlanetTile tile)
+        {
+            return LowerLevelsFor(tile);
+        }
 
         /// <summary>
         /// Whether the cell budget governs the map-size chooser at all.
@@ -591,8 +616,26 @@ namespace AsAboveSoBelow
             float rowY = y;
             rowY = Spinner(0f, rowY, 300f, "AB_LevelsAbove".Translate(), ref upper,
                 0, ABMapSizeLimit.MaxUpperLevels);
-            rowY = Spinner(0f, rowY, 300f, "AB_LevelsBelow".Translate(), ref lower,
-                0, ABMapSizeLimit.MaxLowerLevels);
+            // AN ORBITAL START HAS NO BASEMENT (ABOrbitRules rule 1). The spinner is
+            // replaced by a locked readout rather than hidden, so the player can see that
+            // the below count is zero for THIS colony and why, while the stored default
+            // is left alone for the next colony on the ground. The generation prefix
+            // applies the same rule from the tile, so this row is a mirror, not the gate.
+            bool orbit = ABOrbitRules.OrbitStartExpected();
+            if (orbit)
+            {
+                Color lockCol = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, 0.62f);
+                Widgets.Label(new Rect(0f, rowY + 2f, 300f, 24f),
+                    "AB_LevelsBelow".Translate() + ": " + "AB_LevelsBelowOrbit".Translate());
+                GUI.color = lockCol;
+                rowY += 28f;
+            }
+            else
+            {
+                rowY = Spinner(0f, rowY, 300f, "AB_LevelsBelow".Translate(), ref lower,
+                    0, ABMapSizeLimit.MaxLowerLevels);
+            }
 
             // OUR size selector - the authoritative one.
             //
@@ -637,8 +680,9 @@ namespace AsAboveSoBelow
             }
 
             // Readout in its own column, so a long localised string can never reflow over
-            // the spinner buttons.
-            int bandCount = ABMapSizeLimit.BandCount;
+            // the spinner buttons. Counted for the colony being configured: an orbital
+            // start spends no cells on a basement.
+            int bandCount = orbit ? ABMapSizeLimit.UpperLevels + 1 : ABMapSizeLimit.BandCount;
             int size = Find.GameInitData.mapSize;
             int cells = ABMapSizeLimit.StackedCells(size, bandCount);
             float infoX = 660f;

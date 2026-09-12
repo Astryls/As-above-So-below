@@ -1,0 +1,20 @@
+Changelog
+As above, So below II
+
+## 1.4.2 - 2026-09-07
+
+Fixed
+- Sun & Moon Beams compat stacks sunbeams — fold defeats the host mod's camera-rect rate limiter
+- Pawns wedge permanently: pather's nextCell == the pawn's own cell (the "shaking on stairs" reports)
+- Geysers and other scatterables generated on the sky band on top of an ancient danger's roof
+- VCE chemfuel spilled by columns/risers — carrier clone inherited PipeSystem's CompSpillWhenDamaged
+
+Notes
+1.4.2
+
+## 1.4.1 - 2026-09-06
+
+- Fixed a bug with Sun and Moon Beams duplicating in intensity.
+
+Notes
+1.4.1

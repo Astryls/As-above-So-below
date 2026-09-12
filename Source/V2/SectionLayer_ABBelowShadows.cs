@@ -42,24 +42,78 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                Map map = SectionRef(__instance)?.map;
+                Section section = SectionRef(__instance);
+                Map map = section?.map;
                 if (map == null || !ABBands.Banded(map))
                 {
                     return;
                 }
+                // ON A SPACE MAP THE MASK IS RIGHT FOR THE VOID AND WRONG FOR OPEN AIR, and
+                // vanilla bakes both into ONE submesh (one material, one mesh per section).
+                // Disabling it wholesale - correct on every ordinary map, where the only
+                // dontRender terrain is ours - also stripped the stamp vanilla puts on every
+                // Space cell inside the map, which is the one thing that made the inside of
+                // an orbital map look different from the planet outside it (the seam in
+                // the orbit report). So on those maps the submesh is REBUILT rather than
+                // switched off: a quad for every void cell, in vanilla's own vertex layout,
+                // and nothing for an open-air cell that looks down on real ground.
+                bool backdrop = ABSpaceBackdrop.HasWorldBackdrop(map);
+                ABBandMap bands = backdrop ? ABBands.CompOf(map) : null;
                 List<LayerSubMesh> subs = __instance.subMeshes;
                 for (int i = 0; i < subs.Count; i++)
                 {
-                    if (subs[i].material == MatBases.ShadowMask)
+                    LayerSubMesh sm = subs[i];
+                    if (sm.material != MatBases.ShadowMask)
                     {
-                        subs[i].disabled = true;
+                        continue;
                     }
+                    if (!backdrop)
+                    {
+                        sm.disabled = true;
+                        continue;
+                    }
+                    RebuildVoidMask(map, bands, section, sm);
                 }
             }
             catch (Exception e)
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: shadow-unmask postfix threw: " + e, 762195874);
             }
+        }
+
+        /// <summary>Re-emit the section's ShadowMask for void cells only. Mirrors the quad
+        /// SectionLayer_Terrain.Regenerate adds per dontRender cell (four verts at the
+        /// terrain altitude, white, two tris) so the rebuilt mask sits exactly where the
+        /// vanilla one did on the cells it keeps.</summary>
+        private static void RebuildVoidMask(Map map, ABBandMap bands, Section section,
+            LayerSubMesh sm)
+        {
+            sm.Clear(MeshParts.All);
+            sm.disabled = false;
+            float y = AltitudeLayer.Terrain.AltitudeFor();
+            foreach (IntVec3 c in section.CellRect)
+            {
+                if (!c.InBounds(map) || !ABSpaceBackdrop.IsVoid(map, bands, c))
+                {
+                    continue;
+                }
+                int count = sm.verts.Count;
+                sm.verts.Add(new Vector3(c.x, y, c.z));
+                sm.verts.Add(new Vector3(c.x, y, c.z + 1));
+                sm.verts.Add(new Vector3(c.x + 1, y, c.z + 1));
+                sm.verts.Add(new Vector3(c.x + 1, y, c.z));
+                sm.colors.Add(Color.white);
+                sm.colors.Add(Color.white);
+                sm.colors.Add(Color.white);
+                sm.colors.Add(Color.white);
+                sm.tris.Add(count);
+                sm.tris.Add(count + 1);
+                sm.tris.Add(count + 2);
+                sm.tris.Add(count);
+                sm.tris.Add(count + 2);
+                sm.tris.Add(count + 3);
+            }
+            sm.FinalizeMesh(MeshParts.All);
         }
     }
 

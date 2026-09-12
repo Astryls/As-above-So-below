@@ -611,6 +611,40 @@ namespace AsAboveSoBelow
                     __result = false;
                     return;
                 }
+                // §100: AND NOTHING NATURAL MAY LAND ON A MAN-MADE ROOFTOP. §99 dresses every
+                // band by RE-RUNNING the real gensteps, which is what finally gave sky bands
+                // their geysers, chunks and vents - but a sky band is not all open ground. A
+                // roofed structure on the surface writes AB_RoofSurface into the band above it
+                // (ABSkySync), and an impassable edifice with no roof writes AB_WallTop, so the
+                // cells directly over an ancient danger are perfectly valid scatter targets as
+                // far as vanilla is concerned. Field report: steam geysers erupting out of the
+                // roof of an ancient danger on the level above it.
+                //
+                // ⚠ THE TERRAIN TEST IS ITS OWN BAND FILTER. Both defs are written ONLY by the
+                // sky-band generator and its roof sync, so they cannot occur on the surface or
+                // underground - this clause needs no band check of its own and cannot thin
+                // ground-level generation.
+                //
+                // ⚠ FOOTPRINT, NOT SPOT (rule 10, same as the seam clause below). A geyser is
+                // 2x2; vetting `loc` alone would let one hang half off the roof edge, which is
+                // the same class of miss the seam margin made before EffectiveRectAt.
+                //
+                // Rejecting here cannot starve a scatterer - roofed structures are a small
+                // fraction of any band, and this is the ordinary CanScatterAt veto that the
+                // finder already retries around.
+                foreach (IntVec3 c in ABBandSafety.FootprintAt(__instance, loc))
+                {
+                    if (!c.InBounds(map))
+                    {
+                        continue;
+                    }
+                    TerrainDef t = map.terrainGrid.TerrainAt(c);
+                    if (t == ABDefOf.AB_RoofSurface || t == ABDefOf.AB_WallTop)
+                    {
+                        __result = false;
+                        return;
+                    }
+                }
                 if (!ABBandSafety.TryBandRectOf(map, loc, out CellRect band))
                 {
                     return;
@@ -694,6 +728,37 @@ namespace AsAboveSoBelow
             __result = new IntVec3(
                 Rand.RangeInclusive(s.minX, s.maxX), 0,
                 Rand.RangeInclusive(s.minZ, s.maxZ));
+            return false;
+        }
+    }
+
+    /// <summary>The not-near-an-edge sibling, and the loop body of
+    /// <c>CellFinderLoose.TryFindRandomNotEdgeCellWith</c>. Vanilla draws
+    /// <c>Rand.Range(minEdgeDistance, Size.z - minEdgeDistance)</c>, so on a stack the
+    /// draw lands in whichever band the dice pick - VGE2's space infestation spawner is
+    /// one caller, and it is by no means the only one that means "somewhere on the map,
+    /// not right at the edge". Same answer as RandomCell: the level, kept the same
+    /// distance from the level's own edges. Vanilla's own "too big a margin" refusal is
+    /// kept, measured against the band.</summary>
+    [HarmonyPatch(typeof(CellFinder), nameof(CellFinder.RandomNotEdgeCell))]
+    public static class Patch_CellFinder_ABRandomNotEdgeCell
+    {
+        private static bool Prefix(int minEdgeDistance, Map map, ref IntVec3 __result)
+        {
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands == null || !bands.Banded)
+            {
+                return true;
+            }
+            CellRect s = bands.RectOfBand(bands.surfaceBand);
+            if (minEdgeDistance > s.Width / 2 || minEdgeDistance > s.Height / 2)
+            {
+                __result = IntVec3.Invalid;
+                return false;
+            }
+            __result = new IntVec3(
+                Rand.Range(s.minX + minEdgeDistance, s.maxX + 1 - minEdgeDistance), 0,
+                Rand.Range(s.minZ + minEdgeDistance, s.maxZ + 1 - minEdgeDistance));
             return false;
         }
     }

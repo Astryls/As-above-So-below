@@ -75,6 +75,17 @@ namespace AsAboveSoBelow
             {
                 return;
             }
+            // NO CURTAIN OVER A REAL BACKGROUND. A space map (disableMapClippers) has the
+            // planet rendered behind it by the world camera, so the region past a band
+            // edge is not undefined memory - it is the planet, exactly what vanilla shows
+            // past the map edge on an orbital map. Painting the clip material there put a
+            // grey block over the planet above and below the level (the orbit report).
+            // The view clip still stops the neighbouring band drawing; what shows instead
+            // is the backdrop. See ABSpaceBackdrop.
+            if (ABSpaceBackdrop.HasWorldBackdrop(map))
+            {
+                return;
+            }
             Material mat = map.MapEdgeMaterial;
             if (mat == null)
             {

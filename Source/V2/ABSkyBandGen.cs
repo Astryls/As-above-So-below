@@ -246,12 +246,17 @@ namespace AsAboveSoBelow
                         }
                     }
 
-                    // Outside the mass: what is directly below decides.
+                    // Outside the mass: what is directly below decides. In vacuum a
+                    // constructed roof projects only over platform ground (ABOrbitRules
+                    // rule 2) - the same test ABSkySync.Resolve applies at play time, and
+                    // the two must agree or the load-time sweep rewrites this band.
                     IntVec3 below = new IntVec3(c.x, 0, c.z - slot);
                     RoofDef roofBelow = below.InBounds(map) ? roofs.RoofAt(below) : null;
                     if (roofBelow != null && !roofBelow.isNatural)
                     {
-                        grid.SetTerrain(c, ABDefOf.AB_RoofSurface);
+                        grid.SetTerrain(c, ABOrbitRules.ProjectsUpperLevel(map, below)
+                            ? ABDefOf.AB_RoofSurface
+                            : air);
                     }
                     else if (roofBelow != null && roofBelow.isNatural)
                     {

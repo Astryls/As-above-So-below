@@ -71,7 +71,28 @@ namespace AsAboveSoBelow
                 }
             }
             EnsureRoof();
-            EnsureCarriers();
+            // ⚠⚠ NEVER SPAWN CARRIERS WHILE THE MAP IS STILL LOADING (§184). Carriers are
+            // ordinary saved Things, so on a load the map already contains this column's
+            // carriers - but not necessarily YET. `Map.FinalizeLoading` spawns buildings
+            // `orderby t.def.size.Magnitude`, a STABLE sort, and a column (no <size>, so
+            // 1x1) ties with a carrier (forced to 1x1 in BuildCarrier). The tie is broken by
+            // save-file order, so for roughly half the columns in a save this ran BEFORE the
+            // saved carrier had spawned. EnsureCarrierAt's dedupe asks the cell what is
+            // standing in it, saw nothing, and spawned a second carrier - which then could
+            // not be wiped by the real one landing on top, because `destroyable=false` makes
+            // GenSpawn.SpawningWipes early-out. One extra carrier per column cell PER LOAD,
+            // accumulating forever, undeconstructable even in god mode, and two identical
+            // conduits in a cell is what produced vanilla's "Two power nets on the same
+            // cell" flood.
+            //
+            // The load path is handled once, map-wide, by ReconcileAfterLoad below, called
+            // from ABBandMap.FinalizeInit - the first moment at which every saved thing is
+            // guaranteed spawned and the question "is there already a carrier here" has a
+            // truthful answer.
+            if (!respawningAfterLoad)
+            {
+                EnsureCarriers();
+            }
         }
 
         public override void DeSpawn(DestroyMode mode = DestroyMode.Vanish)
@@ -291,6 +312,119 @@ namespace AsAboveSoBelow
         }
 
         // ------------------------------------------------------------------ carriers
+
+        /// <summary>Cached because it is a DefDatabase walk and the answer cannot change
+        /// after startup. Derived from thingClass rather than an enumerated defName list so
+        /// a column def added later - or by an add-on - is covered without editing this.</summary>
+        private static List<ThingDef> columnDefsCache;
+
+        private static List<ThingDef> ColumnDefs()
+        {
+            if (columnDefsCache != null)
+            {
+                return columnDefsCache;
+            }
+            columnDefsCache = new List<ThingDef>();
+            List<ThingDef> all = DefDatabase<ThingDef>.AllDefsListForReading;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (all[i].thingClass != null
+                    && typeof(Building_ABColumn).IsAssignableFrom(all[i].thingClass))
+                {
+                    columnDefsCache.Add(all[i]);
+                }
+            }
+            return columnDefsCache;
+        }
+
+        /// <summary>
+        /// THE ONE PLACE CARRIERS ARE SETTLED ON A LOADED MAP (§184). Called from
+        /// ABBandMap.FinalizeInit, which vanilla runs after Map.FinalizeLoading has spawned
+        /// every saved thing - so unlike SpawnSetup, "is there already a carrier in this
+        /// cell" is answerable here.
+        ///
+        /// ⚠ IT IS A RECONCILE, NOT AN ENSURE, AND THAT IS THE POINT. Deferring the spawn
+        /// stops NEW duplicates, but every player who has loaded an affected save is already
+        /// carrying a stack that grew by one per load. Pass 2 repairs them. Without it the
+        /// fix would only help colonies that had not started yet.
+        ///
+        /// ⚠ PASS 2 ALWAYS KEEPS ONE. It despawns only the second and subsequent carrier of
+        /// the SAME def in the SAME cell, which is by construction redundant - a network
+        /// needs exactly one carrier per cell to be connected there. It can therefore never
+        /// disconnect a column, however wrong the rest of our bookkeeping is.
+        ///
+        /// ⚠ DeSpawn, NEVER Destroy. Carriers are `destroyable=false` (that is what makes
+        /// them wipe-proof); Destroy() on one logs an error by design.
+        ///
+        /// ⚠ RUNS ON NON-BANDED MAPS TOO. A column on an ordinary map still owns the
+        /// carrier in its own cell, and SpawnSetup no longer places it on load, so the call
+        /// site sits ahead of ABBandMap's `Banded` early-out.
+        /// </summary>
+        public static void ReconcileAfterLoad(Map map)
+        {
+            if (map == null)
+            {
+                return;
+            }
+
+            // PASS 1 - fill genuine gaps. Idempotent now that everything saved is spawned:
+            // on a healthy save every carrier is already present and this places nothing.
+            List<ThingDef> colDefs = ColumnDefs();
+            for (int i = 0; i < colDefs.Count; i++)
+            {
+                List<Thing> cols = map.listerThings.ThingsOfDef(colDefs[i]);
+                for (int j = 0; j < cols.Count; j++)
+                {
+                    Building_ABColumn col = cols[j] as Building_ABColumn;
+                    if (col != null && col.Spawned)
+                    {
+                        col.EnsureCarriers();
+                    }
+                }
+            }
+
+            // PASS 2 - repair. One carrier per def per cell; despawn the rest.
+            int removed = 0;
+            HashSet<IntVec3> seen = new HashSet<IntVec3>();
+            List<Thing> scratch = new List<Thing>();
+            foreach (ThingDef cd in ABColumnNetworks.AllCarrierDefs)
+            {
+                List<Thing> live = map.listerThings.ThingsOfDef(cd);
+                if (live == null || live.Count < 2)
+                {
+                    continue;
+                }
+                // ⚠ COPY FIRST. `live` is the lister's own list and DeSpawn mutates it.
+                scratch.Clear();
+                scratch.AddRange(live);
+                seen.Clear();
+                for (int i = 0; i < scratch.Count; i++)
+                {
+                    Thing t = scratch[i];
+                    if (t == null || !t.Spawned)
+                    {
+                        continue;
+                    }
+                    if (!seen.Add(t.Position))
+                    {
+                        t.DeSpawn();
+                        removed++;
+                    }
+                }
+            }
+
+            // ⚠ UNCONDITIONAL, AND CORRECTLY SO (§57i: assert always, narrate on request).
+            // This is not per-event narration - it is bounded by map loads and only speaks
+            // when a save was genuinely damaged. It is also the line that will tell us from
+            // a player's log whether the repair reached them.
+            if (removed > 0)
+            {
+                Log.Warning(ABLog.Tag + " repaired " + removed + " duplicate utility carrier(s)"
+                    + " left in this save by the pre-1.4.3 load-order bug. This is a one-time"
+                    + " cleanup per affected save; power/pipe networks on columns should stop"
+                    + " reporting overlapping grids.");
+            }
+        }
 
         private void EnsureCarriers()
         {

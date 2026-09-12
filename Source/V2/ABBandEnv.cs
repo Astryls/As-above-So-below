@@ -197,6 +197,15 @@ namespace AsAboveSoBelow
             {
                 return map.Biome;
             }
+            // IN VACUUM EVERY LEVEL IS THE MAP'S OWN BIOME. The sky over an orbital
+            // platform is not "open sky" with grass in its plant list, and there is no
+            // basement to give a cave biome to (ABOrbitRules rule 1). Answering Orbit
+            // here keeps every biome-scoped consumer - wild plants, animals, the
+            // terrain-by-biome material swap - looking at the void it is actually over.
+            if (ABOrbitRules.InVacuum(map))
+            {
+                return map.Biome;
+            }
             if (level < 0)
             {
                 // A basement carved by ABCavernGen carries a real cave biome, scribed on

@@ -365,7 +365,28 @@ namespace AsAboveSoBelow
                 + ", last scale " + Patch_WildAnimalSpawner_ABSliceEcosystem.lastScale
                     .ToString("0.000")
                 + " (1.000 means NOT capped: unbanded map, or the getter never ran)";
-            Log.Warning(ABLog.Tag + " " + ABPathBandScope.Report() + fauna);
+
+            // §183: the doomed-request census. Every count here is a StartPath that left
+            // segmentation still aimed at another band, which vanilla cannot walk to - so
+            // 1.6's batched pathfinder burns an async job on it and logs a yellow
+            // "Resolved path returned no nodes" whose dedupe key includes the request and
+            // therefore never dedupes. Non-zero numbers here ARE the reported log spam and
+            // the halved TPS; which row is largest decides where the fix goes.
+            int doomed = ABWormholePather.doomedNoLinkPair + ABWormholePather.doomedCollapsed
+                + ABWormholePather.doomedOther;
+            string paths = "\n  §183 doomed cross-band StartPath dispatches: " + doomed
+                + " (vs " + ABWormholePather.segmentedOk + " segmented cleanly)"
+                + "\n      no link pair joins those bands : " + ABWormholePather.doomedNoLinkPair
+                + "\n      entry collapsed onto pawn cell : " + ABWormholePather.doomedCollapsed
+                + "\n      other / declined earlier       : " + ABWormholePather.doomedOther
+                + "\n    handled without a dispatch (post-fix branches):"
+                + "\n      no link pair -> failed fast     : " + ABWormholePather.failedFastNoLink
+                + "\n      already on mouth -> arrived     : " + ABWormholePather.arrivedOnMouth
+                + (doomed == 0
+                    ? "\n      (zero is the pass condition - nothing is being handed to vanilla undoable)"
+                    : "\n      NON-ZERO: each one costs a wasted path job + a yellow vanilla warning.");
+
+            Log.Warning(ABLog.Tag + " " + ABPathBandScope.Report() + fauna + paths);
             Messages.Message("AB2: pathing report written to log.",
                 MessageTypeDefOf.TaskCompletion, false);
         }

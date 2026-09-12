@@ -83,6 +83,11 @@ namespace AsAboveSoBelow
         /// <summary>The generated hidden carrier.</summary>
         public ThingDef carrier;
 
+        /// <summary>Host comp props REFUSED during the clone, by short type name. Normally
+        /// null. Report-only, but it is the one line that explains a carrier behaving
+        /// unlike the pipe it was cloned from.</summary>
+        public List<string> strippedComps;
+
         public string LabelCap => template != null ? template.LabelCap.ToString() : id;
 
         public List<ResearchProjectDef> Research => template?.researchPrerequisites;
@@ -156,6 +161,9 @@ namespace AsAboveSoBelow
 
         private static int skipped;
 
+        /// <summary>Comp props refused across every carrier. See carrierCompVeto.</summary>
+        private static int stripped;
+
         /// <summary>Every network this install has, in scan order. Empty on a vanilla-only
         /// game except for power, which is always present.</summary>
         public static List<ABNetwork> All
@@ -187,6 +195,16 @@ namespace AsAboveSoBelow
             get { return carrierDefs.Count; }
         }
 
+        /// <summary>Every generated carrier def, for map-wide sweeps that have to visit
+        /// carriers by def rather than ask a cell what is standing in it - see
+        /// <see cref="Building_ABColumn.ReconcileAfterLoad"/>. Enumerating a HashSet is fine
+        /// here: this runs once per map load, not per frame, and the set is one entry per
+        /// detected network (single digits in every real modlist).</summary>
+        internal static IEnumerable<ThingDef> AllCarrierDefs
+        {
+            get { return carrierDefs; }
+        }
+
         public static ABNetwork ById(string id)
         {
             List<ABNetwork> list = All;
@@ -209,7 +227,8 @@ namespace AsAboveSoBelow
             StringBuilder sb = new StringBuilder();
             List<ABNetwork> list = All;
             sb.AppendLine(ABLog.Tag + " NETWORK SCAN: " + list.Count + " network(s), "
-                + generated + " carrier(s) generated, " + skipped + " skipped.");
+                + generated + " carrier(s) generated, " + skipped + " skipped, "
+                + stripped + " host comp(s) refused on clones.");
             for (int i = 0; i < list.Count; i++)
             {
                 ABNetwork n = list[i];
@@ -220,6 +239,11 @@ namespace AsAboveSoBelow
                     + "  label=\"" + n.LabelCap + "\""
                     + "  from=" + (n.template?.modContentPack?.Name ?? "?"));
                 sb.AppendLine("      carrier:  " + (n.carrier != null ? n.carrier.defName : "NOT GENERATED"));
+                if (n.strippedComps != null)
+                {
+                    sb.AppendLine("      stripped: " + string.Join(", ", n.strippedComps.ToArray())
+                        + "  (refused on the clone - see carrierCompVeto)");
+                }
                 sb.AppendLine("      research: " + DescribeResearch(n) + "  done=" + n.ResearchDone);
             }
             if (log.Count > 0)
@@ -277,6 +301,31 @@ namespace AsAboveSoBelow
                 {
                     BuildCarrier(all[i]);
                 }
+                // ⚠⚠ DO NOT CALL DefDatabase<ThingDef>.InitializeShortHashDictionary() HERE.
+                // It was called here for one build and is deliberately gone.
+                //
+                // It looks harmless - vanilla builds that lookup inside GiveAllShortHashes,
+                // before our defs exist, so refreshing it "just adds ours". It does not. It
+                // REBUILDS THE WHOLE TABLE over the current defsList with
+                // `defsByShortHash[def.shortHash] = def`, so for any hash that TWO ThingDefs
+                // share, the winner becomes whichever sorts last in the list - and runtime
+                // added defs (ours, and other mods that register after PlayDataLoader:310)
+                // are appended after vanilla's. Rebuilding can therefore silently CHANGE
+                // which def an existing hash resolves to.
+                //
+                // That is not a private concern. `DefDatabase<ThingDef>.GetByShortHash` backs
+                // `DeepResourceGrid`, which stores deep ore as a bare ushort per cell, so a
+                // flipped winner means deep resources resolving to the wrong ThingDef on a
+                // map that was fine before this mod was added. Colliding pairs of other
+                // mods' defs already exist in big modlists (a player log showed several on
+                // hashes 4-9), so the pairs are real, not hypothetical.
+                //
+                // We do not need it. Carriers are buildings, never deep resources;
+                // MapFileCompressor builds its OWN local hash->def dictionary from AllDefs
+                // rather than reading this one; and nothing we do looks a carrier up by hash.
+                // Assigning each carrier a unique hash (GiveCarrierShortHash) is the whole
+                // requirement - being absent from a lookup we never query costs nothing,
+                // while rewriting that lookup for every other mod costs plenty.
             }
             catch (Exception e)
             {
@@ -716,6 +765,16 @@ namespace AsAboveSoBelow
                 ThingDef c = (ThingDef)Activator.CreateInstance(n.template.GetType());
                 CopyFields(n.template, c, c.GetType());
 
+                // ⚠⚠ A FIELD-BY-FIELD CLONE COPIES THE TEMPLATE'S DATABASE IDENTITY TOO.
+                // `Def.shortHash` is an ordinary field, so CopyFields brings the template's
+                // across with everything else. Clear it here; GiveCarrierShortHash below
+                // assigns a real one.
+                //
+                // Short hashes are how the compressed thing grid is decoded:
+                // `MapFileCompressor.ThingsToSpawnAfterLoad` builds a shortHash -> ThingDef
+                // dictionary on EVERY map load and errors on a collision.
+                c.shortHash = 0;
+
                 c.defName = CarrierDefName(n.id);
                 c.label = n.template.label;
                 c.description = n.template.description;
@@ -726,7 +785,7 @@ namespace AsAboveSoBelow
                 // edit the host's own conduit def. Every object we touch has to be its own.
                 c.building = CloneOf(n.template.building);
                 c.graphicData = CloneOf(n.template.graphicData);
-                c.comps = CloneComps(n.template.comps);
+                c.comps = CloneComps(n.template.comps, n);
                 c.statBases = n.template.statBases != null
                     ? new List<StatModifier>(n.template.statBases)
                     : null;
@@ -794,6 +853,12 @@ namespace AsAboveSoBelow
                 }
                 c.modExtensions.Add(new ABCarrierExt { network = n.id });
 
+                // ⚠⚠ WE HAVE TO HASH THIS OURSELVES - VANILLA'S HASHER HAS ALREADY RUN.
+                // See the banner on GiveCarrierShortHash. Must happen before AddImpliedDef
+                // so the taken-hash set is built from a database that does not yet contain
+                // our own zero-hash defs.
+                GiveCarrierShortHash(c);
+
                 // ⚠ PINNED TO ThingDef. See the banner: inference would file a
                 // RimatomicsThingDef clone under its own database and nothing would find it.
                 DefGenerator.AddImpliedDef<ThingDef>(c);
@@ -807,6 +872,53 @@ namespace AsAboveSoBelow
                 Note("carrier generation failed for " + n.id + " (template "
                     + n.template.defName + "): " + e.Message);
             }
+        }
+
+        /// <summary>Hashes already spoken for, so two carriers cannot collide with each
+        /// other either. Built once, lazily, from the database as it stands before the first
+        /// carrier is registered.</summary>
+        private static HashSet<ushort> takenShortHashes;
+
+        /// <summary>
+        /// GIVE THE CARRIER A SHORT HASH, BECAUSE NOBODY ELSE IS GOING TO (§190).
+        ///
+        /// ⚠⚠ THE OLD COMMENT HERE CLAIMED "GiveAllShortHashes() runs at the very end, so
+        /// hashes come free". IT DOES NOT, AND THEY DO NOT. `ShortHashGiver.GiveAllShortHashes`
+        /// is `PlayDataLoader.cs:310`, but `HarmonyBoot` is `[StaticConstructorOnStartup]`,
+        /// which vanilla calls AFTER PlayDataLoader has finished. So our postfix on
+        /// `GenerateImpliedDefs_PreResolve` (`PlayDataLoader.cs:176`) is applied to a method
+        /// that ran hundreds of lines earlier and HAS NEVER ONCE FIRED. `Scan()` only ever
+        /// runs lazily, off the `All` property, during gameplay - long past hashing.
+        ///
+        /// The proof is in a player log: with the template's hash copied in, every carrier
+        /// reported "Hash collision between AB_Carrier_X and &lt;its template&gt;", and with the
+        /// field cleared they all reported "...: both have short hash 0" - while
+        /// `GiveShortHash`'s own "already has short hash" error appeared ZERO times. It never
+        /// saw them.
+        ///
+        /// ⚠ SO THIS MIRRORS `ShortHashGiver.GiveShortHash` DELIBERATELY, including the
+        /// `h == 0` guard that makes the ushort wrap rather than settle on the reserved zero.
+        /// Diverging from vanilla's algorithm here would be a save-compat difference nobody
+        /// would think to look for.
+        /// </summary>
+        private static void GiveCarrierShortHash(ThingDef c)
+        {
+            if (takenShortHashes == null)
+            {
+                takenShortHashes = new HashSet<ushort>();
+                List<ThingDef> all = DefDatabase<ThingDef>.AllDefsListForReading;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    takenShortHashes.Add(all[i].shortHash);
+                }
+            }
+            ushort h = (ushort)(GenText.StableStringHash(c.defName) % 65535);
+            while (h == 0 || takenShortHashes.Contains(h))
+            {
+                h++;
+            }
+            c.shortHash = h;
+            takenShortHashes.Add(h);
         }
 
         /// <summary>⚠ defNames may not end with a digit - RimWorld rejects that on ThingDefs
@@ -826,7 +938,61 @@ namespace AsAboveSoBelow
             return sb.ToString();
         }
 
-        private static List<CompProperties> CloneComps(List<CompProperties> src)
+        /// <summary>
+        /// COMP PROPS A CARRIER MUST NEVER INHERIT FROM ITS TEMPLATE, BY SHORT TYPE NAME.
+        ///
+        /// ⚠ A CARRIER IS NOT A PIPE, IT ONLY HAS TO REGISTER LIKE ONE. Cloning the template
+        /// wholesale copies every comp the host hung on its conduit. A comp that reacts to
+        /// the NETWORK is exactly what we want; a comp that reacts to the carrier's own
+        /// STATE is a live behaviour nobody asked for, running on a thing the player cannot
+        /// select, see or deconstruct.
+        ///
+        /// ⚠ `CompProperties_SpillWhenDamaged` IS THE WORKED EXAMPLE, AND IT FIRES FOREVER.
+        /// PipeSystem's comp arms itself off hit points:
+        ///     hitPointToStart = MaxHitPoints * startAtHitPointsPercent   // 40 * 0.333
+        ///     Spill() early-outs unless  HitPoints &lt; hitPointToStart
+        /// Carriers set `useHitPoints = false`, and `Verse.Thing.PostMake` assigns HitPoints
+        /// ONLY when that flag is true - so a carrier sits at HitPoints 0 for its whole life,
+        /// which reads as "damaged past a third" on the very first tick and never stops. The
+        /// template's `tickerType` is cloned too, so the comp really does tick: one spill per
+        /// 750 ticks per carrier, and a column owns TWO of them - its own cell and the cell
+        /// one Slot up. Reported as columns and risers spilling Vanilla Chemfuel Expanded's
+        /// chemfuel: `Filth_Fuel` within a cell of every column on both bands, plus a real
+        /// 1-unit drain from the net each time. Deepchem was untouched for the reason that
+        /// names the whole bug - `VCHE_DeepchemPipe` does not carry this comp and
+        /// `VCHE_ChemfuelPipe` does. The same comp sits on Vanilla Nutrient Paste Expanded's
+        /// pipe (the "paste leaking all over the floor" reports) and on seven other installed
+        /// PipeSystem networks.
+        ///
+        /// ⚠ TEMPLATE SELECTION CANNOT DODGE IT. Both candidates a network offers - the
+        /// surface pipe and the underground pipe - carry the comp in every mod that uses it,
+        /// so there is no cleaner def for Score() to prefer. The clone is the only place to
+        /// refuse it.
+        ///
+        /// ⚠ MATCHED BY STRING, UP THE BASE CHAIN. Naming the type would make the JIT resolve
+        /// a foreign type on machines owning no VE pipe mod; walking BaseType by short name
+        /// also catches a host subclass we have never heard of.
+        /// </summary>
+        private static readonly HashSet<string> carrierCompVeto = new HashSet<string>
+        {
+            "CompProperties_SpillWhenDamaged",
+        };
+
+        private static bool VetoedComp(CompProperties p)
+        {
+            Type t = p.GetType();
+            while (t != null && t != typeof(object))
+            {
+                if (carrierCompVeto.Contains(t.Name))
+                {
+                    return true;
+                }
+                t = t.BaseType;
+            }
+            return false;
+        }
+
+        private static List<CompProperties> CloneComps(List<CompProperties> src, ABNetwork n)
         {
             if (src == null)
             {
@@ -837,6 +1003,16 @@ namespace AsAboveSoBelow
             {
                 if (src[i] == null)
                 {
+                    continue;
+                }
+                if (VetoedComp(src[i]))
+                {
+                    if (n.strippedComps == null)
+                    {
+                        n.strippedComps = new List<string>();
+                    }
+                    n.strippedComps.Add(src[i].GetType().Name);
+                    stripped++;
                     continue;
                 }
                 // ⚠ COPY THE PROPS OBJECT, DO NOT SHARE IT. ResolveReferences runs per def
@@ -903,6 +1079,36 @@ namespace AsAboveSoBelow
         private static void Postfix()
         {
             ABColumnNetworks.Scan();
+        }
+    }
+
+    /// <summary>
+    /// CARRIER DEFS MUST EXIST BEFORE ANY SAVE IS LOADED, AND UNTIL NOW THEY ONLY DID BY
+    /// ACCIDENT. The postfix above has never fired (HarmonyBoot patches at
+    /// PlayDataLoader:346, the method ran at :176), so Scan() ran lazily - on the first
+    /// column to spawn, the first column gizmo, or ABPipeGraphics' startup bind. That last
+    /// one is [StaticConstructorOnStartup] and runs Scan() on every install that has a VE
+    /// pipe mod, which is why most players never saw the gap. A vanilla-only install
+    /// launching straight into a save with a power column got
+    ///   "Could not load reference to Verse.ThingDef named AB_Carrier_Power"
+    /// and a cascade of null things behind it (run #6). This is the same call, made
+    /// unconditionally at the same point in startup; Scan() is idempotent, hashes its own
+    /// defs (vanilla's hasher has already run) and registers them through AddImpliedDef.
+    /// </summary>
+    [StaticConstructorOnStartup]
+    public static class ABColumnNetworksBoot
+    {
+        static ABColumnNetworksBoot()
+        {
+            try
+            {
+                ABColumnNetworks.Scan();
+            }
+            catch (Exception e)
+            {
+                Log.Error(ABLog.Tag + " carrier def generation at startup threw; saves with"
+                    + " columns may fail to load: " + e);
+            }
         }
     }
 

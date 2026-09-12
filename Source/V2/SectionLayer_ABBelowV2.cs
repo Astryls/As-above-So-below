@@ -116,6 +116,16 @@ namespace AsAboveSoBelow
                 // can never lose a depth-test tie against a depth-writing cutout wall
                 // sprite printed underneath it. Ordering vs terrain is queue-decided.
                 float fogAlt = AltitudeLayer.FogOfWar.AltitudeFor();
+                // THE AIR MASK EXISTS TO COVER UNDEFINED FRAMEBUFFER, AND A SPACE MAP HAS
+                // NONE. On an orbital map the world camera has already drawn the planet
+                // behind every cell, so an open-air cell with nothing legible beneath it
+                // must be left EMPTY - the planet is what a level above the void looks
+                // down on, exactly as the surface level's own Space cells show it. With
+                // the mask drawn, the whole sky level was a near-black plane. Fog fans
+                // still draw (vanilla fogs Space over the planet too), and see-below
+                // content still prints; only the opaque backdrop quad is withheld.
+                bool drawAirMask = ABV2Debug.DrawBelowAirMask
+                    && !ABSpaceBackdrop.HasWorldBackdrop(map);
                 bool printed = false;
                 printedThisPass.Clear();
 
@@ -158,7 +168,10 @@ namespace AsAboveSoBelow
                         // meshes seam invisibly.
                         if (ABV2Debug.DrawBelowAirMask)
                         {
-                            AddQuad(GetSubMesh(AirMaskMat), c, maskAlt, OpaqueWhite);
+                            if (drawAirMask)
+                            {
+                                AddQuad(GetSubMesh(AirMaskMat), c, maskAlt, OpaqueWhite);
+                            }
                             if (foggedBelow)
                             {
                                 EmitBelowFogFan(map, bands, fog, below, c, fogAlt);
@@ -216,9 +229,11 @@ namespace AsAboveSoBelow
                                 terrainAlt, slot, d, levels, opaqueBelow, out bool laidOpaque);
                             opaqueBelow |= laidOpaque;
                         }
-                        if (!drew && ABV2Debug.DrawBelowAirMask)
+                        if (!drew && drawAirMask)
                         {
-                            // Below terrain is itself dontRender: still needs a backdrop.
+                            // Below terrain is itself dontRender: still needs a backdrop -
+                            // unless the map has a real one (space), in which case the
+                            // dontRender terrain below is Space and the planet IS the view.
                             AddQuad(GetSubMesh(AirMaskMat), c, maskAlt, OpaqueWhite);
                         }
                     }

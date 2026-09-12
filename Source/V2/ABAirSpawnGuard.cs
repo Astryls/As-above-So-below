@@ -326,6 +326,20 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
+                // A VGE enemy ship's landing structure is Ethereal and a plain Thing, so
+                // it passes neither test below - yet it is the one spawn that decides
+                // which LEVEL a whole enemy ship comes down on. Tested first because the
+                // test is a static null check when VGE is absent. See VanillaGravshipCompat.
+                if (VanillaGravshipCompat.IsLandingStructure(newThing))
+                {
+                    ABBandMap landingBands = ABBands.CompOf(map);
+                    if (landingBands != null && landingBands.Banded)
+                    {
+                        VanillaGravshipCompat.TryRedirectLanding(newThing, ref loc, map,
+                            landingBands);
+                    }
+                    return;
+                }
                 if (!ABAirSpawnGuard.RestsOnGround(newThing))
                 {
                     return;

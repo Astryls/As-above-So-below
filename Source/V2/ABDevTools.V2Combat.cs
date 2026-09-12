@@ -45,6 +45,9 @@ namespace AsAboveSoBelow
             sb.AppendLine("  " + ABCombatAbilities.CounterReport());
             sb.AppendLine("  " + ABBandSenses.CounterReport());
             sb.AppendLine("  " + ABBandArrivals.CounterReport());
+            sb.AppendLine("  defend-base anchors moved onto the pawns' level: "
+                + Patch_LordMaker_ABDefendBaseAnchor.anchorsMoved);
+            sb.AppendLine(VanillaGravshipCompat.CounterReport());
             sb.AppendLine("  " + ABCECompat.CounterReport());
             if (map != null)
             {
