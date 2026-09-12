@@ -198,8 +198,9 @@ namespace AsAboveSoBelow
                     // chooser so a scenario, another mod or an old config cannot slip a
                     // 325-wide colony past it - that would be ~317k cells through the
                     // pathfinding grid job every request.
-                    int capped = ABMapSizeLimit.Clamp(mapSize.z);
-                    int cappedX = ABMapSizeLimit.Clamp(mapSize.x);
+                    int tileBands = ABMapSizeLimit.BandCountFor(parent.Tile);
+                    int capped = ABMapSizeLimit.Clamp(mapSize.z, tileBands);
+                    int cappedX = ABMapSizeLimit.Clamp(mapSize.x, tileBands);
                     if (capped != mapSize.z || cappedX != mapSize.x)
                     {
                         ABLog.Dev("V2: clamped colony map from " + mapSize.x + "x" + mapSize.z

@@ -426,6 +426,15 @@ namespace AsAboveSoBelow
         /// bypass the chooser.</summary>
         public static int Clamp(int size)
         {
+            return Clamp(size, BandCount);
+        }
+
+        /// <summary>Same snap against an explicit band count - the generation prefix
+        /// passes the TILE's count, which in orbit has no basement and so affords a size
+        /// the default plan would not. The chooser shows the same count, so what it
+        /// offered as affordable is what generation accepts.</summary>
+        public static int Clamp(int size, int bandCount)
+        {
             if (!Active)
             {
                 return size;
@@ -437,7 +446,7 @@ namespace AsAboveSoBelow
             for (int i = 0; i < Sizes.Length; i++)
             {
                 int s = Sizes[i];
-                if (s <= size && Fits(s, BandCount) && s > best)
+                if (s <= size && Fits(s, bandCount) && s > best)
                 {
                     best = s;
                 }
@@ -652,7 +661,8 @@ namespace AsAboveSoBelow
             for (int i = 0; i < sizes.Length; i++)
             {
                 int candidate = sizes[i];
-                bool affordable = ABMapSizeLimit.Fits(candidate, ABMapSizeLimit.BandCount);
+                bool affordable = ABMapSizeLimit.Fits(candidate,
+                    orbit ? ABMapSizeLimit.UpperLevels + 1 : ABMapSizeLimit.BandCount);
                 Rect row = new Rect(sizeX, sizeY, 300f, 26f);
                 string label = ChooserStrings.SizeLabel(i);
                 Color prev = GUI.color;
