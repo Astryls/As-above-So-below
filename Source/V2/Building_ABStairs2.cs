@@ -300,7 +300,7 @@ namespace AsAboveSoBelow
                     }
                     continue;
                 }
-                if (targetBand > myBand && !ABOrbitRules.LinkMayRise(map, OccupiedRect()))
+                if (targetBand > myBand && !ABOrbitRules.LinkMayRise(map, this.OccupiedRect()))
                 {
                     // Backstop for the orbit rule (ABOrbitRules rule 2): the PlaceWorker
                     // refuses this at placement; dev and quest spawns bypass it.
