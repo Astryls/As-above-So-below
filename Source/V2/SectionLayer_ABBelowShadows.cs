@@ -113,6 +113,11 @@ namespace AsAboveSoBelow
                 sm.tris.Add(count + 2);
                 sm.tris.Add(count + 3);
             }
+            if (sm.verts.Count == 0)
+            {
+                sm.disabled = true; // every dontRender cell here looks down on real ground
+                return;
+            }
             sm.FinalizeMesh(MeshParts.All);
         }
     }
