@@ -70,6 +70,11 @@ namespace AsAboveSoBelow
         /// for why a multi-cell thing can otherwise elect more than one anchor.</summary>
         private readonly HashSet<Thing> printedThisPass = new HashSet<Thing>();
 
+        /// <summary>Every distinct descent (in cells) this section's see-through cells
+        /// resolved to during THIS pass. One proxy pass of the vanilla dressing layers is
+        /// run per entry; almost always a single value.</summary>
+        private readonly HashSet<int> foreignDrops = new HashSet<int>();
+
         private readonly CellTerrain[] adjTerrain = new CellTerrain[8];
 
         private readonly bool[] edgeReach = new bool[8];
@@ -128,6 +133,7 @@ namespace AsAboveSoBelow
                     && !ABSpaceBackdrop.HasWorldBackdrop(map);
                 bool printed = false;
                 printedThisPass.Clear();
+                foreignDrops.Clear();
 
                 foreach (IntVec3 c in section.CellRect)
                 {
@@ -209,6 +215,10 @@ namespace AsAboveSoBelow
                         // mass and stops at the first solid floor, and the levels are drawn
                         // DEEPEST FIRST so each one shows through the eroded margins of the
                         // one above it.
+                        // The vanilla dressing layers (hull, props, edges) are reproduced
+                        // per distinct descent at the end of the pass; see
+                        // ABBelowForeignLayers.
+                        foreignDrops.Add(drop);
                         int levels = BuildDepthStack(map, bands, terrainGrid, fog, below);
                         bool drew = false;
                         bool opaqueBelow = false;
@@ -318,6 +328,10 @@ namespace AsAboveSoBelow
                                 + ": " + e.Message, t.thingIDNumber ^ 762195870);
                         }
                     }
+                }
+                if (ABBelowForeignLayers.Emit(this, map, bands, section, foreignDrops))
+                {
+                    printed = true;
                 }
                 if (printed)
                 {
@@ -431,7 +445,15 @@ namespace AsAboveSoBelow
         {
             laidOpaque = false;
             TerrainDef def = terrainGrid.TerrainAt(below);
-            if (def == null || def.dontRender)
+            // A FOUNDATION IS DRAWN EVEN WHEN IT SAYS dontRender. VGE1's gravship subscaffold
+            // is a foundation terrain flagged dontRender everywhere EXCEPT inside vanilla's
+            // own SectionLayer_Terrain.Regenerate, where a VGE prefix flips the flag so the
+            // truss renders and a transpiler lays the deck floor over it. Outside that
+            // window the flag is a lie about the picture, and honouring it here left every
+            // scaffold cell empty from the level above ("gravship scaffold isn't visible").
+            // Space and open air, the two dontRender terrains that genuinely draw nothing,
+            // are not foundations, so the exception cannot reach them.
+            if (def == null || (def.dontRender && !def.isFoundation))
             {
                 return false;
             }

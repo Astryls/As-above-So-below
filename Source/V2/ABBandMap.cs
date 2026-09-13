@@ -584,6 +584,9 @@ namespace AsAboveSoBelow
             base.MapRemoved();
             Patch_MixedBiome_ABBandBiomeAt.Forget();
             ABBands.ForgetMemo();
+            // The see-below dressing proxies hold one Unity mesh per material per section;
+            // nothing else will ever destroy them.
+            ABBelowForeignLayers.ReleaseAll(map);
         }
 
         /// <summary>Pending cross-level trips for pawns on this map, carried across a

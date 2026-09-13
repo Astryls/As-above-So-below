@@ -5,5 +5,13 @@
     "completed": 0,
     "through": 1789214951661
   },
-  "runs": []
+  "runs": [
+    {
+      "startedAt": 1789260061636,
+      "endedAt": 1789260452592,
+      "reason": "game-closed",
+      "errorClasses": 4,
+      "conversationId": "01a0976a-154c-70f7-9f36-52a05d4d1fa5"
+    }
+  ]
 }
