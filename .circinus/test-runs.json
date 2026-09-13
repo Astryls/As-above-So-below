@@ -22,9 +22,9 @@
     },
     {
       "startedAt": 1789313811416,
-      "endedAt": null,
-      "reason": null,
-      "errorClasses": 0,
+      "endedAt": 1789314173816,
+      "reason": "game-closed",
+      "errorClasses": 4,
       "conversationId": "01a0976a-154c-70f7-9f36-52a05d4d1fa5"
     }
   ]

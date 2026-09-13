@@ -1,12 +1,15 @@
 using System;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Verse;
 
 namespace AsAboveSoBelow
 {
     /// <summary>
     /// The band curtain: an opaque backdrop over everything outside the current band.
+    ///
+    /// ON A SPACE MAP THE CURTAIN HIDES WITHOUT PAINTING. See <see cref="DepthCurtain"/>.
     ///
     /// WHY IT EXISTS. Patch_CameraDriver_ABClipViewToBand stops the other bands DRAWING,
     /// which is the correct half - but RimWorld's map camera does not clear to a background
@@ -61,6 +64,84 @@ namespace AsAboveSoBelow
 
         private static readonly MaterialPropertyBlock PropertyBlock = new MaterialPropertyBlock();
 
+        /// <summary>
+        /// THE SPACE-MAP CURTAIN WRITES DEPTH AND NO COLOUR.
+        ///
+        /// A space map has the planet rendered behind it, so the grey clip material is
+        /// wrong there (it painted a block over the planet above and below the level). The
+        /// first fix was to draw no curtain at all on those maps, which handed the job to
+        /// the view clip alone - and the view clip works per SECTION. A section is 17 cells
+        /// and the slot is not a multiple of 17, so the section astride each seam belongs to
+        /// both levels, overlaps the clipped view whenever the camera nears the band edge,
+        /// and draws all of its content: up to twelve rows of the level ABOVE were visible
+        /// from the surface (the enemy ship's stern "positioned on our second layer" in the
+        /// orbit report was exactly that - the see-below print of its bottom rows, in band
+        /// 1's straddling section, seen from band 0).
+        ///
+        /// This quad hides those rows the way a wall hides what is behind it: it is drawn
+        /// FIRST (render queue 1000, before any map material), writes its depth at the
+        /// clipper altitude, and leaves the colour buffer untouched (blend Zero/One). Every
+        /// map shader depth-tests with the default LEqual and sits at a lower altitude, so
+        /// every fragment they would put in the curtain's region is rejected and the
+        /// planet the world camera composites behind the map stays exactly as it was.
+        /// Silhouettes and MetaOverlays are ABOVE the clipper altitude and still draw,
+        /// which is the same rule vanilla's own clippers apply, and the skyfaller relay
+        /// (Silhouettes altitude) keeps drawing over the curtain as before.
+        ///
+        /// Built from Unity's always-included <c>Hidden/Internal-Colored</c> because the
+        /// game ships no depth-only shader of its own: the blend, cull, ZWrite and ZTest
+        /// state of that shader are material properties, which is the whole reason it is
+        /// usable here. Resolved once; a build without it (null) simply draws no curtain on
+        /// space maps, which is the previous behaviour, and says so once under verbose.
+        /// </summary>
+        private static Material DepthCurtain
+        {
+            get
+            {
+                if (depthCurtainResolved)
+                {
+                    return depthCurtain;
+                }
+                depthCurtainResolved = true;
+                try
+                {
+                    Shader shader = Shader.Find("Hidden/Internal-Colored");
+                    if (shader == null)
+                    {
+                        ABLog.Dev("V2 band curtain: Hidden/Internal-Colored is not in this"
+                            + " build; space maps keep the clip-only curtain.");
+                        return null;
+                    }
+                    Material m = new Material(shader)
+                    {
+                        hideFlags = HideFlags.HideAndDontSave,
+                        renderQueue = 1000, // Background: ahead of every map material
+                    };
+                    m.SetInt("_SrcBlend", (int)BlendMode.Zero);
+                    m.SetInt("_DstBlend", (int)BlendMode.One);
+                    m.SetInt("_Cull", (int)CullMode.Off);
+                    m.SetInt("_ZWrite", 1);
+                    m.SetInt("_ZTest", (int)CompareFunction.Always);
+                    depthCurtain = m;
+                }
+                catch (Exception e)
+                {
+                    ABLog.Dev("V2 band curtain: depth material failed (" + e.Message
+                        + "); space maps keep the clip-only curtain.");
+                    depthCurtain = null;
+                }
+                return depthCurtain;
+            }
+        }
+
+        private static Material depthCurtain;
+
+        private static bool depthCurtainResolved;
+
+        /// <summary>Dev bisect: draw no curtain at all on space maps (the pre-depth-curtain
+        /// behaviour), to tell the curtain's effect apart from everything else.</summary>
+        internal static bool SpaceCurtainOff;
+
         public static void Draw(Map map)
         {
             // Own switch, NOT the shared Rendering one (§46): any cosmetic layer tripping
@@ -75,18 +156,19 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            // NO CURTAIN OVER A REAL BACKGROUND. A space map (disableMapClippers) has the
+            // NO PAINT OVER A REAL BACKGROUND. A space map (disableMapClippers) has the
             // planet rendered behind it by the world camera, so the region past a band
             // edge is not undefined memory - it is the planet, exactly what vanilla shows
             // past the map edge on an orbital map. Painting the clip material there put a
-            // grey block over the planet above and below the level (the orbit report).
-            // The view clip still stops the neighbouring band drawing; what shows instead
-            // is the backdrop. See ABSpaceBackdrop.
-            if (ABSpaceBackdrop.HasWorldBackdrop(map))
+            // grey block over the planet above and below the level (the orbit report), so
+            // those maps get the depth-only curtain instead: same quads, no colour. See
+            // DepthCurtain and ABSpaceBackdrop.
+            bool backdrop = ABSpaceBackdrop.HasWorldBackdrop(map);
+            if (backdrop && SpaceCurtainOff)
             {
                 return;
             }
-            Material mat = map.MapEdgeMaterial;
+            Material mat = backdrop ? DepthCurtain : map.MapEdgeMaterial;
             if (mat == null)
             {
                 return;

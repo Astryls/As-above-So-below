@@ -161,6 +161,32 @@ namespace AsAboveSoBelow
             V2ApplyBisect();
         }
 
+        /// <summary>Space-map bisect: the depth-only curtain that hides the neighbouring
+        /// level's straddling rows. Off = the pre-curtain behaviour on those maps.</summary>
+        [DebugAction("As above", "AB2: bisect - toggle space curtain", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleSpaceCurtain()
+        {
+            ABBandCurtain.SpaceCurtainOff = !ABBandCurtain.SpaceCurtainOff;
+            Messages.Message("AB2 bisect: space curtain " + (ABBandCurtain.SpaceCurtainOff ? "OFF" : "ON"),
+                MessageTypeDefOf.TaskCompletion, false);
+        }
+
+        /// <summary>Space-map bisect: what the terrain layer's ShadowMask submesh does on a
+        /// space map. Cycles rebuilt-for-void (the shipped rule) -> vanilla (untouched)
+        /// -> off, and re-bakes every terrain section so the change is on screen at once.
+        /// The one instrument that separates the mask from everything else drawn over the
+        /// planet: if the tint over a level follows this setting, it is the mask.</summary>
+        [DebugAction("As above", "AB2: bisect - cycle space shadow mask", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2CycleSpaceShadowMask()
+        {
+            int mode = (Patch_SectionLayer_Terrain_ABUnmaskShadows.SpaceMaskMode + 1) % 3;
+            Patch_SectionLayer_Terrain_ABUnmaskShadows.SpaceMaskMode = mode;
+            Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.Terrain);
+            string label = mode == 0 ? "REBUILT for void cells" : mode == 1 ? "VANILLA (untouched)" : "OFF";
+            Messages.Message("AB2 bisect: space shadow mask " + label, MessageTypeDefOf.TaskCompletion, false);
+            Log.Warning(ABLog.Tag + " AB2 bisect: space shadow mask " + label);
+        }
+
         /// <summary>Everything the water systems know, per band. Run it BEFORE theorising
         /// about water: the per-band census separates "the river never generated" from "the
         /// river generated three levels up and was carved away", and the flow/global readout

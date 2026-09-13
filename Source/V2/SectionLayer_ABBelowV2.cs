@@ -354,10 +354,22 @@ namespace AsAboveSoBelow
 
         /// <summary>A below cell counts as fogged-for-view when it is genuinely fogged OR
         /// not legible at all (off-map, gutter): the veil then runs seamlessly to the
-        /// band edge instead of leaving a lit seam against the air mask.</summary>
-        private static bool FoggedForView(Map map, ABBandMap bands, FogGrid fog, IntVec3 b)
+        /// band edge instead of leaving a lit seam against the air mask.
+        ///
+        /// NOT ON A SPACE MAP. There the air mask is withheld and what lies past the map
+        /// edge or under a seam is the planet, the same thing the level's own Space cells
+        /// show - so a fan there is not a veil running into a curtain, it is a one-cell dark
+        /// outline drawn around every level (the "floating border" in the orbit report:
+        /// along both map x-edges and the band's top and bottom rows, seen from above).
+        /// Only real fog earns a fan on those maps.</summary>
+        private static bool FoggedForView(Map map, ABBandMap bands, FogGrid fog, IntVec3 b,
+            bool backdrop)
         {
-            return !b.InBounds(map) || bands.InGutter(b) || fog.IsFogged(b);
+            if (!b.InBounds(map) || bands.InGutter(b))
+            {
+                return !backdrop;
+            }
+            return fog.IsFogged(b);
         }
 
         /// <summary>
@@ -371,21 +383,22 @@ namespace AsAboveSoBelow
             IntVec3 above, float y)
         {
             bool[] covered = fogCovered;
-            if (FoggedForView(map, bands, fog, below))
+            bool backdrop = ABSpaceBackdrop.HasWorldBackdrop(map);
+            if (FoggedForView(map, bands, fog, below, backdrop))
             {
                 ABNineFan.CoverAll(covered);
             }
             else
             {
                 ABNineFan.Cover(covered,
-                    FoggedForView(map, bands, fog, below + IntVec3.North),
-                    FoggedForView(map, bands, fog, below + IntVec3.South),
-                    FoggedForView(map, bands, fog, below + IntVec3.East),
-                    FoggedForView(map, bands, fog, below + IntVec3.West),
-                    FoggedForView(map, bands, fog, below + IntVec3.South + IntVec3.West),
-                    FoggedForView(map, bands, fog, below + IntVec3.North + IntVec3.West),
-                    FoggedForView(map, bands, fog, below + IntVec3.North + IntVec3.East),
-                    FoggedForView(map, bands, fog, below + IntVec3.South + IntVec3.East));
+                    FoggedForView(map, bands, fog, below + IntVec3.North, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.South, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.East, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.West, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.South + IntVec3.West, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.North + IntVec3.West, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.North + IntVec3.East, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.South + IntVec3.East, backdrop));
                 if (!ABNineFan.Any(covered))
                 {
                     return false;

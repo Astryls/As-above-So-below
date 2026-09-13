@@ -34,6 +34,11 @@ namespace AsAboveSoBelow
         private static readonly AccessTools.FieldRef<SectionLayer, Section> SectionRef =
             AccessTools.FieldRefAccess<SectionLayer, Section>("section");
 
+        /// <summary>Dev bisect for space maps only: 0 = rebuild the mask for void cells (the
+        /// shipped rule), 1 = leave vanilla's mask untouched, 2 = disable it. Cycled by
+        /// "AB2: bisect - cycle space shadow mask", which re-bakes the terrain sections.</summary>
+        internal static int SpaceMaskMode;
+
         private static void Postfix(SectionLayer_Terrain __instance)
         {
             try
@@ -67,9 +72,14 @@ namespace AsAboveSoBelow
                     {
                         continue;
                     }
-                    if (!backdrop)
+                    if (!backdrop || SpaceMaskMode == 2)
                     {
                         sm.disabled = true;
+                        continue;
+                    }
+                    if (SpaceMaskMode == 1)
+                    {
+                        sm.disabled = false; // bisect: vanilla's own mask, as baked (Clear keeps the flag)
                         continue;
                     }
                     RebuildVoidMask(map, bands, section, sm);
