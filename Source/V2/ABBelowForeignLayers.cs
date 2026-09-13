@@ -213,10 +213,12 @@ namespace AsAboveSoBelow
                         catch (Exception e)
                         {
                             // One foreign layer failing must not take the whole below view
-                            // with it; report once per type and carry on with the rest.
+                            // with it; report once per type, WITH the type and the top of
+                            // the stack (the first report carried an empty Message and said
+                            // nothing), and carry on with the rest.
                             Log.WarningOnce(ABLog.Tag + " V2: " + layer.GetType().Name
-                                + " threw while drawing the level below (" + e.Message
-                                + "); that dressing is skipped.", layer.GetType().Name.GetHashCode());
+                                + " threw while drawing the level below; that dressing is"
+                                + " skipped.\n" + Describe(e), layer.GetType().Name.GetHashCode());
                             proxy.layers[i] = null;
                             continue;
                         }
@@ -245,6 +247,26 @@ namespace AsAboveSoBelow
                 ABGuard.Disable(ABGuard.Rendering, e, "V2 see-below dressing layers");
             }
             return added;
+        }
+
+        /// <summary>Type, message and the first few frames; a bare Message can be empty.</summary>
+        private static string Describe(Exception e)
+        {
+            if (e == null)
+            {
+                return "(null exception)";
+            }
+            string text = e.GetType().FullName + ": " + e.Message;
+            string stack = e.StackTrace ?? string.Empty;
+            if (stack.Length > 900)
+            {
+                stack = stack.Substring(0, 900) + " ...";
+            }
+            if (e.InnerException != null)
+            {
+                text += " <- " + e.InnerException.GetType().FullName + ": " + e.InnerException.Message;
+            }
+            return text + "\n" + stack;
         }
 
         private static Proxy Make(Map map, Section section, int drop, Type[] types)
