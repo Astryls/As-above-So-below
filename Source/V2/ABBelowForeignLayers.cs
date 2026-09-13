@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
 using HarmonyLib;
 using RimWorld;
@@ -44,11 +43,18 @@ namespace AsAboveSoBelow
     /// darkening; those describe the level BELOW's masks and must not be stamped onto
     /// the level above.
     ///
-    /// ⚠ THE PROXY LAYERS OWN UNITY MESHES. GetSubMesh allocates one per material, and
-    /// their Regenerate uploads to it; the upload is cleared straight after copying and
-    /// every mesh is registered per map so <see cref="ReleaseAll"/> can destroy them when
-    /// the map goes away. Proxies are cached per owning section and descent, so steady
-    /// state allocates nothing.
+    /// ⚠ THE PROXY LAYERS OWN UNITY MESHES, AND UNITY MAY TAKE THEM AWAY. GetSubMesh
+    /// allocates one per material and their Regenerate uploads to it; the upload is
+    /// cleared straight after copying. Run #1 of build 0008 caught the trap: the caches
+    /// were ConditionalWeakTables, whose entries live in ephemerons that Unity's
+    /// unused-asset sweep (Resources.UnloadUnusedAssets, which the autosaver runs) does
+    /// not follow, so every proxy mesh was unloaded while its managed wrapper stayed, and
+    /// the next Regenerate died inside Mesh.Clear with a native NullReferenceException
+    /// whose Message is empty. Two guards now: the caches are ordinary dictionaries, so
+    /// the meshes are reachable the way a real section's are; and every sub-mesh whose
+    /// mesh has gone fake-null is given a fresh one before the layer regenerates, so
+    /// whatever destroys one costs a re-upload rather than a dead layer. Entries are
+    /// dropped per map in <see cref="ReleaseAll"/>, which also destroys the meshes.
     /// </summary>
     internal static class ABBelowForeignLayers
     {
@@ -86,11 +92,10 @@ namespace AsAboveSoBelow
             public readonly List<Proxy> proxies = new List<Proxy>();
         }
 
-        private static readonly ConditionalWeakTable<Section, Owner> owners =
-            new ConditionalWeakTable<Section, Owner>();
+        // Strong on purpose; see the class comment. Both are pruned per map in ReleaseAll.
+        private static readonly Dictionary<Section, Owner> owners = new Dictionary<Section, Owner>();
 
-        private static readonly ConditionalWeakTable<Map, List<Mesh>> meshesByMap =
-            new ConditionalWeakTable<Map, List<Mesh>>();
+        private static readonly Dictionary<Map, List<Mesh>> meshesByMap = new Dictionary<Map, List<Mesh>>();
 
         internal static int proxiesBuilt;
 
@@ -165,7 +170,11 @@ namespace AsAboveSoBelow
             bool added = false;
             try
             {
-                Owner owner = owners.GetValue(section, _ => new Owner { map = map });
+                if (!owners.TryGetValue(section, out Owner owner))
+                {
+                    owner = new Owner { map = map };
+                    owners[section] = owner;
+                }
                 if (!ReferenceEquals(owner.map, map))
                 {
                     owner.map = map;
@@ -208,6 +217,7 @@ namespace AsAboveSoBelow
                             {
                                 continue;
                             }
+                            Revive(map, layer);
                             layer.Regenerate();
                         }
                         catch (Exception e)
@@ -320,24 +330,65 @@ namespace AsAboveSoBelow
                 || shader == ShaderDatabase.IndoorMaskMasked;
         }
 
+        /// <summary>A sub-mesh whose Unity mesh has been destroyed or unloaded underneath
+        /// it (fake-null) gets a fresh one, so the layer's own FinalizeMesh cannot die on
+        /// it. Cheap: one fake-null check per sub-mesh per regenerate.</summary>
+        private static void Revive(Map map, SectionLayer layer)
+        {
+            List<LayerSubMesh> subs = layer.subMeshes;
+            for (int i = 0; i < subs.Count; i++)
+            {
+                LayerSubMesh sm = subs[i];
+                if (sm.mesh == null)
+                {
+                    sm.mesh = new Mesh();
+                    sm.finalized = false;
+                    Remember(map, sm);
+                }
+            }
+        }
+
         private static void Remember(Map map, LayerSubMesh sm)
         {
             if (sm?.mesh == null)
             {
                 return;
             }
-            List<Mesh> list = meshesByMap.GetValue(map, _ => new List<Mesh>());
+            if (!meshesByMap.TryGetValue(map, out List<Mesh> list))
+            {
+                list = new List<Mesh>();
+                meshesByMap[map] = list;
+            }
             if (!list.Contains(sm.mesh))
             {
                 list.Add(sm.mesh);
             }
         }
 
-        /// <summary>Destroy every Unity mesh the proxy layers allocated for this map.
-        /// Called from the band component when the map is removed.</summary>
+        /// <summary>Drop every proxy this map owns and destroy the Unity meshes they
+        /// allocated. Called from the band component when the map is removed.</summary>
         internal static void ReleaseAll(Map map)
         {
-            if (map == null || !meshesByMap.TryGetValue(map, out List<Mesh> list))
+            if (map == null)
+            {
+                return;
+            }
+            List<Section> dead = null;
+            foreach (KeyValuePair<Section, Owner> pair in owners)
+            {
+                if (ReferenceEquals(pair.Value.map, map))
+                {
+                    (dead ?? (dead = new List<Section>())).Add(pair.Key);
+                }
+            }
+            if (dead != null)
+            {
+                for (int i = 0; i < dead.Count; i++)
+                {
+                    owners.Remove(dead[i]);
+                }
+            }
+            if (!meshesByMap.TryGetValue(map, out List<Mesh> list))
             {
                 return;
             }
