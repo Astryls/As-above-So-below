@@ -116,6 +116,15 @@ namespace AsAboveSoBelow
             {
                 try
                 {
+                    // The one RUNTIME exception to the generation-only scope: the orbital
+                    // debris layer, which asks for the centre only to scatter and to
+                    // parallax, and gets a band centre while it is mid-call. See
+                    // ABOrbitalDebrisBands for why that layer and no other.
+                    if (ABOrbitalDebrisBands.TryOverride(__instance, out IntVec3 debrisCentre))
+                    {
+                        __result = debrisCentre;
+                        return false;
+                    }
                     if (MapGenerator.mapBeingGenerated != __instance)
                     {
                         return true;
