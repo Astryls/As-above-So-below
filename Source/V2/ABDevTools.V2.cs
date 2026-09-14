@@ -481,6 +481,18 @@ namespace AsAboveSoBelow
             Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.GroundGlow);
         }
 
+        /// <summary>Space-map bisect: draw the lighting overlay over void cells again (the
+        /// dim-rectangle behaviour) to compare against the void cut on the same level.</summary>
+        [DebugAction("As above", "AB2: bisect - overlay over void", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleOverlayOverVoid()
+        {
+            SectionLayer_ABBelowLighting.DrawOverVoid = !SectionLayer_ABBelowLighting.DrawOverVoid;
+            string label = SectionLayer_ABBelowLighting.DrawOverVoid ? "ON (dims the void)" : "OFF (void cut, shipped rule)";
+            Messages.Message("AB2 bisect: overlay over void " + label, MessageTypeDefOf.TaskCompletion, false);
+            Log.Warning(ABLog.Tag + " AB2 bisect: overlay over void " + label);
+            Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.GroundGlow);
+        }
+
         [DebugAction("As above", "AB2: bisect - zero below lighting colours", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void V2ToggleZeroBelowLightingColors()
         {

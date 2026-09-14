@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -108,6 +109,10 @@ namespace AsAboveSoBelow
                     mesh = SectionLayer_LightingOverlay.Bake(map, rect, MatBases.LightOverlay, null);
                     offset = new Vector3(rect.minX + rect.Width / 2f, 0f, rect.minZ + rect.Height / 2f);
                     bakedRect = rect;
+                    // Bake leaves the full triangle list on the submesh; keep it, because
+                    // the void cut below rewrites the mesh's triangles per regenerate.
+                    fullTris = mesh.tris.ToArray();
+                    voidCut = false;
                 }
                 // Only the COLOURS are per-regenerate - which is the whole reason vanilla
                 // splits Bake from the colour pass, and the reason this split was already
@@ -134,6 +139,7 @@ namespace AsAboveSoBelow
                     CelestialLightingCompat.ApplyOverlayPasses(map, rect, colors);
 
                     mesh.mesh.colors32 = colors;
+                    ApplyVoidCut(map, bands, rect);
                 }
             }
             catch (Exception e)
@@ -141,6 +147,89 @@ namespace AsAboveSoBelow
                 Release();
                 ABGuard.Disable(ABGuard.Rendering, e, "V2 below lighting");
             }
+        }
+
+        /// <summary>The triangle list Bake produced: twelve indices per cell, row-major.</summary>
+        private int[] fullTris;
+
+        /// <summary>True while the mesh holds the cut list rather than fullTris.</summary>
+        private bool voidCut;
+
+        private static readonly List<int> cutScratch = new List<int>(17 * 17 * 12);
+
+        /// <summary>Dev bisect: draw the overlay over void cells on a space map anyway (the
+        /// pre-cut behaviour), to compare against the cut on the same level.</summary>
+        internal static bool DrawOverVoid;
+
+        /// <summary>
+        /// THE OVERLAY LEAVES THE VOID ALONE ON A SPACE MAP.
+        ///
+        /// Measured in orbit (run #47, hour 6): this layer uploads (0,0,0,0) for every void
+        /// vertex - exactly what vanilla's exterior overlay stamps outside the map - and
+        /// the material colour is the sky, (0.69, 0.76, 0.81) at that hour. Outside the map
+        /// the planet shows undimmed all the same, because vanilla stamps its ShadowMask
+        /// (queue 3165) over the exterior overlay (queue 3100) at the SAME altitude and the
+        /// later stamp takes the pixel back. Inside the map the terrain layer's mask sits
+        /// at the terrain altitude, under everything, and over our void cells it does not
+        /// win: the level is dimmed by the sky exactly where the planet should show, and
+        /// the map reads as a darker rectangle on the world at every hour but noon.
+        ///
+        /// So on a world-backdrop map the overlay simply has no triangles over void cells:
+        /// Space, and see-through cells whose descent ends on Space or nothing. There is
+        /// nothing there to light or darken - GlowGrid returns no glow for a vacuum cell -
+        /// and the planet is the world camera's to shade. The ship's own cells, roofed or
+        /// not, keep their quads and their night. Triangles are rewritten straight on the
+        /// Unity mesh: LayerSubMesh.FinalizeMesh(Tris) would Clear() the whole mesh first
+        /// and warn about re-finalizing, and the vertex and colour arrays are unchanged.
+        /// </summary>
+        private void ApplyVoidCut(Map map, ABBandMap bands, CellRect rect)
+        {
+            if (fullTris == null)
+            {
+                return;
+            }
+            if (!ABSpaceBackdrop.HasWorldBackdrop(map) || DrawOverVoid)
+            {
+                if (voidCut)
+                {
+                    mesh.mesh.SetTriangles(fullTris, 0);
+                    voidCut = false;
+                }
+                mesh.disabled = false;
+                return;
+            }
+            List<int> cut = cutScratch;
+            cut.Clear();
+            int w = rect.Width;
+            int cell = 0;
+            for (int cz = 0; cz < rect.Height; cz++)
+            {
+                for (int cx = 0; cx < w; cx++, cell++)
+                {
+                    IntVec3 c = new IntVec3(rect.minX + cx, 0, rect.minZ + cz);
+                    if (ABSpaceBackdrop.IsVoid(map, bands, c))
+                    {
+                        continue;
+                    }
+                    int start = cell * 12;
+                    if (start + 12 > fullTris.Length)
+                    {
+                        break; // geometry and rect disagree: keep what we have rather than throw
+                    }
+                    for (int i = 0; i < 12; i++)
+                    {
+                        cut.Add(fullTris[start + i]);
+                    }
+                }
+            }
+            voidCut = true;
+            if (cut.Count == 0)
+            {
+                mesh.disabled = true; // an all-void section: nothing to draw at all
+                return;
+            }
+            mesh.disabled = false;
+            mesh.mesh.SetTriangles(cut, 0);
         }
 
         /// <summary>
@@ -329,6 +418,8 @@ namespace AsAboveSoBelow
         /// regeneration leaks one.</summary>
         private void Release()
         {
+            fullTris = null;
+            voidCut = false;
             if (mesh == null)
             {
                 return;
