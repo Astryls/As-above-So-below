@@ -360,9 +360,14 @@ namespace AsAboveSoBelow
 
         private static bool warned;
 
+        /// <summary>Dev bisect: let vanilla's overlay draw on a banded map (pair it with our
+        /// layer off) so the two can be compared on the same cells. The third arm of the
+        /// dim-rectangle instrument: ours / ours with zero colours / vanilla's.</summary>
+        internal static bool LetVanillaDraw;
+
         private static void Postfix(SectionLayer_LightingOverlay __instance, ref bool __result)
         {
-            if (!__result || !ABGuard.On(ABGuard.Rendering))
+            if (!__result || !ABGuard.On(ABGuard.Rendering) || LetVanillaDraw)
             {
                 return;
             }

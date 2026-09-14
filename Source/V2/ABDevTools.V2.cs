@@ -426,6 +426,21 @@ namespace AsAboveSoBelow
             }
         }
 
+        /// <summary>Third arm of the dim-rectangle instrument: vanilla's own overlay drawn
+        /// instead of ours (ours off, vanilla un-suppressed). If vanilla's dims the void of
+        /// this map the same way, the dimming is the map's lighting and not this layer.</summary>
+        [DebugAction("As above", "AB2: bisect - vanilla lighting instead of ours", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleVanillaLighting()
+        {
+            bool on = !Patch_LightingOverlay_ABSuppressOnBanded.LetVanillaDraw;
+            Patch_LightingOverlay_ABSuppressOnBanded.LetVanillaDraw = on;
+            ABV2Debug.DrawBelowLighting = !on;
+            Messages.Message("AB2 bisect: " + (on ? "VANILLA lighting overlay drawing, ours off" : "ours drawing, vanilla suppressed"),
+                MessageTypeDefOf.TaskCompletion, false);
+            Log.Warning(ABLog.Tag + " AB2 bisect: " + (on ? "VANILLA lighting overlay drawing, ours off" : "ours drawing, vanilla suppressed"));
+            Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.GroundGlow);
+        }
+
         [DebugAction("As above", "AB2: bisect - zero below lighting colours", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void V2ToggleZeroBelowLightingColors()
         {
