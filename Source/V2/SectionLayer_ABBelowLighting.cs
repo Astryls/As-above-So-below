@@ -39,6 +39,14 @@ namespace AsAboveSoBelow
 
         private Vector3 offset;
 
+        /// <summary>The clipped section rect the mesh was baked for; kept for ReportAt.</summary>
+        private CellRect bakedRect;
+
+        /// <summary>Dev bisect: upload all-transparent (0,0,0,0) vertex colours instead of
+        /// BuildColors' answer. If the dim rectangle over an orbital level survives this,
+        /// the colours are not what dims it and the draw path is; if it goes, they are.</summary>
+        internal static bool ZeroColors;
+
         private static readonly Color32 Transparent = new Color32(0, 0, 0, 0);
 
         public SectionLayer_ABBelowLighting(Section section) : base(section)
@@ -99,13 +107,16 @@ namespace AsAboveSoBelow
                     Release();
                     mesh = SectionLayer_LightingOverlay.Bake(map, rect, MatBases.LightOverlay, null);
                     offset = new Vector3(rect.minX + rect.Width / 2f, 0f, rect.minZ + rect.Height / 2f);
+                    bakedRect = rect;
                 }
                 // Only the COLOURS are per-regenerate - which is the whole reason vanilla
                 // splits Bake from the colour pass, and the reason this split was already
                 // sitting here unused.
                 if (mesh?.mesh != null)
                 {
-                    Color32[] colors = BuildColors(map, bands, rect);
+                    Color32[] colors = ZeroColors
+                        ? new Color32[(rect.Width + 1) * (rect.Height + 1) + rect.Width * rect.Height]
+                        : BuildColors(map, bands, rect);
 
                     // Third-party contributions to THIS mesh, folded in here because we own it.
                     //
@@ -278,6 +289,39 @@ namespace AsAboveSoBelow
                 return;
             }
             Graphics.DrawMesh(mesh.mesh, Matrix4x4.Translate(offset), mesh.material, mesh.renderLayer);
+        }
+
+        /// <summary>Dev report: the five vertex colours this layer uploaded for a cell, in
+        /// vanilla's GlowReportAt layout, plus what the mesh actually holds. Reads the mesh
+        /// back so a rejected upload (length mismatch) shows as a difference here.</summary>
+        internal string ReportAt(IntVec3 c)
+        {
+            if (mesh == null || mesh.mesh == null)
+            {
+                return "  AB overlay: no mesh";
+            }
+            CellRect rect = bakedRect;
+            if (!rect.Contains(c))
+            {
+                return "  AB overlay: cell outside baked rect " + rect;
+            }
+            int w = rect.Width;
+            int firstCenter = (w + 1) * (rect.Height + 1);
+            int nx = c.x - rect.minX;
+            int nz = c.z - rect.minZ;
+            int bl = nz * (w + 1) + nx;
+            int tl = (nz + 1) * (w + 1) + nx;
+            int tr = tl + 1;
+            int br = bl + 1;
+            int centre = firstCenter + nz * w + nx;
+            Color32[] cols = mesh.mesh.colors32;
+            string At(int i) => i >= 0 && i < cols.Length ? cols[i].ToString() : "(none)";
+            return "  AB overlay: visible=" + Visible + " verts=" + mesh.mesh.vertexCount
+                + " colors=" + cols.Length + " material=" + mesh.material?.name
+                + " shader=" + mesh.material?.shader?.name + " queue=" + mesh.material?.renderQueue
+                + " layer=" + mesh.renderLayer + " rect=" + rect + " zeroColors=" + ZeroColors
+                + "\n    BL=" + At(bl) + " TL=" + At(tl) + " TR=" + At(tr) + " BR=" + At(br)
+                + " C=" + At(centre);
         }
 
         /// <summary>Baked submeshes are free-standing (not owned by this layer's subMeshes

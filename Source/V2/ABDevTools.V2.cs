@@ -335,8 +335,105 @@ namespace AsAboveSoBelow
             sb.AppendLine("vanilla lighting layers still visible: " + vanillaVisible
                 + "  (MUST be 0 on a banded map)");
             sb.AppendLine("AB below-lighting layers visible: " + oursVisible);
+            AppendOverlayForensics(map, c, sb);
             Log.Warning(ABLog.Tag + " V2 lighting report:\n" + sb);
             Messages.Message("AB2: lighting report written to log.", MessageTypeDefOf.TaskCompletion, false);
+        }
+
+        /// <summary>
+        /// THE DIM-RECTANGLE INSTRUMENT (orbit report). Our overlay dims the void of a
+        /// space level while vanilla's exterior overlay, drawn with (0,0,0,0) outside the
+        /// map with the same material, does not. Everything that could differ between the
+        /// two draws is printed side by side for the cell under the mouse: the five vertex
+        /// colours our mesh actually holds, vanilla's own (still-baked, invisible) layer's
+        /// colours for the same cell, the material's colour / shader / queue, what the
+        /// exterior layer holds, the terrain layer's ShadowMask submesh for the section,
+        /// and the sky. Read with "AB2: bisect - zero below lighting colours": if the
+        /// dimming survives all-zero colours, the colours are not the cause.
+        /// </summary>
+        private static void AppendOverlayForensics(Map map, IntVec3 c, StringBuilder sb)
+        {
+            try
+            {
+                Material lo = MatBases.LightOverlay;
+                sb.AppendLine("materials: LightOverlay color=" + lo.color + " shader=" + lo.shader?.name
+                    + " queue=" + lo.renderQueue + " | ShadowMask shader=" + MatBases.ShadowMask.shader?.name
+                    + " queue=" + MatBases.ShadowMask.renderQueue + " color=" + MatBases.ShadowMask.color
+                    + " | FogOfWar color=" + MatBases.FogOfWar.color + " queue=" + MatBases.FogOfWar.renderQueue);
+                sb.AppendLine("sky: glow=" + map.skyManager.CurSkyGlow + " disableSkyLighting="
+                    + map.Biome?.disableSkyLighting + " backdrop=" + ABSpaceBackdrop.HasWorldBackdrop(map)
+                    + " drawMapClippers=" + map.DrawMapClippers + " hour=" + GenLocalDate.HourInteger(map));
+                sb.AppendLine("cell: roof=" + (map.roofGrid.RoofAt(c)?.defName ?? "none")
+                    + " edifice=" + (c.GetEdifice(map)?.def.defName ?? "none")
+                    + " fogged=" + map.fogGrid.IsFogged(c));
+                MapDrawLayer_ExteriorLightingOverlay ext = map.mapDrawer.GetGlobalLayer<MapDrawLayer_ExteriorLightingOverlay>();
+                if (ext == null)
+                {
+                    sb.AppendLine("exterior overlay: NOT PRESENT");
+                }
+                else
+                {
+                    sb.Append("exterior overlay: visible=" + ext.Visible + " dirty=" + ext.Dirty + " submeshes=" + ext.subMeshes.Count);
+                    for (int i = 0; i < ext.subMeshes.Count; i++)
+                    {
+                        LayerSubMesh sm = ext.subMeshes[i];
+                        Color32[] cols = sm.mesh != null ? sm.mesh.colors32 : null;
+                        sb.Append(" [" + sm.material?.name + " verts=" + (sm.mesh != null ? sm.mesh.vertexCount : -1)
+                            + " layer=" + sm.renderLayer + " disabled=" + sm.disabled
+                            + " c0=" + (cols != null && cols.Length > 0 ? cols[0].ToString() : "-") + "]");
+                    }
+                    sb.AppendLine();
+                }
+                Section section = map.mapDrawer.SectionAt(c);
+                foreach (SectionLayer layer in SectionLayersOf(section))
+                {
+                    if (layer is SectionLayer_ABBelowLighting ours)
+                    {
+                        sb.AppendLine(ours.ReportAt(c));
+                    }
+                    else if (layer is SectionLayer_LightingOverlay vanilla)
+                    {
+                        string report;
+                        try
+                        {
+                            report = vanilla.GlowReportAt(c).Replace("\n", " ");
+                        }
+                        catch (Exception e)
+                        {
+                            report = "(GlowReportAt threw: " + e.GetType().Name + ")";
+                        }
+                        sb.AppendLine("  vanilla overlay (invisible, still baked): visible=" + vanilla.Visible
+                            + " " + report);
+                    }
+                    else if (layer is SectionLayer_Terrain terrain)
+                    {
+                        for (int i = 0; i < terrain.subMeshes.Count; i++)
+                        {
+                            LayerSubMesh sm = terrain.subMeshes[i];
+                            if (sm.material == MatBases.ShadowMask)
+                            {
+                                sb.AppendLine("  terrain ShadowMask submesh: verts=" + (sm.mesh != null ? sm.mesh.vertexCount : -1)
+                                    + " disabled=" + sm.disabled + " finalized=" + sm.finalized
+                                    + " mode=" + Patch_SectionLayer_Terrain_ABUnmaskShadows.SpaceMaskMode);
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                sb.AppendLine("forensics threw: " + e);
+            }
+        }
+
+        [DebugAction("As above", "AB2: bisect - zero below lighting colours", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleZeroBelowLightingColors()
+        {
+            SectionLayer_ABBelowLighting.ZeroColors = !SectionLayer_ABBelowLighting.ZeroColors;
+            Messages.Message("AB2 bisect: below lighting colours " + (SectionLayer_ABBelowLighting.ZeroColors ? "ALL ZERO" : "normal"),
+                MessageTypeDefOf.TaskCompletion, false);
+            Log.Warning(ABLog.Tag + " AB2 bisect: below lighting colours " + (SectionLayer_ABBelowLighting.ZeroColors ? "ALL ZERO" : "normal"));
+            Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.GroundGlow);
         }
 
         private static IEnumerable<Section> AllSectionsOf(Map map)
