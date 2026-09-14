@@ -336,6 +336,23 @@ namespace AsAboveSoBelow
                 {
                     sb.AppendLine("  overlay source: the cell itself (nothing visible below)");
                 }
+                // Roof census per band: the overlay's only alpha source for an empty cell
+                // is a roof, so a roofed void would explain a dimmed level outright.
+                for (int band = 0; band < b.bandCount; band++)
+                {
+                    int roofed = 0;
+                    int vacuum = 0;
+                    int air = 0;
+                    foreach (IntVec3 cell in b.RectOfBand(band))
+                    {
+                        if (map.roofGrid.Roofed(cell)) roofed++;
+                        TerrainDef t = map.terrainGrid.TerrainAt(cell);
+                        if (t != null && t.exposesToVacuum) vacuum++;
+                        if (ABBands.ShowsBelow(t)) air++;
+                    }
+                    sb.AppendLine("  band " + band + ": roofed=" + roofed + " vacuum=" + vacuum
+                        + " seeThrough=" + air + " of " + b.RectOfBand(band).Area);
+                }
             }
             // The decisive number: if vanilla's overlay is still Visible on a banded map,
             // below content is being darkened twice.
