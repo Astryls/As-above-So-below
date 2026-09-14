@@ -181,7 +181,7 @@ namespace AsAboveSoBelow
         {
             int mode = (Patch_SectionLayer_Terrain_ABUnmaskShadows.SpaceMaskMode + 1) % 3;
             Patch_SectionLayer_Terrain_ABUnmaskShadows.SpaceMaskMode = mode;
-            Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.Terrain);
+            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow(); // every section, not just the ones in view: a partial re-bake reads as a patchwork of squares
             string label = mode == 0 ? "REBUILT for void cells" : mode == 1 ? "VANILLA (untouched)" : "OFF";
             Messages.Message("AB2 bisect: space shadow mask " + label, MessageTypeDefOf.TaskCompletion, false);
             Log.Warning(ABLog.Tag + " AB2 bisect: space shadow mask " + label);
@@ -478,7 +478,7 @@ namespace AsAboveSoBelow
             Messages.Message("AB2 bisect: " + (on ? "VANILLA lighting overlay drawing, ours off" : "ours drawing, vanilla suppressed"),
                 MessageTypeDefOf.TaskCompletion, false);
             Log.Warning(ABLog.Tag + " AB2 bisect: " + (on ? "VANILLA lighting overlay drawing, ours off" : "ours drawing, vanilla suppressed"));
-            Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.GroundGlow);
+            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow(); // every section, not just the ones in view: a partial re-bake reads as a patchwork of squares
         }
 
         /// <summary>Space-map bisect: draw the lighting overlay over void cells again (the
@@ -490,7 +490,7 @@ namespace AsAboveSoBelow
             string label = SectionLayer_ABBelowLighting.DrawOverVoid ? "ON (dims the void)" : "OFF (void cut, shipped rule)";
             Messages.Message("AB2 bisect: overlay over void " + label, MessageTypeDefOf.TaskCompletion, false);
             Log.Warning(ABLog.Tag + " AB2 bisect: overlay over void " + label);
-            Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.GroundGlow);
+            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow(); // every section, not just the ones in view: a partial re-bake reads as a patchwork of squares
         }
 
         [DebugAction("As above", "AB2: bisect - zero below lighting colours", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -500,7 +500,7 @@ namespace AsAboveSoBelow
             Messages.Message("AB2 bisect: below lighting colours " + (SectionLayer_ABBelowLighting.ZeroColors ? "ALL ZERO" : "normal"),
                 MessageTypeDefOf.TaskCompletion, false);
             Log.Warning(ABLog.Tag + " AB2 bisect: below lighting colours " + (SectionLayer_ABBelowLighting.ZeroColors ? "ALL ZERO" : "normal"));
-            Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.GroundGlow);
+            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow(); // every section, not just the ones in view: a partial re-bake reads as a patchwork of squares
         }
 
         /// <summary>A void cell on the viewed level for the lighting report: walks outward
