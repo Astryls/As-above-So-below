@@ -292,16 +292,26 @@ namespace AsAboveSoBelow
             }
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("banded: " + ABBands.Banded(map));
+            ABBandMap b = ABBands.CompOf(map);
             IntVec3 c = UI.MouseCell();
             if (!c.InBounds(map))
             {
-                Log.Warning(ABLog.Tag + " V2 lighting report:\n" + sb);
-                return;
+                // The debug window has the pointer more often than not, and a report that
+                // then prints only its header is a wasted launch (runs #42 and #45). With
+                // no cell under the mouse, probe the viewed level itself: the first empty,
+                // unroofed, see-through-or-void cell walking out from the band's centre.
+                c = FindProbeCell(map, b);
+                sb.AppendLine("(mouse off map; probing " + c + " on the viewed level)");
+                if (!c.InBounds(map))
+                {
+                    Log.Warning(ABLog.Tag + " V2 lighting report:\n" + sb);
+                    return;
+                }
             }
-            ABBandMap b = ABBands.CompOf(map);
             sb.AppendLine("cell " + c + " band=" + ABBands.BandOf(map, c)
                 + " level=" + ABBands.LevelOf(map, c)
-                + " terrain=" + map.terrainGrid.TerrainAt(c).defName);
+                + " terrain=" + map.terrainGrid.TerrainAt(c).defName
+                + " roof=" + (map.roofGrid.RoofAt(c)?.defName ?? "none"));
             sb.AppendLine("  glow here: " + map.glowGrid.VisualGlowAt(c));
             if (b != null && b.Banded)
             {
@@ -310,8 +320,21 @@ namespace AsAboveSoBelow
                 {
                     sb.AppendLine("  below " + below + " terrain="
                         + map.terrainGrid.TerrainAt(below).defName
+                        + " roof=" + (map.roofGrid.RoofAt(below)?.defName ?? "none")
+                        + " edifice=" + (below.GetEdifice(map)?.def.defName ?? "none")
                         + " fogged=" + map.fogGrid.IsFogged(below));
                     sb.AppendLine("  glow below: " + map.glowGrid.VisualGlowAt(below));
+                }
+                if (ABBands.TryResolveVisibleFrom(map, b, c, false, out IntVec3 seen, out int drop))
+                {
+                    sb.AppendLine("  overlay source (TryResolveVisibleFrom): " + seen + " drop=" + drop
+                        + " terrain=" + map.terrainGrid.TerrainAt(seen).defName
+                        + " roof=" + (map.roofGrid.RoofAt(seen)?.defName ?? "none")
+                        + " glow=" + map.glowGrid.VisualGlowAt(seen));
+                }
+                else
+                {
+                    sb.AppendLine("  overlay source: the cell itself (nothing visible below)");
                 }
             }
             // The decisive number: if vanilla's overlay is still Visible on a banded map,
@@ -449,6 +472,33 @@ namespace AsAboveSoBelow
                 MessageTypeDefOf.TaskCompletion, false);
             Log.Warning(ABLog.Tag + " AB2 bisect: below lighting colours " + (SectionLayer_ABBelowLighting.ZeroColors ? "ALL ZERO" : "normal"));
             Find.CurrentMap?.mapDrawer?.WholeMapChanged(MapMeshFlagDefOf.GroundGlow);
+        }
+
+        /// <summary>A void cell on the viewed level for the lighting report: walks outward
+        /// from the band centre for a cell with no roof, no edifice and see-through or
+        /// vacuum terrain. Falls back to the band centre itself.</summary>
+        private static IntVec3 FindProbeCell(Map map, ABBandMap b)
+        {
+            CellRect band = b != null && b.Banded
+                ? b.RectOfBand(ABBandView.CurrentBand(map))
+                : new CellRect(0, 0, map.Size.x, map.Size.z);
+            IntVec3 centre = band.CenterCell;
+            // RadialPattern is sorted by distance, so the first hit is the nearest.
+            foreach (IntVec3 d in GenRadial.RadialPattern)
+            {
+                IntVec3 c = centre + d;
+                if (!band.Contains(c) || !c.InBounds(map))
+                {
+                    continue;
+                }
+                TerrainDef t = map.terrainGrid.TerrainAt(c);
+                if (t != null && (t.exposesToVacuum || ABBands.ShowsBelow(t))
+                    && map.roofGrid.RoofAt(c) == null && c.GetEdifice(map) == null)
+                {
+                    return c;
+                }
+            }
+            return centre;
         }
 
         private static IEnumerable<Section> AllSectionsOf(Map map)
