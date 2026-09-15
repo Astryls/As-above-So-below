@@ -157,30 +157,33 @@ namespace AsAboveSoBelow
 
         private static readonly List<int> cutScratch = new List<int>(17 * 17 * 12);
 
-        /// <summary>Dev bisect: draw the overlay over void cells on a space map anyway (the
-        /// pre-cut behaviour), to compare against the cut on the same level.</summary>
-        internal static bool DrawOverVoid;
+        /// <summary>Dev bisect, OFF by default: cut the overlay's quads over void cells on a
+        /// space map. Shipped ON for one build and it was the wrong answer - see the note on
+        /// ApplyVoidCut - so it is kept only as an instrument.</summary>
+        internal static bool VoidCut;
 
         /// <summary>
-        /// THE OVERLAY LEAVES THE VOID ALONE ON A SPACE MAP.
+        /// ⚠ OFF BY DEFAULT, AND THE REASON IT IS OFF IS WORTH THE PARAGRAPH.
         ///
-        /// Measured in orbit (run #47, hour 6): this layer uploads (0,0,0,0) for every void
-        /// vertex - exactly what vanilla's exterior overlay stamps outside the map - and
-        /// the material colour is the sky, (0.69, 0.76, 0.81) at that hour. Outside the map
-        /// the planet shows undimmed all the same, because vanilla stamps its ShadowMask
-        /// (queue 3165) over the exterior overlay (queue 3100) at the SAME altitude and the
-        /// later stamp takes the pixel back. Inside the map the terrain layer's mask sits
-        /// at the terrain altitude, under everything, and over our void cells it does not
-        /// win: the level is dimmed by the sky exactly where the planet should show, and
-        /// the map reads as a darker rectangle on the world at every hour but noon.
+        /// This cuts the overlay's quads over void cells (Space, and see-through cells whose
+        /// descent ends on Space) on a world-backdrop map. It shipped ON in build 0015 as
+        /// the fix for "the level reads as a dark rectangle on the planet at night", on the
+        /// reasoning that a vacuum cell has no glow to shade so the planet should be the
+        /// world camera's alone.
         ///
-        /// So on a world-backdrop map the overlay simply has no triangles over void cells:
-        /// Space, and see-through cells whose descent ends on Space or nothing. There is
-        /// nothing there to light or darken - GlowGrid returns no glow for a vacuum cell -
-        /// and the planet is the world camera's to shade. The ship's own cells, roofed or
-        /// not, keep their quads and their night. Triangles are rewritten straight on the
-        /// Unity mesh: LayerSubMesh.FinalizeMesh(Tris) would Clear() the whole mesh first
-        /// and warn about re-finalizing, and the vertex and colour arrays are unchanged.
+        /// IT WAS THE WRONG ANSWER, and the test that proved it is the one to repeat: the
+        /// rectangle follows the HOUR and ignores this toggle entirely. Vanilla dims the
+        /// planet inside the map at night on purpose, and dims it outside the map to match
+        /// (MapDrawLayer_ExteriorLightingOverlay, which exists only on space maps and only
+        /// for that). Cutting the inside therefore does not remove a rectangle; it creates
+        /// one of the opposite polarity. The real fault was the band curtain's depth write
+        /// rejecting vanilla's exterior stamp - see ABBandCurtain.ExteriorRenderLayer.
+        ///
+        /// Kept as an instrument, not as behaviour: it is the cheapest way to prove from
+        /// inside a running game which side of the map edge a brightness step is on.
+        /// Triangles are rewritten straight on the Unity mesh - LayerSubMesh.FinalizeMesh
+        /// (Tris) would Clear() the whole mesh first and warn about re-finalizing, and the
+        /// vertex and colour arrays are unchanged.
         /// </summary>
         private void ApplyVoidCut(Map map, ABBandMap bands, CellRect rect)
         {
@@ -188,7 +191,7 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            if (!ABSpaceBackdrop.HasWorldBackdrop(map) || DrawOverVoid)
+            if (!ABSpaceBackdrop.HasWorldBackdrop(map) || !VoidCut)
             {
                 if (voidCut)
                 {

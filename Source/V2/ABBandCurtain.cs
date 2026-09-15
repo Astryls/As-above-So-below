@@ -138,6 +138,60 @@ namespace AsAboveSoBelow
 
         private static bool depthCurtainResolved;
 
+        /// <summary>
+        /// THE DEPTH CURTAIN TAKES VANILLA'S EXTERIOR STAMP WITH IT, SO THE CURTAIN PUTS IT BACK.
+        ///
+        /// On a space map vanilla draws <c>MapDrawLayer_ExteriorLightingOverlay</c> past the
+        /// map edge - a LightOverlay quad with vertex colour (0,0,0,0) plus a ShadowMask
+        /// quad - for one reason: the planet OUTSIDE the map must darken with the sky in
+        /// step with the planet INSIDE it, or the map edge shows as a hard line every hour
+        /// but noon. It sits at the lighting altitude, which is BELOW the clipper altitude
+        /// this curtain writes depth at, so every fragment of it inside the curtained region
+        /// is depth-rejected. The level and the exterior beside it then dimmed with the sky
+        /// while the strip above and below the level stayed at full brightness: the
+        /// rectangle in the orbit report, which came and went with the hour and ignored
+        /// every lighting bisect, because it was never the lighting layer's doing.
+        ///
+        /// So the curtain re-stamps what it hid, at its own altitude plus one increment so
+        /// it survives its own depth write, with vanilla's materials and vanilla's
+        /// all-transparent vertex colour, on vanilla's own render layer (GravshipExclude,
+        /// so the gravship capture camera ignores it exactly as it ignores vanilla's).
+        /// </summary>
+        private static readonly int ExteriorRenderLayer = LayerMask.NameToLayer("GravshipExclude");
+
+        private static readonly float StampAltitude = AltitudeLayer.WorldClipper.AltitudeFor()
+            + Altitudes.AltInc;
+
+        /// <summary>A unit quad whose vertex colours are all (0,0,0,0) - the colour vanilla
+        /// writes into its exterior overlay. MeshPool's planes are white-vertexed, which is
+        /// a different picture through the same material.</summary>
+        private static Mesh ZeroColourQuad
+        {
+            get
+            {
+                if (zeroColourQuad != null)
+                {
+                    return zeroColourQuad;
+                }
+                Mesh m = new Mesh { name = "AB_ExteriorStamp" };
+                m.SetVertices(new System.Collections.Generic.List<Vector3>
+                {
+                    new Vector3(-0.5f, 0f, -0.5f),
+                    new Vector3(-0.5f, 0f, 0.5f),
+                    new Vector3(0.5f, 0f, 0.5f),
+                    new Vector3(0.5f, 0f, -0.5f),
+                });
+                m.SetTriangles(new System.Collections.Generic.List<int> { 0, 1, 2, 0, 2, 3 }, 0);
+                Color32 clear = new Color32(0, 0, 0, 0);
+                m.SetColors(new System.Collections.Generic.List<Color32> { clear, clear, clear, clear });
+                m.UploadMeshData(markNoLongerReadable: false);
+                zeroColourQuad = m;
+                return zeroColourQuad;
+            }
+        }
+
+        private static Mesh zeroColourQuad;
+
         /// <summary>Dev bisect: draw no curtain at all on space maps (the pre-depth-curtain
         /// behaviour), to tell the curtain's effect apart from everything else.</summary>
         internal static bool SpaceCurtainOff;
@@ -184,6 +238,32 @@ namespace AsAboveSoBelow
             // Above the band. CellRect.maxZ is INCLUSIVE, so the band occupies world z up
             // to maxZ + 1 - starting the quad at maxZ would shave the band's top row.
             DrawQuad(mat, centreX, width, band.maxZ + 1, map.Size.z + Overhang);
+
+            if (backdrop)
+            {
+                // Re-stamp what the depth quads just hid. See ExteriorRenderLayer.
+                DrawExteriorStamp(centreX, width, -Overhang, band.minZ);
+                DrawExteriorStamp(centreX, width, band.maxZ + 1, map.Size.z + Overhang);
+            }
+        }
+
+        private static void DrawExteriorStamp(float centreX, float width, float bottom, float top)
+        {
+            float height = top - bottom;
+            if (height <= 0f)
+            {
+                return;
+            }
+            Mesh quad = ZeroColourQuad;
+            if (quad == null)
+            {
+                return;
+            }
+            Matrix4x4 matrix = default(Matrix4x4);
+            matrix.SetTRS(new Vector3(centreX, StampAltitude, (bottom + top) * 0.5f),
+                Quaternion.identity, new Vector3(width, 1f, height));
+            Graphics.DrawMesh(quad, matrix, MatBases.LightOverlay, ExteriorRenderLayer);
+            Graphics.DrawMesh(quad, matrix, MatBases.ShadowMask, ExteriorRenderLayer);
         }
 
         private static void DrawQuad(Material mat, float centreX, float width,

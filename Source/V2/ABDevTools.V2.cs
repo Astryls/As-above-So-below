@@ -481,13 +481,14 @@ namespace AsAboveSoBelow
             Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow(); // every section, not just the ones in view: a partial re-bake reads as a patchwork of squares
         }
 
-        /// <summary>Space-map bisect: draw the lighting overlay over void cells again (the
-        /// dim-rectangle behaviour) to compare against the void cut on the same level.</summary>
-        [DebugAction("As above", "AB2: bisect - overlay over void", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        /// <summary>Space-map instrument: cut the lighting overlay's quads over void cells.
+        /// Vanilla dims the void at night on purpose, so this is NOT the shipped rule - it
+        /// exists to tell which side of the map edge a brightness step is on.</summary>
+        [DebugAction("As above", "AB2: bisect - cut overlay over void", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void V2ToggleOverlayOverVoid()
         {
-            SectionLayer_ABBelowLighting.DrawOverVoid = !SectionLayer_ABBelowLighting.DrawOverVoid;
-            string label = SectionLayer_ABBelowLighting.DrawOverVoid ? "ON (dims the void)" : "OFF (void cut, shipped rule)";
+            SectionLayer_ABBelowLighting.VoidCut = !SectionLayer_ABBelowLighting.VoidCut;
+            string label = SectionLayer_ABBelowLighting.VoidCut ? "CUT (void undimmed)" : "OFF (shipped rule: the void dims with the sky)";
             Messages.Message("AB2 bisect: overlay over void " + label, MessageTypeDefOf.TaskCompletion, false);
             Log.Warning(ABLog.Tag + " AB2 bisect: overlay over void " + label);
             Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow(); // every section, not just the ones in view: a partial re-bake reads as a patchwork of squares
