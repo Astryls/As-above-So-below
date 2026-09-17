@@ -23,7 +23,10 @@ namespace AsAboveSoBelow
     ///     default; on a space tile the lower count reads as zero at generation, so the
     ///     stack is the surface plus the chosen upper levels and nothing is ever mined
     ///     beneath a platform. <see cref="IsSpaceTile"/> is the single test;
-    ///     <c>ABMapSizeLimit.LowerLevelsFor</c> and friends apply it.
+    ///     <c>ABMapSizeLimit.LowerLevelsFor</c> and friends apply it. The setup screen's
+    ///     locked readout is a MIRROR of that test, and it answers a different question
+    ///     ("where will this colony start") on a screen drawn before any tile exists -
+    ///     see <see cref="OrbitStartExpected"/> for how that went wrong in 1.5.0.
     ///
     ///  2. ONLY ORBITAL PLATFORM TERRAIN CARRIES AN UPPER LEVEL. On an ordinary map a
     ///     constructed roof projects a walkable rooftop into the band above, and an
@@ -152,18 +155,46 @@ namespace AsAboveSoBelow
             return a != null && t.affordances != null && t.affordances.Contains(a);
         }
 
-        /// <summary>Is the colony being configured going to start on a space tile? Read
-        /// from the chosen starting tile first, then from the scenario itself, so the map
-        /// size screen can say "no basement" before a site has been clicked - a fixed-layer
-        /// scenario (VGE2's orbital start) never shows the site picker at all.</summary>
+        /// <summary>
+        /// Is the colony being configured going to start on a space tile? This is the map
+        /// size screen's mirror of rule 1, not the gate - generation reads the real tile
+        /// through <see cref="IsSpaceTile"/> either way.
+        ///
+        /// ⚠ A SCENARIO THAT MENTIONS THE ORBIT LAYER IS NOT AN ORBITAL START. 1.5.0
+        /// shipped a second test here that matched any <c>ScenPart_PlanetLayer</c> whose
+        /// layer was a space layer, and that part does not say where the colony starts: it
+        /// DECLARES A LAYER THE WORLD WILL HAVE. Core's <c>ScenarioBase</c> - the parent of
+        /// Crashlanded, Rich Explorer, Lost Tribe, Naked Brutality and every modded
+        /// scenario built on it - carries a hidden one for Orbit whenever Odyssey is
+        /// active, so the test was true for every colony on the planet and the below
+        /// spinner was locked out for everybody ("it seems to think all colonies are
+        /// orbital colonies", two installs, same day). <c>ScenPart_PlanetLayerFixed</c>
+        /// derives from it, so the pattern caught the fixed variant too.
+        ///
+        /// What actually decides it, in order:
+        ///
+        ///  1. THE CHOSEN TILE, when there is one. Authoritative; nothing else can
+        ///     out-vote a tile the player has clicked.
+        ///
+        ///  2. <c>ScenPart_ForcedMap</c>, which is the only scen part that PICKS a tile:
+        ///     its <c>PostWorldGenerate</c> puts the start on the closest tile of
+        ///     <c>layerDef</c>. Odyssey's Gravship scenario is that case.
+        ///
+        /// The fallback earns its keep because the advanced-config dialog is opened from
+        /// <c>Page_CreateWorldParams</c>, BEFORE the world exists - so at the moment this
+        /// screen is drawn the starting tile is normally still invalid and step 1 cannot
+        /// answer. That is also why the bad test was never caught by testing an orbital
+        /// start: it said "orbit" on a screen where the true answer is usually "not yet
+        /// known", and "not yet known" has to mean no lock.
+        /// </summary>
         internal static bool OrbitStartExpected()
         {
             try
             {
                 GameInitData init = Find.GameInitData;
-                if (init != null && IsSpaceTile(init.startingTile))
+                if (init != null && init.startingTile.Valid)
                 {
-                    return true;
+                    return IsSpaceTile(init.startingTile);
                 }
                 Scenario scen = Find.Scenario;
                 if (scen == null)
@@ -174,11 +205,6 @@ namespace AsAboveSoBelow
                 {
                     if (part is ScenPart_ForcedMap forced && forced.layerDef != null
                         && forced.layerDef.isSpace)
-                    {
-                        return true;
-                    }
-                    if (part is ScenPart_PlanetLayer fixedLayer && fixedLayer.layer != null
-                        && fixedLayer.layer.isSpace)
                     {
                         return true;
                     }
