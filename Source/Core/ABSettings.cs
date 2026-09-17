@@ -677,6 +677,23 @@ namespace AsAboveSoBelow
             GUI.color = dim;
             list.Gap(8f);
 
+            // ⚠ FIRST, NOT LAST, AND THE REASON IS THE SCROLL VIEW.
+            //
+            // This started at the BOTTOM of the tab and was reported as simply not being
+            // there, on a run whose log proves the bridge was ACTIVE and the capture pinned
+            // correctly - so it was drawing, just not anywhere the player could reach it.
+            // DoWindowContents sizes the scroll view from the PREVIOUS frame's CurHeight and
+            // starts every tab at a 600px assumption, so on the first frame after clicking
+            // Visuals anything past 600px is clipped AND outside the scroll range. This tab
+            // already carries a heading, a wrapped note, four toggles, a slider and a
+            // three-way radio group before it gets here; adding another ~200px group put its
+            // buttons on the wrong side of that line.
+            //
+            // Placing it first also happens to be the right answer on its own terms: it only
+            // appears when Progress Renderer is installed, and a player who has it installed
+            // is looking for it.
+            DoProgressRenderer(list);
+
             list.CheckboxLabeled("AB_TransitAnim".Translate(), ref transitAnim,
                 "AB_TransitAnimTip".Translate());
 
@@ -739,7 +756,6 @@ namespace AsAboveSoBelow
                 list.CheckboxLabeled("AB_IOStackTour".Translate(), ref ioStackTour,
                     "AB_IOStackTourTip".Translate());
             }
-            DoProgressRenderer(list);
         }
 
         /// <summary>
@@ -753,7 +769,6 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            list.Gap(10f);
             list.Label("AB_PRLevel".Translate());
             Color dim = GUI.color;
             GUI.color = NoteDim;
@@ -782,6 +797,7 @@ namespace AsAboveSoBelow
             {
                 progressRendererLevel = ProgressRendererCompat.LevelViewed;
             }
+            list.GapLine(10f);
         }
 
         // ---- climate tab -----------------------------------------------------
