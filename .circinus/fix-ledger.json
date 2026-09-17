@@ -1,6 +1,11 @@
 {
   "entries": [
     {
+      "symptom": "Investigating reports that every map is treated as orbital since 1.4.2, so basements are refused everywhere. Tracing the isSpace tile check in ABMapSizeLimit/ABOrbitRules.",
+      "cause": "1.5.1 ready: the setup screen no longer calls every colony an orbital start. It read Core's ScenarioBase Orbit layer declaration, which every scenario inherits under Odyssey, as a start. Verified in run #120; card #650 closed.",
+      "version": "1.5.2"
+    },
+    {
       "symptom": "Verifying the Progress Renderer bridge in game. Capture confirmed correct in run #114 (pinned band 3 of 4, square single-level image); fixing the settings control, which was placed past the scroll view's first-frame cutoff.",
       "cause": "Progress Renderer support verified in game and shippable (build 0021). Capture is one square level, camera no longer moves during a render, settings control moved to the top of the Visuals tab. 1.4.3 changelog updated.",
       "version": "1.5.0"

@@ -1,6 +1,12 @@
 Changelog
 As above, So below II
 
+## 1.5.1 - 2026-09-17
+
+Fixed
+- The map setup screen called every colony an orbital start and locked the "levels below" row to none. Any scenario built on Core's base scenario declares an Orbit planet layer when Odyssey is installed, and that declaration was being read as "this colony starts in orbit". Ground colonies can pick a basement again.
+- The cell budget on that screen counted one level too few for a ground colony, so it offered per level sizes the stack could not afford. Colonies generated under the old build still got whatever basement the mod settings asked for; the screen was the part that was wrong.
+
 ## 1.4.3 - 2026-09-09
 
 Fixed
