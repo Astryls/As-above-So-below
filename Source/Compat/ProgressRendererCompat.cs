@@ -312,8 +312,15 @@ namespace AsAboveSoBelow
             }
             if (unchecked(Environment.TickCount - pinnedAtMs) > PinWatchdogMs)
             {
-                ABLog.Dev("Progress Renderer: capture pin expired without a release; the"
-                    + " view is going back to the player's own level.");
+                // ⚠ The log is gated on the thread, not the setting. Log.Message is not
+                // thread-safe and CurrentBand is reachable from a worker through the island
+                // scopes; a self-heal that only ever fires when something has already gone
+                // wrong must not be the thing that corrupts the log buffer.
+                if (UnityData.IsInMainThread)
+                {
+                    ABLog.Dev("Progress Renderer: capture pin expired without a release;"
+                        + " the view is going back to the player's own level.");
+                }
                 Release();
                 return false;
             }
