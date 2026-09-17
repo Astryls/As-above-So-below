@@ -208,6 +208,16 @@ namespace AsAboveSoBelow
         /// </summary>
         public bool clampZoomToLevel = true;
 
+        /// <summary>Which level Progress Renderer's timelapse photographs, as one of
+        /// <see cref="ProgressRendererCompat"/>'s Level* constants. A stacked colony has no
+        /// single "the map" to capture, and their own answer - the whole tower at once -
+        /// asks Unity for a render texture past its per-side limit. Topmost by default
+        /// because a fixed level keeps a timelapse framed the same way every hour, and the
+        /// top one sees the surface through the see-below system with the rooftops on it.
+        /// Read only through the compat bridge; without that mod installed nothing consults
+        /// this and the control is not drawn.</summary>
+        public int progressRendererLevel = ProgressRendererCompat.LevelTopmost;
+
         /// <summary>Perspective Shift only: freeze the avatar while the player is looking at
         /// a level the avatar is not standing on. Implemented with PS's own
         /// State.CameraLockPosition, which is the same lever PS uses when its camera is sent
@@ -392,6 +402,8 @@ namespace AsAboveSoBelow
                 ABDepthView.DefaultFalloff);
             Scribe_Values.Look(ref transitAnim, "transitAnim", true);
             Scribe_Values.Look(ref clampZoomToLevel, "clampZoomToLevel", true);
+            Scribe_Values.Look(ref progressRendererLevel, "progressRendererLevel",
+                ProgressRendererCompat.LevelTopmost);
             Scribe_Values.Look(ref ioStackTour, "ioStackTour", false);
             Scribe_Values.Look(ref psFreezeAvatarWhilePeeking, "psFreezeAvatarWhilePeeking",
                 true);
@@ -726,6 +738,49 @@ namespace AsAboveSoBelow
             {
                 list.CheckboxLabeled("AB_IOStackTour".Translate(), ref ioStackTour,
                     "AB_IOStackTourTip".Translate());
+            }
+            DoProgressRenderer(list);
+        }
+
+        /// <summary>
+        /// Which level Progress Renderer photographs. Only drawn for players who run it -
+        /// a control about a mod you do not have is noise, and this one would be actively
+        /// confusing since it describes a screenshot nobody is taking.
+        /// </summary>
+        private void DoProgressRenderer(Listing_Standard list)
+        {
+            if (!ProgressRendererCompat.Present)
+            {
+                return;
+            }
+            list.Gap(10f);
+            list.Label("AB_PRLevel".Translate());
+            Color dim = GUI.color;
+            GUI.color = NoteDim;
+            list.Label("AB_PRLevelNote".Translate());
+            string now = ProgressRendererCompat.DescribeTarget();
+            if (!string.IsNullOrEmpty(now))
+            {
+                list.Label(now);
+            }
+            GUI.color = dim;
+            if (list.RadioButton("AB_PRLevelTopmost".Translate(),
+                    progressRendererLevel == ProgressRendererCompat.LevelTopmost, 8f,
+                    "AB_PRLevelTopmostTip".Translate()))
+            {
+                progressRendererLevel = ProgressRendererCompat.LevelTopmost;
+            }
+            if (list.RadioButton("AB_PRLevelSurface".Translate(),
+                    progressRendererLevel == ProgressRendererCompat.LevelSurface, 8f,
+                    "AB_PRLevelSurfaceTip".Translate()))
+            {
+                progressRendererLevel = ProgressRendererCompat.LevelSurface;
+            }
+            if (list.RadioButton("AB_PRLevelViewed".Translate(),
+                    progressRendererLevel == ProgressRendererCompat.LevelViewed, 8f,
+                    "AB_PRLevelViewedTip".Translate()))
+            {
+                progressRendererLevel = ProgressRendererCompat.LevelViewed;
             }
         }
 

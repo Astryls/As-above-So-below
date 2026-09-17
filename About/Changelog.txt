@@ -1,6 +1,23 @@
 Changelog
 As above, So below II
 
+## 1.4.3 - 2026-09-09
+
+Fixed
+- Carriers duplicated on every save and load. A column's SpawnSetup was placing its carrier while the saved one was still being loaded, so each reload added another.
+- Vanilla-only installs could not load a save containing a power column. The carrier defs were built lazily and a save written before that reference could not resolve; they are now built at startup.
+- The first order a pawn was given after any pause was cancelled. The stuck-pawn watchdog was firing during the tick vanilla spends waiting for a path.
+- Pawns sent across a level were sometimes reported as arrived at the stairs instead of at the bed, table or workbench they were sent to.
+- Colonists judged food, chairs and the nearest of anything by straight-line distance, which is meaningless across levels. Those searches now measure the walk.
+- Pets no longer get stuck on a staircase while following a colonist, and wander back to the level the colonists are on instead of circling an empty one.
+- Neutral wild animals can use stairs and ladders. Predators, manhunters and insects still cannot.
+- Orbital colonies no longer generate a basement. Only orbital platform ground carries a level above it, so a gravship's substructure no longer projects a floor into the sky.
+- Enemy gravships and gravjumpers from Vanilla Gravship Expanded land on the colony's own level. They were picking a cell over the whole stack and could come down in the sky or the basement.
+- Cross-tile artillery from Vanilla Gravship Expanded enters and leaves at the level's edge rather than climbing through every level above.
+- In orbit the planet no longer shows a dark rectangle around the colony at night, and a level no longer has a thin dark outline when seen from above.
+- The level above no longer bleeds a strip of itself into the view when the camera is near the top or bottom of a level in orbit.
+- Gravship hull plating, substructure and bridge props are drawn when looking down at a ship from the level above, and no longer stop drawing after the game reclaims memory.
+
 ## 1.4.2 - 2026-09-07
 
 Fixed

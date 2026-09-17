@@ -37,6 +37,15 @@ namespace AsAboveSoBelow
             {
                 return 0;
             }
+            // A Progress Renderer capture pins this to one level for the two or three
+            // frames it spans, so the view clip and the band curtain frame the level it is
+            // photographing rather than the one the player happens to be on. One static
+            // reference compare when nothing is capturing, which is almost always. See
+            // ProgressRendererCompat for why the pin lives here and not on the camera.
+            if (ProgressRendererCompat.TryPinnedBand(map, out int pinned))
+            {
+                return pinned;
+            }
             if (bands.viewBand >= 0 && bands.BandExists(bands.viewBand))
             {
                 return bands.viewBand;
