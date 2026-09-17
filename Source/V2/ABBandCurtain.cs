@@ -227,7 +227,10 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            CellRect band = bands.RectOfBand(ABBandView.CurrentBand(map));
+            // RenderBand, not CurrentBand: while a Progress Renderer capture is in flight
+            // the curtain must spare the level being photographed, or the image is a sheet
+            // of clip material. The camera clamp deliberately does NOT follow this.
+            CellRect band = bands.RectOfBand(ABBandView.RenderBand(map));
 
             float centreX = map.Size.x * 0.5f;
             float width = map.Size.x + Overhang * 2f;
