@@ -1,12 +1,19 @@
 {
   "entries": [
     {
+      "symptom": "Verifying the Progress Renderer bridge in game. Capture confirmed correct in run #114 (pinned band 3 of 4, square single-level image); fixing the settings control, which was placed past the scroll view's first-frame cutoff.",
+      "cause": "Progress Renderer support verified in game and shippable (build 0021). Capture is one square level, camera no longer moves during a render, settings control moved to the top of the Visuals tab. 1.4.3 changelog updated.",
+      "version": "1.5.0"
+    },
+    {
       "symptom": "Adding Progress Renderer compatibility: its map-render captures the whole banded stack, so working out how to scope its camera/bounds to one level.",
-      "cause": "Progress Renderer bridge written, building green (0019): captures are pinned to a fixed band and the rect comes from synthesised corner markers, so a timelapse is one square level, not a stack Unity cannot allocate. Not yet launched."
+      "cause": "Progress Renderer bridge written, building green (0019): captures are pinned to a fixed band and the rect comes from synthesised corner markers, so a timelapse is one square level, not a stack Unity cannot allocate. Not yet launched.",
+      "version": "1.5.0"
     },
     {
       "symptom": "Investigating Vanilla Gravships Expanded 2 interaction: camera clipping on orbital levels, and blocking basements / restricting orbital maps to upper levels only. Review and plan, no code yet.",
-      "cause": "Review done, no code changed. Findings filed as #443 (planet backdrop painted over / parallax), #444 (basement-free orbit plan + vacuum blind spots), #445 (VGE2 landing structures pick cells over the whole stack). Plan delivered."
+      "cause": "Review done, no code changed. Findings filed as #443 (planet backdrop painted over / parallax), #444 (basement-free orbit plan + vacuum blind spots), #445 (VGE2 landing structures pick cells over the whole stack). Plan delivered.",
+      "version": "1.5.0"
     }
   ]
 }

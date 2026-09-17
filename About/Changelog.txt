@@ -18,6 +18,10 @@ Fixed
 - The level above no longer bleeds a strip of itself into the view when the camera is near the top or bottom of a level in orbit.
 - Gravship hull plating, substructure and bridge props are drawn when looking down at a ship from the level above, and no longer stop drawing after the game reclaims memory.
 
+Added
+- Progress Renderer support. Its timelapse photographs one level instead of the whole stack. A stacked colony is up to seven levels tall, which asked the game for an image past the size it can allocate, so the render produced nothing at all.
+- A setting for which level Progress Renderer photographs, in Mod settings under Visuals. It uses the top level by default and only appears when that mod is installed.
+
 ## 1.4.2 - 2026-09-07
 
 Fixed
