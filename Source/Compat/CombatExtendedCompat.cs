@@ -773,6 +773,24 @@ namespace AsAboveSoBelow
                     return true;
                 }
                 Verb verb = __instance.AttackVerb;
+                ABBandMap bands = ABBands.CompOf(__instance.Map);
+                // ⚠ ONE LINE COVERING EVERY OUTCOME, INCLUDING "NOT OURS". Without it the
+                // three ways this prefix can decline - never bound, same band, solver
+                // refused - are indistinguishable from a log, and they need completely
+                // different fixes. Build 0024 shipped without it and cost a whole test run.
+                if (ABMod.DevEnabled)
+                {
+                    ABV2Debug.Combat("CE turret order: " + __instance.LabelShortCap
+                        + " at " + __instance.Position
+                        + " (band " + (bands != null ? bands.BandOf(__instance.Position) : -1)
+                        + ") -> " + targ.Cell
+                        + " (band " + (bands != null ? bands.BandOf(targ.Cell) : -1) + ")"
+                        + " | verb=" + (verb == null ? "NULL" : verb.GetType().Name)
+                        + " range=" + (verb == null ? "?" : verb.verbProps.range.ToString("0.0"))
+                        + " min=" + (verb == null ? "?" : verb.verbProps.minRange.ToString("0.0"))
+                        + " | owns=" + (verb != null
+                            && ABCombatV2.OwnsPair(verb, __instance.Position, targ)));
+                }
                 if (verb == null || !ABCombatV2.OwnsPair(verb, __instance.Position, targ))
                 {
                     return true; // same band, or not ours: CE is correct as written
@@ -785,10 +803,13 @@ namespace AsAboveSoBelow
                     return true;
                 }
                 // Refused. Say which limit failed, in the game's own words.
-                ABBandMap bands = ABBands.CompOf(__instance.Map);
                 float horizontal = (bands.Translate(targ.Cell,
                     bands.BandOf(__instance.Position)) - __instance.Position).LengthHorizontal;
                 bool tooClose = horizontal < verb.verbProps.EffectiveMinRange(targ, __instance);
+                ABV2Debug.Combat("CE turret " + __instance.LabelShortCap + " forced target "
+                    + targ.Cell + " REFUSED: band-local dist " + horizontal.ToString("0.0")
+                    + (tooClose ? " is inside minimum range" : "")
+                    + ", solver found no shot (no opening between the levels, or past range)");
                 Messages.Message(
                     (tooClose ? "MessageTargetBelowMinimumRange" : "MessageTargetBeyondMaximumRange")
                         .Translate(),
