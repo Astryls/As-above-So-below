@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Two items: GiddyUp mounting picks animals across the map because our cross-band distance estimate is not reaching its scoring path, and a scoping pass on what fuller Combat Extended support would actually take.",
+      "cause": "Giddy-Up auto-mount fix and two CE turret seams written, green at build 0026. Run #10 was clean but exercised neither, and turrets still report range trouble; 0026 adds the per-outcome logging that run lacked. #689 and #121 in Testing."
+    },
+    {
       "symptom": "Investigating reports that every map is treated as orbital since 1.4.2, so basements are refused everywhere. Tracing the isSpace tile check in ABMapSizeLimit/ABOrbitRules.",
       "cause": "1.5.1 ready: the setup screen no longer calls every colony an orbital start. It read Core's ScenarioBase Orbit layer declaration, which every scenario inherits under Odyssey, as a start. Verified in run #120; card #650 closed.",
       "version": "1.5.2"

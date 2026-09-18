@@ -778,6 +778,15 @@ namespace AsAboveSoBelow
                 // three ways this prefix can decline - never bound, same band, solver
                 // refused - are indistinguishable from a log, and they need completely
                 // different fixes. Build 0024 shipped without it and cost a whole test run.
+                //
+                // ⚠ EVALUATED ONCE. Run #12 logged `owns=True` and then NEITHER the accept
+                // nor the refuse line, which is a path this method does not have. The first
+                // suspect was this predicate being asked twice and answering differently;
+                // reading OwnsPair showed it is pure, so that was wrong - but a predicate
+                // reported in one breath and branched on in another is indefensible anyway,
+                // and leaving it would keep it on the suspect list for free.
+                bool owns = verb != null
+                    && ABCombatV2.OwnsPair(verb, __instance.Position, targ);
                 if (ABLog.DevEnabled)
                 {
                     ABV2Debug.Combat("CE turret order: " + __instance.LabelShortCap
@@ -788,14 +797,17 @@ namespace AsAboveSoBelow
                         + " | verb=" + (verb == null ? "NULL" : verb.GetType().Name)
                         + " range=" + (verb == null ? "?" : verb.verbProps.range.ToString("0.0"))
                         + " min=" + (verb == null ? "?" : verb.verbProps.minRange.ToString("0.0"))
-                        + " | owns=" + (verb != null
-                            && ABCombatV2.OwnsPair(verb, __instance.Position, targ)));
+                        + " | owns=" + owns);
                 }
-                if (verb == null || !ABCombatV2.OwnsPair(verb, __instance.Position, targ))
+                if (!owns)
                 {
                     return true; // same band, or not ours: CE is correct as written
                 }
-                if (ABCombatV2.TrySolve(verb, __instance.Position, targ, out ABShotSolution sol))
+                bool solved = ABCombatV2.TrySolve(verb, __instance.Position, targ,
+                    out ABShotSolution sol);
+                ABV2Debug.Combat("CE turret order: solver returned " + solved
+                    + " for " + __instance.LabelShortCap + " -> " + targ.Cell);
+                if (solved)
                 {
                     ABV2Debug.Combat("CE turret " + __instance.LabelShortCap + " forced target "
                         + targ.Cell + " accepted, dist " + sol.distance.ToString("0.0")
@@ -818,6 +830,13 @@ namespace AsAboveSoBelow
             }
             catch (Exception e)
             {
+                // ⚠ UNCONDITIONAL, AND NOT ONLY VIA THE GUARD. ABGuard.Disable logs at
+                // Log.Error the FIRST time a switch trips and is silent on every later throw,
+                // so a subsystem already shut down swallows everything after it - which is
+                // exactly the shape of "a decision went missing" that run #12 could not
+                // explain. One line here costs nothing and closes that blind spot.
+                Log.WarningOnce(ABLog.Tag + " CE turret forced-target prefix threw: "
+                    + e.GetType().Name + ": " + e.Message, 0x2B10D1);
                 ABGuard.Disable(ABGuard.Combat, e, "CE turret cross-band forced target");
             }
             return true;
