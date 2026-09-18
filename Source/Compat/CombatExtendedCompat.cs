@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -90,6 +91,10 @@ namespace AsAboveSoBelow
 
         public static int ceHighGroundShots;
 
+        public static int ceTurretOrdersLocalized;
+
+        public static int ceFireArcsLocalized;
+
         public static void ResetCounters()
         {
             ceShotsSolved = 0;
@@ -97,6 +102,8 @@ namespace AsAboveSoBelow
             ceOriginsRemapped = 0;
             ceSuppressionScaled = 0;
             ceHighGroundShots = 0;
+            ceTurretOrdersLocalized = 0;
+            ceFireArcsLocalized = 0;
         }
 
         public static string CounterReport()
@@ -109,6 +116,8 @@ namespace AsAboveSoBelow
                 + " originsRemapped=" + ceOriginsRemapped
                 + " suppressionScaled=" + ceSuppressionScaled
                 + " highGroundShots=" + ceHighGroundShots
+                + " turretOrders=" + ceTurretOrdersLocalized
+                + " fireArcs=" + ceFireArcsLocalized
                 + (suppressionSeamFound ? "" : " | ⚠ suppression seam MISSING (CE renamed it)");
         }
 
@@ -125,6 +134,14 @@ namespace AsAboveSoBelow
 
         internal static Type ProjectileCE { get { Resolve(); return tProjectileCE; } }
 
+        internal static Type TurretCE { get { Resolve(); return tTurretCE; } }
+
+        internal static Type FireArcCE { get { Resolve(); return tFireArcCE; } }
+
+        private static Type tTurretCE;
+
+        private static Type tFireArcCE;
+
         private static void Resolve()
         {
             if (resolved)
@@ -135,6 +152,8 @@ namespace AsAboveSoBelow
             tVerbCE = AccessTools.TypeByName("CombatExtended.Verb_LaunchProjectileCE");
             tProjectileCE = AccessTools.TypeByName("CombatExtended.ProjectileCE");
             tShiftVecReport = AccessTools.TypeByName("CombatExtended.ShiftVecReport");
+            tTurretCE = AccessTools.TypeByName("CombatExtended.Building_TurretGunCE");
+            tFireArcCE = AccessTools.TypeByName("CombatExtended.CompFireArc");
             if (tShiftVecReport != null)
             {
                 fCover = AccessTools.Field(tShiftVecReport, "cover");
@@ -161,6 +180,118 @@ namespace AsAboveSoBelow
                 return SuppressionFromBelowMult;
             }
             return 1f;
+        }
+
+        // =================================================================================
+        // BAND-LOCAL CELL ARITHMETIC, for the two seams below
+        // =================================================================================
+
+        /// <summary>The map of the turret whose forced-target order is being validated right
+        /// now, parked by <see cref="Patch_CE_TurretOrderAttack_ABBandLocalRange"/> so
+        /// <see cref="BandLocalDelta"/> - which sees two cells and nothing else - can answer.
+        /// Null outside that bracket, which makes the substituted subtraction vanilla's.</summary>
+        private static Map orderScopeMap;
+
+        private static int orderDepth;
+
+        internal static void PushOrderScope(Map map)
+        {
+            if (orderDepth++ > 0)
+            {
+                return;
+            }
+            orderScopeMap = ABBands.Banded(map) ? map : null;
+        }
+
+        internal static void PopOrderScope()
+        {
+            if (orderDepth == 0)
+            {
+                return;
+            }
+            if (--orderDepth == 0)
+            {
+                orderScopeMap = null;
+            }
+        }
+
+        /// <summary>
+        /// Drop-in for <c>IntVec3.op_Subtraction</c> inside a turret's forced-target range
+        /// test: the offset from <paramref name="b"/> to <paramref name="a"/> measured INSIDE
+        /// one band, so `LengthHorizontal` on the result is the distance the shell actually
+        /// has to cover. Vanilla's subtraction outside the bracket, on a flat map, and for any
+        /// pair already on one band.
+        ///
+        /// Public because a transpiler's replacement has to be callable from the rewritten
+        /// method; nothing in this assembly should call it directly.
+        /// </summary>
+        public static IntVec3 BandLocalDelta(IntVec3 a, IntVec3 b)
+        {
+            Map map = orderScopeMap;
+            if (map == null)
+            {
+                return a - b;
+            }
+            try
+            {
+                ABBandMap bands = ABBands.CompOf(map);
+                if (bands == null || !bands.Banded)
+                {
+                    return a - b;
+                }
+                int bandB = bands.BandOf(b);
+                if (bands.BandOf(a) == bandB)
+                {
+                    return a - b;
+                }
+                ceTurretOrdersLocalized++;
+                return bands.Translate(a, bandB) - b;
+            }
+            catch (Exception e)
+            {
+                orderScopeMap = null;
+                ABGuard.Disable(ABGuard.Combat, e, "CE turret band-local range");
+                return a - b;
+            }
+        }
+
+        /// <summary>Rewrite every <c>IntVec3 - IntVec3</c> in one CE method to the band-local
+        /// offset. Only the call operand changes, so labels, exception blocks and any other
+        /// mod's transpiler output survive. The count is checked because a transpiler that
+        /// matches nothing looks exactly like one that worked.</summary>
+        internal static List<CodeInstruction> RewriteCellSubtraction(
+            IEnumerable<CodeInstruction> input, string where, int expected)
+        {
+            MethodInfo sub = AccessTools.Method(typeof(IntVec3), "op_Subtraction",
+                new[] { typeof(IntVec3), typeof(IntVec3) });
+            MethodInfo local = AccessTools.Method(typeof(ABCECompat), nameof(BandLocalDelta));
+            List<CodeInstruction> code = new List<CodeInstruction>(input);
+            if (sub == null || local == null)
+            {
+                return code;
+            }
+            int swapped = 0;
+            for (int i = 0; i < code.Count; i++)
+            {
+                if (code[i].opcode == OpCodes.Call
+                    && (code[i].operand as MethodInfo) == sub)
+                {
+                    code[i].operand = local;
+                    swapped++;
+                }
+            }
+            if (swapped == 0)
+            {
+                Log.WarningOnce(ABLog.Tag + " Combat Extended bridge found no cell subtraction"
+                    + " to correct in " + where + "; cross-level turret orders may be refused"
+                    + " as out of range.", 0x2B10D0);
+            }
+            else
+            {
+                ABLog.Dev("CE bridge rewrote " + swapped + " of " + expected
+                    + " expected cell subtractions in " + where + ".");
+            }
+            return code;
         }
     }
 
@@ -567,6 +698,206 @@ namespace AsAboveSoBelow
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.Combat, e, "CE high-ground suppression");
+            }
+        }
+    }
+
+    /// <summary>
+    /// SEAM 5: THE PLAYER'S FORCED TARGET ON A CE TURRET - the "out of range" a player sees
+    /// when they order a machine gun or a mortar to fire at another level.
+    ///
+    /// ⚠ OUR VANILLA TURRET PATCH CANNOT REACH THIS ONE. <c>Building_TurretGunCE</c> derives
+    /// from <c>Building_Turret</c>, NOT from <c>Building_TurretGun</c>, and declares its own
+    /// <c>OrderAttack</c> - so §41's <c>Patch_BuildingTurretGun_ABBandLocalForcedTarget</c>,
+    /// which binds a declared member of <c>Building_TurretGun</c>, never fires for a single
+    /// turret on a CE install. CE's override repeats vanilla's two literal subtractions,
+    ///
+    ///     (targ.Cell - Position).LengthHorizontal &lt; verbProps.minRange   -&gt; "below minimum"
+    ///     (targ.Cell - Position).LengthHorizontal &gt; verbProps.range       -&gt; "beyond maximum"
+    ///
+    /// which across bands is wrong in both directions at once: a target one level down and
+    /// five cells over measures a whole Slot and clears a mortar's minimum range, while two
+    /// bands apart on a tall stack exceeds even a mortar's 500 and is refused outright. The
+    /// refusal is what players report, because the shot a colonist standing next to the
+    /// turret can make by hand is refused when the turret is asked to make it.
+    ///
+    /// TWO HALVES, BECAUSE A WRONG NUMBER AND A MISSING OPENING ARE DIFFERENT ANSWERS:
+    ///   * A pair we own that the solver REFUSES (no opening between the two levels, or past
+    ///     the real range) is rejected here with vanilla's own message, naming which limit
+    ///     failed. Letting CE's body accept it instead would park a forced target the verb
+    ///     then declines to fire - a turret that sits and does nothing, which reads as broken
+    ///     rather than as an order that was not accepted.
+    ///   * A pair we own that the solver ACCEPTS runs CE's own body, unchanged, with the two
+    ///     subtractions rewritten to band-local offsets. Everything else CE does there - the
+    ///     world-map target reset, the fire-arc check, forcedTarget, the burst kickoff, the
+    ///     hold-fire message - is CE's, verbatim, and stays CE's through any future edit to it.
+    /// </summary>
+    [HarmonyPatch]
+    public static class Patch_CE_TurretOrderAttack_ABBandLocalRange
+    {
+        private static MethodBase TargetMethod()
+        {
+            Type t = ABCECompat.TurretCE;
+            if (t == null)
+            {
+                return null;
+            }
+            foreach (MethodInfo m in AccessTools.GetDeclaredMethods(t))
+            {
+                ParameterInfo[] p = m.GetParameters();
+                if (m.Name == "OrderAttack" && p.Length == 1
+                    && p[0].ParameterType == typeof(LocalTargetInfo))
+                {
+                    return m;
+                }
+            }
+            return null;
+        }
+
+        private static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        /// <summary>Typed on <c>Building_Turret</c>, a vanilla type: CE's turret is one, and no
+        /// CE type may appear in a signature in this assembly.</summary>
+        private static bool Prefix(Building_Turret __instance, LocalTargetInfo targ)
+        {
+            // Pushed unconditionally so the finalizer's pop is always balanced; on a flat map
+            // the scope resolves to null and the rewritten subtraction is vanilla's.
+            ABCECompat.PushOrderScope(__instance != null ? __instance.Map : null);
+            try
+            {
+                if (!targ.IsValid || __instance == null || !__instance.Spawned)
+                {
+                    return true;
+                }
+                Verb verb = __instance.AttackVerb;
+                if (verb == null || !ABCombatV2.OwnsPair(verb, __instance.Position, targ))
+                {
+                    return true; // same band, or not ours: CE is correct as written
+                }
+                if (ABCombatV2.TrySolve(verb, __instance.Position, targ, out ABShotSolution sol))
+                {
+                    ABV2Debug.Combat("CE turret " + __instance.LabelShortCap + " forced target "
+                        + targ.Cell + " accepted, dist " + sol.distance.ToString("0.0")
+                        + (sol.overhead ? " (overhead)" : " via opening " + sol.opening));
+                    return true;
+                }
+                // Refused. Say which limit failed, in the game's own words.
+                ABBandMap bands = ABBands.CompOf(__instance.Map);
+                float horizontal = (bands.Translate(targ.Cell,
+                    bands.BandOf(__instance.Position)) - __instance.Position).LengthHorizontal;
+                bool tooClose = horizontal < verb.verbProps.EffectiveMinRange(targ, __instance);
+                Messages.Message(
+                    (tooClose ? "MessageTargetBelowMinimumRange" : "MessageTargetBeyondMaximumRange")
+                        .Translate(),
+                    __instance, MessageTypeDefOf.RejectInput, historical: false);
+                return false;
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Combat, e, "CE turret cross-band forced target");
+            }
+            return true;
+        }
+
+        private static void Finalizer()
+        {
+            ABCECompat.PopOrderScope();
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            // Exactly two: the minimum-range test and the maximum-range test. Nothing else in
+            // CE's body subtracts one cell from another.
+            return ABCECompat.RewriteCellSubtraction(instructions,
+                "Building_TurretGunCE.OrderAttack", 2);
+        }
+    }
+
+    /// <summary>
+    /// SEAM 6: CE'S ARC OF FIRE. <c>CompFireArc.WithinFireArc</c> is the one predicate that
+    /// decides whether a turret with a restricted arc may engage a target, and it is
+    ///
+    ///     Vector3.SignedAngle(forward.RotatedBy(parent.Rotation.AsAngle),
+    ///                         (tgt.CenterVector3 - parent.DrawPos).Yto0(), Vector3.up)
+    ///
+    /// - a bearing taken from the raw difference of two map positions. Across bands that
+    /// difference is dominated by ±Slot on z, so every target on another level reads as due
+    /// north or due south whatever its real bearing, and a turret with anything less than a
+    /// full circle refuses nearly all of them. It gates three separate things: the player's
+    /// forced target (<c>OrderAttack</c> resets the target outright), the automatic scan
+    /// (<c>IsValidTarget</c>), and the per-tick check that drops a target which has left the
+    /// arc - so the visible symptom is a turret that will not accept, will not acquire, and
+    /// drops what it had.
+    ///
+    /// Localising the target cell into the turret's own band makes the bearing the one the
+    /// player sees on screen, which is the bearing the arc was drawn against. The thing is
+    /// replaced by its cell, so a multi-cell target loses its true centre - the same
+    /// documented trade the accuracy seam makes, and well under a degree at any range an arc
+    /// is meaningful at.
+    ///
+    /// Typed on <c>ThingComp</c> (vanilla) rather than the comp's own class, for the
+    /// no-foreign-types rule; <c>parent</c> is a public field on it.
+    /// </summary>
+    [HarmonyPatch]
+    public static class Patch_CE_FireArc_ABBandLocalBearing
+    {
+        private static MethodBase TargetMethod()
+        {
+            Type t = ABCECompat.FireArcCE;
+            if (t == null)
+            {
+                return null;
+            }
+            foreach (MethodInfo m in AccessTools.GetDeclaredMethods(t))
+            {
+                ParameterInfo[] p = m.GetParameters();
+                if (m.Name == "WithinFireArc" && p.Length == 1
+                    && p[0].ParameterType == typeof(LocalTargetInfo))
+                {
+                    return m;
+                }
+            }
+            return null;
+        }
+
+        private static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        private static void Prefix(ThingComp __instance, ref LocalTargetInfo __0)
+        {
+            try
+            {
+                if (!__0.IsValid || !ABCombatV2.Enabled)
+                {
+                    return;
+                }
+                Thing parent = __instance != null ? __instance.parent : null;
+                if (parent == null || !parent.Spawned)
+                {
+                    return;
+                }
+                ABBandMap bands = ABBands.CompOf(parent.Map);
+                if (bands == null || !bands.Banded)
+                {
+                    return;
+                }
+                int myBand = bands.BandOf(parent.Position);
+                if (bands.BandOf(__0.Cell) == myBand)
+                {
+                    return;
+                }
+                __0 = new LocalTargetInfo(bands.Translate(__0.Cell, myBand));
+                ABCECompat.ceFireArcsLocalized++;
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Combat, e, "CE cross-band fire arc");
             }
         }
     }
