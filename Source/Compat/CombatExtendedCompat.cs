@@ -778,7 +778,7 @@ namespace AsAboveSoBelow
                 // three ways this prefix can decline - never bound, same band, solver
                 // refused - are indistinguishable from a log, and they need completely
                 // different fixes. Build 0024 shipped without it and cost a whole test run.
-                if (ABMod.DevEnabled)
+                if (ABLog.DevEnabled)
                 {
                     ABV2Debug.Combat("CE turret order: " + __instance.LabelShortCap
                         + " at " + __instance.Position
