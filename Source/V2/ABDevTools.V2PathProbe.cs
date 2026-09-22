@@ -270,8 +270,56 @@ namespace AsAboveSoBelow
                        + ABBandComponents.ComponentOf(map, tNear.Position, forbidAware) + ") -> "
                        + tFar.Position + " (comp "
                        + ABBandComponents.ComponentOf(map, tFar.Position, forbidAware) + ")")
-                    : "NONE - no wormhole chain joins these islands"));
+                    // ⚠ ASK THE ROUTER WHY, DO NOT ASSERT IT. This line used to read
+                    // "no wormhole chain joins these islands" for EVERY refusal. There are
+                    // five reasons and three of them are the planner being correct, so the
+                    // hardcoded one was wrong more often than not - and it sent an
+                    // investigation down two dead ends before anyone noticed the probe was
+                    // the thing lying (#787).
+                    : ("NONE - " + ABWormhole.LastRefusalText)));
                 sb.AppendLine("  wormhole pairs on map = " + ABWormhole.PairCount(map));
+
+                // ⚠ FOR A TOUCH TARGET THE DESTINATION'S NEIGHBOURS ARE THE QUESTION, and
+                // this probe printed the PAWN'S instead. A Touch job never stands on its
+                // target; it stands on one of these eight, and TryGetTransitToTouch builds
+                // the planner's destination island set from exactly this list. When the
+                // island flood and the pathfinder disagree about a mining target (#787), the
+                // disagreement is visible here and nowhere else: a neighbour that is walkable
+                // and shares an island with a link anchor, on a trip whose path probe finds
+                // no route, is the bug naming itself.
+                if (dc < 0)
+                {
+                    sb.AppendLine("  destination neighbours (the cells a Touch job stands on):");
+                    int touchable = 0;
+                    for (int k = 0; k < 8; k++)
+                    {
+                        IntVec3 dn = c + GenAdj.AdjacentCells[k];
+                        if (!dn.InBounds(map))
+                        {
+                            sb.AppendLine("    " + dn + "  OUT OF BOUNDS");
+                            continue;
+                        }
+                        bool dnWalk = dn.Walkable(map);
+                        int dnIsland = ABBandComponents.ComponentOf(map, dn, forbidAware);
+                        bool dnSameBand = ABBands.SameBand(map, dn, c);
+                        if (dnWalk && dnIsland >= 0 && dnSameBand)
+                        {
+                            touchable++;
+                        }
+                        Building dnEd = dn.GetEdifice(map);
+                        sb.AppendLine("    " + dn
+                            + "  walkable=" + dnWalk
+                            + "  island=" + dnIsland
+                            + (dnIsland >= 0 && dnIsland == pc ? " (PAWN'S OWN ISLAND)" : string.Empty)
+                            + "  band=" + ABBands.BandOf(map, dn)
+                            + (dnSameBand ? string.Empty : "  <- OTHER BAND, cannot be touched from")
+                            + "  edifice=" + (dnEd != null ? dnEd.def.defName : "-"));
+                    }
+                    sb.AppendLine("    " + touchable + " of 8 are standable, in the target's own"
+                        + " band, and have an island. THOSE are the approach islands the planner"
+                        + " seeds from - if one of them shares an island with a link anchor and"
+                        + " the trip still fails, the island flood and the pathfinder disagree.");
+                }
 
                 PawnPath path = null;
                 bool found = false;
@@ -297,12 +345,26 @@ namespace AsAboveSoBelow
                 // was true, so it fired on a perfectly healthy pawn with a found path and
                 // asserted a conclusion the data did not support - a diagnostic that lies is
                 // worse than none.
-                if (canReach && !found)
+                // ⚠ THE CROSS-BAND CASE HAD TO BE SPLIT OUT. This verdict used to fire on
+                // any CanReach-with-no-path pair and call it "the re-issue loop" - including
+                // pairs it had ALREADY PRINTED as sameBand=False, where NOT FOUND is our own
+                // guard doing its job. A confident wrong answer on the exact case the probe
+                // gets reached for is worse than no answer, and it cost a round of #787.
+                if (canReach && !found && !sameBand)
                 {
-                    sb.AppendLine("  >> CanReach(Touch,Deadly)=True with NOT FOUND at the same"
-                        + " mode: the region graph is connected but no walkable route exists"
-                        + " (usually a diagonal-only link past an impassable cell). That is"
-                        + " the re-issue loop.");
+                    sb.AppendLine("  >> CROSS-BAND: NOT FOUND HERE IS BY DESIGN AND MEANS"
+                        + " NOTHING. The pathfinder cannot cross a band, and"
+                        + " Patch_PathFinder_ABRejectCrossBandSync answers this probe with the"
+                        + " not-found singleton on purpose. The crossing is made by the"
+                        + " transit system, so the TryGetTransit line above is the verdict"
+                        + " that matters: NONE there, with its reason, is the real failure.");
+                }
+                else if (canReach && !found)
+                {
+                    sb.AppendLine("  >> SAME BAND, CanReach(Touch,Deadly)=True with NOT FOUND"
+                        + " at the same mode: the region graph is connected but no walkable"
+                        + " route exists (usually a diagonal-only link past an impassable"
+                        + " cell). That is the re-issue loop.");
                 }
                 else if (found)
                 {
@@ -316,8 +378,12 @@ namespace AsAboveSoBelow
                 sb.AppendLine("  no valid destination");
             }
 
-            // The 8 neighbours: what actually constrains movement off this cell.
-            sb.AppendLine("  neighbours (walkable / terrain / edifice):");
+            // The PAWN'S OWN 8 neighbours: what constrains movement off its cell. This is
+            // rarely the answer on a stuck report - it catches a boxed-in pawn and little
+            // else - and for a Touch job the interesting eight are the DESTINATION'S, printed
+            // further up. Labelled explicitly because reading these as the target's
+            // neighbours is an easy and expensive mistake.
+            sb.AppendLine("  pawn's own neighbours (walkable / terrain / edifice):");
             for (int i = 0; i < 8; i++)
             {
                 IntVec3 n = pawn.Position + GenAdj.AdjacentCells[i];

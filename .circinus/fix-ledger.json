@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "Run #7 on build 0031: one cross-band mining refusal is all it takes to settle #787, now that the anchor islands are printed alongside the islands sought.",
+      "cause": "#787 mechanism found: the planner drops its only link because the destination-leg probe fails, while the island flood calls that target touchable from the ladder's island. Root cause unnamed, four theories dead. Fix the probe next."
+    },
+    {
+      "symptom": "Adding the missing log line to the Smarter Deconstruction roof-scan clamp, then one run to settle #782, #783 and #787 together.",
+      "cause": "Roof-scan clamp now reports itself, confirmed running in run #6 but never at a seam (#783). #787 narrowed to one branch: all 12 refusals are \"no link chain\". Build 0031 prints the anchor islands to name it."
+    },
+    {
       "symptom": "Diagnosing #787: 93 cross-band mining jobs planned to targets the transit planner cannot route to. Finding out whether the planner is wrong, the work scanner is, or neither.",
       "cause": "#787 is not yet fixable: \"transit=NONE\" was five different answers in one word, three of them the planner being correct. Build 0029 makes the log say which, so one run now settles it. Also moved an orphaned doc block back onto its method."
     },
