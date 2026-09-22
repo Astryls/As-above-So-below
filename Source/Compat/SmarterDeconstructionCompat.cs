@@ -91,6 +91,21 @@ namespace AsAboveSoBelow
 
         private static int depth;
 
+        // Per-scope tally, so one mining job produces ONE line saying what the clamp did.
+        //
+        // ⚠ THE ABSENCE OF A LINE USED TO BE THE ONLY EVIDENCE THIS SEAM EXISTED. The clamp
+        // bumped a counter nobody printed, so a test run could only ever show that the
+        // symptom had not appeared - which is indistinguishable from a run that never went
+        // near a band seam, and that is exactly how run #5 ended: bound, silent, unproven.
+        // The fill count is reported even when it is zero, because "their toil ran and did no
+        // flood fill at all" is the answer to "why did nothing happen" (the target does not
+        // hold roof) and is otherwise invisible.
+        private static int scopeFills;
+
+        private static int scopeRejected;
+
+        private static int scopeBand;
+
         private static readonly FieldInfo FillerMap = AccessTools.Field(typeof(FloodFiller), "map");
 
         internal static int totalFillsClamped;
@@ -187,6 +202,7 @@ namespace AsAboveSoBelow
                 return;
             }
             bool armed = false;
+            bool outermost = false;
             try
             {
                 if (!broken && map != null && ABBands.Banded(map))
@@ -194,6 +210,10 @@ namespace AsAboveSoBelow
                     if (depth++ == 0)
                     {
                         scopeMap = map;
+                        outermost = true;
+                        scopeFills = 0;
+                        scopeRejected = 0;
+                        scopeBand = -1;
                     }
                     armed = true;
                 }
@@ -212,8 +232,30 @@ namespace AsAboveSoBelow
                 {
                     depth = 0;
                     scopeMap = null;
+                    if (outermost)
+                    {
+                        Report();
+                    }
                 }
             }
+        }
+
+        /// <summary>One line per roof scan, saying what the clamp actually did. Reported from
+        /// the outermost scope only, after it closes, so a scan that ran several fills is one
+        /// line rather than one per fill.</summary>
+        private static void Report()
+        {
+            if (scopeFills == 0)
+            {
+                ABLog.Dev("Smarter Deconstruction: roof scan ran but did no flood fill"
+                    + " (the target does not hold roof); nothing to clamp.");
+                return;
+            }
+            ABLog.Dev("Smarter Deconstruction: roof scan clamped to band " + scopeBand + " over "
+                + scopeFills + " fill(s); " + scopeRejected + " cell(s) outside that band"
+                + " refused" + (scopeRejected == 0
+                    ? " (the scan never reached a seam, so the clamp changed nothing)."
+                    : " - without this they would have been read as this level's roof."));
         }
 
         // ---------------------------------------------------------------------------------
@@ -251,8 +293,18 @@ namespace AsAboveSoBelow
                 Predicate<IntVec3> inner = passCheck;
                 passCheck = delegate(IntVec3 c)
                 {
-                    return ABBands.BandOf(map, c) == band && !ABBands.InGutter(map, c) && inner(c);
+                    // Band test FIRST, and it short-circuits: an out-of-band cell never
+                    // reaches their predicate, so the count below is free rather than costing
+                    // a second evaluation to discover what would have happened.
+                    if (ABBands.BandOf(map, c) != band || ABBands.InGutter(map, c))
+                    {
+                        scopeRejected++;
+                        return false;
+                    }
+                    return inner(c);
                 };
+                scopeBand = band;
+                scopeFills++;
                 totalFillsClamped++;
             }
             catch (Exception e)
