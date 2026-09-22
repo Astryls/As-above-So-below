@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Fixing #787 properly: threading the real LocalTargetInfo from TrySegment through TryGetTransit and TryPlanFirstHop so the verification probe asks the same Touch question the job did.",
+      "cause": "#787 fixed at build 0033. The verification probe got a bare cell, so vanilla's corner-touch exemption for edifices could not apply and a diagonal-only mining approach was refused. The job's real target is threaded through now."
+    },
+    {
       "symptom": "Run #8 on build 0032: one stuck-probe reading on a miner refusing a cross-band designation should name the root cause of #787.",
       "cause": "Run #8 named #787: the planner's verification probe paths to a bare cell, so vanilla's corner-touch exemption for edifices cannot apply and a diagonal-only mining approach is refused. The fixed stuck probe showed it in one reading."
     },
@@ -45,11 +49,6 @@
     {
       "symptom": "Adding Progress Renderer compatibility: its map-render captures the whole banded stack, so working out how to scope its camera/bounds to one level.",
       "cause": "Progress Renderer bridge written, building green (0019): captures are pinned to a fixed band and the rect comes from synthesised corner markers, so a timelapse is one square level, not a stack Unity cannot allocate. Not yet launched.",
-      "version": "1.5.0"
-    },
-    {
-      "symptom": "Investigating Vanilla Gravships Expanded 2 interaction: camera clipping on orbital levels, and blocking basements / restricting orbital maps to upper levels only. Review and plan, no code yet.",
-      "cause": "Review done, no code changed. Findings filed as #443 (planet backdrop painted over / parallax), #444 (basement-free orbit plan + vacuum blind spots), #445 (VGE2 landing structures pick cells over the whole stack). Plan delivered.",
       "version": "1.5.0"
     }
   ]

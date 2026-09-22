@@ -500,6 +500,205 @@ namespace AsAboveSoBelow
                 MessageTypeDefOf.TaskCompletion, false);
         }
 
+        /// <summary>
+        /// Designate mining on a rock whose ONLY approach is a BLOCKED DIAGONAL, on the band
+        /// currently being viewed. That is the shape behind #787.
+        ///
+        /// ⚠ THIS EXISTS BECAUSE THE BUG COULD NOT BE PRODUCED ON DEMAND. A rock with a
+        /// cardinal opening routes fine; only one reachable solely across a corner whose two
+        /// flanking cells are both solid trips vanilla's Touch corner rule
+        /// (TouchPathEndModeUtility.IsAdjacentCornerAndNotAllowed), and several test runs were
+        /// spent designating mining more or less at random and waiting for the frontier to
+        /// throw one up somewhere a colonist would actually take it. The shape is COMMON once
+        /// tunnelling starts - every outward corner of a carved pocket makes one - and ABSENT
+        /// on a freshly generated solid band, so "designate some mining and see" is not a
+        /// test, it is a wait.
+        ///
+        /// ⚠ IT DESIGNATES ONLY. No terrain is carved, nothing is spawned, no rock is
+        /// removed - so it cannot manufacture a fixture the real game would never produce, and
+        /// a pass here is a pass on a real configuration. When the band has no candidate it
+        /// says why, and "0 mineable cells have any open neighbour" is the expected answer on
+        /// a solid band: build a link down first and let its landing carve a pocket.
+        ///
+        /// To exercise the CROSS-BAND planner the pawn has to be somewhere else: view the
+        /// basement, run this, then switch to the surface and let a colonist take the job.
+        /// Same rock with the miner already on that band always worked.
+        /// </summary>
+        [DebugAction("As above", "AB2: designate a diagonal-only mine target",
+            allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2DesignateDiagonalOnlyMine()
+        {
+            Map map = Find.CurrentMap;
+            if (map == null || !ABBands.Banded(map))
+            {
+                Messages.Message("AB2: not a banded map.", MessageTypeDefOf.RejectInput, false);
+                return;
+            }
+            int band = ABBandView.CurrentBand(map);
+            CellRect rect = ABBands.RectOfBand(map, band);
+            var sb = new StringBuilder();
+            sb.AppendLine("AB2 DIAGONAL-ONLY MINE TARGETS");
+            sb.AppendLine("  viewed band " + band + " (level "
+                + ABBands.LevelOf(map, rect.CenterCell) + "), rect " + rect);
+
+            // ⚠ Walkable, not Standable: the planner and the island flood both reason off the
+            // path grid, so the candidate test has to ask the same question they do or this
+            // tool would hand back targets that are not the shape under test.
+            int mineable = 0;
+            int walledIn = 0;
+            int hasCardinal = 0;
+            int already = 0;
+            var found = new List<IntVec3>();
+            foreach (IntVec3 c in rect)
+            {
+                if (c.GetFirstMineable(map) == null)
+                {
+                    continue;
+                }
+                mineable++;
+                if (map.designationManager.DesignationAt(c, DesignationDefOf.Mine) != null)
+                {
+                    already++;
+                    continue;
+                }
+                int open = 0;
+                bool everyOpenIsBlockedDiagonal = true;
+                for (int i = 0; i < 8; i++)
+                {
+                    IntVec3 n = c + GenAdj.AdjacentCells[i];
+                    if (!n.InBounds(map) || !ABBands.SameBand(map, n, c) || !n.Walkable(map))
+                    {
+                        continue;
+                    }
+                    open++;
+                    int dx = n.x - c.x;
+                    int dz = n.z - c.z;
+                    if (dx == 0 || dz == 0)
+                    {
+                        everyOpenIsBlockedDiagonal = false; // a cardinal opening: not our shape
+                        break;
+                    }
+                    // The two cells cardinally adjacent to BOTH the target and the corner.
+                    // Vanilla lets the corner touch through when either is walkable.
+                    IntVec3 flankA = new IntVec3(c.x, 0, n.z);
+                    IntVec3 flankB = new IntVec3(n.x, 0, c.z);
+                    if ((flankA.InBounds(map) && flankA.Walkable(map))
+                        || (flankB.InBounds(map) && flankB.Walkable(map)))
+                    {
+                        everyOpenIsBlockedDiagonal = false;
+                        break;
+                    }
+                }
+                if (open == 0)
+                {
+                    walledIn++;
+                    continue;
+                }
+                if (!everyOpenIsBlockedDiagonal)
+                {
+                    hasCardinal++;
+                    continue;
+                }
+                found.Add(c);
+            }
+
+            // Nearest a link anchor on this band first: a candidate in an unreachable pocket
+            // a hundred cells away is a correct find and a useless test.
+            var pairs = new List<KeyValuePair<Building_Door, Building_Door>>();
+            ABWormhole.CollectPairs(map, pairs);
+            var anchors = new List<IntVec3>();
+            for (int i = 0; i < pairs.Count; i++)
+            {
+                if (pairs[i].Key != null && ABBands.BandOf(map, pairs[i].Key.Position) == band)
+                {
+                    anchors.Add(pairs[i].Key.Position);
+                }
+                if (pairs[i].Value != null && ABBands.BandOf(map, pairs[i].Value.Position) == band)
+                {
+                    anchors.Add(pairs[i].Value.Position);
+                }
+            }
+            if (anchors.Count > 0)
+            {
+                found.SortBy(c => NearestAnchorDist(c, anchors));
+            }
+
+            sb.AppendLine("  scanned: " + mineable + " mineable cell(s) | " + walledIn
+                + " walled in (no open neighbour) | " + hasCardinal
+                + " have a cardinal or unblocked-diagonal opening | " + already
+                + " already designated | " + found.Count + " MATCH");
+            sb.AppendLine("  link anchors on this band: " + anchors.Count);
+
+            int placed = 0;
+            for (int i = 0; i < found.Count && placed < 3; i++)
+            {
+                IntVec3 c = found[i];
+                map.designationManager.AddDesignation(new Designation(c, DesignationDefOf.Mine));
+                placed++;
+                sb.AppendLine("  DESIGNATED " + c + "  " + c.GetFirstMineable(map).def.defName
+                    + (anchors.Count > 0
+                        ? "  (" + NearestAnchorDist(c, anchors).ToString("0.0")
+                            + " from the nearest anchor on this band)"
+                        : string.Empty));
+                for (int k = 0; k < 8; k++)
+                {
+                    IntVec3 n = c + GenAdj.AdjacentCells[k];
+                    if (!n.InBounds(map))
+                    {
+                        continue;
+                    }
+                    bool open = n.Walkable(map) && ABBands.SameBand(map, n, c);
+                    if (!open)
+                    {
+                        continue;
+                    }
+                    sb.AppendLine("      approach " + n + " island "
+                        + ABBandComponents.ComponentOf(map, n, true)
+                        + " (diagonal, both flanks solid)");
+                }
+            }
+
+            if (placed == 0)
+            {
+                sb.AppendLine("  NOTHING DESIGNATED.");
+                if (mineable == 0)
+                {
+                    sb.AppendLine("    This band has no mineable rock at all.");
+                }
+                else if (walledIn == mineable - already)
+                {
+                    sb.AppendLine("    Every mineable cell is walled in: nothing is open down"
+                        + " here yet. Build a link to this band and let its landing carve a"
+                        + " pocket, then run this again - the pocket's outward corners are"
+                        + " exactly this shape.");
+                }
+                else
+                {
+                    sb.AppendLine("    Every open approach on this band is cardinal or has a"
+                        + " clear flank, so vanilla's corner rule never engages and #787"
+                        + " cannot be reproduced here. Mine a dead-end corridor and try again.");
+                }
+            }
+
+            Log.Warning(ABLog.Tag + " " + sb);
+            Messages.Message("AB2: designated " + placed + " diagonal-only mine target(s);"
+                + " details in the log.", MessageTypeDefOf.TaskCompletion, false);
+        }
+
+        private static float NearestAnchorDist(IntVec3 c, List<IntVec3> anchors)
+        {
+            float best = float.MaxValue;
+            for (int i = 0; i < anchors.Count; i++)
+            {
+                float d = (anchors[i] - c).LengthHorizontal;
+                if (d < best)
+                {
+                    best = d;
+                }
+            }
+            return best;
+        }
+
         /// <summary>Node-by-node dump of the cross-level route preview, for the "line goes
         /// half way then straight down" report. Select the transiting pawn first.</summary>
         [DebugAction("As above", "AB2: route line dump",
