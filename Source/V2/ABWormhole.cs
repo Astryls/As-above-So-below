@@ -693,6 +693,22 @@ namespace AsAboveSoBelow
 
         private static TransitRefusal lastRefusal;
 
+        /// <summary>For NoLinkChain only: which islands were sought, and which islands the
+        /// link anchors actually stand in.
+        ///
+        /// ⚠ THE ANCHOR'S OWN CELL IS WHAT SEEDS THE PLANNER. `TryPlanFirstHop` plants a seed
+        /// only on an anchor whose `ComponentOf(anchor.Position)` is in the destination set,
+        /// and lets the pawn enter the graph only through an anchor whose component equals the
+        /// pawn's. An anchor that resolves to -1 is therefore INVISIBLE to the planner however
+        /// well connected the floor around it is, and the refusal that follows reads as "no
+        /// chain of links" - which is true and completely misleading. Printing both sides is
+        /// the difference between diagnosing that in one run and theorising about it in four.
+        ///
+        /// Built only under verbose logging; null otherwise.</summary>
+        private static string lastDestCompsText;
+
+        private static string lastAnchorCompsText;
+
         /// <summary>How many destination islands the planner was seeded with, for the
         /// NoLinkChain case. One means a single approach; several means a target touchable
         /// from more than one room and none of them reachable, which is a different story.</summary>
@@ -719,7 +735,11 @@ namespace AsAboveSoBelow
                     case TransitRefusal.NoLinkChain:
                         return "no chain of links reaches the target island ("
                             + lastDestCompCount + " approach island"
-                            + (lastDestCompCount == 1 ? "" : "s") + " tried)";
+                            + (lastDestCompCount == 1 ? "" : "s") + " tried)"
+                            + (lastDestCompsText != null
+                                ? " | sought " + lastDestCompsText : string.Empty)
+                            + (lastAnchorCompsText != null
+                                ? " | anchors " + lastAnchorCompsText : string.Empty);
                     default:
                         return "no reason recorded";
                 }
@@ -935,6 +955,38 @@ namespace AsAboveSoBelow
             if (n == 0)
             {
                 return false;
+            }
+
+            // Which island each anchor's OWN CELL sits in, against which islands we are
+            // seeking. A `-1` here is an anchor the planner cannot see (see the field's
+            // banner); anything else that simply fails to overlap is an honest no-route.
+            if (ABV2Debug.LogTransit)
+            {
+                var da = new System.Text.StringBuilder();
+                foreach (int c in destComps)
+                {
+                    if (da.Length > 0)
+                    {
+                        da.Append(", ");
+                    }
+                    da.Append("isl ").Append(c);
+                }
+                lastDestCompsText = "{" + da + "}";
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < n; i++)
+                {
+                    if (sb.Length > 0)
+                    {
+                        sb.Append(", ");
+                    }
+                    sb.Append(nodes[i].Position).Append("=isl ").Append(comps[i]);
+                }
+                lastAnchorCompsText = "{" + sb + "}";
+            }
+            else
+            {
+                lastDestCompsText = null;
+                lastAnchorCompsText = null;
             }
 
             // ---- estimates that start as straight lines and get verified ----------
