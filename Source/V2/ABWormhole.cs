@@ -496,8 +496,30 @@ namespace AsAboveSoBelow
         /// `CaresAboutForbidden` - which touches host faction, mental state, slave rebellion
         /// and mech state - on the inside of a loop over every wormhole pair.
         /// </summary>
+        /// <param name="destTarget">
+        /// THE JOB'S REAL TARGET, Thing and all, when the caller has one.
+        ///
+        /// ⚠⚠ A BARE CELL IS NOT THE SAME QUESTION AS THE THING STANDING ON IT, and treating
+        /// them as interchangeable was #787. The exact-mode verification below probes the
+        /// destination leg with a real path, and vanilla's Touch end-mode consults the TARGET
+        /// THING to decide whether a diagonal corner approach is allowed:
+        /// TouchPathEndModeUtility.IsCornerTouchAllowed_NewTemp waves the corner through when
+        /// the target IsConsideredEdificeForCornerTouch (an edifice that holds roof - which
+        /// every mineable rock is). Given only a cell, LocalTargetInfo.Thing is null, that
+        /// exemption cannot apply, and a corner whose two flanks are solid is refused.
+        ///
+        /// Field case: target (92,0,175), its ONLY standable neighbour (91,0,174) diagonal
+        /// with both flanks Marble. WorkGiver_Miner's own CanReach said yes (it passes the
+        /// rock Thing), so the job was handed out; our probe passed the cell, got NOT FOUND,
+        /// excluded the only link pair, and reported "no chain of links reaches the target
+        /// island" - 226 times in one session - for a trip the pawn could actually make.
+        ///
+        /// Omit it and the old cell-only behaviour is used, which is right for callers that
+        /// genuinely have no thing (a goto cell, the distance estimators).
+        /// </param>
         public static bool TryGetTransit(Map map, IntVec3 from, IntVec3 to, Pawn pawn,
-            out Building_Door near, out Building_Door far)
+            out Building_Door near, out Building_Door far,
+            LocalTargetInfo destTarget = default(LocalTargetInfo))
         {
             near = null;
             far = null;
@@ -551,7 +573,7 @@ namespace AsAboveSoBelow
             if (compTo < 0)
             {
                 return TryGetTransitToTouch(map, from, to, compFrom, forbidAware, list,
-                    pawn, exact, out near, out far);
+                    pawn, exact, destTarget, out near, out far);
             }
             if (compFrom == compTo)
             {
@@ -563,7 +585,7 @@ namespace AsAboveSoBelow
             var destComps = new HashSet<int> { compTo };
             lastDestCompCount = 1;
             if (TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
-                    pawn, exact, out near, out far))
+                    pawn, exact, destTarget, out near, out far))
             {
                 return true;
             }
@@ -648,8 +670,10 @@ namespace AsAboveSoBelow
                 }
             }
             lastPlanTotal = float.MaxValue;
+            // No destTarget: estimate mode never verifies (exact: false), so the Thing would
+            // not be consulted even if we had one here.
             if (!TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware, pawn,
-                    exact: false, out _, out _))
+                    exact: false, default(LocalTargetInfo), out _, out _))
             {
                 return false;
             }
@@ -818,7 +842,7 @@ namespace AsAboveSoBelow
         /// </summary>
         private static bool TryGetTransitToTouch(Map map, IntVec3 from, IntVec3 to,
             int compFrom, bool forbidAware, List<Pair> list, Pawn pawn, bool exact,
-            out Building_Door near, out Building_Door far)
+            LocalTargetInfo destTarget, out Building_Door near, out Building_Door far)
         {
             near = null;
             far = null;
@@ -864,7 +888,7 @@ namespace AsAboveSoBelow
             }
             lastDestCompCount = destComps.Count;
             if (TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
-                    pawn, exact, out near, out far))
+                    pawn, exact, destTarget, out near, out far))
             {
                 return true;
             }
@@ -932,7 +956,8 @@ namespace AsAboveSoBelow
         /// </summary>
         private static bool TryPlanFirstHop(Map map, List<Pair> list, IntVec3 from,
             IntVec3 to, int compFrom, HashSet<int> destComps, bool forbidAware, Pawn pawn,
-            bool exact, out Building_Door near, out Building_Door far)
+            bool exact, LocalTargetInfo destTarget, out Building_Door near,
+            out Building_Door far)
         {
             near = null;
             far = null;
@@ -1166,8 +1191,12 @@ namespace AsAboveSoBelow
                 if (destComps.Contains(comps[bestFi]) && !seedDone[bestFi])
                 {
                     seedDone[bestFi] = true;
+                    // ⚠ THE THING, NOT THE CELL. See the destTarget parameter's banner on
+                    // TryGetTransit: probing a bare cell asks vanilla a different Touch
+                    // question than the job asked, and refuses a diagonal approach the job
+                    // considers legal.
                     float real = RealPathLen(map, pawn, nodes[bestFi].Position,
-                        new LocalTargetInfo(to));
+                        ProbeTarget(map, to, destTarget));
                     if (real < 0f)
                     {
                         if (ABV2Debug.LogTransit)
@@ -1327,6 +1356,26 @@ namespace AsAboveSoBelow
         /// cross-band pair ever slipped in it would come back NotFound, which degrades to
         /// "keep the estimate" - safe.
         /// </summary>
+        /// <summary>
+        /// The destination to hand a verification probe: the job's real target when we were
+        /// given one that actually stands on this cell, else the bare cell.
+        ///
+        /// The occupied-rect test rather than a Position compare, because a multi-cell target
+        /// is addressed by any of its cells and Position is only the centre; and the spawned +
+        /// same-map tests because a stale LocalTargetInfo must degrade to the old behaviour
+        /// rather than path at a despawned thing.
+        /// </summary>
+        private static LocalTargetInfo ProbeTarget(Map map, IntVec3 to,
+            LocalTargetInfo destTarget)
+        {
+            Thing t = destTarget.HasThing ? destTarget.Thing : null;
+            if (t != null && t.Spawned && t.Map == map && t.OccupiedRect().Contains(to))
+            {
+                return destTarget;
+            }
+            return new LocalTargetInfo(to);
+        }
+
         private static float RealPathLen(Map map, Pawn pawn, IntVec3 start,
             LocalTargetInfo target)
         {

@@ -900,8 +900,13 @@ namespace AsAboveSoBelow
             // identical stack signature, so a log-grouping monitor folds them into a single
             // class and only the first is ever seen - which is exactly what happened while
             // chasing this: "wants ..." arrived and the outcome line never did.
+            // `dest` AND NOT `destCell`: the planner's exact-mode verification probes the
+            // destination leg with a real path, and vanilla's Touch end-mode consults the
+            // target THING to decide whether a diagonal corner approach is legal. Handing it
+            // the cell alone asked a stricter question than the job asked and refused trips
+            // the pawn could make (#787).
             bool got = ABWormhole.TryGetTransit(map, pawn.Position, destCell, pawn,
-                out Building_Door near, out Building_Door far);
+                out Building_Door near, out Building_Door far, dest);
             // The JOB is the single most useful field here and was missing. Without it a
             // transit line cannot be told apart from an idle pawn commuting across a band to
             // wander - which is a bug - versus a pawn crossing to haul or eat, which is the

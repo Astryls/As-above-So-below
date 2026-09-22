@@ -263,8 +263,11 @@ namespace AsAboveSoBelow
                     sb.AppendLine("    >> SAME BAND, DIFFERENT ISLAND: phase 3 SHOULD segment "
                         + "this. See the transit line below.");
                 }
+                // Pass `dest`, not just the cell: the probe must ask the router EXACTLY what
+                // the pather asks it, or it reports a refusal the real trip would not get
+                // (see the destTarget banner on ABWormhole.TryGetTransit).
                 bool gotTransit = ABWormhole.TryGetTransit(map, pawn.Position, c, pawn,
-                    out Building_Door tNear, out Building_Door tFar);
+                    out Building_Door tNear, out Building_Door tFar, dest);
                 sb.AppendLine("  TryGetTransit = " + (gotTransit
                     ? ("YES via " + tNear.Position + " (comp "
                        + ABBandComponents.ComponentOf(map, tNear.Position, forbidAware) + ") -> "

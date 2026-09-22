@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "Run #8 on build 0032: one stuck-probe reading on a miner refusing a cross-band designation should name the root cause of #787.",
+      "cause": "Run #8 named #787: the planner's verification probe paths to a bare cell, so vanilla's corner-touch exemption for edifices cannot apply and a diagonal-only mining approach is refused. The fixed stuck probe showed it in one reading."
+    },
+    {
+      "symptom": "Fixing the three defects in AB2: why is this pawn stuck: hardcoded refusal reason, a same-band verdict on cross-band pairs, and printing the pawn's neighbours instead of the destination's.",
+      "cause": "Stuck probe fixed at build 0032: it asks the router for the real refusal reason, no longer calls a cross-band NOT FOUND \"the re-issue loop\", and prints the destination's neighbours with island ids instead of the pawn's."
+    },
+    {
       "symptom": "Run #7 on build 0031: one cross-band mining refusal is all it takes to settle #787, now that the anchor islands are printed alongside the islands sought.",
       "cause": "#787 mechanism found: the planner drops its only link because the destination-leg probe fails, while the island flood calls that target touchable from the ladder's island. Root cause unnamed, four theories dead. Fix the probe next."
     },
