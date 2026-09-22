@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Second test run on build 0026: confirm the Giddy-Up auto-mount bridge and the two CE turret seams actually bind and fire, using the new per-outcome logging that run #10 lacked.",
+      "cause": "Run #12: the CE turret range refusal is fixed and confirmed in game. Downward fire is a separate bug — the parked shot solution comes back inverted and the round launches on the shooter's own band. Filed #702; #121 back to In progress."
+    },
+    {
       "symptom": "Two items: GiddyUp mounting picks animals across the map because our cross-band distance estimate is not reaching its scoring path, and a scoping pass on what fuller Combat Extended support would actually take.",
       "cause": "Giddy-Up auto-mount fix and two CE turret seams written, green at build 0026. Run #10 was clean but exercised neither, and turrets still report range trouble; 0026 adds the per-outcome logging that run lacked. #689 and #121 in Testing."
     },
