@@ -1,55 +1,64 @@
 {
   "entries": [
     {
+      "symptom": "Run #9 on build 0035: verify the #787 fix with the new diagonal-only designator, and take the two unproven compat seams (#782, #783) while the map is up.",
+      "cause": "Run #9 clean: 0 refusals, 15 cross-band mining transits, 0 errors. #784 and #787 to Shipped. #782 and #783 stay in Testing: their code ships in this release but neither seam has ever fired.",
+      "version": "1.5.3"
+    },
+    {
+      "symptom": "Adding a dev action that finds and designates a diagonal-only mining target, so #787 can be set up deterministically instead of hoping the mining frontier produces one.",
+      "cause": "Added \"AB2: designate a diagonal-only mine target\" at build 0035. It finds the #787 shape on the viewed band, or says why that band cannot produce one. Designates only, no carving, so a pass is a pass on a real configuration.",
+      "version": "1.5.3"
+    },
+    {
       "symptom": "Fixing #787 properly: threading the real LocalTargetInfo from TrySegment through TryGetTransit and TryPlanFirstHop so the verification probe asks the same Touch question the job did.",
-      "cause": "#787 fixed at build 0033. The verification probe got a bare cell, so vanilla's corner-touch exemption for edifices could not apply and a diagonal-only mining approach was refused. The job's real target is threaded through now."
+      "cause": "#787 fixed at build 0033. The verification probe got a bare cell, so vanilla's corner-touch exemption for edifices could not apply and a diagonal-only mining approach was refused. The job's real target is threaded through now.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Run #8 on build 0032: one stuck-probe reading on a miner refusing a cross-band designation should name the root cause of #787.",
-      "cause": "Run #8 named #787: the planner's verification probe paths to a bare cell, so vanilla's corner-touch exemption for edifices cannot apply and a diagonal-only mining approach is refused. The fixed stuck probe showed it in one reading."
+      "cause": "Run #8 named #787: the planner's verification probe paths to a bare cell, so vanilla's corner-touch exemption for edifices cannot apply and a diagonal-only mining approach is refused. The fixed stuck probe showed it in one reading.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Fixing the three defects in AB2: why is this pawn stuck: hardcoded refusal reason, a same-band verdict on cross-band pairs, and printing the pawn's neighbours instead of the destination's.",
-      "cause": "Stuck probe fixed at build 0032: it asks the router for the real refusal reason, no longer calls a cross-band NOT FOUND \"the re-issue loop\", and prints the destination's neighbours with island ids instead of the pawn's."
+      "cause": "Stuck probe fixed at build 0032: it asks the router for the real refusal reason, no longer calls a cross-band NOT FOUND \"the re-issue loop\", and prints the destination's neighbours with island ids instead of the pawn's.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Run #7 on build 0031: one cross-band mining refusal is all it takes to settle #787, now that the anchor islands are printed alongside the islands sought.",
-      "cause": "#787 mechanism found: the planner drops its only link because the destination-leg probe fails, while the island flood calls that target touchable from the ladder's island. Root cause unnamed, four theories dead. Fix the probe next."
+      "cause": "#787 mechanism found: the planner drops its only link because the destination-leg probe fails, while the island flood calls that target touchable from the ladder's island. Root cause unnamed, four theories dead. Fix the probe next.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Adding the missing log line to the Smarter Deconstruction roof-scan clamp, then one run to settle #782, #783 and #787 together.",
-      "cause": "Roof-scan clamp now reports itself, confirmed running in run #6 but never at a seam (#783). #787 narrowed to one branch: all 12 refusals are \"no link chain\". Build 0031 prints the anchor islands to name it."
+      "cause": "Roof-scan clamp now reports itself, confirmed running in run #6 but never at a seam (#783). #787 narrowed to one branch: all 12 refusals are \"no link chain\". Build 0031 prints the anchor islands to name it.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Diagnosing #787: 93 cross-band mining jobs planned to targets the transit planner cannot route to. Finding out whether the planner is wrong, the work scanner is, or neither.",
-      "cause": "#787 is not yet fixable: \"transit=NONE\" was five different answers in one word, three of them the planner being correct. Build 0029 makes the log say which, so one run now settles it. Also moved an orphaned doc block back onto its method."
+      "cause": "#787 is not yet fixable: \"transit=NONE\" was five different answers in one word, three of them the planner being correct. Build 0029 makes the log say which, so one run now settles it. Also moved an orphaned doc block back onto its method.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Scoping cross-level compat for Smarter Deconstruction and Mining, Smarter Construction and Common Sense: players report pawns stopping work or refusing to traverse levels with these installed.",
-      "cause": "Common Sense cross-level bill diversion fixed and verified in game, 21 corrections (#784). Smarter Construction and Smarter Deconstruction bound but never provoked, back to Confirmed with repros (#782, #783). Filed #787, ours not theirs."
+      "cause": "Common Sense cross-level bill diversion fixed and verified in game, 21 corrections (#784). Smarter Construction and Smarter Deconstruction bound but never provoked, back to Confirmed with repros (#782, #783). Filed #787, ours not theirs.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Second test run on build 0026: confirm the Giddy-Up auto-mount bridge and the two CE turret seams actually bind and fire, using the new per-outcome logging that run #10 lacked.",
-      "cause": "Run #12: the CE turret range refusal is fixed and confirmed in game. Downward fire is a separate bug — the parked shot solution comes back inverted and the round launches on the shooter's own band. Filed #702; #121 back to In progress."
+      "cause": "Run #12: the CE turret range refusal is fixed and confirmed in game. Downward fire is a separate bug — the parked shot solution comes back inverted and the round launches on the shooter's own band. Filed #702; #121 back to In progress.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Two items: GiddyUp mounting picks animals across the map because our cross-band distance estimate is not reaching its scoring path, and a scoping pass on what fuller Combat Extended support would actually take.",
-      "cause": "Giddy-Up auto-mount fix and two CE turret seams written, green at build 0026. Run #10 was clean but exercised neither, and turrets still report range trouble; 0026 adds the per-outcome logging that run lacked. #689 and #121 in Testing."
+      "cause": "Giddy-Up auto-mount fix and two CE turret seams written, green at build 0026. Run #10 was clean but exercised neither, and turrets still report range trouble; 0026 adds the per-outcome logging that run lacked. #689 and #121 in Testing.",
+      "version": "1.5.3"
     },
     {
       "symptom": "Investigating reports that every map is treated as orbital since 1.4.2, so basements are refused everywhere. Tracing the isSpace tile check in ABMapSizeLimit/ABOrbitRules.",
       "cause": "1.5.1 ready: the setup screen no longer calls every colony an orbital start. It read Core's ScenarioBase Orbit layer declaration, which every scenario inherits under Odyssey, as a start. Verified in run #120; card #650 closed.",
       "version": "1.5.2"
-    },
-    {
-      "symptom": "Verifying the Progress Renderer bridge in game. Capture confirmed correct in run #114 (pinned band 3 of 4, square single-level image); fixing the settings control, which was placed past the scroll view's first-frame cutoff.",
-      "cause": "Progress Renderer support verified in game and shippable (build 0021). Capture is one square level, camera no longer moves during a render, settings control moved to the top of the Visuals tab. 1.4.3 changelog updated.",
-      "version": "1.5.0"
-    },
-    {
-      "symptom": "Adding Progress Renderer compatibility: its map-render captures the whole banded stack, so working out how to scope its camera/bounds to one level.",
-      "cause": "Progress Renderer bridge written, building green (0019): captures are pinned to a fixed band and the rect comes from synthesised corner markers, so a timelapse is one square level, not a stack Unity cannot allocate. Not yet launched.",
-      "version": "1.5.0"
     }
   ]
 }
