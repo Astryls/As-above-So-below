@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Scoping cross-level compat for Smarter Deconstruction and Mining, Smarter Construction and Common Sense: players report pawns stopping work or refusing to traverse levels with these installed.",
+      "cause": "Common Sense cross-level bill diversion fixed and verified in game, 21 corrections (#784). Smarter Construction and Smarter Deconstruction bound but never provoked, back to Confirmed with repros (#782, #783). Filed #787, ours not theirs."
+    },
+    {
       "symptom": "Second test run on build 0026: confirm the Giddy-Up auto-mount bridge and the two CE turret seams actually bind and fire, using the new per-outcome logging that run #10 lacked.",
       "cause": "Run #12: the CE turret range refusal is fixed and confirmed in game. Downward fire is a separate bug — the parked shot solution comes back inverted and the round launches on the shooter's own band. Filed #702; #121 back to In progress."
     },

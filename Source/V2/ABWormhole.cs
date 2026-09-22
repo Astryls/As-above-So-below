@@ -501,8 +501,11 @@ namespace AsAboveSoBelow
         {
             near = null;
             far = null;
+            lastRefusal = TransitRefusal.None;
+            lastDestCompCount = 0;
             if (map == null || !byMap.TryGetValue(map, out List<Pair> list) || list.Count == 0)
             {
+                lastRefusal = TransitRefusal.NoPairsOnMap;
                 return false;
             }
             bool forbidAware = ABBandComponents.RespectsForbiddenDoors(pawn);
@@ -525,6 +528,7 @@ namespace AsAboveSoBelow
             {
                 // The PAWN has no island: standing somewhere unwalkable, off-band, carried,
                 // or mid-spawn. Nothing to route FROM.
+                lastRefusal = TransitRefusal.PawnHasNoIsland;
                 return false;
             }
 
@@ -552,33 +556,21 @@ namespace AsAboveSoBelow
             if (compFrom == compTo)
             {
                 // Same island: an ordinary intra-band path. Not our business.
+                lastRefusal = TransitRefusal.SameIsland;
                 return false;
             }
             // §94: the walkable-destination case seeds the planner with one island.
             var destComps = new HashSet<int> { compTo };
-            return TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
-                pawn, exact, out near, out far);
+            lastDestCompCount = 1;
+            if (TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
+                    pawn, exact, out near, out far))
+            {
+                return true;
+            }
+            lastRefusal = TransitRefusal.NoLinkChain;
+            return false;
         }
 
-        /// <summary>
-        /// Route to a target that is ITSELF UNWALKABLE - rock being mined, a wall being
-        /// deconstructed, anything attacked in place. A pawn never stands on such a cell; it
-        /// stands on one of the 8 neighbours, exactly as `PathEndMode.Touch` does. So the
-        /// destination island is the island of an ADJACENT WALKABLE cell, not of the target.
-        ///
-        /// ⚠ IF ANY ADJACENT ISLAND IS THE PAWN'S OWN, THERE IS NOTHING TO SEGMENT and we
-        /// must say so. The pawn can already stand next to the target without a staircase,
-        /// and routing it through one would send a miner on a tour of the colony to reach
-        /// rock at its feet. This is the same soundness rule as `ConsiderHop`'s near-anchor
-        /// check, applied to the far end.
-        ///
-        /// ⚠ NEIGHBOURS MUST BE IN THE TARGET'S OWN BAND. Bands are slices of one Map along
-        /// +z, so the cell "one north" of a target on a band edge is a DIFFERENT LEVEL that
-        /// merely shares an x/z edge. Standing there touches nothing.
-        ///
-        /// Cost: only ever runs when the target is unwalkable, which is precisely the case
-        /// that previously returned false immediately. Walkable destinations are untouched.
-        /// </summary>
         /// <summary>
         /// The estimated WALK LENGTH of a cross-island trip, in cells, for consumers that
         /// rank candidates by distance: food optimality, chair search, "closest thing".
@@ -670,6 +662,70 @@ namespace AsAboveSoBelow
         /// after the call, on the same thread.</summary>
         private static float lastPlanTotal = float.MaxValue;
 
+        /// <summary>
+        /// WHY THE LAST <see cref="TryGetTransit(Map,IntVec3,IntVec3,Pawn,out Building_Door,out Building_Door)"/>
+        /// SAID NO. There are five distinct reasons and they mean completely different things:
+        /// three are the planner being RIGHT, one is a map with no stairs yet, and one is the
+        /// only one that can be a defect. The log line used to print the single word "NONE"
+        /// for all of them.
+        ///
+        /// That cost a whole investigation. A test run produced 93 refusals on cross-band
+        /// mining jobs and the log could not say whether the rock was walled in (correct), the
+        /// pawn could already stand next to it (correct), or no chain of stairs reached the
+        /// island it sits on (worth chasing) - so the only honest verdict on 93 lines was
+        /// "unknown", and the question had to go back on the board as a card (#787).
+        ///
+        /// ⚠ READ IT IMMEDIATELY AFTER THE CALL, ON THE SAME THREAD. Same contract as
+        /// <see cref="lastPlanTotal"/>: TryEstimateTrip runs the same planner from scoring
+        /// loops and will overwrite this. It is a diagnostic, never a control input - nothing
+        /// may branch on it.
+        /// </summary>
+        private enum TransitRefusal
+        {
+            None,
+            NoPairsOnMap,
+            PawnHasNoIsland,
+            SameIsland,
+            TouchableFromPawnIsland,
+            TouchNoStandableNeighbour,
+            NoLinkChain,
+        }
+
+        private static TransitRefusal lastRefusal;
+
+        /// <summary>How many destination islands the planner was seeded with, for the
+        /// NoLinkChain case. One means a single approach; several means a target touchable
+        /// from more than one room and none of them reachable, which is a different story.</summary>
+        private static int lastDestCompCount;
+
+        /// <summary>The refusal in words, for the transit log line. Phrased so the reader can
+        /// tell a correct refusal from a suspect one without opening this file.</summary>
+        internal static string LastRefusalText
+        {
+            get
+            {
+                switch (lastRefusal)
+                {
+                    case TransitRefusal.NoPairsOnMap:
+                        return "no link pairs on this map";
+                    case TransitRefusal.PawnHasNoIsland:
+                        return "pawn is not standing on a walkable island";
+                    case TransitRefusal.SameIsland:
+                        return "same island, nothing to segment";
+                    case TransitRefusal.TouchableFromPawnIsland:
+                        return "already touchable from the pawn's own island";
+                    case TransitRefusal.TouchNoStandableNeighbour:
+                        return "target has no standable neighbour in its own band";
+                    case TransitRefusal.NoLinkChain:
+                        return "no chain of links reaches the target island ("
+                            + lastDestCompCount + " approach island"
+                            + (lastDestCompCount == 1 ? "" : "s") + " tried)";
+                    default:
+                        return "no reason recorded";
+                }
+            }
+        }
+
         private static Building_Door lastPlanSeedAnchor;
 
         private static float lastPlanSeedLeg;
@@ -716,6 +772,30 @@ namespace AsAboveSoBelow
             }
         }
 
+        /// <summary>
+        /// Route to a target that is ITSELF UNWALKABLE - rock being mined, a wall being
+        /// deconstructed, anything attacked in place. A pawn never stands on such a cell; it
+        /// stands on one of the 8 neighbours, exactly as `PathEndMode.Touch` does. So the
+        /// destination island is the island of an ADJACENT WALKABLE cell, not of the target.
+        ///
+        /// ⚠ IF ANY ADJACENT ISLAND IS THE PAWN'S OWN, THERE IS NOTHING TO SEGMENT and we
+        /// must say so. The pawn can already stand next to the target without a staircase,
+        /// and routing it through one would send a miner on a tour of the colony to reach
+        /// rock at its feet. This is the same soundness rule as `ConsiderHop`'s near-anchor
+        /// check, applied to the far end.
+        ///
+        /// ⚠ NEIGHBOURS MUST BE IN THE TARGET'S OWN BAND. Bands are slices of one Map along
+        /// +z, so the cell "one north" of a target on a band edge is a DIFFERENT LEVEL that
+        /// merely shares an x/z edge. Standing there touches nothing.
+        ///
+        /// Cost: only ever runs when the target is unwalkable, which is precisely the case
+        /// that previously returned false immediately. Walkable destinations are untouched.
+        ///
+        /// ⚠ THIS DOC BLOCK USED TO SIT ABOVE TryEstimateTrip, stacked on top of that
+        /// method's own summary with no method between them, so the file read as though
+        /// TryEstimateTrip were the touch resolver and this method were undocumented. Moved
+        /// back where it belongs 2026-09-22 while chasing #787.
+        /// </summary>
         private static bool TryGetTransitToTouch(Map map, IntVec3 from, IntVec3 to,
             int compFrom, bool forbidAware, List<Pair> list, Pawn pawn, bool exact,
             out Building_Door near, out Building_Door far)
@@ -745,6 +825,7 @@ namespace AsAboveSoBelow
                 if (cn == compFrom)
                 {
                     // Already touchable from the pawn's own island: no transit wanted.
+                    lastRefusal = TransitRefusal.TouchableFromPawnIsland;
                     return false;
                 }
                 if (destComps == null)
@@ -755,10 +836,20 @@ namespace AsAboveSoBelow
             }
             if (destComps == null)
             {
+                // The target is walled in: no cell beside it, in its own band, is standable.
+                // Nothing can route here and nothing should try - vanilla's own Touch
+                // reachability reaches the same verdict from the region graph.
+                lastRefusal = TransitRefusal.TouchNoStandableNeighbour;
                 return false;
             }
-            return TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
-                pawn, exact, out near, out far);
+            lastDestCompCount = destComps.Count;
+            if (TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
+                    pawn, exact, out near, out far))
+            {
+                return true;
+            }
+            lastRefusal = TransitRefusal.NoLinkChain;
+            return false;
         }
 
         /// <summary>

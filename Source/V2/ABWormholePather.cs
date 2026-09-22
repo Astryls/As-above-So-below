@@ -923,7 +923,12 @@ namespace AsAboveSoBelow
                     + " | pairs=" + ABWormhole.PairCount(map)
                     + " | transit=" + (got
                         ? ("YES via " + near.Position + " -> " + far.Position)
-                        : "NONE (pawn will try to walk it and fail)"));
+                        // ⚠ THE REASON IS THE WHOLE VALUE OF THIS BRANCH. "NONE" on its own
+                        // is five different answers wearing one word, three of them the
+                        // planner being correct and one of them a genuine defect, and a run
+                        // that produced 93 of these could only be filed as "unknown" (#787).
+                        : ("NONE - " + ABWormhole.LastRefusalText
+                            + "; pawn will try to walk it and fail")));
             }
             if (!got)
             {
