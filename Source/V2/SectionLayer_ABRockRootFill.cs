@@ -32,6 +32,15 @@ namespace AsAboveSoBelow
     ///    that ground; for a bare ledge, the rock's own rough stone (the ledge field the cap
     ///    layer draws beside it). This is option A of .circinus/mockups/rock-edge-fill.html:
     ///    the corners open onto the drop, exactly as vanilla rock opens onto its ground.
+    ///    Where the open neighbour is a LEDGE and the cap tiles ledges with rock (option 3,
+    ///    SectionLayer_ABMountainCap.LedgeRockTile), the fill is that ledge's fully linked
+    ///    atlas tile instead of rough stone, so the wall's corner continues the ledge.
+    ///
+    /// 3. LEDGES under option 3: the cap's rock tile on an open mass cell is transparent past
+    ///    its outline too, and AB_MountainTop showed through black at every rounded rim
+    ///    corner: the square shadows in the operator's level +2 review. The LEDGE half paints
+    ///    the level below there (TryPickLedgeGround) at the cap's drop-fan tone, so the drop
+    ///    shadow continues unbroken from the outline.
     ///
     /// Ordering is by render QUEUE, not altitude (the see-below lesson): ground sits one
     /// step above AB_MountainTop's own terrain queue, so it covers the black and nothing
@@ -188,6 +197,27 @@ namespace AsAboveSoBelow
             return clone;
         }
 
+        private static readonly Dictionary<Material, Material> tileClones =
+            new Dictionary<Material, Material>();
+
+        /// <summary>An atlas sub-material re-queued to the ground queue, so it sits under the
+        /// wall sprite like every other root fill. Keyed on the pool's sub-material, which
+        /// MaterialAtlasPool already caches per atlas and link mask.</summary>
+        private static Material TileClone(Material source)
+        {
+            if (source == null)
+            {
+                return null;
+            }
+            if (tileClones.TryGetValue(source, out Material clone))
+            {
+                return clone;
+            }
+            clone = new Material(source) { renderQueue = GroundQueue };
+            tileClones[source] = clone;
+            return clone;
+        }
+
         private static Color32 CurrentShade()
         {
             Color32 c = MatBases.SunShadow.color;
@@ -230,11 +260,37 @@ namespace AsAboveSoBelow
                     {
                         IntVec3 c = new IntVec3(x, 0, z);
                         Building b = edifices[indices.CellToIndex(c)];
-                        if (b == null || fog.IsFogged(c))
+                        if (fog.IsFogged(c))
                         {
                             continue;
                         }
                         if (banded && bands.InGutter(c))
+                        {
+                            continue;
+                        }
+                        bool rockEdifice = b != null && (b.def.mineable
+                            || (b.def.building != null && b.def.building.isNaturalRock));
+
+                        // LEDGE: an open mass cell under the cap's rock tile (option 3).
+                        if (!rockEdifice && banded
+                            && SectionLayer_ABMountainCap.LedgeRockTile
+                            && bands.LevelOf(c) > 0
+                            && IsOpenLedge(terrain.TerrainAt(c), mountainTop)
+                            && TryPickLedgeGround(map, bands, terrain, mountainTop, c,
+                                out TerrainDef lDef, out IntVec3 lCell, out bool fromDrop))
+                        {
+                            Material src = terrain.GetMaterial(lDef,
+                                lCell.IsValid && lCell.IsPolluted(map) && lDef.graphicPolluted != BaseContent.BadGraphic,
+                                lCell.IsValid ? terrain.ColorAt(lCell) : null);
+                            Material mat = GroundClone(src);
+                            if (mat != null)
+                            {
+                                AddQuad(GetSubMesh(mat), c, groundAlt, fromDrop ? DropTone : White);
+                                any = true;
+                            }
+                        }
+
+                        if (b == null)
                         {
                             continue;
                         }
@@ -246,16 +302,28 @@ namespace AsAboveSoBelow
                             && terrain.TerrainAt(c) == mountainTop
                             && IsExposedEdge(map, bands, banded, edifices, indices, roofs, c)
                             && TryPickGround(map, bands, terrain, b, c, out TerrainDef gDef,
-                                out IntVec3 gCell))
+                                out IntVec3 gCell, out Material gTile))
                         {
-                            Material src = terrain.GetMaterial(gDef,
-                                gCell.IsValid && gCell.IsPolluted(map) && gDef.graphicPolluted != BaseContent.BadGraphic,
-                                gCell.IsValid ? terrain.ColorAt(gCell) : null);
-                            Material mat = GroundClone(src);
-                            if (mat != null)
+                            if (gTile != null)
                             {
-                                AddQuad(GetSubMesh(mat), c, groundAlt, new Color32(255, 255, 255, 255));
-                                any = true;
+                                Material tm = TileClone(gTile);
+                                if (tm != null)
+                                {
+                                    AddUvQuad(GetSubMesh(tm), c, groundAlt, White);
+                                    any = true;
+                                }
+                            }
+                            else
+                            {
+                                Material src = terrain.GetMaterial(gDef,
+                                    gCell.IsValid && gCell.IsPolluted(map) && gDef.graphicPolluted != BaseContent.BadGraphic,
+                                    gCell.IsValid ? terrain.ColorAt(gCell) : null);
+                                Material mat = GroundClone(src);
+                                if (mat != null)
+                                {
+                                    AddQuad(GetSubMesh(mat), c, groundAlt, White);
+                                    any = true;
+                                }
                             }
                         }
 
@@ -388,6 +456,81 @@ namespace AsAboveSoBelow
             return false;
         }
 
+        private static readonly Color32 White = new Color32(255, 255, 255, 255);
+
+        /// <summary>The mountain cap's drop-off fan starts at this tone (its EdgeShadowed) on
+        /// the air side of the rim. Ground drawn under a rim tile's transparent edge at the
+        /// same tone makes the shadow run on unbroken from the black outline, instead of
+        /// starting at the square cell line with a lit sliver or a dark notch inside it.</summary>
+        private static readonly Color32 DropTone = new Color32(195, 195, 195, 255);
+
+        /// <summary>Open mass ground the cap tiles with rock: bare mountain top, or the floor a
+        /// mined sky wall leaves behind. The cap's own IsMassCell rule minus the edifice half,
+        /// which the caller has already excluded.</summary>
+        private static bool IsOpenLedge(TerrainDef t, TerrainDef mountainTop)
+        {
+            return t != null && (t == mountainTop || ABMinedRockLookup.TryGetMinedRockDef(t, out _));
+        }
+
+        /// <summary>
+        /// The LEDGE half (option 3 of .circinus/mockups/ledge-rim.html, built with
+        /// SectionLayer_ABMountainCap.LedgeRockTile). The cap now tiles every open mass cell
+        /// with the rock atlas and draws no field under it, so the tile's transparent edge and
+        /// rounded corners show whatever the terrain layer drew: AB_MountainTop, near black.
+        /// That is the dark square behind every rounded rim corner, the same fault the wall
+        /// half fixes for standing rock.
+        ///
+        /// Only the neighbours the tile does NOT link to are candidates, because only those
+        /// sides are transparent: mass and plateau ground link (the cap's Linked rule), so a
+        /// rim is filled from the drop it faces and never from the plateau behind it. A
+        /// see-through neighbour gives the ground its own view shows, flagged fromDrop so the
+        /// caller draws it at the drop fan's tone. Any other unlinked neighbour (a laid floor,
+        /// a rooftop) gives its own terrain at full tone.
+        /// </summary>
+        internal static bool TryPickLedgeGround(Map map, ABBandMap bands, TerrainGrid terrain,
+            TerrainDef mountainTop, IntVec3 c, out TerrainDef def, out IntVec3 sample, out bool fromDrop)
+        {
+            def = null;
+            sample = IntVec3.Invalid;
+            fromDrop = false;
+            int band = bands.BandOf(c);
+            for (int i = 0; i < Search.Length; i++)
+            {
+                IntVec3 n = c + Search[i];
+                if (!n.InBounds(map) || bands.InGutter(n) || bands.BandOf(n) != band)
+                {
+                    continue;
+                }
+                if (SectionLayer_ABMountainCap.Linked(map, terrain, mountainTop, n))
+                {
+                    continue;
+                }
+                TerrainDef tn = terrain.TerrainAt(n);
+                if (tn == null)
+                {
+                    continue;
+                }
+                if (ABBands.ShowsBelow(tn))
+                {
+                    if (TryGroundSeenThrough(map, bands, terrain, mountainTop, c, n, null,
+                        out def, out sample))
+                    {
+                        fromDrop = true;
+                        return true;
+                    }
+                    continue;
+                }
+                if (tn.dontRender)
+                {
+                    continue;
+                }
+                def = tn;
+                sample = n;
+                return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// Option A: what the open cell beside this wall shows, applied under the wall.
         /// First non-rock neighbour in Search order decides:
@@ -396,17 +539,20 @@ namespace AsAboveSoBelow
         ///    on under the corner as it would on that level. A sky mass there substitutes
         ///    this rock's own rough stone; a see-through cell there (cannot normally happen,
         ///    but a mined column could) falls back to the neighbour's own resolved ground.
-        ///  - bare ledge (AB_MountainTop, no rock): the rock's rough stone, which is what the
-        ///    mountain-cap field paints on that ledge.
+        ///  - bare ledge (AB_MountainTop or a mined floor, no rock): with option 3 on, the
+        ///    cap's fully linked rock tile for that ledge, returned in <paramref name="tile"/>
+        ///    (def is then null); otherwise the rock's rough stone, which is what the
+        ///    mountain-cap field paints there.
         ///  - anything else (plateau, floors, rooftops): that cell's own terrain.
         /// World-position-sampled terrain shaders make each of these continue seamlessly
         /// from the neighbour, since both are drawn at this level's coordinates.
         /// </summary>
         internal static bool TryPickGround(Map map, ABBandMap bands, TerrainGrid terrain, Building b,
-            IntVec3 c, out TerrainDef def, out IntVec3 sample)
+            IntVec3 c, out TerrainDef def, out IntVec3 sample, out Material tile)
         {
             def = null;
             sample = IntVec3.Invalid;
+            tile = null;
             TerrainDef mountainTop = ABDefOf.AB_MountainTop;
             TerrainDef rough = b.def.building?.naturalTerrain;
             int band = bands.BandOf(c);
@@ -429,47 +575,24 @@ namespace AsAboveSoBelow
                 }
                 if (ABBands.ShowsBelow(tn))
                 {
-                    // Unfogged only: this layer draws no fog fan, so painting ground the
-                    // neighbour's own view shows as fog would both mismatch it and leak
-                    // unexplored terrain (the TryResolveVisibleFrom contract).
-                    if (!ABBands.TryResolveVisibleFrom(map, bands, n, true, out IntVec3 nBelow, out int drop))
+                    if (TryGroundSeenThrough(map, bands, terrain, mountainTop, c, n, rough,
+                        out def, out sample))
                     {
-                        continue;
-                    }
-                    // ⚠ THE NEIGHBOUR'S OWN VISIBLE GROUND FIRST, NOT THE COLUMN UNDER THE WALL.
-                    // A sky cell is mass only where the cell one Slot down carries a natural
-                    // roof, so the column under a sky wall is almost always MOUNTAIN on the
-                    // level below - rough stone, or more AB_MountainTop. Sampling it first
-                    // (build 0036 as written) painted stone-coloured square notches beside
-                    // the soil the open cell shows: option B's look, not option A's. The
-                    // column under the wall is kept only as the fallback for a neighbour
-                    // whose own ground is undrawable.
-                    TerrainDef tb = terrain.TerrainAt(nBelow);
-                    if (tb != null && !tb.dontRender && tb != mountainTop)
-                    {
-                        def = tb;
-                        sample = nBelow;
-                        return true;
-                    }
-                    IntVec3 q = new IntVec3(c.x, 0, c.z - drop);
-                    if (!q.InBounds(map) || bands.InGutter(q) || map.fogGrid.IsFogged(q))
-                    {
-                        continue;
-                    }
-                    TerrainDef tq = terrain.TerrainAt(q);
-                    if (tq == mountainTop && rough != null)
-                    {
-                        def = rough;
-                        sample = IntVec3.Invalid;
-                        return true;
-                    }
-                    if (tq != null && !tq.dontRender && tq != mountainTop)
-                    {
-                        def = tq;
-                        sample = q;
                         return true;
                     }
                     continue;
+                }
+                // A ledge under option 3 shows the cap's rock tile, so that is what continues
+                // under the wall's corner; rough stone here would be a notch of the old field.
+                if (IsOpenLedge(tn, mountainTop))
+                {
+                    Material t = SectionLayer_ABMountainCap.LedgeInteriorTileFor(map, bands, n);
+                    if (t != null)
+                    {
+                        tile = t;
+                        sample = n;
+                        return true;
+                    }
                 }
                 if (tn == mountainTop)
                 {
@@ -487,6 +610,59 @@ namespace AsAboveSoBelow
                 }
                 def = tn;
                 sample = n;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>The ground a see-through neighbour <paramref name="n"/> of cell
+        /// <paramref name="c"/> shows, for drawing under <paramref name="c"/>. Shared by the
+        /// wall and ledge halves. <paramref name="rough"/> is the substitute for a mountain
+        /// top found in the column under <paramref name="c"/>; null skips that case.</summary>
+        private static bool TryGroundSeenThrough(Map map, ABBandMap bands, TerrainGrid terrain,
+            TerrainDef mountainTop, IntVec3 c, IntVec3 n, TerrainDef rough,
+            out TerrainDef def, out IntVec3 sample)
+        {
+            def = null;
+            sample = IntVec3.Invalid;
+            // Unfogged only: this layer draws no fog fan, so painting ground the
+            // neighbour's own view shows as fog would both mismatch it and leak
+            // unexplored terrain (the TryResolveVisibleFrom contract).
+            if (!ABBands.TryResolveVisibleFrom(map, bands, n, true, out IntVec3 nBelow, out int drop))
+            {
+                return false;
+            }
+            // ⚠ THE NEIGHBOUR'S OWN VISIBLE GROUND FIRST, NOT THE COLUMN UNDER THE WALL.
+            // A sky cell is mass only where the cell one Slot down carries a natural
+            // roof, so the column under a sky wall is almost always MOUNTAIN on the
+            // level below - rough stone, or more AB_MountainTop. Sampling it first
+            // (build 0036 as written) painted stone-coloured square notches beside
+            // the soil the open cell shows: option B's look, not option A's. The
+            // column under the wall is kept only as the fallback for a neighbour
+            // whose own ground is undrawable.
+            TerrainDef tb = terrain.TerrainAt(nBelow);
+            if (tb != null && !tb.dontRender && tb != mountainTop)
+            {
+                def = tb;
+                sample = nBelow;
+                return true;
+            }
+            IntVec3 q = new IntVec3(c.x, 0, c.z - drop);
+            if (!q.InBounds(map) || bands.InGutter(q) || map.fogGrid.IsFogged(q))
+            {
+                return false;
+            }
+            TerrainDef tq = terrain.TerrainAt(q);
+            if (tq == mountainTop && rough != null)
+            {
+                def = rough;
+                sample = IntVec3.Invalid;
+                return true;
+            }
+            if (tq != null && !tq.dontRender && tq != mountainTop)
+            {
+                def = tq;
+                sample = q;
                 return true;
             }
             return false;
@@ -531,6 +707,22 @@ namespace AsAboveSoBelow
                 return false;
             }
             return IsExposedEdge(map, bands, true, edifices, indices, map.roofGrid, c);
+        }
+
+        /// <summary>UV-carrying quad for an atlas sub-material (its offset and scale select
+        /// the tile, so the quad maps 0..1). Kept apart from AddQuad: terrain materials sample
+        /// world position and take no uvs, and a submesh never mixes the two.</summary>
+        private static void AddUvQuad(LayerSubMesh sub, IntVec3 c, float y, Color32 color)
+        {
+            if (sub == null)
+            {
+                return;
+            }
+            AddQuad(sub, c, y, color);
+            sub.uvs.Add(new Vector2(0f, 0f));
+            sub.uvs.Add(new Vector2(0f, 1f));
+            sub.uvs.Add(new Vector2(1f, 1f));
+            sub.uvs.Add(new Vector2(1f, 0f));
         }
 
         private static void AddQuad(LayerSubMesh sub, IntVec3 c, float y, Color32 color)

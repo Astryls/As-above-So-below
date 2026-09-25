@@ -93,9 +93,25 @@ namespace AsAboveSoBelow
                 if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.East)) capMask |= 2;
                 if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.South)) capMask |= 4;
                 if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.West)) capMask |= 8;
-                sb.Append("  cap: open mass cell, field + ")
-                    .Append(capMask == 15 ? "NO atlas tile (mask 15, field alone)" : "atlas tile " + MaskText(capMask))
-                    .AppendLine();
+                if (SectionLayer_ABMountainCap.LedgeRockTile)
+                {
+                    sb.Append("  cap: open mass cell, option 3: atlas tile ").Append(MaskText(capMask))
+                        .Append(" (no field; variant-mode rock keeps it)").AppendLine();
+                }
+                else
+                {
+                    sb.Append("  cap: open mass cell, field + ")
+                        .Append(capMask == 15 ? "NO atlas tile (mask 15, field alone)" : "atlas tile " + MaskText(capMask))
+                        .AppendLine();
+                }
+                if (banded && bands.LevelOf(c) > 0 && SectionLayer_ABMountainCap.LedgeRockTile)
+                {
+                    bool lp = SectionLayer_ABRockRootFill.TryPickLedgeGround(map, bands, grid, cap, c,
+                        out TerrainDef lg, out IntVec3 lCell, out bool fromDrop);
+                    sb.Append("  rootFill ledge: ground=")
+                        .Append(lp ? lg.defName + " from " + lCell + (fromDrop ? " (drop tone)" : "") : "none (no unlinked neighbour, or nothing drawable)")
+                        .AppendLine();
+                }
             }
 
             // Rock root fill: both halves.
@@ -107,8 +123,10 @@ namespace AsAboveSoBelow
                 if (edge && bands.LevelOf(c) > 0 && grid.TerrainAt(c) == cap)
                 {
                     bool picked = SectionLayer_ABRockRootFill.TryPickGround(map, bands, grid, b, c,
-                        out TerrainDef g, out IntVec3 gCell);
-                    sb.Append(" ground=").Append(picked ? g.defName + " from " + gCell : "NONE (no usable neighbour)");
+                        out TerrainDef g, out IntVec3 gCell, out Material gTile);
+                    sb.Append(" ground=").Append(!picked ? "NONE (no usable neighbour)"
+                        : gTile != null ? "ledge rock tile " + gTile.name + " from " + gCell
+                        : g.defName + " from " + gCell);
                 }
                 else
                 {

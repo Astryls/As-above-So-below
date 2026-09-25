@@ -110,6 +110,21 @@ namespace AsAboveSoBelow
             V2ApplyBisect();
         }
 
+        /// <summary>A/B for option 3 (SectionLayer_ABMountainCap.LedgeRockTile): ON tiles every
+        /// sky ledge cell with the rock atlas and fills the rim tiles' transparent corners with
+        /// the drop; OFF restores the rough-stone field with edge tiles only on the rim, which
+        /// is the cell-grid seam pattern of run #4. Rebakes the whole map (the cap, the root
+        /// fill and the see-below silhouettes all read it).</summary>
+        [DebugAction("As above", "AB2: toggle ledge rock tile", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleLedgeRockTile()
+        {
+            SectionLayer_ABMountainCap.LedgeRockTile = !SectionLayer_ABMountainCap.LedgeRockTile;
+            Messages.Message(
+                "AB2: ledge rock tile " + (SectionLayer_ABMountainCap.LedgeRockTile ? "ON (option 3)" : "OFF (field plus rim tiles)"),
+                MessageTypeDefOf.TaskCompletion, false);
+            V2ApplyBisect();
+        }
+
         /// <summary>A/B for SectionLayer_ABRockRootFill AND its lighting exemption
         /// (LitAsOpenEdge): OFF shows the pre-fix rock corners (dim squares and black notches
         /// on sky levels, the lit strip under a sunlit rock face). The lighting half is baked

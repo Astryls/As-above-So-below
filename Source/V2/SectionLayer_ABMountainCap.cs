@@ -329,6 +329,54 @@ namespace AsAboveSoBelow
         internal static bool MassFieldFadeEnabled = true;
 
         /// <summary>
+        /// OPTION 3 of .circinus/mockups/ledge-rim.html (debug action "AB2: toggle ledge rock
+        /// tile"): every open mass cell on a sky level wears the rock's atlas tile, the
+        /// fully linked one included, and the rough-stone field is no longer drawn under it.
+        ///
+        /// ⚠ WHY THE FIELD HAD TO GO AND NOT THE TILE. Run #4's probe of the reported
+        /// "border seams under the rock atlas" landed on an open ledge cell, not on rock:
+        /// rim cells printed the atlas edge tile, whose middle is a flat untextured tone,
+        /// while the cells one step in printed the rough-stone field alone (mask 15 skipped
+        /// the tile as "near-flat, adds nothing but a tone seam"). The two met on the cell
+        /// grid, which IS the square pattern. Drawing both everywhere does not help: the
+        /// field fades under the tile's transparent rim and muddies the corners. One look for
+        /// the whole ledge is the only arrangement with no internal edge.
+        ///
+        /// What shows through the tile's transparent corners at the drop is answered by
+        /// SectionLayer_ABRockRootFill's LEDGE half (the level below, at the drop shadow's
+        /// starting tone). Plateau fades are queued above the tile (FadeClone), so meadow
+        /// still creeps onto the rock. Variant-mode rock (Better Mountains) has no atlas and
+        /// keeps the field.
+        ///
+        /// Also reaches the see-below view (EmitMassSilhouetteAt), so a ledge looks the same
+        /// from the levels above it.
+        /// </summary>
+        internal static bool LedgeRockTile = true;
+
+        /// <summary>The fully linked atlas tile the cap draws on ledge cell
+        /// <paramref name="ledge"/> under option 3, for SectionLayer_ABRockRootFill to lay under
+        /// a standing wall's transparent corners where they face that ledge. The ledge now
+        /// shows rock tile, not rough stone, so rough stone there would be a new notch. Null
+        /// when option 3 is off or the rock has no atlas (variant mode keeps the field, and
+        /// the caller falls back to rough stone).</summary>
+        internal static Material LedgeInteriorTileFor(Map map, ABBandMap bands, IntVec3 ledge)
+        {
+            if (!LedgeRockTile || map == null || bands == null || !bands.Banded)
+            {
+                return null;
+            }
+            ThingDef rock = GroundRockAt(map, ledge + new IntVec3(0, 0, -bands.Slot)) ?? FallbackRock(map);
+            if (!(LiveGraphicFor(rock) is Graphic_Linked))
+            {
+                return null;
+            }
+            Material baseMat = AtlasBaseFor(rock);
+            return baseMat != null
+                ? MaterialAtlasPool.SubMaterialFromAtlas(baseMat, (LinkDirections)15)
+                : null;
+        }
+
+        /// <summary>
         /// DEV A/B SWITCH (debug action "AB2: toggle mass depth cut") for the multi-level
         /// descent.
         ///
@@ -758,12 +806,21 @@ namespace AsAboveSoBelow
                     bool sw0 = Linked(map, grid, cap, c + IntVec3.South + IntVec3.West);
                     bool se0 = Linked(map, grid, cap, c + IntVec3.South + IntVec3.East);
 
+                    Graphic liveGraphic = LiveGraphicFor(rock);
+                    // Option 3: a linked rock with a usable atlas tiles the whole ledge, and
+                    // the field would only show through the tile's transparent rim.
+                    bool tileAll = LedgeRockTile && liveGraphic is Graphic_Linked
+                        && AtlasBaseFor(rock) != null;
+
                     // The unified field underlay: the rock's own rough terrain,
                     // world-position sampled, on every open mass cell.
-                    TerrainDef rough = rock?.building?.naturalTerrain
-                        ?? fallbackRock?.building?.naturalTerrain;
-                    emitted |= EmitFieldAt(this, map, c, y, rough, shadeS, shadeN,
-                        n0, s0, e0, w0, sw0, nw0, ne0, se0);
+                    if (!tileAll)
+                    {
+                        TerrainDef rough = rock?.building?.naturalTerrain
+                            ?? fallbackRock?.building?.naturalTerrain;
+                        emitted |= EmitFieldAt(this, map, c, y, rough, shadeS, shadeN,
+                            n0, s0, e0, w0, sw0, nw0, ne0, se0);
+                    }
                     // NO atlas fallback here, deliberately. Drawing AtlasBaseFor() as a
                     // flat 0..1-uv quad was the "compacted steel looks like strange
                     // text" bug: that material is the whole LINKED ATLAS SHEET, so a
@@ -776,15 +833,15 @@ namespace AsAboveSoBelow
                     // this mass cell (run-44 wanted a soft transition; the flat-tone
                     // skirt yielded to the real fade mechanic).
                     emitted |= EmitMeadowFade(map, grid, c, y);
-                    // A direction links when the mass continues there. Interior cells
-                    // (mask 15) are the field alone - the atlas' fully-linked tile is
-                    // near-flat and adds nothing but a tone seam.
+                    // A direction links when the mass continues there. With LedgeRockTile
+                    // off, interior cells (mask 15) are the field alone - and that field
+                    // meeting the rim tiles' flat middles on the cell grid is the seam
+                    // pattern option 3 exists to remove (see LedgeRockTile).
                     int mask = (n0 ? 1 : 0) | (e0 ? 2 : 0) | (s0 ? 4 : 0) | (w0 ? 8 : 0);
-                    if (mask == 15)
+                    if (mask == 15 && !tileAll)
                     {
                         continue;
                     }
-                    Graphic liveGraphic = LiveGraphicFor(rock);
                     if (!(liveGraphic is Graphic_Linked))
                     {
                         // Variant mode (Better Mountains): BM's look is lip-less, so
@@ -1099,7 +1156,8 @@ namespace AsAboveSoBelow
         /// layer report: the submeshes showed substituted rough stone and no edge material at
         /// all, so nothing was failing to print - the decoration simply lived elsewhere.
         ///
-        /// Interior cells (mask 15) return false: their atlas tile is the near-flat one and
+        /// With LedgeRockTile on, interior cells (mask 15) get the fully linked tile like the
+        /// cap draws in-band. With it off, they return false: their atlas tile is the near-flat one and
         /// the substituted rough terrain already reads better. Cells holding natural rock
         /// return false too - their own wall sprite carries the edge, and the below view
         /// prints that itself.
@@ -1154,7 +1212,7 @@ namespace AsAboveSoBelow
             bool s0 = Linked(map, grid, cap, source + IntVec3.South);
             bool w0 = Linked(map, grid, cap, source + IntVec3.West);
             int mask = (n0 ? 1 : 0) | (e0 ? 2 : 0) | (s0 ? 4 : 0) | (w0 ? 8 : 0);
-            if (mask == 15)
+            if (mask == 15 && !LedgeRockTile)
             {
                 return emitted; // interior: no lip, but its fades still count
             }

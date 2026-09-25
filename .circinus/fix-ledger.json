@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Re-testing rock edges at build 0042: sky-edge lighting no longer dimmed by the thick roof, shade narrowed to unroofed casters.",
+      "cause": "Build 0042 retest: lighting fix works, but the squares persisted ON and OFF. Probe (build 0043) traced them to the mountain cap: flat rim tile beside rough-stone field on ledge cells."
+    },
+    {
       "symptom": "Building option A: rock edge root fill on every level (Shadow Fix behaviour on the surface, see-below ground under sky-level edge walls)",
       "cause": "Rock root fill built (builds 36-40): sky edge walls get the neighbour's ground under their corners, all levels get Shadow Fix-style shade. 4 reviews addressed; not yet run in game."
     },
@@ -50,11 +54,6 @@
     {
       "symptom": "Diagnosing #787: 93 cross-band mining jobs planned to targets the transit planner cannot route to. Finding out whether the planner is wrong, the work scanner is, or neither.",
       "cause": "#787 is not yet fixable: \"transit=NONE\" was five different answers in one word, three of them the planner being correct. Build 0029 makes the log say which, so one run now settles it. Also moved an orphaned doc block back onto its method.",
-      "version": "1.5.3"
-    },
-    {
-      "symptom": "Scoping cross-level compat for Smarter Deconstruction and Mining, Smarter Construction and Common Sense: players report pawns stopping work or refusing to traverse levels with these installed.",
-      "cause": "Common Sense cross-level bill diversion fixed and verified in game, 21 corrections (#784). Smarter Construction and Smarter Deconstruction bound but never provoked, back to Confirmed with repros (#782, #783). Filed #787, ours not theirs.",
       "version": "1.5.3"
     }
   ]
