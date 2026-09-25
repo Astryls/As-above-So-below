@@ -376,6 +376,26 @@ namespace AsAboveSoBelow
                 : null;
         }
 
+        /// <summary>A fully linked tile over one whole cell, WITH its four corner fillers:
+        /// every atlas tile has its corners rounded away (see EmitMassRepresentationAt), so a
+        /// bare mask-15 quad leaves a transparent notch at each corner. For
+        /// SectionLayer_ABRockRootFill, whose wall-half fill sits exactly under a wall
+        /// sprite's rounded corners, where those notches would land. <paramref name="sub"/>
+        /// must carry a material from <see cref="LedgeInteriorTileFor"/> (or a clone).</summary>
+        internal static void AddInteriorTileWithFillers(LayerSubMesh sub, Map map, IntVec3 c, float y,
+            Color32 color)
+        {
+            if (sub == null || map == null)
+            {
+                return;
+            }
+            AddQuad(sub, c.x, c.z, c.x + 1, c.z + 1, y, color, color);
+            AddCornerFiller(sub, map, c, -1, -1, y, color);
+            AddCornerFiller(sub, map, c, -1, 1, y, color);
+            AddCornerFiller(sub, map, c, 1, 1, y, color);
+            AddCornerFiller(sub, map, c, 1, -1, y, color);
+        }
+
         /// <summary>
         /// DEV A/B SWITCH (debug action "AB2: toggle mass depth cut") for the multi-level
         /// descent.
@@ -1105,7 +1125,7 @@ namespace AsAboveSoBelow
             return t;
         }
 
-        private static readonly Color32 EdgeShadowed = new Color32(195, 195, 195, byte.MaxValue);
+        internal static readonly Color32 EdgeShadowed = new Color32(195, 195, 195, byte.MaxValue);
 
         private static readonly Color32 EdgeLit = new Color32(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
 
@@ -1606,7 +1626,7 @@ namespace AsAboveSoBelow
             {
                 return emitted;
             }
-            if (mask == 15 && fieldDrawn)
+            if (mask == 15 && fieldDrawn && !LedgeRockTile)
             {
                 // Interior, same rule the cap applies in its own band: the fully-linked tile
                 // is near-flat, adds nothing but a tone seam, and carries the corner rounding

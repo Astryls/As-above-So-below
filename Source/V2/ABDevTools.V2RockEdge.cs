@@ -86,6 +86,10 @@ namespace AsAboveSoBelow
             {
                 sb.AppendLine("  cap: not a mass cell");
             }
+            else if (!banded || bands.BandOf(c) <= bands.surfaceBand || map.fogGrid.IsFogged(c))
+            {
+                sb.AppendLine("  cap: not drawn here (surface/basement band, or fogged)");
+            }
             else
             {
                 int capMask = 0;
@@ -95,8 +99,11 @@ namespace AsAboveSoBelow
                 if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.West)) capMask |= 8;
                 if (SectionLayer_ABMountainCap.LedgeRockTile)
                 {
-                    sb.Append("  cap: open mass cell, option 3: atlas tile ").Append(MaskText(capMask))
-                        .Append(" (no field; variant-mode rock keeps it)").AppendLine();
+                    bool tiled = SectionLayer_ABMountainCap.LedgeInteriorTileFor(map, bands, c) != null;
+                    sb.Append("  cap: open mass cell, option 3: ")
+                        .Append(tiled ? "atlas tile " + MaskText(capMask) + " (no field)"
+                            : "rock has no atlas (variant mode): field kept")
+                        .AppendLine();
                 }
                 else
                 {
@@ -123,10 +130,10 @@ namespace AsAboveSoBelow
                 if (edge && bands.LevelOf(c) > 0 && grid.TerrainAt(c) == cap)
                 {
                     bool picked = SectionLayer_ABRockRootFill.TryPickGround(map, bands, grid, b, c,
-                        out TerrainDef g, out IntVec3 gCell, out UnityEngine.Material gTile);
+                        out TerrainDef g, out IntVec3 gCell, out UnityEngine.Material gTile, out bool gFromDrop);
                     sb.Append(" ground=").Append(!picked ? "NONE (no usable neighbour)"
                         : gTile != null ? "ledge rock tile " + gTile.name + " from " + gCell
-                        : g.defName + " from " + gCell);
+                        : g.defName + " from " + gCell + (gFromDrop ? " (drop tone)" : ""));
                 }
                 else
                 {

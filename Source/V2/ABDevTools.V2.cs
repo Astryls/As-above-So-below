@@ -136,7 +136,9 @@ namespace AsAboveSoBelow
         {
             SectionLayer_ABRockRootFill.Enabled = !SectionLayer_ABRockRootFill.Enabled;
             Messages.Message(
-                "AB2: rock root fill " + (SectionLayer_ABRockRootFill.Enabled ? "ON" : "OFF (pre-fix corners)"),
+                "AB2: rock root fill " + (SectionLayer_ABRockRootFill.Enabled ? "ON"
+                    : SectionLayer_ABMountainCap.LedgeRockTile ? "OFF (nothing under rock corners: worse than pre-fix while ledge rock tile is on)"
+                    : "OFF (pre-fix corners)"),
                 MessageTypeDefOf.TaskCompletion, false);
             Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow();
             // Logged as well as shown, so a screenshot from an A/B session can be matched to

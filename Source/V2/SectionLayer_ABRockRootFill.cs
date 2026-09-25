@@ -277,7 +277,10 @@ namespace AsAboveSoBelow
                             && bands.LevelOf(c) > 0
                             && IsOpenLedge(terrain.TerrainAt(c), mountainTop)
                             && TryPickLedgeGround(map, bands, terrain, mountainTop, c,
-                                out TerrainDef lDef, out IntVec3 lCell, out bool fromDrop))
+                                out TerrainDef lDef, out IntVec3 lCell, out bool fromDrop)
+                            // Last, so the rock lookup runs only on cells that need a fill:
+                            // variant-mode rock keeps the cap's field, which covers this.
+                            && SectionLayer_ABMountainCap.LedgeInteriorTileFor(map, bands, c) != null)
                         {
                             Material src = terrain.GetMaterial(lDef,
                                 lCell.IsValid && lCell.IsPolluted(map) && lDef.graphicPolluted != BaseContent.BadGraphic,
@@ -302,14 +305,15 @@ namespace AsAboveSoBelow
                             && terrain.TerrainAt(c) == mountainTop
                             && IsExposedEdge(map, bands, banded, edifices, indices, roofs, c)
                             && TryPickGround(map, bands, terrain, b, c, out TerrainDef gDef,
-                                out IntVec3 gCell, out Material gTile))
+                                out IntVec3 gCell, out Material gTile, out bool gFromDrop))
                         {
                             if (gTile != null)
                             {
                                 Material tm = TileClone(gTile);
                                 if (tm != null)
                                 {
-                                    AddUvQuad(GetSubMesh(tm), c, groundAlt, White);
+                                    SectionLayer_ABMountainCap.AddInteriorTileWithFillers(
+                                        GetSubMesh(tm), map, c, groundAlt, White);
                                     any = true;
                                 }
                             }
@@ -321,7 +325,9 @@ namespace AsAboveSoBelow
                                 Material mat = GroundClone(src);
                                 if (mat != null)
                                 {
-                                    AddQuad(GetSubMesh(mat), c, groundAlt, White);
+                                    // The cap's drop fan starts at DropTone beside rock walls
+                                    // too, so drop ground under a wall matches it.
+                                    AddQuad(GetSubMesh(mat), c, groundAlt, gFromDrop ? DropTone : White);
                                     any = true;
                                 }
                             }
@@ -462,7 +468,7 @@ namespace AsAboveSoBelow
         /// the air side of the rim. Ground drawn under a rim tile's transparent edge at the
         /// same tone makes the shadow run on unbroken from the black outline, instead of
         /// starting at the square cell line with a lit sliver or a dark notch inside it.</summary>
-        private static readonly Color32 DropTone = new Color32(195, 195, 195, 255);
+        private static Color32 DropTone => SectionLayer_ABMountainCap.EdgeShadowed;
 
         /// <summary>Open mass ground the cap tiles with rock: bare mountain top, or the floor a
         /// mined sky wall leaves behind. The cap's own IsMassCell rule minus the edifice half,
@@ -548,11 +554,12 @@ namespace AsAboveSoBelow
         /// from the neighbour, since both are drawn at this level's coordinates.
         /// </summary>
         internal static bool TryPickGround(Map map, ABBandMap bands, TerrainGrid terrain, Building b,
-            IntVec3 c, out TerrainDef def, out IntVec3 sample, out Material tile)
+            IntVec3 c, out TerrainDef def, out IntVec3 sample, out Material tile, out bool fromDrop)
         {
             def = null;
             sample = IntVec3.Invalid;
             tile = null;
+            fromDrop = false;
             TerrainDef mountainTop = ABDefOf.AB_MountainTop;
             TerrainDef rough = b.def.building?.naturalTerrain;
             int band = bands.BandOf(c);
@@ -578,6 +585,7 @@ namespace AsAboveSoBelow
                     if (TryGroundSeenThrough(map, bands, terrain, mountainTop, c, n, rough,
                         out def, out sample))
                     {
+                        fromDrop = true;
                         return true;
                     }
                     continue;
@@ -641,7 +649,9 @@ namespace AsAboveSoBelow
             // column under the wall is kept only as the fallback for a neighbour
             // whose own ground is undrawable.
             TerrainDef tb = terrain.TerrainAt(nBelow);
-            if (tb != null && !tb.dontRender && tb != mountainTop)
+            // Never water: 1.6 water is screen-space and prints nothing where the depth
+            // pass never wrote (ABWaterV2), so it would leave the black this exists to hide.
+            if (tb != null && !tb.dontRender && !tb.IsWater && tb != mountainTop)
             {
                 def = tb;
                 sample = nBelow;
@@ -659,7 +669,7 @@ namespace AsAboveSoBelow
                 sample = IntVec3.Invalid;
                 return true;
             }
-            if (tq != null && !tq.dontRender && tq != mountainTop)
+            if (tq != null && !tq.dontRender && !tq.IsWater && tq != mountainTop)
             {
                 def = tq;
                 sample = q;
@@ -707,22 +717,6 @@ namespace AsAboveSoBelow
                 return false;
             }
             return IsExposedEdge(map, bands, true, edifices, indices, map.roofGrid, c);
-        }
-
-        /// <summary>UV-carrying quad for an atlas sub-material (its offset and scale select
-        /// the tile, so the quad maps 0..1). Kept apart from AddQuad: terrain materials sample
-        /// world position and take no uvs, and a submesh never mixes the two.</summary>
-        private static void AddUvQuad(LayerSubMesh sub, IntVec3 c, float y, Color32 color)
-        {
-            if (sub == null)
-            {
-                return;
-            }
-            AddQuad(sub, c, y, color);
-            sub.uvs.Add(new Vector2(0f, 0f));
-            sub.uvs.Add(new Vector2(0f, 1f));
-            sub.uvs.Add(new Vector2(1f, 1f));
-            sub.uvs.Add(new Vector2(1f, 0f));
         }
 
         private static void AddQuad(LayerSubMesh sub, IntVec3 c, float y, Color32 color)
