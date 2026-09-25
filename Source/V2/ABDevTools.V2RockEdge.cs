@@ -158,8 +158,54 @@ namespace AsAboveSoBelow
                 }
                 sb.AppendLine();
             }
+            // See-below column: what the open cell shows, level by level, with both link
+            // rules. The cap's rule (Linked) decides in-band and silhouette tiles; the mass
+            // rule (MassLinked) decides the representation drawn beyond the cap's reach.
+            if (banded && ABBands.ShowsBelow(grid.TerrainAt(c)))
+            {
+                sb.AppendLine("  see-below column:");
+                IntVec3 cur = c;
+                for (int k = 1; k <= 3; k++)
+                {
+                    cur = cur + new IntVec3(0, 0, -bands.Slot);
+                    if (!cur.InBounds(map) || bands.InGutter(cur))
+                    {
+                        break;
+                    }
+                    TerrainDef t = grid.TerrainAt(cur);
+                    Building e = cur.GetEdifice(map);
+                    sb.Append("    -").Append(k).Append(' ').Append(cur)
+                        .Append(" level=").Append(bands.LevelOf(cur))
+                        .Append(" terrain=").Append(t?.defName ?? "null")
+                        .Append(" edifice=").Append(e?.def.defName ?? "none")
+                        .Append(" fogged=").Append(map.fogGrid.IsFogged(cur))
+                        .Append(" mass=").Append(SectionLayer_ABMountainCap.IsMassCell(map, grid, cap, cur))
+                        .Append(" capMask=").Append(MaskText(CapMask(map, grid, cap, cur)))
+                        .Append(" massMask=").Append(MaskText(SectionLayer_ABMountainCap.MassMaskForProbe(map, cur)))
+                        .AppendLine();
+                    if (!ABBands.ShowsBelow(t))
+                    {
+                        break;
+                    }
+                }
+            }
+            sb.Append("  flags: ledgeRockTile=").Append(SectionLayer_ABMountainCap.LedgeRockTile)
+                .Append(" cornerFillers=").Append(SectionLayer_ABMountainCap.CornerFillersEnabled)
+                .Append(" massFieldFade=").Append(SectionLayer_ABMountainCap.MassFieldFadeEnabled)
+                .Append(" rockRootFill=").Append(SectionLayer_ABRockRootFill.Enabled)
+                .AppendLine();
             Log.Warning(sb.ToString());
             Messages.Message("AB2: rock edge probe logged " + c, MessageTypeDefOf.TaskCompletion, false);
+        }
+
+        private static int CapMask(Map map, TerrainGrid grid, TerrainDef cap, IntVec3 c)
+        {
+            int m = 0;
+            if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.North)) m |= 1;
+            if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.East)) m |= 2;
+            if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.South)) m |= 4;
+            if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.West)) m |= 8;
+            return m;
         }
 
         private static string MaskText(int mask)

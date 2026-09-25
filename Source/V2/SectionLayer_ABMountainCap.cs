@@ -1727,6 +1727,15 @@ namespace AsAboveSoBelow
         /// counts as linked - vanilla rock carries the MapEdge link flag and the cap's own
         /// <see cref="Linked"/> says the same - so a mountain running off the map edge does
         /// not draw a phantom lip along it.</summary>
+        /// <summary>The mass-rule neighbour mask, for the rock edge probe only.</summary>
+        internal static int MassMaskForProbe(Map map, IntVec3 c)
+        {
+            return (MassLinked(map, c + IntVec3.North) ? 1 : 0)
+                | (MassLinked(map, c + IntVec3.East) ? 2 : 0)
+                | (MassLinked(map, c + IntVec3.South) ? 4 : 0)
+                | (MassLinked(map, c + IntVec3.West) ? 8 : 0);
+        }
+
         private static bool MassLinked(Map map, IntVec3 c)
         {
             if (map == null || !c.InBounds(map))

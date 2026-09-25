@@ -115,6 +115,20 @@ namespace AsAboveSoBelow
         /// the drop; OFF restores the rough-stone field with edge tiles only on the rim, which
         /// is the cell-grid seam pattern of run #4. Rebakes the whole map (the cap, the root
         /// fill and the see-below silhouettes all read it).</summary>
+        /// <summary>A/B for every corner filler our layers print (cap in-band, see-below
+        /// silhouette and mass representation). Run #6 showed small dark ticks with a pale
+        /// strip at rim-tile corners in the see-below view; a filler is one of two candidates
+        /// (the other is the eroded base quad under the rim), and this splits them.</summary>
+        [DebugAction("As above", "AB2: toggle cap corner fillers", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleCapCornerFillers()
+        {
+            SectionLayer_ABMountainCap.CornerFillersEnabled = !SectionLayer_ABMountainCap.CornerFillersEnabled;
+            Messages.Message(
+                "AB2: cap corner fillers " + (SectionLayer_ABMountainCap.CornerFillersEnabled ? "ON" : "OFF"),
+                MessageTypeDefOf.TaskCompletion, false);
+            V2ApplyBisect();
+        }
+
         [DebugAction("As above", "AB2: toggle ledge rock tile", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void V2ToggleLedgeRockTile()
         {
