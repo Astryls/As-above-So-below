@@ -285,7 +285,9 @@ namespace AsAboveSoBelow
                         RoofDef roof = roofs.RoofAt(idx);
                         // Sky-level edge rock is roofed thick by generation where the
                         // surface's is not; lit as the surface's is (see LitAsOpenEdge).
-                        if (roof != null && (roof.isThickRoof || edifice == null
+                        // `!roofed` first: once one corner cell roofs the vertex the rest
+                        // cannot change it, and LitAsOpenEdge is an 8-neighbour scan.
+                        if (!roofed && roof != null && (roof.isThickRoof || edifice == null
                             || !edifice.def.holdsRoof
                             || edifice.def.altitudeLayer == AltitudeLayer.DoorMoveable)
                             && !(roof.isThickRoof && edifice != null && edifice.def.mineable
