@@ -18,9 +18,10 @@ namespace AsAboveSoBelow
     ///    outline, not at the sprite, so a lit strip of ground survives between the rock
     ///    and its own shadow. Shadow Fix (Antisodium.shadowfix) answers it by multiplying the
     ///    cell under the sprite by the sun-shadow colour. The SHADE half of this layer is
-    ///    that idea, written here from the description rather than copied, and extended to
-    ///    roofed rock at a mountain's edge. Shadow Fix skips every roofed cell, and on a sky
-    ///    level every wall is thick-roofed by ABSkyBandGen, so it never reaches them.
+    ///    that idea, written here from the description rather than copied, with the same
+    ///    unroofed-only rule. Sky walls are thick-roofed by ABSkyBandGen, so neither Shadow
+    ///    Fix nor this half reaches them; their dark corners were the LIGHTING overlay's roof
+    ///    flag, answered by LitAsOpenEdge (run #10), not by a shade.
     ///
     /// 2. SKY LEVELS: a sky wall stands on AB_MountainTop, a deliberately near-black
     ///    terrain, so every rounded corner at the mass's edge showed BLACK - a hard dark
@@ -48,6 +49,7 @@ namespace AsAboveSoBelow
     /// error line. It never trips ABGuard.Rendering, which would take the whole see-below
     /// stack down over a corner fill.
     /// </summary>
+    [StaticConstructorOnStartup]
     public class SectionLayer_ABRockRootFill : SectionLayer
     {
         private const string ShadowFixId = "Antisodium.shadowfix";
@@ -257,8 +259,13 @@ namespace AsAboveSoBelow
                             }
                         }
 
-                        // SHADE: Shadow Fix's rule (unroofed caster), plus rock at an exposed
-                        // edge whatever its roof. Built even while shadows are toggled off;
+                        // SHADE: Shadow Fix's rule, and ONLY Shadow Fix's rule: an unroofed caster.
+                        // ⚠ Build 0037-0040 also shaded ROOFED rock at an exposed edge, which on
+                        // a sky level is every edge wall (ABSkyBandGen roofs them all thick). A
+                        // full-cell multiply is right only where the rock's own shadow actually
+                        // covers its footprint; on the sunlit side it printed a hard dark square
+                        // through every transparent corner - the "border seams under the rock
+                        // atlas" of run #10. Built even while shadows are toggled off;
                         // the submesh is disabled at draw time, so the toggle needs no rebake.
                         // Full-fillage casters only (rock, walls): a low caster such as a
                         // sandbag does not fill its cell and throws a short shadow, so a
@@ -271,7 +278,7 @@ namespace AsAboveSoBelow
                             continue;
                         }
                         bool shadowFixCovers = shadowFix && !roofed;
-                        if (shadowFixCovers || !(!roofed || edge))
+                        if (shadowFixCovers || roofed)
                         {
                             continue;
                         }
@@ -483,6 +490,45 @@ namespace AsAboveSoBelow
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Lighting's question, answered for SectionLayer_ABBelowLighting: should this cell's
+        /// thick roof be IGNORED when the overlay flags roofed corners?
+        ///
+        /// Vanilla's overlay lifts the alpha of every vertex touching a thick roof to 100,
+        /// which dims it as indoors. On the surface that never reaches a mountain's edge,
+        /// because GenStep_RocksFromGrid leaves the outer rock unroofed (the roof thresholds
+        /// sit inside the mass). ABSkyBandGen roofs EVERY sky wall thick, edges included, so
+        /// each edge wall and the half of every open neighbour that shares its corners were
+        /// dimmed: soft dark squares under every rock corner, over the ground fill this layer
+        /// paints and over the see-below view beside it (run #10). Answering true here makes a
+        /// sky level's edge rock light exactly as the surface's does, and changes nothing that
+        /// is simulated: the roof is still there for collapse, mining and temperature.
+        ///
+        /// Sky levels only, mineable rock only, and only at an exposed edge (an 8-neighbour
+        /// on the same band that is neither rock nor roofed). Interior rock keeps its roof
+        /// flag, so a sky mass still darkens toward its middle as a surface mountain does.
+        /// </summary>
+        internal static bool LitAsOpenEdge(Map map, ABBandMap bands, int idx)
+        {
+            if (broken || bands == null || !bands.Banded)
+            {
+                return false;
+            }
+            Building[] edifices = map.edificeGrid.InnerArray;
+            Building b = edifices[idx];
+            if (b == null || !b.def.mineable)
+            {
+                return false;
+            }
+            CellIndices indices = map.cellIndices;
+            IntVec3 c = indices.IndexToCell(idx);
+            if (bands.InGutter(c) || bands.LevelOf(c) <= 0)
+            {
+                return false;
+            }
+            return IsExposedEdge(map, bands, true, edifices, indices, map.roofGrid, c);
         }
 
         private static void AddQuad(LayerSubMesh sub, IntVec3 c, float y, Color32 color)
