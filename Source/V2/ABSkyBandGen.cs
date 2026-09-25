@@ -630,7 +630,10 @@ namespace AsAboveSoBelow
                 return true;
             }
             if (edifice != null && edifice.def != null && !edifice.def.mineable
-                && !(edifice.def.building != null && edifice.def.building.isNaturalRock))
+                && !(edifice.def.building != null && edifice.def.building.isNaturalRock)
+                // Vanilla's own "a person made this" flag: false on BuildingNaturalBase, so
+                // cave hives and other natural buildings do not veto a meadow.
+                && (edifice.def.building == null || edifice.def.building.artificialForMeditationPurposes))
             {
                 return true;
             }

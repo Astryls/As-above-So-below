@@ -134,7 +134,7 @@ namespace AsAboveSoBelow
                         out TerrainDef g, out IntVec3 gCell, out UnityEngine.Material gTile, out bool gFromDrop);
                     sb.Append(" ground=").Append(!picked ? "NONE (no usable neighbour)"
                         : gTile != null ? "ledge rock tile " + gTile.name + " from " + gCell
-                        : g.defName + " from " + gCell + (gFromDrop ? " (drop tone)" : ""));
+                        : g.defName + (gCell.IsValid ? " from " + gCell : " (rock's own rough stone)") + (gFromDrop ? " (drop tone)" : ""));
                 }
                 else
                 {

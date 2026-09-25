@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "buildId": 49,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-25T23:30:36.577Z",
+  "conversationId": "01a0d417-a6ff-745b-afaa-f8adef829a58",
+  "focus": "ABSkyBandGen no-meadow veto over built structures (BuiltBelow/Dilate/Classify), plus the probe see-below column and corner filler toggle",
+  "diffSource": "since the restore point taken before this chat began (2026-09-22T05:09:02Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 4,
+    "note": 5
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "BuiltBelow counts natural buildings (cave hives) as built, so hives stop meadows opening above them",
+      "detail": "The edifice test at ABSkyBandGen.cs BuiltBelow returns true for any edifice that is neither mineable nor isNaturalRock. Vanilla's Hive inherits BuildingNaturalBase (Buildings_Natural.xml), which sets neither flag, and cave hives are generated inside mountain caves, so each one stops a meadow from opening in a 5x5 patch above it (NoMeadowRadius 2). Vanilla's own 'is this building man-made' flag is building.artificialForMeditationPurposes, which BuildingNaturalBase sets false and MeditationUtility.CountsAsArtificialBuilding reads (MeditationUtility.cs:469). Add `&& edifice.def.building.artificialForMeditationPurposes` to the edifice test. Ancient walls and caskets keep the default true, so the run #6 vault is still vetoed.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/RimWorld/MeditationUtility.cs:469"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Corner-filler toggle's state is missing from the bisect stamp it logs",
+      "detail": "V2ToggleCapCornerFillers (ABDevTools.V2.cs:123-130) logs its state through V2ApplyBisect, which writes ABV2Debug.StateSummary(). That summary stamps massFieldFade, massDepthCut, rockRootFill, ledgeRockTile and shadowFix but not CornerFillersEnabled, even though its own comment says an unstamped toggle poisons later readings. Screenshots from this A/B cannot be matched to the filler state from the log. Adding \" cornerFillers=\" + SectionLayer_ABMountainCap.CornerFillersEnabled to StateSummary fixes it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABV2Debug.cs:139"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "MassMaskForProbe was inserted between MassLinked and its doc comment, orphaning it",
+      "detail": "At SectionLayer_ABMountainCap.cs:1726-1739 the existing summary ('Does the mass CONTINUE into this cell... Off-map counts as linked...') now sits directly above MassMaskForProbe's new one-line summary. MassMaskForProbe ends up with two <summary> elements and MassLinked has none, and the lost doc is the one that explains the load-bearing off-map-counts-as-linked rule. The ledger shows this exact problem was fixed before (build 0029, 'moved an orphaned doc block back onto its method'). Fix: move MassMaskForProbe and its one-line summary above the 'Does the mass CONTINUE' block so that block sits directly on MassLinked again.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:1726"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "With ledge rock tile on, turning corner fillers off now also removes the field under interior ledge cells, exposing AB_MountainTop at every junction",
+      "detail": "fieldNeeded is false for a tileAll cell whose 8 neighbours all link (line 851), and TryPickLedgeGround is never asked. Nothing is under the mask-15 tile except the cap terrain. When 'AB2: toggle cap corner fillers' turns CornerFillersEnabled off, the tile's four rounded corners show near-black AB_MountainTop at every four-cell junction. That is the 'pale pillows separated by dark diamonds' pattern documented at EmitMassRepresentationAt. Before option 3 the same toggle showed the rounding against rough stone, so the A/B now flips two things and no longer isolates the fillers. One change at line 851: `bool fieldNeeded = !tileAll || !CornerFillersEnabled;`. This keeps the field under the tiles whenever fillers are off, so the toggle again shows only 'bare atlas tiles, baked rounding visible'.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:851"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Doc comment for the ledge rock tile toggle now sits on the corner-filler toggle",
+      "detail": "V2ToggleCapCornerFillers carries two <summary> blocks. The first ('A/B for option 3 (SectionLayer_ABMountainCap.LedgeRockTile)') belongs to V2ToggleLedgeRockTile, which now has none. Move it down onto V2ToggleLedgeRockTile.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2.cs:113"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Probe prints an invalid sample cell when the root fill falls back to rough stone",
+      "detail": "TryPickGround returns the rock's rough stone with sample = IntVec3.Invalid (SectionLayer_ABRockRootFill.cs, the tn == mountainTop branch). The probe then logs 'ground=<Granite_Rough> from (-1000,-1000,-1000)', which reads like a bad lookup. Print 'rock's own rough stone' when gCell is invalid.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2RockEdge.cs:137"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The terrain half of BuiltBelow depends on every natural ground setting `natural`",
+      "detail": "Vanilla sets natural through NaturalTerrainBase and the stone terrain generator, so vanilla ground is safe. A modded biome whose ground neither inherits NaturalTerrainBase nor sets natural would count as built under every mountain and silently remove all plateaus above it. I did not survey modded terrains for this, so it may never happen.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Defs/Core/TerrainDefs/Terrain_Natural.xml:11"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "AddInteriorTileWithFillers prints its fillers regardless of CornerFillersEnabled, and they hide the tile completely",
+      "detail": "The toggle's doc (ABDevTools.V2.cs:120-123) says it covers 'every corner filler our layers print', but the four fillers here (SectionLayer_ABMountainCap.cs:395-405) ignore it. Printing them unconditionally is probably right, since fillers off would put black notches under wall corners, but the doc should say so. Also: four 0.5x0.5 quads at FillerCornerOffset 0.25 cover the whole cell, so the mask-15 quad under them is never visible. What shows under a wall corner is the flat CornerFillUV (0.5, 0.6) tone. That matches a fully linked interior ledge cell with all four fillers, so it is consistent, but the doc's 'fully linked tile' is really the flat filler tone.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:395"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The cap's field fallback relies on the root fill's other ledge checks staying the same as the cap's",
+      "detail": "The cap drops the field wherever TryPickLedgeGround succeeds (lines 852-856). The root fill only draws the ledge ground when several more checks also pass: not fogged, not in the gutter, LevelOf > 0, IsOpenLedge, LedgeInteriorTileFor != null and GroundClone != null (SectionLayer_ABRockRootFill.cs:278-298). Today each of those matches a gate the cap applies itself, so the two agree. If the root fill ever tightens one of them, the tile's transparent rim shows black again with no error. A single shared predicate would remove the duplication, for example an internal SectionLayer_ABRockRootFill.WillFillLedge(...) that the root fill loop and this call both use. It would also avoid running TryPickLedgeGround twice per rim cell on every section rebuild.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:278"
+      }
+    }
+  ],
+  "checked": [
+    "Dilate: bounds clamp and band-local index z*w+x match pass 1's idx and Classify's i (ABSkyBandGen.cs)",
+    "noMeadow == null path leaves Classify's old behaviour unchanged when nothing is built below",
+    "Despeckle cannot turn a vetoed cell back into plateau: it only turns wall into ledge and open cells into wall (ABSkyBandGen.cs:857-866)",
+    "Sky gen never writes a constructed roof into a band (SetRoof null, then RoofRockThick only on KindWall), so the roof test does not veto +2/+3 on our own output",
+    "Rim scree spawns chunks (items) and flora spawns plants, not edifices (ABSkyBandGen.cs:484, :587), so +1 content does not read as built from +2",
+    "Rough stone is generated natural=true (TerrainDefGenerator_Stone); rough-hewn floor is only laid while playing (Building.cs:253), never during map gen",
+    "Sky band gen runs after the surface band is generated (ABBandedGeneration.cs:779)",
+    "Probe cap branch ordering matches SectionLayer_ABMountainCap regenerate gating (band > surface, see-through, cap/mined floor, rock edifice, fog: :760-806)",
+    "Probe 'tiled' uses LedgeInteriorTileFor, which resolves rock and atlas the same way as the cap's tileAll (:362-377 vs :842-844)",
+    "Probe IsExposedEdge call uses banded=true, as LitAsOpenEdge does (SectionLayer_ABRockRootFill.cs:725)",
+    "TryPickGround/TryPickLedgeGround return a non-null def whenever they return true with no tile, so the probe's defName reads cannot NRE",
+    "IsMassCell (no InBounds guard) is only called by the probe on in-bounds cells; CellCode guards InBounds itself",
+    "See-below column steps -Slot, matching the generator's 'below' and the cap's groundOffset",
+    "The three new DebugAction labels are unique across the mod (grep)",
+    "No [HarmonyPatch] in the changed files; pyxis_board shows 0 error classes attributed to As above, So below 2",
+    "LedgeInteriorTileFor picks its rock the same way the cap does (ground = map, groundOffset = (0,0,-Slot), then FallbackRock) and the same way EmitMassSilhouetteAt does, so the root fill's tile matches…",
+    "null safety of the new paths: LiveGraphicFor and AtlasBaseFor handle a null rock def, tileAll stops before AtlasBaseFor on non-linked graphics, the cap only calls TryPickLedgeGround when bands is non…",
+    "TryPickLedgeGround's Search array is exactly the 8 neighbours, the same set as the cap's 8-link check",
+    "mask==15 is skipped only when !tileAll, and the variant (Better Mountains) branch cannot be reached when tileAll is true because tileAll requires Graphic_Linked",
+    "EmitMassSilhouetteAt returning true for interior cells when LedgeRockTile is on: the hand-off at SectionLayer_ABBelowV2.cs:651 no longer calls EmitMassRepresentationAt for those cells (no double draw…",
+    "the toggles rebuild the map: V2ToggleRockRootFill calls RegenerateEverythingNow, and V2ToggleLedgeRockTile / V2ToggleCapCornerFillers call V2ApplyBisect, so the cap reads fresh values of SectionLayer…",
+    "the cap rebuilds on AB_BelowThings, so a change on the band below also refreshes its field-fallback decision",
+    "render order: cap tiles are queued at lowQueue+1, which is at or above the root fill's GroundQueue (AB_MountainTop queue + 1), and the cap draws at FloorEmplacement altitude, above the root fill's Te…",
+    "EdgeShadowed widened from private to internal: only read by SectionLayer_ABRockRootFill.DropTone",
+    "MassMaskForProbe's body: read-only, and follows the off-map-linked rule of MassLinked",
+    "Pyxis: As above, So below 2 has 0 Circinus error classes attributed to its code",
+    "no Harmony patch in the changed file; lint rules prefix-returns-void, defof-in-mod-ctor, patch-success-always, tickerType-missing and wrong-target-framework do not apply to this diff"
+  ],
+  "unreviewed": [
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/SectionLayer_ABBelowLighting.cs",
+    "Source/V2/SectionLayer_ABRockRootFill.cs",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2RockEdge.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/SectionLayer_ABMountainCap.cs"
+  ],
+  "parts": 2
+}

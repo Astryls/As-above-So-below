@@ -110,13 +110,11 @@ namespace AsAboveSoBelow
             V2ApplyBisect();
         }
 
-        /// <summary>A/B for option 3 (SectionLayer_ABMountainCap.LedgeRockTile): ON tiles every
-        /// sky ledge cell with the rock atlas and fills the rim tiles' transparent corners with
-        /// the drop; OFF restores the rough-stone field with edge tiles only on the rim, which
-        /// is the cell-grid seam pattern of run #4. Rebakes the whole map (the cap, the root
-        /// fill and the see-below silhouettes all read it).</summary>
-        /// <summary>A/B for every corner filler our layers print (cap in-band, see-below
-        /// silhouette and mass representation). Run #6 showed small dark ticks with a pale
+        /// <summary>A/B for the corner fillers the cap prints in-band and the see-below
+        /// silhouette and mass representation print. NOT the four in-cell fillers
+        /// SectionLayer_ABRockRootFill lays under a wall's corners: those stay, or every wall
+        /// corner would open onto black. While fillers are off the cap keeps its rough-stone
+        /// field under tiled ledges, so the A/B shows only the tiles' own corner rounding. Run #6 showed small dark ticks with a pale
         /// strip at rim-tile corners in the see-below view; a filler is one of two candidates
         /// (the other is the eroded base quad under the rim), and this splits them.</summary>
         [DebugAction("As above", "AB2: toggle cap corner fillers", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -129,6 +127,11 @@ namespace AsAboveSoBelow
             V2ApplyBisect();
         }
 
+        /// <summary>A/B for option 3 (SectionLayer_ABMountainCap.LedgeRockTile): ON tiles every
+        /// sky ledge cell with the rock atlas and fills the rim tiles' transparent corners with
+        /// the drop; OFF restores the rough-stone field with edge tiles only on the rim, which
+        /// is the cell-grid seam pattern of run #4. Rebakes the whole map (the cap, the root
+        /// fill and the see-below silhouettes all read it).</summary>
         [DebugAction("As above", "AB2: toggle ledge rock tile", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void V2ToggleLedgeRockTile()
         {

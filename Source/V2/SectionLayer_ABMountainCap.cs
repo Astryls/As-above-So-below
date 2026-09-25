@@ -848,7 +848,9 @@ namespace AsAboveSoBelow
                     // (any unlinked neighbour) and the root fill's ledge half has nothing to
                     // put there (water below, a fogged or mountain column, fill toggled off):
                     // a muddied corner beats a black one.
-                    bool fieldNeeded = !tileAll;
+                    // Fillers off (dev A/B): keep the field so the toggle isolates the
+                    // tiles' rounding instead of opening every junction onto AB_MountainTop.
+                    bool fieldNeeded = !tileAll || !CornerFillersEnabled;
                     if (tileAll && !(n0 && e0 && s0 && w0 && nw0 && ne0 && sw0 && se0))
                     {
                         fieldNeeded = !SectionLayer_ABRockRootFill.Enabled
@@ -1723,10 +1725,6 @@ namespace AsAboveSoBelow
             return null;
         }
 
-        /// <summary>Does the mass CONTINUE into this cell, in the link-mask sense? Off-map
-        /// counts as linked - vanilla rock carries the MapEdge link flag and the cap's own
-        /// <see cref="Linked"/> says the same - so a mountain running off the map edge does
-        /// not draw a phantom lip along it.</summary>
         /// <summary>The mass-rule neighbour mask, for the rock edge probe only.</summary>
         internal static int MassMaskForProbe(Map map, IntVec3 c)
         {
@@ -1736,6 +1734,10 @@ namespace AsAboveSoBelow
                 | (MassLinked(map, c + IntVec3.West) ? 8 : 0);
         }
 
+        /// <summary>Does the mass CONTINUE into this cell, in the link-mask sense? Off-map
+        /// counts as linked - vanilla rock carries the MapEdge link flag and the cap's own
+        /// <see cref="Linked"/> says the same - so a mountain running off the map edge does
+        /// not draw a phantom lip along it.</summary>
         private static bool MassLinked(Map map, IntVec3 c)
         {
             if (map == null || !c.InBounds(map))
