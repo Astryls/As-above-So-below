@@ -56,7 +56,11 @@ namespace AsAboveSoBelow
     ///
     /// Failure posture: cosmetic, so a throw disables THIS layer for the session with one
     /// error line. It never trips ABGuard.Rendering, which would take the whole see-below
-    /// stack down over a corner fill.
+    /// stack down over a corner fill. ⚠ Two static helpers here run under OTHER layers'
+    /// guards: LitAsOpenEdge inside SectionLayer_ABBelowLighting.Regenerate, whose catch DOES
+    /// trip ABGuard.Rendering, so keep it throw-free; and the cap calls none of this, but
+    /// SectionLayer_ABMountainCap.AddInteriorTileWithFillers is called from here, under this
+    /// layer's catch.
     /// </summary>
     [StaticConstructorOnStartup]
     public class SectionLayer_ABRockRootFill : SectionLayer
