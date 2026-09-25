@@ -1,0 +1,484 @@
+using System;
+using System.Collections.Generic;
+using RimWorld;
+using UnityEngine;
+using Verse;
+
+namespace AsAboveSoBelow
+{
+    /// <summary>
+    /// What shows under a rough rock sprite's rounded corners, on every level.
+    ///
+    /// Vanilla rock art (Rock_Atlas via Graphic_LinkedCornerFiller) does not fill its cell:
+    /// wherever the rock does not link to a neighbour, the tile is transparent past a wavy
+    /// outline and the ground the rock stands in shows through. Two separate faults came
+    /// out of that, reported together as "the rock edges aren't fixed on higher levels":
+    ///
+    /// 1. SURFACE (and any unroofed wall anywhere): the sun shadow is rooted at the CELL
+    ///    outline, not at the sprite, so a lit strip of ground survives between the rock
+    ///    and its own shadow. Shadow Fix (Antisodium.shadowfix) answers it by multiplying the
+    ///    cell under the sprite by the sun-shadow colour. The SHADE half of this layer is
+    ///    that idea, written here from the description rather than copied, and extended to
+    ///    roofed rock at a mountain's edge. Shadow Fix skips every roofed cell, and on a sky
+    ///    level every wall is thick-roofed by ABSkyBandGen, so it never reaches them.
+    ///
+    /// 2. SKY LEVELS: a sky wall stands on AB_MountainTop, a deliberately near-black
+    ///    terrain, so every rounded corner at the mass's edge showed BLACK - a hard dark
+    ///    outline with square notches (run #6 screenshot). The GROUND half of this layer
+    ///    paints, under each edge wall only, what the open cell beside it shows: for an
+    ///    open-air neighbour, the terrain of the level that neighbour looks down on, taken
+    ///    from the column directly under the wall at that same depth; for plateau ground,
+    ///    that ground; for a bare ledge, the rock's own rough stone (the ledge field the cap
+    ///    layer draws beside it). This is option A of .circinus/mockups/rock-edge-fill.html:
+    ///    the corners open onto the drop, exactly as vanilla rock opens onto its ground.
+    ///
+    /// Ordering is by render QUEUE, not altitude (the see-below lesson): ground sits one
+    /// step above AB_MountainTop's own terrain queue, so it covers the black and nothing
+    /// else; the shade sits above the ground so it multiplies it; both stay below the
+    /// cutout family, so the rock sprite always draws over them. Interior walls (every
+    /// neighbour is rock) and fogged walls emit nothing - their corners are covered by the
+    /// vanilla corner fillers or by fog.
+    ///
+    /// Shadow Fix loaded alongside: its fill covers unroofed cells, so ours stands down on
+    /// exactly those and keeps only the roofed edge rock it cannot see. Two EdgeShadow
+    /// multiplies on one cell would otherwise darken it twice.
+    ///
+    /// Failure posture: cosmetic, so a throw disables THIS layer for the session with one
+    /// error line. It never trips ABGuard.Rendering, which would take the whole see-below
+    /// stack down over a corner fill.
+    /// </summary>
+    public class SectionLayer_ABRockRootFill : SectionLayer
+    {
+        private const string ShadowFixId = "Antisodium.shadowfix";
+
+        private static bool broken;
+
+        private static int shadowFixState; // 0 unknown, 1 absent, 2 active
+
+        private static int groundQueue = -1;
+
+        private static Material shadeMat;
+
+        private static readonly Dictionary<Material, Material> groundClones =
+            new Dictionary<Material, Material>();
+
+        /// <summary>Cardinals first, then diagonals: an edge almost always has an orthogonal
+        /// open neighbour, and taking it keeps the fill the ground the rock actually abuts
+        /// rather than something around a corner. Same order as the see-below backdrop.</summary>
+        private static readonly IntVec3[] Search =
+        {
+            IntVec3.South, IntVec3.East, IntVec3.North, IntVec3.West,
+            IntVec3.South + IntVec3.East, IntVec3.North + IntVec3.East,
+            IntVec3.South + IntVec3.West, IntVec3.North + IntVec3.West
+        };
+
+        private LayerSubMesh shadeSub;
+
+        private Color32 lastShade;
+
+        private bool shadeDirty;
+
+        /// <summary>Dev instrument (debug action "AB2: toggle rock root fill"): off hides
+        /// both halves without a rebuild, for an A/B against a running game.</summary>
+        internal static bool Enabled = true;
+
+        public SectionLayer_ABRockRootFill(Section section) : base(section)
+        {
+            // AB_BelowThings: the ground half samples terrain on a band BELOW, whose changes
+            // reach this section only through the mirrored signal. Roofs: the shade half's
+            // eligibility is a roof test. FogOfWar: fogged walls emit nothing, so unfogging
+            // must rebuild.
+            relevantChangeTypes = (ulong)MapMeshFlagDefOf.Buildings
+                | (ulong)MapMeshFlagDefOf.Terrain
+                | (ulong)MapMeshFlagDefOf.Roofs
+                | (ulong)MapMeshFlagDefOf.FogOfWar
+                | (ulong)ABDefOf.AB_BelowThings;
+        }
+
+        public override bool Visible => Enabled && !broken && ABGuard.On(ABGuard.Rendering);
+
+        private static bool ShadowFixActive
+        {
+            get
+            {
+                if (shadowFixState == 0)
+                {
+                    shadowFixState = ModsConfig.IsActive(ShadowFixId)
+                        || ModsConfig.IsActive(ShadowFixId + "_steam") ? 2 : 1;
+                }
+                return shadowFixState == 2;
+            }
+        }
+
+        private static bool ShadowsOn(Map map)
+        {
+            return DebugViewSettings.drawShadows
+                && map != null
+                && map.info != null && !map.info.disableSunShadows
+                && map.Biome?.disableShadows != true;
+        }
+
+        private static int GroundQueue
+        {
+            get
+            {
+                if (groundQueue < 0)
+                {
+                    // One step above the black it exists to cover. Terrain queues are
+                    // 2000 + renderPrecedence, so a rough stone (190s) or soil sampled from
+                    // below would otherwise sort UNDER AB_MountainTop (231) and vanish.
+                    Material mt = ABDefOf.AB_MountainTop?.graphic?.MatSingle;
+                    int q = mt != null && mt.renderQueue >= 500 ? mt.renderQueue : 2231;
+                    int cutout = ShaderDatabase.Cutout != null && ShaderDatabase.Cutout.renderQueue >= 500
+                        ? ShaderDatabase.Cutout.renderQueue
+                        : 2450;
+                    groundQueue = Mathf.Min(q + 1, cutout - 2);
+                }
+                return groundQueue;
+            }
+        }
+
+        private static Material ShadeMat
+        {
+            get
+            {
+                if (shadeMat == null && MatBases.EdgeShadow != null)
+                {
+                    // EdgeShadow multiplies by vertex colour (vanilla edge shadows are 195
+                    // grey on 255 white), so a vertex colour of the sun-shadow tone darkens
+                    // whatever is under it to exactly the shadow's root shade.
+                    shadeMat = new Material(MatBases.EdgeShadow)
+                    {
+                        name = "AB_RockRootShade",
+                        renderQueue = Mathf.Max(MatBases.EdgeShadow.renderQueue, GroundQueue + 1)
+                    };
+                }
+                return shadeMat;
+            }
+        }
+
+        private static Material GroundClone(Material source)
+        {
+            if (source == null)
+            {
+                return null;
+            }
+            if (groundClones.TryGetValue(source, out Material clone))
+            {
+                return clone;
+            }
+            if (groundClones.Count > 512)
+            {
+                groundClones.Clear();
+            }
+            clone = new Material(source) { renderQueue = GroundQueue };
+            groundClones[source] = clone;
+            return clone;
+        }
+
+        private static Color32 CurrentShade()
+        {
+            Color32 c = MatBases.SunShadow.color;
+            c.a = byte.MaxValue;
+            return c;
+        }
+
+        public override void Regenerate()
+        {
+            ClearSubMeshes(MeshParts.All);
+            shadeSub = null;
+            shadeDirty = true;
+            if (broken || !ABGuard.On(ABGuard.Rendering))
+            {
+                return;
+            }
+            Map map = section.map;
+            try
+            {
+                ABBandMap bands = ABBands.CompOf(map);
+                bool banded = bands != null && bands.Banded;
+                bool shadowsPossible = !map.info.disableSunShadows && map.Biome?.disableShadows != true;
+                bool shadowFix = ShadowFixActive;
+                Building[] edifices = map.edificeGrid.InnerArray;
+                CellIndices indices = map.cellIndices;
+                RoofGrid roofs = map.roofGrid;
+                FogGrid fog = map.fogGrid;
+                TerrainGrid terrain = map.terrainGrid;
+                TerrainDef mountainTop = ABDefOf.AB_MountainTop;
+                float groundAlt = AltitudeLayer.TerrainScatter.AltitudeFor();
+                float shadeAlt = AltitudeLayer.Shadows.AltitudeFor();
+                Color32 shade = CurrentShade();
+                bool any = false;
+
+                CellRect rect = new CellRect(section.botLeft.x, section.botLeft.z, 17, 17);
+                rect.ClipInsideMap(map);
+                for (int x = rect.minX; x <= rect.maxX; x++)
+                {
+                    for (int z = rect.minZ; z <= rect.maxZ; z++)
+                    {
+                        IntVec3 c = new IntVec3(x, 0, z);
+                        Building b = edifices[indices.CellToIndex(c)];
+                        if (b == null || fog.IsFogged(c))
+                        {
+                            continue;
+                        }
+                        if (banded && bands.InGutter(c))
+                        {
+                            continue;
+                        }
+                        bool rock = b.def.mineable;
+                        bool roofed = roofs.Roofed(c);
+                        bool edge = rock && IsExposedEdge(map, bands, banded, edifices, indices, roofs, c);
+
+                        // GROUND: sky levels only, and only the black it exists to cover.
+                        if (rock && edge && banded && bands.LevelOf(c) > 0
+                            && terrain.TerrainAt(c) == mountainTop
+                            && TryPickGround(map, bands, terrain, b, c, out TerrainDef gDef,
+                                out IntVec3 gCell))
+                        {
+                            Material src = terrain.GetMaterial(gDef,
+                                gCell.IsValid && gCell.IsPolluted(map) && gDef.graphicPolluted != BaseContent.BadGraphic,
+                                gCell.IsValid ? terrain.ColorAt(gCell) : null);
+                            Material mat = GroundClone(src);
+                            if (mat != null)
+                            {
+                                AddQuad(GetSubMesh(mat), c, groundAlt, new Color32(255, 255, 255, 255));
+                                any = true;
+                            }
+                        }
+
+                        // SHADE: Shadow Fix's rule (unroofed caster), plus rock at an exposed
+                        // edge whatever its roof. Built even while shadows are toggled off;
+                        // the submesh is disabled at draw time, so the toggle needs no rebake.
+                        if (!shadowsPossible || !(b.def.staticSunShadowHeight > 0f))
+                        {
+                            continue;
+                        }
+                        bool shadowFixCovers = shadowFix && !roofed;
+                        if (shadowFixCovers || !(!roofed || edge))
+                        {
+                            continue;
+                        }
+                        Material sm = ShadeMat;
+                        if (sm == null)
+                        {
+                            continue;
+                        }
+                        if (shadeSub == null)
+                        {
+                            shadeSub = GetSubMesh(sm);
+                        }
+                        AddQuad(shadeSub, c, shadeAlt, shade);
+                        any = true;
+                    }
+                }
+                if (any)
+                {
+                    FinalizeMesh(MeshParts.All);
+                    lastShade = shade;
+                    shadeDirty = false;
+                }
+            }
+            catch (Exception e)
+            {
+                broken = true;
+                ClearSubMeshes(MeshParts.All);
+                shadeSub = null;
+                Log.Error(ABLog.Tag + " Rock root fill failed and is off for this session"
+                    + " (rock corners fall back to vanilla). Details: " + e);
+            }
+        }
+
+        public override void DrawLayer()
+        {
+            if (!Visible)
+            {
+                return;
+            }
+            if (shadeSub != null && shadeSub.finalized)
+            {
+                shadeSub.disabled = !ShadowsOn(section.map);
+                if (!shadeSub.disabled)
+                {
+                    UpdateShade();
+                }
+            }
+            base.DrawLayer();
+        }
+
+        /// <summary>The sun-shadow colour moves with the time of day (SkyManager writes it
+        /// every frame), so the baked vertex colours follow it here - only when it actually
+        /// changed, which is a few times an in-game hour rather than every frame.</summary>
+        private void UpdateShade()
+        {
+            List<Color32> colors = shadeSub.colors;
+            if (colors == null || colors.Count == 0)
+            {
+                return;
+            }
+            Color32 now = CurrentShade();
+            if (!shadeDirty && now.r == lastShade.r && now.g == lastShade.g && now.b == lastShade.b)
+            {
+                return;
+            }
+            shadeDirty = false;
+            lastShade = now;
+            for (int i = 0; i < colors.Count; i++)
+            {
+                colors[i] = now;
+            }
+            shadeSub.mesh.SetColors(colors);
+        }
+
+        /// <summary>
+        /// True when this rock touches (8-way) a cell that is not rock and has open sky over
+        /// it: the cells whose rounded corners can actually be seen against sunlit ground.
+        /// A tunnel wall under a mountain roof is not an edge (no sun reaches it), and deep
+        /// interior rock has only rock around it, so vanilla's corner fillers already cover
+        /// every corner there.
+        /// </summary>
+        private static bool IsExposedEdge(Map map, ABBandMap bands, bool banded, Building[] edifices,
+            CellIndices indices, RoofGrid roofs, IntVec3 c)
+        {
+            int band = banded ? bands.BandOf(c) : 0;
+            for (int i = 0; i < Search.Length; i++)
+            {
+                IntVec3 n = c + Search[i];
+                if (!n.InBounds(map))
+                {
+                    continue; // vanilla links rock to the map edge
+                }
+                if (banded && (bands.InGutter(n) || bands.BandOf(n) != band))
+                {
+                    continue; // the seam is not ground
+                }
+                Building nb = edifices[indices.CellToIndex(n)];
+                if (nb != null && nb.def.mineable)
+                {
+                    continue;
+                }
+                if (!roofs.Roofed(n))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Option A: what the open cell beside this wall shows, applied under the wall.
+        /// First non-rock neighbour in Search order decides:
+        ///  - see-through (open air, wall top): the level that neighbour looks down on, read
+        ///    from the column directly UNDER THE WALL at the same depth, so the ground runs
+        ///    on under the corner as it would on that level. A sky mass there substitutes
+        ///    this rock's own rough stone; a see-through cell there (cannot normally happen,
+        ///    but a mined column could) falls back to the neighbour's own resolved ground.
+        ///  - bare ledge (AB_MountainTop, no rock): the rock's rough stone, which is what the
+        ///    mountain-cap field paints on that ledge.
+        ///  - anything else (plateau, floors, rooftops): that cell's own terrain.
+        /// World-position-sampled terrain shaders make each of these continue seamlessly
+        /// from the neighbour, since both are drawn at this level's coordinates.
+        /// </summary>
+        private static bool TryPickGround(Map map, ABBandMap bands, TerrainGrid terrain, Building b,
+            IntVec3 c, out TerrainDef def, out IntVec3 sample)
+        {
+            def = null;
+            sample = IntVec3.Invalid;
+            TerrainDef mountainTop = ABDefOf.AB_MountainTop;
+            TerrainDef rough = b.def.building?.naturalTerrain;
+            int band = bands.BandOf(c);
+            for (int i = 0; i < Search.Length; i++)
+            {
+                IntVec3 n = c + Search[i];
+                if (!n.InBounds(map) || bands.InGutter(n) || bands.BandOf(n) != band)
+                {
+                    continue;
+                }
+                Building nb = n.GetEdifice(map);
+                if (nb != null && nb.def.mineable)
+                {
+                    continue;
+                }
+                TerrainDef tn = terrain.TerrainAt(n);
+                if (tn == null)
+                {
+                    continue;
+                }
+                if (ABBands.ShowsBelow(tn))
+                {
+                    if (!ABBands.TryResolveVisibleBelow(map, bands, n, out IntVec3 nBelow, out int drop))
+                    {
+                        continue;
+                    }
+                    IntVec3 q = new IntVec3(c.x, 0, c.z - drop);
+                    TerrainDef tq = q.InBounds(map) && !bands.InGutter(q) ? terrain.TerrainAt(q) : null;
+                    if (tq == mountainTop)
+                    {
+                        if (rough == null)
+                        {
+                            continue;
+                        }
+                        def = rough;
+                        sample = IntVec3.Invalid;
+                        return true;
+                    }
+                    if (tq != null && !tq.dontRender)
+                    {
+                        def = tq;
+                        sample = q;
+                        return true;
+                    }
+                    TerrainDef tb = terrain.TerrainAt(nBelow);
+                    if (tb != null && !tb.dontRender && tb != mountainTop)
+                    {
+                        def = tb;
+                        sample = nBelow;
+                        return true;
+                    }
+                    continue;
+                }
+                if (tn == mountainTop)
+                {
+                    if (rough == null)
+                    {
+                        continue;
+                    }
+                    def = rough;
+                    sample = IntVec3.Invalid;
+                    return true;
+                }
+                if (tn.dontRender)
+                {
+                    continue;
+                }
+                def = tn;
+                sample = n;
+                return true;
+            }
+            return false;
+        }
+
+        private static void AddQuad(LayerSubMesh sub, IntVec3 c, float y, Color32 color)
+        {
+            if (sub == null)
+            {
+                return;
+            }
+            int n = sub.verts.Count;
+            sub.verts.Add(new Vector3(c.x, y, c.z));
+            sub.verts.Add(new Vector3(c.x, y, c.z + 1));
+            sub.verts.Add(new Vector3(c.x + 1, y, c.z + 1));
+            sub.verts.Add(new Vector3(c.x + 1, y, c.z));
+            sub.colors.Add(color);
+            sub.colors.Add(color);
+            sub.colors.Add(color);
+            sub.colors.Add(color);
+            sub.tris.Add(n);
+            sub.tris.Add(n + 1);
+            sub.tris.Add(n + 2);
+            sub.tris.Add(n);
+            sub.tris.Add(n + 2);
+            sub.tris.Add(n + 3);
+        }
+    }
+}

@@ -110,6 +110,18 @@ namespace AsAboveSoBelow
             V2ApplyBisect();
         }
 
+        /// <summary>A/B for SectionLayer_ABRockRootFill: OFF shows vanilla's rock corners
+        /// (black notches on sky levels, the lit strip under a sunlit rock face). Hidden at
+        /// draw time, so it flips instantly with no rebake.</summary>
+        [DebugAction("As above", "AB2: toggle rock root fill", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleRockRootFill()
+        {
+            SectionLayer_ABRockRootFill.Enabled = !SectionLayer_ABRockRootFill.Enabled;
+            Messages.Message(
+                "AB2: rock root fill " + (SectionLayer_ABRockRootFill.Enabled ? "ON" : "OFF (vanilla corners)"),
+                MessageTypeDefOf.TaskCompletion, false);
+        }
+
         /// <summary>A/B for the multi-level descent. OFF = one level per column (the shared
         /// descent's own answer); ON = keep descending through mass to the first solid floor.
         /// Kept separate from the field fade because they fail differently: the fade is a

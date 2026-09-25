@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "Mockup comparing sky-level rock edge fills (surface view vs rock continuing) with real textures, before building our own shadow root fill",
+      "cause": "Rock edge mockup written (rock-edge-fill.html): vanilla, Shadow Fix, sky level today, option A (surface below), option B (rock fill), from the real Rock_Atlas and soil textures. Waiting on a pick before any code."
+    },
+    {
+      "symptom": "Compat test launch alongside the Workshop Shadow Fix mod",
+      "cause": "Run #6 with Shadow Fix: no errors from either mod. Shadow Fix does not reach sky levels: those walls are thick-roofed and stand on dark AB_MountainTop, so their rounded rock corners show black."
+    },
+    {
       "symptom": "Run #9 on build 0035: verify the #787 fix with the new diagonal-only designator, and take the two unproven compat seams (#782, #783) while the map is up.",
       "cause": "Run #9 clean: 0 refusals, 15 cross-band mining transits, 0 errors. #784 and #787 to Shipped. #782 and #783 stay in Testing: their code ships in this release but neither seam has ever fired.",
       "version": "1.5.3"
@@ -49,16 +57,6 @@
       "symptom": "Second test run on build 0026: confirm the Giddy-Up auto-mount bridge and the two CE turret seams actually bind and fire, using the new per-outcome logging that run #10 lacked.",
       "cause": "Run #12: the CE turret range refusal is fixed and confirmed in game. Downward fire is a separate bug — the parked shot solution comes back inverted and the round launches on the shooter's own band. Filed #702; #121 back to In progress.",
       "version": "1.5.3"
-    },
-    {
-      "symptom": "Two items: GiddyUp mounting picks animals across the map because our cross-band distance estimate is not reaching its scoring path, and a scoping pass on what fuller Combat Extended support would actually take.",
-      "cause": "Giddy-Up auto-mount fix and two CE turret seams written, green at build 0026. Run #10 was clean but exercised neither, and turrets still report range trouble; 0026 adds the per-outcome logging that run lacked. #689 and #121 in Testing.",
-      "version": "1.5.3"
-    },
-    {
-      "symptom": "Investigating reports that every map is treated as orbital since 1.4.2, so basements are refused everywhere. Tracing the isSpace tile check in ABMapSizeLimit/ABOrbitRules.",
-      "cause": "1.5.1 ready: the setup screen no longer calls every colony an orbital start. It read Core's ScenarioBase Orbit layer declaration, which every scenario inherits under Odyssey, as a start. Verified in run #120; card #650 closed.",
-      "version": "1.5.2"
     }
   ]
 }
