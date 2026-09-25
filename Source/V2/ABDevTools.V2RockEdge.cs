@@ -1,0 +1,164 @@
+using System.Text;
+using LudeonTK;
+using RimWorld;
+using Verse;
+
+namespace AsAboveSoBelow
+{
+    /// <summary>
+    /// "What is drawing this square?" for a rock edge, answered for clicked cells.
+    ///
+    /// WHY THIS EXISTS. Run #10 and run #3 both came back with square cell-shaped patches at
+    /// sky-level rock edges, and a screenshot cannot tell apart the five things that paint a
+    /// cell there: the rock's own linked sprite (which tile of the atlas, i.e. which
+    /// neighbours it links to), the mountain cap's field and atlas print on open mass cells,
+    /// the rock root fill's ground and shade quads, the lighting overlay's roof flag, and
+    /// fog. The below layer report cannot help either: it is a plain action, so it reports
+    /// the cell under the debug WINDOW, not the square. This is a map tool: click the squares
+    /// themselves, as many as needed, and each click logs one block.
+    /// </summary>
+    public static partial class ABDevTools
+    {
+        [DebugAction("As above", "AB2: rock edge probe", actionType = DebugActionType.ToolMap,
+            allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2RockEdgeProbe()
+        {
+            Map map = Find.CurrentMap;
+            if (map == null)
+            {
+                return;
+            }
+            IntVec3 c = UI.MouseCell();
+            if (!c.InBounds(map))
+            {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.Append(ABLog.Tag).AppendLine(" V2 rock edge probe");
+            ABBandMap bands = ABBands.CompOf(map);
+            bool banded = bands != null && bands.Banded;
+            TerrainDef cap = ABDefOf.AB_MountainTop;
+            TerrainGrid grid = map.terrainGrid;
+
+            sb.Append("CELL ").Append(c);
+            if (banded)
+            {
+                sb.Append("  band=").Append(bands.BandOf(c))
+                    .Append(" level=").Append(bands.LevelOf(c))
+                    .Append(bands.InGutter(c) ? " IN GUTTER" : string.Empty);
+            }
+            sb.AppendLine();
+            sb.Append("  terrain=").Append(grid.TerrainAt(c)?.defName ?? "null")
+                .Append(" roof=").Append(map.roofGrid.RoofAt(c)?.defName ?? "none")
+                .Append(" fogged=").Append(map.fogGrid.IsFogged(c))
+                .Append(" showsBelow=").Append(ABBands.ShowsBelow(grid.TerrainAt(c)))
+                .AppendLine();
+
+            Building b = c.GetEdifice(map);
+            if (b != null)
+            {
+                sb.Append("  edifice=").Append(b.def.defName)
+                    .Append(" mineable=").Append(b.def.mineable)
+                    .Append(" graphic=").Append(b.Graphic?.GetType().Name ?? "null");
+                if (b.Graphic is Graphic_Linked linked)
+                {
+                    int mask = 0;
+                    if (linked.ShouldLinkWith(c + IntVec3.North, b)) mask |= 1;
+                    if (linked.ShouldLinkWith(c + IntVec3.East, b)) mask |= 2;
+                    if (linked.ShouldLinkWith(c + IntVec3.South, b)) mask |= 4;
+                    if (linked.ShouldLinkWith(c + IntVec3.West, b)) mask |= 8;
+                    sb.Append(" spriteLinks=").Append(MaskText(mask));
+                }
+                sb.AppendLine();
+            }
+            else
+            {
+                sb.AppendLine("  edifice=none");
+            }
+
+            // Mountain cap: what it would print on this cell.
+            bool mass = SectionLayer_ABMountainCap.IsMassCell(map, grid, cap, c);
+            if (b != null && (b.def.mineable || (b.def.building != null && b.def.building.isNaturalRock)))
+            {
+                sb.AppendLine("  cap: wall cell, prints nothing (native sprite)");
+            }
+            else if (!mass)
+            {
+                sb.AppendLine("  cap: not a mass cell");
+            }
+            else
+            {
+                int capMask = 0;
+                if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.North)) capMask |= 1;
+                if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.East)) capMask |= 2;
+                if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.South)) capMask |= 4;
+                if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.West)) capMask |= 8;
+                sb.Append("  cap: open mass cell, field + ")
+                    .Append(capMask == 15 ? "NO atlas tile (mask 15, field alone)" : "atlas tile " + MaskText(capMask))
+                    .AppendLine();
+            }
+
+            // Rock root fill: both halves.
+            if (b != null && b.def.mineable && banded)
+            {
+                bool edge = SectionLayer_ABRockRootFill.IsExposedEdge(map, bands, true,
+                    map.edificeGrid.InnerArray, map.cellIndices, map.roofGrid, c);
+                sb.Append("  rootFill: exposedEdge=").Append(edge);
+                if (edge && bands.LevelOf(c) > 0 && grid.TerrainAt(c) == cap)
+                {
+                    bool picked = SectionLayer_ABRockRootFill.TryPickGround(map, bands, grid, b, c,
+                        out TerrainDef g, out IntVec3 gCell);
+                    sb.Append(" ground=").Append(picked ? g.defName + " from " + gCell : "NONE (no usable neighbour)");
+                }
+                else
+                {
+                    sb.Append(" ground=not applicable");
+                }
+                sb.Append(" litAsOpenEdge=").Append(SectionLayer_ABRockRootFill.LitAsOpenEdge(map, bands,
+                    map.cellIndices.CellToIndex(c)));
+                sb.AppendLine();
+            }
+
+            // 3x3 neighbourhood, north row first: W wall, L ledge (cap terrain, no wall),
+            // A see-through air, G other ground; lower-case = fogged, * = roofed.
+            sb.AppendLine("  3x3 (N up; W wall, L ledge, A air, G ground; lower=fogged, *=roofed):");
+            for (int dz = 1; dz >= -1; dz--)
+            {
+                sb.Append("    ");
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    IntVec3 n = c + new IntVec3(dx, 0, dz);
+                    sb.Append(CellCode(map, grid, cap, n)).Append(' ');
+                }
+                sb.AppendLine();
+            }
+            Log.Warning(sb.ToString());
+            Messages.Message("AB2: rock edge probe logged " + c, MessageTypeDefOf.TaskCompletion, false);
+        }
+
+        private static string MaskText(int mask)
+        {
+            return mask + " (" + ((mask & 1) != 0 ? "N" : "") + ((mask & 2) != 0 ? "E" : "")
+                + ((mask & 4) != 0 ? "S" : "") + ((mask & 8) != 0 ? "W" : "") + ")";
+        }
+
+        private static string CellCode(Map map, TerrainGrid grid, TerrainDef cap, IntVec3 n)
+        {
+            if (!n.InBounds(map))
+            {
+                return "## ";
+            }
+            Building e = n.GetEdifice(map);
+            TerrainDef t = grid.TerrainAt(n);
+            string code = e != null && e.def.mineable ? "W"
+                : t == cap ? "L"
+                : ABBands.ShowsBelow(t) ? "A"
+                : "G";
+            if (map.fogGrid.IsFogged(n))
+            {
+                code = code.ToLowerInvariant();
+            }
+            return code + (map.roofGrid.Roofed(n) ? "*" : " ");
+        }
+    }
+}

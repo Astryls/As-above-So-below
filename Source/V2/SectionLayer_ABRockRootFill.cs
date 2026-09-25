@@ -360,7 +360,7 @@ namespace AsAboveSoBelow
         /// interior rock has only rock around it, so vanilla's corner fillers already cover
         /// every corner there.
         /// </summary>
-        private static bool IsExposedEdge(Map map, ABBandMap bands, bool banded, Building[] edifices,
+        internal static bool IsExposedEdge(Map map, ABBandMap bands, bool banded, Building[] edifices,
             CellIndices indices, RoofGrid roofs, IntVec3 c)
         {
             int band = banded ? bands.BandOf(c) : 0;
@@ -402,7 +402,7 @@ namespace AsAboveSoBelow
         /// World-position-sampled terrain shaders make each of these continue seamlessly
         /// from the neighbour, since both are drawn at this level's coordinates.
         /// </summary>
-        private static bool TryPickGround(Map map, ABBandMap bands, TerrainGrid terrain, Building b,
+        internal static bool TryPickGround(Map map, ABBandMap bands, TerrainGrid terrain, Building b,
             IntVec3 c, out TerrainDef def, out IntVec3 sample)
         {
             def = null;
