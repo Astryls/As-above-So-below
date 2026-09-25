@@ -41,9 +41,9 @@ namespace AsAboveSoBelow
     /// neighbour is rock) and fogged walls emit nothing - their corners are covered by the
     /// vanilla corner fillers or by fog.
     ///
-    /// Shadow Fix loaded alongside: its fill covers unroofed cells, so ours stands down on
-    /// exactly those and keeps only the roofed edge rock it cannot see. Two EdgeShadow
-    /// multiplies on one cell would otherwise darken it twice.
+    /// Shadow Fix loaded alongside: its rule and ours are the same (unroofed casters only),
+    /// so the shade half stands down ENTIRELY; two multiplies on one cell would darken it
+    /// twice. Never shade roofed casters: builds 0037-0040 did, and that was run #10.
     ///
     /// Failure posture: cosmetic, so a throw disables THIS layer for the session with one
     /// error line. It never trips ABGuard.Rendering, which would take the whole see-below
@@ -103,7 +103,7 @@ namespace AsAboveSoBelow
         // it was switched back on. Rebuilds keep running while it is off; only drawing stops.
         public override bool Visible => !broken && ABGuard.On(ABGuard.Rendering);
 
-        private static bool ShadowFixActive
+        internal static bool ShadowFixActive
         {
             get
             {
@@ -240,11 +240,11 @@ namespace AsAboveSoBelow
                         }
                         bool rock = b.def.mineable;
                         bool roofed = roofs.Roofed(c);
-                        bool edge = rock && IsExposedEdge(map, bands, banded, edifices, indices, roofs, c);
 
                         // GROUND: sky levels only, and only the black it exists to cover.
-                        if (rock && edge && banded && bands.LevelOf(c) > 0
+                        if (rock && banded && bands.LevelOf(c) > 0
                             && terrain.TerrainAt(c) == mountainTop
+                            && IsExposedEdge(map, bands, banded, edifices, indices, roofs, c)
                             && TryPickGround(map, bands, terrain, b, c, out TerrainDef gDef,
                                 out IntVec3 gCell))
                         {
@@ -512,7 +512,9 @@ namespace AsAboveSoBelow
         /// </summary>
         internal static bool LitAsOpenEdge(Map map, ABBandMap bands, int idx)
         {
-            if (broken || bands == null || !bands.Banded)
+            // Not gated on `broken`: this reads grids only, and tying it to the fill's
+            // failure would bring the dim corners back section by section.
+            if (!Enabled || bands == null || !bands.Banded)
             {
                 return false;
             }

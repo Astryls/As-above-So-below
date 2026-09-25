@@ -110,16 +110,20 @@ namespace AsAboveSoBelow
             V2ApplyBisect();
         }
 
-        /// <summary>A/B for SectionLayer_ABRockRootFill: OFF shows vanilla's rock corners
-        /// (black notches on sky levels, the lit strip under a sunlit rock face). Hidden at
-        /// draw time, so it flips instantly with no rebake.</summary>
+        /// <summary>A/B for SectionLayer_ABRockRootFill AND its lighting exemption
+        /// (LitAsOpenEdge): OFF shows the pre-fix rock corners (dim squares and black notches
+        /// on sky levels, the lit strip under a sunlit rock face). The lighting half is baked
+        /// into the overlay mesh, so the toggle rebakes the whole map. With Shadow Fix active
+        /// the shade half is never built, so OFF changes nothing on the surface; the stamp
+        /// records shadowFix= for that reason.</summary>
         [DebugAction("As above", "AB2: toggle rock root fill", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void V2ToggleRockRootFill()
         {
             SectionLayer_ABRockRootFill.Enabled = !SectionLayer_ABRockRootFill.Enabled;
             Messages.Message(
-                "AB2: rock root fill " + (SectionLayer_ABRockRootFill.Enabled ? "ON" : "OFF (vanilla corners)"),
+                "AB2: rock root fill " + (SectionLayer_ABRockRootFill.Enabled ? "ON" : "OFF (pre-fix corners)"),
                 MessageTypeDefOf.TaskCompletion, false);
+            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow();
             // Logged as well as shown, so a screenshot from an A/B session can be matched to
             // the state it was taken in (the other bisects log via V2ApplyBisect).
             Log.Warning(ABLog.Tag + " AB2 bisect: " + ABV2Debug.StateSummary());
