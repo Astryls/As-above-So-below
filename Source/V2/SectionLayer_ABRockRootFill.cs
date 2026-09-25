@@ -34,8 +34,9 @@ namespace AsAboveSoBelow
     ///
     /// Ordering is by render QUEUE, not altitude (the see-below lesson): ground sits one
     /// step above AB_MountainTop's own terrain queue, so it covers the black and nothing
-    /// else; the shade sits above the ground so it multiplies it; both stay below the
-    /// cutout family, so the rock sprite always draws over them. Interior walls (every
+    /// else, and stays below the cutout family so the rock sprite draws over it. The shade
+    /// sits on the last queue before cutout: after every terrain and our ground, so it
+    /// multiplies them, and before the sprite, so it never darkens the rock itself. Interior walls (every
     /// neighbour is rock) and fogged walls emit nothing - their corners are covered by the
     /// vanilla corner fillers or by fog.
     ///
@@ -129,14 +130,22 @@ namespace AsAboveSoBelow
                     // below would otherwise sort UNDER AB_MountainTop (231) and vanish.
                     Material mt = ABDefOf.AB_MountainTop?.graphic?.MatSingle;
                     int q = mt != null && mt.renderQueue >= 500 ? mt.renderQueue : 2231;
-                    int cutout = ShaderDatabase.Cutout != null && ShaderDatabase.Cutout.renderQueue >= 500
-                        ? ShaderDatabase.Cutout.renderQueue
-                        : 2450;
-                    groundQueue = Mathf.Min(q + 1, cutout - 2);
+                    groundQueue = Mathf.Min(q + 1, CutoutQueue - 2);
                 }
                 return groundQueue;
             }
         }
+
+        private static int CutoutQueue => ShaderDatabase.Cutout != null && ShaderDatabase.Cutout.renderQueue >= 500
+            ? ShaderDatabase.Cutout.renderQueue
+            : 2450;
+
+        /// <summary>The last queue before the cutout family: after every terrain (whose
+        /// queues run 2000 + renderPrecedence, so a high-precedence floor would otherwise
+        /// paint over the multiply), before every sprite. Deliberately NOT EdgeShadow's own
+        /// queue, which this mod's cap layer records as ABOVE cutout: there, a full-cell
+        /// multiply would darken the rock sprite itself rather than the ground under it.</summary>
+        private static int ShadeQueue => Mathf.Max(GroundQueue + 1, CutoutQueue - 1);
 
         private static Material ShadeMat
         {
@@ -150,7 +159,7 @@ namespace AsAboveSoBelow
                     shadeMat = new Material(MatBases.EdgeShadow)
                     {
                         name = "AB_RockRootShade",
-                        renderQueue = Mathf.Max(MatBases.EdgeShadow.renderQueue, GroundQueue + 1)
+                        renderQueue = ShadeQueue
                     };
                 }
                 return shadeMat;
@@ -250,7 +259,11 @@ namespace AsAboveSoBelow
                         // SHADE: Shadow Fix's rule (unroofed caster), plus rock at an exposed
                         // edge whatever its roof. Built even while shadows are toggled off;
                         // the submesh is disabled at draw time, so the toggle needs no rebake.
-                        if (!shadowsPossible || !(b.def.staticSunShadowHeight > 0f))
+                        // Full-fillage casters only (rock, walls): a low caster such as a
+                        // sandbag does not fill its cell and throws a short shadow, so a
+                        // full-tone square under it would be a new artefact, not a fix.
+                        if (!shadowsPossible || !(b.def.staticSunShadowHeight > 0f)
+                            || b.def.Fillage != FillCategory.Full)
                         {
                             continue;
                         }
@@ -406,33 +419,44 @@ namespace AsAboveSoBelow
                 }
                 if (ABBands.ShowsBelow(tn))
                 {
-                    if (!ABBands.TryResolveVisibleBelow(map, bands, n, out IntVec3 nBelow, out int drop))
+                    // Unfogged only: this layer draws no fog fan, so painting ground the
+                    // neighbour's own view shows as fog would both mismatch it and leak
+                    // unexplored terrain (the TryResolveVisibleFrom contract).
+                    if (!ABBands.TryResolveVisibleFrom(map, bands, n, true, out IntVec3 nBelow, out int drop))
                     {
                         continue;
                     }
-                    IntVec3 q = new IntVec3(c.x, 0, c.z - drop);
-                    TerrainDef tq = q.InBounds(map) && !bands.InGutter(q) ? terrain.TerrainAt(q) : null;
-                    if (tq == mountainTop)
-                    {
-                        if (rough == null)
-                        {
-                            continue;
-                        }
-                        def = rough;
-                        sample = IntVec3.Invalid;
-                        return true;
-                    }
-                    if (tq != null && !tq.dontRender)
-                    {
-                        def = tq;
-                        sample = q;
-                        return true;
-                    }
+                    // ⚠ THE NEIGHBOUR'S OWN VISIBLE GROUND FIRST, NOT THE COLUMN UNDER THE WALL.
+                    // A sky cell is mass only where the cell one Slot down carries a natural
+                    // roof, so the column under a sky wall is almost always MOUNTAIN on the
+                    // level below - rough stone, or more AB_MountainTop. Sampling it first
+                    // (build 0036 as written) painted stone-coloured square notches beside
+                    // the soil the open cell shows: option B's look, not option A's. The
+                    // column under the wall is kept only as the fallback for a neighbour
+                    // whose own ground is undrawable.
                     TerrainDef tb = terrain.TerrainAt(nBelow);
                     if (tb != null && !tb.dontRender && tb != mountainTop)
                     {
                         def = tb;
                         sample = nBelow;
+                        return true;
+                    }
+                    IntVec3 q = new IntVec3(c.x, 0, c.z - drop);
+                    if (!q.InBounds(map) || bands.InGutter(q) || map.fogGrid.IsFogged(q))
+                    {
+                        continue;
+                    }
+                    TerrainDef tq = terrain.TerrainAt(q);
+                    if (tq == mountainTop && rough != null)
+                    {
+                        def = rough;
+                        sample = IntVec3.Invalid;
+                        return true;
+                    }
+                    if (tq != null && !tq.dontRender && tq != mountainTop)
+                    {
+                        def = tq;
+                        sample = q;
                         return true;
                     }
                     continue;
