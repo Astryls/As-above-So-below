@@ -390,10 +390,20 @@ namespace AsAboveSoBelow
                 return;
             }
             AddQuad(sub, c.x, c.z, c.x + 1, c.z + 1, y, color, color);
-            AddCornerFiller(sub, map, c, -1, -1, y, color);
-            AddCornerFiller(sub, map, c, -1, 1, y, color);
-            AddCornerFiller(sub, map, c, 1, 1, y, color);
-            AddCornerFiller(sub, map, c, 1, -1, y, color);
+            // NOT AddCornerFiller: vanilla's filler is shifted FillerNorthShift north and
+            // only ever printed where that corner links to rock, so its overshoot lands on
+            // rock. These four are printed unconditionally under a wall whose north side may
+            // be open air or plateau, so they stay inside the cell.
+            for (int dx = -1; dx <= 1; dx += 2)
+            {
+                for (int dz = -1; dz <= 1; dz += 2)
+                {
+                    float cx = c.x + 0.5f + dx * FillerCornerOffset;
+                    float cz = c.z + 0.5f + dz * FillerCornerOffset;
+                    AddCornerQuad(sub, cx - 0.25f, cz - 0.25f, cx + 0.25f, cz + 0.25f,
+                        y + FillerAltBias, color);
+                }
+            }
         }
 
         /// <summary>
@@ -833,8 +843,19 @@ namespace AsAboveSoBelow
                         && AtlasBaseFor(rock) != null;
 
                     // The unified field underlay: the rock's own rough terrain,
-                    // world-position sampled, on every open mass cell.
-                    if (!tileAll)
+                    // world-position sampled, on every open mass cell. Under option 3 it
+                    // stays only as a FALLBACK where the tile has a transparent side or notch
+                    // (any unlinked neighbour) and the root fill's ledge half has nothing to
+                    // put there (water below, a fogged or mountain column, fill toggled off):
+                    // a muddied corner beats a black one.
+                    bool fieldNeeded = !tileAll;
+                    if (tileAll && !(n0 && e0 && s0 && w0 && nw0 && ne0 && sw0 && se0))
+                    {
+                        fieldNeeded = !SectionLayer_ABRockRootFill.Enabled
+                            || !SectionLayer_ABRockRootFill.TryPickLedgeGround(map, bands, grid, cap, c,
+                                out TerrainDef _, out IntVec3 _, out bool _);
+                    }
+                    if (fieldNeeded)
                     {
                         TerrainDef rough = rock?.building?.naturalTerrain
                             ?? fallbackRock?.building?.naturalTerrain;
@@ -1626,7 +1647,7 @@ namespace AsAboveSoBelow
             {
                 return emitted;
             }
-            if (mask == 15 && fieldDrawn && !LedgeRockTile)
+            if (mask == 15 && fieldDrawn)
             {
                 // Interior, same rule the cap applies in its own band: the fully-linked tile
                 // is near-flat, adds nothing but a tone seam, and carries the corner rounding

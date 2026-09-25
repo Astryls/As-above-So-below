@@ -97,9 +97,10 @@ namespace AsAboveSoBelow
                 if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.East)) capMask |= 2;
                 if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.South)) capMask |= 4;
                 if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.West)) capMask |= 8;
+                bool tiled = SectionLayer_ABMountainCap.LedgeRockTile
+                    && SectionLayer_ABMountainCap.LedgeInteriorTileFor(map, bands, c) != null;
                 if (SectionLayer_ABMountainCap.LedgeRockTile)
                 {
-                    bool tiled = SectionLayer_ABMountainCap.LedgeInteriorTileFor(map, bands, c) != null;
                     sb.Append("  cap: open mass cell, option 3: ")
                         .Append(tiled ? "atlas tile " + MaskText(capMask) + " (no field)"
                             : "rock has no atlas (variant mode): field kept")
@@ -111,7 +112,7 @@ namespace AsAboveSoBelow
                         .Append(capMask == 15 ? "NO atlas tile (mask 15, field alone)" : "atlas tile " + MaskText(capMask))
                         .AppendLine();
                 }
-                if (banded && bands.LevelOf(c) > 0 && SectionLayer_ABMountainCap.LedgeRockTile)
+                if (banded && bands.LevelOf(c) > 0 && tiled)
                 {
                     bool lp = SectionLayer_ABRockRootFill.TryPickLedgeGround(map, bands, grid, cap, c,
                         out TerrainDef lg, out IntVec3 lCell, out bool fromDrop);

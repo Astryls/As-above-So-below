@@ -530,7 +530,8 @@ namespace AsAboveSoBelow
                     }
                     continue;
                 }
-                if (tn.dontRender)
+                // Water never: 1.6 water is screen-space and prints nothing here (ABWaterV2).
+                if (tn.dontRender || tn.IsWater)
                 {
                     continue;
                 }
@@ -616,7 +617,8 @@ namespace AsAboveSoBelow
                     sample = IntVec3.Invalid;
                     return true;
                 }
-                if (tn.dontRender)
+                // Water never: 1.6 water is screen-space and prints nothing here (ABWaterV2).
+                if (tn.dontRender || tn.IsWater)
                 {
                     continue;
                 }
