@@ -123,7 +123,7 @@ namespace AsAboveSoBelow
                 if (edge && bands.LevelOf(c) > 0 && grid.TerrainAt(c) == cap)
                 {
                     bool picked = SectionLayer_ABRockRootFill.TryPickGround(map, bands, grid, b, c,
-                        out TerrainDef g, out IntVec3 gCell, out Material gTile);
+                        out TerrainDef g, out IntVec3 gCell, out UnityEngine.Material gTile);
                     sb.Append(" ground=").Append(!picked ? "NONE (no usable neighbour)"
                         : gTile != null ? "ledge rock tile " + gTile.name + " from " + gCell
                         : g.defName + " from " + gCell);
