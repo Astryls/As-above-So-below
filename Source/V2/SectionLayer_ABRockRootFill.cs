@@ -262,8 +262,10 @@ namespace AsAboveSoBelow
                         // Full-fillage casters only (rock, walls): a low caster such as a
                         // sandbag does not fill its cell and throws a short shadow, so a
                         // full-tone square under it would be a new artefact, not a fix.
+                        // Doors are Full too (fillPercent 1) but an OPEN door shows the
+                        // floor, which would read as a dark square in the doorway.
                         if (!shadowsPossible || !(b.def.staticSunShadowHeight > 0f)
-                            || b.def.Fillage != FillCategory.Full)
+                            || b.def.Fillage != FillCategory.Full || b.def.IsDoor)
                         {
                             continue;
                         }
