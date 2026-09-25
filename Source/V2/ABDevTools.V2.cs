@@ -122,8 +122,7 @@ namespace AsAboveSoBelow
                 MessageTypeDefOf.TaskCompletion, false);
             // Logged as well as shown, so a screenshot from an A/B session can be matched to
             // the state it was taken in (the other bisects log via V2ApplyBisect).
-            Log.Warning(ABLog.Tag + " AB2 bisect: rock root fill "
-                + (SectionLayer_ABRockRootFill.Enabled ? "ON" : "OFF"));
+            Log.Warning(ABLog.Tag + " AB2 bisect: " + ABV2Debug.StateSummary());
         }
 
         /// <summary>A/B for the multi-level descent. OFF = one level per column (the shared
@@ -279,7 +278,10 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
+                // The rock root fill is hidden at DRAW time by its toggle, not through
+                // Visible, so Visible alone would read True for a layer drawing nothing.
                 sb.AppendLine(name + "  visible=" + layer.Visible
+                    + (layer is SectionLayer_ABRockRootFill ? "  enabled=" + SectionLayer_ABRockRootFill.Enabled : "")
                     + "  subMeshes=" + layer.subMeshes.Count);
                 for (int i = 0; i < layer.subMeshes.Count; i++)
                 {

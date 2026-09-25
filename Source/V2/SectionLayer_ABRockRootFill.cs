@@ -179,10 +179,8 @@ namespace AsAboveSoBelow
             {
                 return clone;
             }
-            if (groundClones.Count > 512)
-            {
-                groundClones.Clear();
-            }
+            // No size cap: the key set is bounded by terrain x colour x pollution, and
+            // clearing would orphan clones still held by live submeshes.
             clone = new Material(source) { renderQueue = GroundQueue };
             groundClones[source] = clone;
             return clone;

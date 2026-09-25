@@ -148,7 +148,8 @@ namespace AsAboveSoBelow
                 + " lighting=" + DrawBelowLighting
                 + " belowWater=" + DrawBelowWater
                 + " massFieldFade=" + SectionLayer_ABMountainCap.MassFieldFadeEnabled
-                + " massDepthCut=" + SectionLayer_ABMountainCap.MassDepthCutEnabled;
+                + " massDepthCut=" + SectionLayer_ABMountainCap.MassDepthCutEnabled
+                + " rockRootFill=" + SectionLayer_ABRockRootFill.Enabled;
         }
     }
 }
