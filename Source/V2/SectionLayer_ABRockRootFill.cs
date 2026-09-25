@@ -96,7 +96,10 @@ namespace AsAboveSoBelow
                 | (ulong)ABDefOf.AB_BelowThings;
         }
 
-        public override bool Visible => Enabled && !broken && ABGuard.On(ABGuard.Rendering);
+        // Enabled is NOT part of Visible: vanilla skips rebuilding any layer whose Visible is
+        // false, so a toggle folded in here left the layer stale (or never built) by the time
+        // it was switched back on. Rebuilds keep running while it is off; only drawing stops.
+        public override bool Visible => !broken && ABGuard.On(ABGuard.Rendering);
 
         private static bool ShadowFixActive
         {
@@ -306,7 +309,7 @@ namespace AsAboveSoBelow
 
         public override void DrawLayer()
         {
-            if (!Visible)
+            if (!Enabled || !Visible)
             {
                 return;
             }

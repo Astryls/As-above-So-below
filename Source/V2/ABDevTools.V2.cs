@@ -120,6 +120,10 @@ namespace AsAboveSoBelow
             Messages.Message(
                 "AB2: rock root fill " + (SectionLayer_ABRockRootFill.Enabled ? "ON" : "OFF (vanilla corners)"),
                 MessageTypeDefOf.TaskCompletion, false);
+            // Logged as well as shown, so a screenshot from an A/B session can be matched to
+            // the state it was taken in (the other bisects log via V2ApplyBisect).
+            Log.Warning(ABLog.Tag + " AB2 bisect: rock root fill "
+                + (SectionLayer_ABRockRootFill.Enabled ? "ON" : "OFF"));
         }
 
         /// <summary>A/B for the multi-level descent. OFF = one level per column (the shared
