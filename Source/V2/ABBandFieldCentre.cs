@@ -59,7 +59,13 @@ namespace AsAboveSoBelow
     /// height by chance (GetLakeCenter rolls z over 80% of the stack, and on a two-below-one-
     /// above plan the stack centre is the surface band's first row). Matching z alone would
     /// have moved such a lake's field half a band while <c>waterInfo.lakeCenter</c>, which the
-    /// river anchors on, stayed put. Requiring x too excludes every point-anchored field.
+    /// river anchors on, stayed put. Requiring x too NARROWS that to a point rolled at exactly
+    /// the stack centre on both axes; the lake is then excluded outright, because
+    /// <c>TileMutatorWorker_Lake.Init</c> writes <c>waterInfo.lakeCenter</c> before it builds
+    /// the translate, so a translate that equals <c>-lakeCenter</c> is recognised and left
+    /// alone (LakeWithIsland and LavaCrater translate by the same point). What remains is a
+    /// cave pocket or a cavern tube rolled onto the exact stack-centre cell during the vanilla
+    /// pass, a one-in-(width x stack-height) event whose worst outcome is one moved pocket.
     ///
     /// ⚠ EXACT MATCH ONLY, AND HERE IS THE REJECTED ALTERNATIVE. CoastalAtoll's third module
     /// is translated by <c>-Size.z * (0.5 ± 0.08)</c>, a jittered centre, and it was tempting
@@ -115,6 +121,11 @@ namespace AsAboveSoBelow
                 if (Math.Abs(z + stackCentre) > Tolerance || Math.Abs(x + map.Size.x / 2.0) > Tolerance)
                 {
                     return; // not "the middle of the map" on both axes
+                }
+                IntVec3 lake = map.waterInfo != null ? map.waterInfo.lakeCenter : IntVec3.Invalid;
+                if (lake.IsValid && Math.Abs(x + lake.x) <= Tolerance && Math.Abs(z + lake.z) <= Tolerance)
+                {
+                    return; // the lake's own anchor, wherever it rolled; the river depends on it
                 }
                 // Keep the caller's own sub-cell rounding (int vs float derivation) and move
                 // the centre, so the only thing that changes is WHICH band it is the middle of.

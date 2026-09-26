@@ -1525,6 +1525,13 @@ namespace AsAboveSoBelow
         /// (still correct through the clamp, only slower). Observe-only, shown once.</summary>
         internal static int sizeSwaps;
 
+        /// <summary>Flood fills whose predicate the clamp actually rewrote, cumulative. A scope
+        /// that armed and clamped ZERO fills means GL built its filler on a map other than the
+        /// one being generated (the older builds used a temporary minimal map), and the tidy
+        /// ran whole-column with only the size swap bounding it. Printed with the arm line so a
+        /// run can tell the two apart (the #782/#783 shape: code shipped, seam never fired).</summary>
+        internal static int fillsClamped;
+
         private static bool Prepare()
         {
             return GeologicalLandformsCompat.PostProcessBiomeGridTarget != null;
@@ -1560,7 +1567,11 @@ namespace AsAboveSoBelow
                 {
                     return; // ordinary map - GL's pass is correct as written
                 }
-                if (scopeDepth++ == 0)
+                // __state FIRST, the instant the depth is taken: anything thrown below would
+                // otherwise leave the scope armed with no finalizer willing to release it.
+                int before = scopeDepth++;
+                __state = true;
+                if (before == 0)
                 {
                     scopeMap = map;
                     scopeRows = h;
@@ -1568,15 +1579,14 @@ namespace AsAboveSoBelow
                     {
                         reported = true;
                         ABLog.Dev("V2: GL biome transition tidy scoped to the anchor rows (Map.Size"
-                            + " reads swapped: " + sizeSwaps + "; flood fills clamped to " + h
-                            + " rows).");
+                            + " reads swapped: " + sizeSwaps + "; clamp armed for " + h
+                            + " rows; fills clamped so far this session: " + fillsClamped + ").");
                     }
                 }
-                __state = true;
             }
             catch (Exception e)
             {
-                Log.ErrorOnce(ABLog.Tag + " V2: GL biome transition scope threw: " + e, 762195900);
+                Log.ErrorOnce(ABLog.Tag + " V2: GL biome transition scope threw: " + e, 762197001);
             }
         }
 
@@ -1590,6 +1600,10 @@ namespace AsAboveSoBelow
         {
             if (__state && scopeDepth > 0 && --scopeDepth == 0)
             {
+                // Report the clamp's own count as the scope closes, so "armed but clamped
+                // nothing" is visible in the same run rather than on the next one.
+                ABLog.Dev("V2: GL biome transition tidy done; flood fills clamped this session: "
+                    + fillsClamped + ".");
                 scopeMap = null;
                 scopeRows = 0;
             }
@@ -1640,7 +1654,7 @@ namespace AsAboveSoBelow
                 // A transpiler that matches nothing looks exactly like one that worked.
                 Log.WarningOnce(ABLog.Tag + " GL BiomeTransition.PostProcessBiomeGrid has no Map.Size"
                     + " read to scope; the transition tidy runs over the whole column (correct,"
-                    + " slower) on banded maps.", 762195904);
+                    + " slower) on banded maps.", 762197002);
             }
         }
     }
@@ -1685,10 +1699,11 @@ namespace AsAboveSoBelow
                 }
                 Predicate<IntVec3> inner = passCheck;
                 passCheck = c => c.z >= 0 && c.z < rows && inner(c);
+                Patch_GL_ABBiomeTransitionScope.fillsClamped++;
             }
             catch (Exception e)
             {
-                Log.ErrorOnce(ABLog.Tag + " V2: GL biome transition flood clamp threw: " + e, 762195905);
+                Log.ErrorOnce(ABLog.Tag + " V2: GL biome transition flood clamp threw: " + e, 762197003);
             }
         }
     }

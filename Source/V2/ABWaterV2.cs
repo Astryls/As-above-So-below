@@ -182,10 +182,12 @@ namespace AsAboveSoBelow
     /// for why the vanilla pick lands in a sky band.
     ///
     /// Patched on <c>GetRiverCenter</c> rather than on <c>Init</c>, because Init consumes
-    /// the centre IMMEDIATELY to build the bend noise and the edge nodes - a postfix on Init
-    /// would move the field after everything derived from it had already been computed. The
-    /// river variants (delta, confluence, headwater, island) all inherit this method, so one
-    /// patch covers the family.
+    /// the centre IMMEDIATELY to build the bend noise - a postfix on Init would move the
+    /// field after everything derived from it had already been computed. (The edge nodes are
+    /// computed later, in <c>GenerateRiverGraph</c>, which is why
+    /// <see cref="Patch_TileMutatorWorker_River_ABBandEdgeNodes"/> can sit on
+    /// <c>GetMapEdgeNodes</c> at all.) The river variants (delta, confluence, headwater,
+    /// island) all inherit this method, so one patch covers the family.
     /// </summary>
     [HarmonyPatch(typeof(TileMutatorWorker_River), "GetRiverCenter")]
     public static class Patch_TileMutatorWorker_River_ABSurfaceBand
