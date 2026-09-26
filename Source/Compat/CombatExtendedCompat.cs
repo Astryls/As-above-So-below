@@ -30,13 +30,14 @@ namespace AsAboveSoBelow
     /// same three-step shape as §41, at CE's seams:
     ///   1. LEGALITY at TryFindCEShootLineFromTo (permit via ABShaft, DENY the rest - the
     ///      §41c rule; CE's own code would otherwise decide on raw range),
-    ///   2. AIM SPACE localized (ShiftVecReportFor's distance cell + ShiftTarget's aim
-    ///      vector - CE's bearing and ballistic angle both come from these),
-    ///   3. ORIGIN remapped into the target's band at ProjectileCE.Launch, so the round
-    ///      flies band-locally where the target actually is - collisions, suppression and
-    ///      impact all land on the right level. The relay draws it through ceiling holes
-    ///      like any other round (it is registered as a Thing; the relay was retyped for
-    ///      exactly this).
+    ///   2. AIM SPACE localized (ShiftVecReportFor's shotDist + ShiftTarget's aim vector -
+    ///      CE's bearing and ballistic angle both come from these), with the target's
+    ///      COVER read on the target's level from where the round enters it (seam 2c),
+    ///   3. ORIGIN remapped into the target's band at ProjectileCE.Launch (and RayCast for
+    ///      instant weapons), out of the solved opening, so the round flies band-locally
+    ///      where the target actually is - collisions, suppression and impact all land on
+    ///      the right level. The relay draws it through ceiling holes like any other round
+    ///      (it is registered as a Thing; the relay was retyped for exactly this).
     ///
     /// ⚠ EVERY PATCH HERE IS REFLECTION-ONLY AND SHAPE-VALIDATED. No CE type appears in any
     /// signature (project law; also what lets this compile and load without CE installed).
@@ -78,7 +79,40 @@ namespace AsAboveSoBelow
 
         internal static FieldInfo fLauncher;
 
+        internal static FieldInfo fShotDist;
+
+        internal static FieldInfo fIntendedTarget;
+
+        internal static FieldInfo fIntendedTargetHeight;
+
+        internal static FieldInfo fMinCollision;
+
+        internal static FieldInfo fIgnoreRoof;
+
+        internal static FieldInfo fShotAngle;
+
+        internal static FieldInfo fShotRotation;
+
+        internal static FieldInfo fShotHeight;
+
+        internal static FieldInfo fShotSpeed;
+
+        internal static PropertyInfo pGravityPerWidth;
+
+        private static Type tProjectilePropsCE;
+
         internal static bool suppressionSeamFound;
+
+        /// <summary>Set by the cover-walk transpiler when it found the caster reads it
+        /// substitutes. False means seam 2a falls back to stripping cross-level cover.</summary>
+        internal static bool coverSeamArmed;
+
+        /// <summary>Set by the instant-shot height transpiler.</summary>
+        internal static bool heightSeamArmed;
+
+        /// <summary>Set when seam 3's Prepare finds the 3-argument Launch and every field it
+        /// writes.</summary>
+        internal static bool launchSeamFound;
 
         // Observe-only counters for `AB2: combat report`.
         public static int ceShotsSolved;
@@ -95,6 +129,26 @@ namespace AsAboveSoBelow
 
         public static int ceFireArcsLocalized;
 
+        /// <summary>Shots whose solution came from a lean-out cell, either end (pawns only,
+        /// like the vanilla counter).</summary>
+        public static int ceLeanSolves;
+
+        /// <summary>Reads of the caster's position that the cover walk and the instant-shot
+        /// height adjustment took from the round's entry cell on the target's level.</summary>
+        public static int ceCoverEyeReads;
+
+        /// <summary>Rounds that came out of the solved opening (the rest used the column rule:
+        /// mortars, or a launch with no solution to hand).</summary>
+        public static int ceOpeningEmergences;
+
+        /// <summary>Cross-level launches with no parked solution: the round was put on the
+        /// target's level at the shooter's column. Non-zero is worth reading the log for.</summary>
+        public static int ceLaunchUnsolved;
+
+        public static int ceRayCastsRemapped;
+
+        public static int ceFusesAdjusted;
+
         public static void ResetCounters()
         {
             ceShotsSolved = 0;
@@ -104,6 +158,12 @@ namespace AsAboveSoBelow
             ceHighGroundShots = 0;
             ceTurretOrdersLocalized = 0;
             ceFireArcsLocalized = 0;
+            ceLeanSolves = 0;
+            ceCoverEyeReads = 0;
+            ceOpeningEmergences = 0;
+            ceLaunchUnsolved = 0;
+            ceRayCastsRemapped = 0;
+            ceFusesAdjusted = 0;
         }
 
         public static string CounterReport()
@@ -118,7 +178,15 @@ namespace AsAboveSoBelow
                 + " highGroundShots=" + ceHighGroundShots
                 + " turretOrders=" + ceTurretOrdersLocalized
                 + " fireArcs=" + ceFireArcsLocalized
-                + (suppressionSeamFound ? "" : " | ⚠ suppression seam MISSING (CE renamed it)");
+                + " leanSolves=" + ceLeanSolves
+                + " coverEyeReads=" + ceCoverEyeReads
+                + " openingEmergences=" + ceOpeningEmergences
+                + " unsolvedLaunches=" + ceLaunchUnsolved
+                + " rayCasts=" + ceRayCastsRemapped
+                + " fusesAdjusted=" + ceFusesAdjusted
+                + (suppressionSeamFound ? "" : " | ⚠ suppression seam MISSING (CE renamed it)")
+                + (coverSeamArmed ? "" : " | ⚠ cover walk NOT ARMED (cross-level cover stripped instead)")
+                + (launchSeamFound ? "" : " | ⚠ launch seam MISSING (rounds fly on the shooter's level)");
         }
 
         public static bool Active
@@ -154,17 +222,46 @@ namespace AsAboveSoBelow
             tShiftVecReport = AccessTools.TypeByName("CombatExtended.ShiftVecReport");
             tTurretCE = AccessTools.TypeByName("CombatExtended.Building_TurretGunCE");
             tFireArcCE = AccessTools.TypeByName("CombatExtended.CompFireArc");
+            tProjectilePropsCE = AccessTools.TypeByName("CombatExtended.ProjectilePropertiesCE");
             if (tShiftVecReport != null)
             {
                 fCover = AccessTools.Field(tShiftVecReport, "cover");
                 fSmoke = AccessTools.Field(tShiftVecReport, "smokeDensity");
                 fSway = AccessTools.Field(tShiftVecReport, "swayDegrees");
                 fSpread = AccessTools.Field(tShiftVecReport, "spreadDegrees");
+                fShotDist = Typed(AccessTools.Field(tShiftVecReport, "shotDist"), typeof(float));
             }
             if (tProjectileCE != null)
             {
                 fLauncher = AccessTools.Field(tProjectileCE, "launcher");
+                fIntendedTarget = Typed(AccessTools.Field(tProjectileCE, "intendedTarget"),
+                    typeof(LocalTargetInfo));
+                fIntendedTargetHeight = Typed(AccessTools.Field(tProjectileCE,
+                    "intendedTargetHeight"), typeof(float));
+                fMinCollision = Typed(AccessTools.Field(tProjectileCE, "minCollisionDistance"),
+                    typeof(float));
+                fIgnoreRoof = Typed(AccessTools.Field(tProjectileCE, "ignoreRoof"), typeof(bool));
+                fShotAngle = Typed(AccessTools.Field(tProjectileCE, "shotAngle"), typeof(float));
+                fShotRotation = Typed(AccessTools.Field(tProjectileCE, "shotRotation"),
+                    typeof(float));
+                fShotHeight = Typed(AccessTools.Field(tProjectileCE, "shotHeight"), typeof(float));
+                fShotSpeed = Typed(AccessTools.Field(tProjectileCE, "shotSpeed"), typeof(float));
             }
+            if (tProjectilePropsCE != null)
+            {
+                pGravityPerWidth = AccessTools.Property(tProjectilePropsCE, "GravityPerWidth");
+                if (pGravityPerWidth != null && pGravityPerWidth.PropertyType != typeof(float))
+                {
+                    pGravityPerWidth = null;
+                }
+            }
+        }
+
+        /// <summary>A field of the expected type, or null: a CE retype degrades the one
+        /// seam that reads it instead of throwing an InvalidCast per shot.</summary>
+        private static FieldInfo Typed(FieldInfo f, Type expected)
+        {
+            return f != null && f.FieldType == expected ? f : null;
         }
 
         /// <summary>Signed suppression scale for a victim at <paramref name="victimBand"/>
@@ -293,6 +390,356 @@ namespace AsAboveSoBelow
             }
             return code;
         }
+
+        // =================================================================================
+        // THE COVER EYE (seam 2c): where CE's cover walk and height adjustment stand
+        // =================================================================================
+
+        /// <summary>
+        /// CE finds the target's cover by walking the line from the target to
+        /// <c>caster.Position</c> and keeping the tallest partial-fill thing on the half nearest
+        /// the target. Across levels that line runs through the gutter and every band between,
+        /// so the old seam threw the answer away and cross-level targets had no cover at all
+        /// (card #849 on the vanilla side). The round actually flies on the TARGET's level from
+        /// the cell it enters that level at (the opening's mouth, or the shooter's column for a
+        /// shell), so that cell is where the walk must start. The two transpilers below swap
+        /// CE's caster position reads for <see cref="CoverEye"/>, which answers with that cell
+        /// while a scope is open for that caster and with the real position otherwise.
+        /// </summary>
+        private static Thing eyeCaster;
+
+        private static IntVec3 eyeCell;
+
+        /// <summary>Everything a seam 2a or 2c prefix hands its postfix and finalizer: the
+        /// scope it replaced (restored by the finalizer, so nesting is exact), the band
+        /// relation (+1 shooter above, -1 below, 0 same level or not ours) and whether this
+        /// scope armed an eye.</summary>
+        public struct EyeScope
+        {
+            public Thing prevCaster;
+
+            public IntVec3 prevCell;
+
+            public int relation;
+
+            public bool armed;
+        }
+
+        internal static EyeScope OpenEye(Verb verb, LocalTargetInfo target)
+        {
+            EyeScope scope = new EyeScope { prevCaster = eyeCaster, prevCell = eyeCell };
+            // ⚠ CLEARED FIRST. A same-level call nested inside a cross-level scope for the
+            // same caster must read the real position, not the enclosing call's eye.
+            eyeCaster = null;
+            try
+            {
+                Thing caster = verb?.caster;
+                if (caster == null || !caster.Spawned || !target.IsValid || !ABCombatV2.Enabled)
+                {
+                    return scope;
+                }
+                Map map = caster.Map;
+                ABBandMap bands = ABBands.CompOf(map);
+                if (bands == null || !bands.Banded || !target.Cell.InBounds(map))
+                {
+                    return scope;
+                }
+                int casterBand = bands.BandOf(caster.Position);
+                int targetBand = bands.BandOf(target.Cell);
+                if (casterBand == targetBand)
+                {
+                    return scope;
+                }
+                scope.relation = casterBand > targetBand ? 1 : -1;
+                if (!coverSeamArmed && !heightSeamArmed)
+                {
+                    return scope;
+                }
+                // Same key as the shoot-line seam's solve for this cast, so a cache hit.
+                if (!ABCombatV2.TrySolve(verb, caster.Position, target,
+                        out ABShotSolution sol, out IntVec3 source, out IntVec3 _))
+                {
+                    return scope;
+                }
+                IntVec3 entry = sol.overhead || !sol.opening.IsValid
+                    ? bands.Translate(source, targetBand)
+                    : bands.Translate(sol.opening, targetBand);
+                if (!entry.InBounds(map))
+                {
+                    return scope;
+                }
+                eyeCaster = caster;
+                eyeCell = entry;
+                scope.armed = true;
+            }
+            catch (Exception e)
+            {
+                eyeCaster = null;
+                ABGuard.Disable(ABGuard.Combat, e, "CE cross-level cover eye");
+            }
+            return scope;
+        }
+
+        internal static void CloseEye(EyeScope scope)
+        {
+            eyeCaster = scope.prevCaster;
+            eyeCell = scope.prevCell;
+        }
+
+        /// <summary>Drop-in for <c>Thing.get_Position</c> inside CE's cover walk and height
+        /// adjustment. Public because transpiled code calls it. A null thing throws exactly as
+        /// the property it replaces would.</summary>
+        public static IntVec3 CoverEye(Thing t)
+        {
+            if (eyeCaster != null && t == eyeCaster)
+            {
+                ceCoverEyeReads++;
+                return eyeCell;
+            }
+            return t.Position;
+        }
+
+        /// <summary>Rewrite every <c>Thing.Position</c> read in one CE method to
+        /// <see cref="CoverEye"/>. Returns how many it swapped; zero warns once.</summary>
+        internal static List<CodeInstruction> RewritePositionReads(
+            IEnumerable<CodeInstruction> input, string where, int expected, out int swapped)
+        {
+            MethodInfo getter = AccessTools.PropertyGetter(typeof(Thing), nameof(Thing.Position));
+            MethodInfo eye = AccessTools.Method(typeof(ABCECompat), nameof(CoverEye));
+            List<CodeInstruction> code = new List<CodeInstruction>(input);
+            swapped = 0;
+            if (getter == null || eye == null)
+            {
+                return code;
+            }
+            for (int i = 0; i < code.Count; i++)
+            {
+                if ((code[i].opcode == OpCodes.Callvirt || code[i].opcode == OpCodes.Call)
+                    && (code[i].operand as MethodInfo) == getter)
+                {
+                    code[i].opcode = OpCodes.Call;
+                    code[i].operand = eye;
+                    swapped++;
+                }
+            }
+            if (swapped == 0)
+            {
+                Log.WarningOnce(ABLog.Tag + " Combat Extended bridge found no position read to"
+                    + " redirect in " + where + "; cover across levels falls back to none.",
+                    0x2B10D2);
+            }
+            else
+            {
+                ABLog.Dev("CE bridge redirected " + swapped + " of " + expected
+                    + " expected position reads in " + where + ".");
+            }
+            return code;
+        }
+
+        // =================================================================================
+        // THE LAUNCH REMAP (seams 3 and 3b): where the round starts on the target's level
+        // =================================================================================
+
+        /// <summary>CE's flight direction for a rotation in degrees, exactly as
+        /// <c>BaseTrajectoryWorker.GetInitialVelocity</c> builds it (x, z as x, y).</summary>
+        internal static Vector2 FlightDir(float rotationDeg)
+        {
+            float r = (rotationDeg + 90f) * Mathf.Deg2Rad;
+            return new Vector2(Mathf.Cos(r), Mathf.Sin(r));
+        }
+
+        /// <summary>Inverse of <see cref="FlightDir"/>: CE's own ShotRotation formula.</summary>
+        internal static float RotationOf(Vector2 d)
+        {
+            return (-90f + Mathf.Rad2Deg * Mathf.Atan2(d.y, d.x)) % 360f;
+        }
+
+        /// <summary>CE's direct-fire launch angle (BaseTrajectoryWorker.TryFindShotAngle, low
+        /// branch). Used only as a DIFFERENCE between two distances, so the sway, recoil and
+        /// range-estimate error already folded into the real angle ride along untouched.</summary>
+        internal static bool TryBallisticAngle(bool instant, float gravityPerWidth, float speed,
+            float dist, float dh, out float angle)
+        {
+            angle = 0f;
+            if (dist < 0.01f)
+            {
+                return false;
+            }
+            if (instant)
+            {
+                angle = Mathf.Atan2(dh, dist);
+                return true;
+            }
+            if (gravityPerWidth <= 0f || speed <= 0f)
+            {
+                return false;
+            }
+            float v2 = speed * speed;
+            float disc = v2 * v2 - gravityPerWidth * (gravityPerWidth * dist * dist + 2f * dh * v2);
+            if (disc < 0f || float.IsNaN(disc))
+            {
+                return false;
+            }
+            angle = Mathf.Atan((v2 - Mathf.Sqrt(disc)) / (gravityPerWidth * dist));
+            return !float.IsNaN(angle);
+        }
+
+        /// <summary>CE's own GetMinCollisionDistance, on a distance we can trust.</summary>
+        internal static float MinCollisionFor(float targetDistance)
+        {
+            return targetDistance <= 7.5f
+                ? Mathf.Min(1.5f, targetDistance * 0.75f)
+                : targetDistance * 0.2f;
+        }
+
+        public struct Remap
+        {
+            public bool viaOpening;
+
+            public bool solved;
+
+            /// <summary>Origin to the aim point, before the remap (shooter's level).</summary>
+            public float oldDist;
+
+            /// <summary>New origin to the same aim point, on the target's level.</summary>
+            public float newDist;
+
+            public int bandFrom;
+
+            public int bandTo;
+
+            public ABShotSolution sol;
+        }
+
+        /// <summary>
+        /// Move a CE round that is about to fly on the shooter's level onto the target's.
+        ///
+        /// ⚠ THE DISCRIMINATOR IS THE PROJECTILE'S OWN intendedTarget, NOT THE ORIGIN ALONE.
+        /// Verb_LaunchProjectileCE.TryCastShot sets it before it launches. Fragments, CIWS
+        /// interceptors and other launches that do not come from a verb leave it invalid and
+        /// are CE's business; the old origin-band-only test would have moved a grenade's
+        /// fragments to another level whenever someone on that band fired across levels in
+        /// the same tick.
+        ///
+        /// ⚠⚠ THE ROUND COMES OUT OF THE OPENING, AS IT DOES ON THE VANILLA SIDE. It used to
+        /// start at the shooter's column translated onto the target's level. For a turret on a
+        /// rooftop that column is inside the building below it: a tall CE turret shoots from
+        /// above roof height, so its round met the building's roof on the first tick and
+        /// never reached anyone (#702, "CE turret will shoot up a level but not down"). Pawns
+        /// shoot below roof height, which is why their downward fire worked. Emerging at the
+        /// mouth needs the rotation re-aimed at the same point and the launch angle corrected
+        /// for the new distance, or the round flies parallel to the aim line and lands at the
+        /// wrong range.
+        /// </summary>
+        internal static bool TryRemap(Thing proj, Map map, ABBandMap bands, ref Vector2 origin,
+            ref float shotAngle, ref float shotRotation, float shotHeight, float shotSpeed,
+            bool instant, out Remap r)
+        {
+            r = default(Remap);
+            if (fIntendedTarget == null)
+            {
+                return false;
+            }
+            IntVec3 originCell = new IntVec3(Mathf.FloorToInt(origin.x), 0,
+                Mathf.FloorToInt(origin.y));
+            if (!originCell.InBounds(map))
+            {
+                return false;
+            }
+            LocalTargetInfo intended = (LocalTargetInfo)fIntendedTarget.GetValue(proj);
+            if (!intended.IsValid || !intended.Cell.InBounds(map))
+            {
+                return false; // not a verb's shot
+            }
+            int bandFrom = bands.BandOf(originCell);
+            int bandTo = bands.BandOf(intended.Cell);
+            if (bandFrom == bandTo || bands.InGutter(intended.Cell))
+            {
+                return false;
+            }
+            r.bandFrom = bandFrom;
+            r.bandTo = bandTo;
+            float shift = (bandTo - bandFrom) * bands.Slot;
+            r.solved = ABCombatRelay.TryPeekSolutionFor(bandFrom, out ABShotSolution sol)
+                && sol.targetBand == bandTo;
+            r.sol = r.solved ? sol : default(ABShotSolution);
+            // The target as the shooter sees it: on the shooter's level, same bearing.
+            Vector3 tc = intended.HasThing && intended.Thing.Spawned && intended.Thing.Map == map
+                ? intended.Thing.TrueCenter()
+                : intended.Cell.ToVector3Shifted();
+            Vector2 targetHere = new Vector2(tc.x, tc.z - shift);
+            r.oldDist = Mathf.Max(0.5f, (targetHere - origin).magnitude);
+            // The point the round is actually aimed at, sway and spread included.
+            Vector2 aimThere = origin + FlightDir(shotRotation) * r.oldDist + new Vector2(0f, shift);
+            r.viaOpening = r.solved && !sol.overhead && sol.opening.IsValid;
+            Vector2 newOrigin;
+            if (r.viaOpening)
+            {
+                IntVec3 emerge = bands.Translate(sol.opening, bandTo);
+                newOrigin = new Vector2(emerge.x + 0.5f, emerge.z + 0.5f);
+            }
+            else
+            {
+                // A shell (the map-coordinate rule), or no parked solution: the shooter's
+                // column, which is also what the vanilla side falls back to.
+                newOrigin = new Vector2(origin.x, origin.y + shift);
+            }
+            r.newDist = (aimThere - newOrigin).magnitude;
+            if (r.viaOpening && r.newDist > 0.05f)
+            {
+                shotRotation = RotationOf(aimThere - newOrigin);
+                float g = 0f;
+                if (pGravityPerWidth != null && proj.def?.projectile != null
+                    && tProjectilePropsCE != null
+                    && tProjectilePropsCE.IsInstanceOfType(proj.def.projectile))
+                {
+                    g = (float)pGravityPerWidth.GetValue(proj.def.projectile, null);
+                }
+                float targetHeight = fIntendedTargetHeight != null
+                    ? (float)fIntendedTargetHeight.GetValue(proj)
+                    : 0f;
+                float dh = targetHeight - shotHeight;
+                if (TryBallisticAngle(instant, g, shotSpeed, r.oldDist, dh, out float before)
+                    && TryBallisticAngle(instant, g, shotSpeed, r.newDist, dh, out float after))
+                {
+                    shotAngle += after - before;
+                }
+            }
+            origin = newOrigin;
+            return true;
+        }
+
+        private static readonly Dictionary<Type, FieldInfo> fuseFields =
+            new Dictionary<Type, FieldInfo>();
+
+        /// <summary>A bursting round's fuse was set from the distance the shooter aimed at;
+        /// the round now starts nearer to or further from that point, so the fuse moves by
+        /// the same amount of flight.</summary>
+        internal static void AdjustFuse(Thing proj, Remap r, float shotSpeed, float shotAngle)
+        {
+            Type t = proj.GetType();
+            if (!fuseFields.TryGetValue(t, out FieldInfo f))
+            {
+                f = Typed(AccessTools.Field(t, "ticksToBurst"), typeof(int));
+                fuseFields[t] = f;
+            }
+            if (f == null)
+            {
+                return;
+            }
+            int ticks = (int)f.GetValue(proj);
+            float perTick = shotSpeed / 60f * Mathf.Cos(shotAngle);
+            if (ticks <= 0 || perTick < 0.001f)
+            {
+                return;
+            }
+            int adjusted = Mathf.Max(1, ticks + Mathf.RoundToInt((r.newDist - r.oldDist) / perTick));
+            if (adjusted != ticks)
+            {
+                f.SetValue(proj, adjusted);
+                ceFusesAdjusted++;
+            }
+        }
     }
 
     /// <summary>
@@ -300,6 +747,12 @@ namespace AsAboveSoBelow
     /// chokepoint. CE's CanHitTargetFrom (player targeting + AI) and TryCastShot both call
     /// this, so one prefix gates everything - and the DENY branch matters just as much as
     /// under vanilla, because CE's fallthrough also decides on raw distance (§41c).
+    ///
+    /// LEANING (card #849, CE half): the 7-argument solve tries vanilla's lean-out cells at
+    /// both ends, so a pawn upstairs beside a wall can step out and fire down, as it can on
+    /// the vanilla side. CE's own body does the same thing for same-level shots with its
+    /// own lean enumeration. The line's Source is the cell the shot was found from, which is
+    /// where TryCastShot spawns the round, exactly as CE's own lean branch returns it.
     /// </summary>
     [HarmonyPatch]
     public static class Patch_CE_ShootLine_ABCrossBand
@@ -337,7 +790,8 @@ namespace AsAboveSoBelow
                 {
                     return true;
                 }
-                if (ABCombatV2.TrySolve(__instance, root, targ, out ABShotSolution sol))
+                if (ABCombatV2.TrySolve(__instance, root, targ, out ABShotSolution sol,
+                        out IntVec3 source, out IntVec3 dest))
                 {
                     // targetPos stays the target's REAL centre: TryCastShot feeds it to the
                     // aim pipeline, and the two patches below localize it there. The line's
@@ -345,12 +799,22 @@ namespace AsAboveSoBelow
                     targetPos = targ.HasThing
                         ? targ.Thing.TrueCenter()
                         : targ.Cell.ToVector3Shifted();
-                    resultingLine = new ShootLine(root, targ.Cell);
+                    resultingLine = new ShootLine(source, dest);
                     ABCombatRelay.RecordSolution(__instance.caster, targ.Cell, sol);
                     ABCECompat.ceShotsSolved++;
-                    ABV2Debug.Combat("CE shootline OK " + __instance.caster.LabelShortCap
-                        + " " + root + " -> " + targ.Cell
-                        + (sol.overhead ? " (overhead)" : " via " + sol.opening));
+                    if ((source != root && __instance.caster is Pawn)
+                        || (dest != targ.Cell && targ.Thing is Pawn))
+                    {
+                        ABCECompat.ceLeanSolves++;
+                    }
+                    // ⚠ GATED AT THE CALLER (§66b): this runs on CE's targeting and aiming
+                    // paths, and the concatenation would run even with the log off.
+                    if (ABV2Debug.LogCombat)
+                    {
+                        ABV2Debug.Combat("CE shootline OK " + __instance.caster.LabelShortCap
+                            + " " + root + " -> " + targ.Cell + " from " + source
+                            + (sol.overhead ? " (overhead)" : " via " + sol.opening));
+                    }
                     __result = true;
                     return false;
                 }
@@ -373,11 +837,20 @@ namespace AsAboveSoBelow
 
     /// <summary>
     /// SEAM 2a: the accuracy report. CE computes shotDist from the raw cell (a Slot across
-    /// bands - every accuracy factor then reads a 128-cell shot) and walks cover/smoke along
-    /// the raw line through the gutter. Localize the cell going in; going out, strip the
-    /// fabricated cover and smoke (§41k's lesson verbatim: the localized walk samples the
-    /// SHOOTER's band, and those covers are not decoration - CE aims around them) and apply
-    /// the HIGH-GROUND accuracy bonus when the shooter stands above the target.
+    /// bands - every accuracy factor then reads a 128-cell shot) and walks cover and smoke
+    /// along the line from the target to the caster.
+    ///
+    /// ⚠ THE TARGET GOES IN REAL, NOT LOCALIZED. This seam used to replace the target with
+    /// a bare cell on the shooter's level and then strip the cover and smoke that walk found,
+    /// because on the shooter's level those were furniture the shot never crosses. That also
+    /// threw away the target's real cover, its lean offset and the lead on a moving target
+    /// (card #849, CE half). Now the real target goes in; the prefix opens a cover eye (seam
+    /// 2c) so CE's own walk runs on the target's level from where the round enters it, and
+    /// the postfix only corrects shotDist to the band-local horizontal and applies the
+    /// HIGH-GROUND bonus. Lighting and weather already read the real target cell, which is
+    /// the right level for both.
+    ///
+    /// If the cover transpiler did not arm, the old answer stands: no cover across levels.
     /// </summary>
     [HarmonyPatch]
     public static class Patch_CE_ShiftVecReport_ABCrossBand
@@ -406,62 +879,40 @@ namespace AsAboveSoBelow
         {
             return TargetMethod() != null && ABCECompat.fCover != null
                 && ABCECompat.fSmoke != null && ABCECompat.fSway != null
-                && ABCECompat.fSpread != null;
+                && ABCECompat.fSpread != null && ABCECompat.fShotDist != null;
         }
 
-        private static void Prefix(Verb __instance, ref LocalTargetInfo target,
-            ref IntVec3 targetCell, out int __state)
+        private static void Prefix(Verb __instance, LocalTargetInfo __0,
+            out ABCECompat.EyeScope __state)
         {
-            // __state: 0 = not ours; +1 = shooter above target; -1 = below; 2 = level but
-            // cross-band (cannot happen, kept for the compiler's peace of mind).
-            __state = 0;
-            try
-            {
-                Thing caster = __instance?.caster;
-                if (caster == null || !caster.Spawned || !ABCombatV2.Enabled)
-                {
-                    return;
-                }
-                ABBandMap bands = ABBands.CompOf(caster.Map);
-                if (bands == null || !bands.Banded)
-                {
-                    return;
-                }
-                int casterBand = bands.BandOf(caster.Position);
-                int targetBand = bands.BandOf(targetCell);
-                if (casterBand == targetBand)
-                {
-                    return;
-                }
-                __state = casterBand > targetBand ? 1 : -1;
-                IntVec3 local = bands.Translate(targetCell, casterBand);
-                targetCell = local;
-                // The report reads the target's THING for lean offsets; a localized CELL
-                // keeps the distance honest and drops the lean nuance - documented trade,
-                // same as §41k made for posture before its repair. CE's report is a CLASS,
-                // so the postfix repairs directly instead of box/unbox.
-                target = new LocalTargetInfo(local);
-            }
-            catch (Exception e)
-            {
-                ABGuard.Disable(ABGuard.Combat, e, "CE cross-band shift report");
-            }
+            __state = ABCECompat.OpenEye(__instance, __0);
         }
 
-        private static void Postfix(object __result, int __state)
+        private static void Postfix(Verb __instance, IntVec3 __1, object __result,
+            ABCECompat.EyeScope __state)
         {
-            if (__state == 0 || __result == null)
+            if (__state.relation == 0 || __result == null)
             {
                 return;
             }
             try
             {
-                // No fabricated cover or smoke from the shooter's own band: across levels
-                // the OPENING is the cover model (§41a's drift cone), and CE would otherwise
-                // aim around furniture the shot never crosses.
-                ABCECompat.fCover.SetValue(__result, null);
-                ABCECompat.fSmoke.SetValue(__result, 0f);
-                if (__state > 0)
+                Thing caster = __instance.caster;
+                ABBandMap bands = ABBands.CompOf(caster.Map);
+                int casterBand = bands.BandOf(caster.Position);
+                // Accuracy on the band-local horizontal, as the vanilla side measures it
+                // (Patch_ShotReport_ABBandLocalDistance): the range estimate, the distance
+                // shift and the lighting range multiplier all read this one number.
+                ABCECompat.fShotDist.SetValue(__result,
+                    (bands.Translate(__1, casterBand) - caster.Position).LengthHorizontal);
+                if (!__state.armed)
+                {
+                    // No eye, so CE walked the raw line through the stack: whatever it found
+                    // is on some other level. The old model: no cover, no smoke.
+                    ABCECompat.fCover.SetValue(__result, null);
+                    ABCECompat.fSmoke.SetValue(__result, 0f);
+                }
+                if (__state.relation > 0)
                 {
                     // High ground: braced, aiming down a hole - 20% tighter sway and spread.
                     ABCECompat.fSway.SetValue(__result,
@@ -475,6 +926,114 @@ namespace AsAboveSoBelow
             {
                 ABGuard.Disable(ABGuard.Combat, e, "CE cross-band report repair");
             }
+        }
+
+        private static void Finalizer(ABCECompat.EyeScope __state)
+        {
+            ABCECompat.CloseEye(__state);
+        }
+    }
+
+    /// <summary>
+    /// SEAM 2c: CE's cover walk, on the target's level. See ABCECompat.CoverEye. CE reads
+    /// <c>caster.Position</c> twice in <c>GetHighestCoverAndSmokeForTarget</c>: once as the far
+    /// end of the line it walks from the target, once to skip cells beside the shooter. Both
+    /// become the round's entry cell on the target's level while seam 2a's scope is open,
+    /// so the tallest partial cover on the target's half of the line, the smoke on it and the
+    /// roof test are all CE's own rules on the ground the round actually crosses. Outside a
+    /// scope, and for every same-level shot, the reads are the real position.
+    /// </summary>
+    [HarmonyPatch]
+    public static class Patch_CE_CoverWalk_ABTargetLevel
+    {
+        private static MethodBase TargetMethod()
+        {
+            Type t = ABCECompat.VerbCE;
+            if (t == null)
+            {
+                return null;
+            }
+            foreach (MethodInfo m in AccessTools.GetDeclaredMethods(t))
+            {
+                ParameterInfo[] p = m.GetParameters();
+                if (m.Name == "GetHighestCoverAndSmokeForTarget" && p.Length == 4
+                    && p[0].ParameterType == typeof(LocalTargetInfo))
+                {
+                    return m;
+                }
+            }
+            return null;
+        }
+
+        private static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            List<CodeInstruction> code = ABCECompat.RewritePositionReads(instructions,
+                "Verb_LaunchProjectileCE.GetHighestCoverAndSmokeForTarget", 2, out int swapped);
+            ABCECompat.coverSeamArmed = swapped > 0;
+            return code;
+        }
+    }
+
+    /// <summary>
+    /// SEAM 2c, instant weapons: <c>AdjustShotHeight</c> raises a laser's line over the
+    /// target's cover, from the tallest cover (the walk above) and the distance
+    /// <c>target.Thing.Position</c> to <c>caster.Position</c>. Across levels that distance
+    /// was a whole Slot and the correction came out as zero. With the eye open it is the
+    /// distance from the entry cell, which is where the ray now starts (seam 3b). The
+    /// target's own read passes through: CoverEye answers the eye only for the caster.
+    /// </summary>
+    [HarmonyPatch]
+    public static class Patch_CE_AdjustShotHeight_ABTargetLevel
+    {
+        private static MethodBase TargetMethod()
+        {
+            Type t = ABCECompat.VerbCE;
+            if (t == null)
+            {
+                return null;
+            }
+            foreach (MethodInfo m in AccessTools.GetDeclaredMethods(t))
+            {
+                ParameterInfo[] p = m.GetParameters();
+                if (m.Name == "AdjustShotHeight" && p.Length == 3
+                    && p[0].ParameterType == typeof(Thing)
+                    && p[1].ParameterType == typeof(LocalTargetInfo))
+                {
+                    return m;
+                }
+            }
+            return null;
+        }
+
+        private static bool Prepare()
+        {
+            return TargetMethod() != null;
+        }
+
+        private static void Prefix(Verb __instance, LocalTargetInfo __1,
+            out ABCECompat.EyeScope __state)
+        {
+            __state = ABCECompat.OpenEye(__instance, __1);
+        }
+
+        private static void Finalizer(ABCECompat.EyeScope __state)
+        {
+            ABCECompat.CloseEye(__state);
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            List<CodeInstruction> code = ABCECompat.RewritePositionReads(instructions,
+                "Verb_LaunchProjectileCE.AdjustShotHeight", 2, out int swapped);
+            ABCECompat.heightSeamArmed = swapped > 0;
+            return code;
         }
     }
 
@@ -543,11 +1102,30 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// SEAM 3: the origin remap. The parked solution from seam 1 carries the band pair;
-    /// when this launch belongs to it (same tick, origin on the solved root band), the 2D
-    /// origin moves into the TARGET's band and the round flies band-locally where the
-    /// target lives - collisions, suppression and impact all on the correct level. Also
-    /// registers with the relay, which draws it through ceiling holes like any round.
+    /// SEAM 3: the origin remap. A round that belongs to a cross-level shot starts on the
+    /// TARGET's level, where the opening's mouth is, and flies band-locally where the target
+    /// lives - collisions, suppression and impact all on the correct level. Also registers
+    /// with the relay, which draws it through ceiling holes like any round. The work is
+    /// ABCECompat.TryRemap; its banner has the two rules (intendedTarget decides, and the
+    /// round comes out of the opening).
+    ///
+    /// ⚠ PATCHED ON THE 3-ARGUMENT Launch, NOT THE 8-ARGUMENT ONE, AND THAT WAS #702.
+    /// This seam used to prefix <c>Launch(Thing, Vector2, float, float, float, float, Thing,
+    /// float)</c>. <c>ProjectileCE_Bursting</c> (flak, time-fused HE, airburst) OVERRIDES that
+    /// overload and does not call base: it sets its fuse and calls the 3-argument
+    /// <c>Launch(Thing, Vector2, Thing)</c> directly. So every bursting round skipped the
+    /// remap and flew on the shooter's own level at a target translated onto it: the 90mm
+    /// flak turret in run #12 put its shells down beside itself. Every launch, the plain
+    /// ProjectileCE and the bursting override alike, ends in the 3-argument overload, and by
+    /// then shotAngle, shotRotation, shotHeight and shotSpeed are fields it reads to build
+    /// the velocity, so the prefix corrects them there. The run #12 log line that read as an
+    /// "inverted" solution was a second shooter on band 1 firing up, correctly.
+    ///
+    /// Also corrected here, because TryCastShot sets them from the raw cross-level distance
+    /// before it launches: <c>minCollisionDistance</c> (20% of a whole Slot, about 38 cells,
+    /// so every wall and sandbag near the start of the flight was ignored) and, for a round
+    /// that comes out of an opening, <c>ignoreRoof</c> (it entered this level through the
+    /// hole, so it is under the roof by construction) and a bursting round's fuse.
     /// </summary>
     [HarmonyPatch]
     public static class Patch_CE_ProjectileLaunch_ABCrossBand
@@ -559,11 +1137,13 @@ namespace AsAboveSoBelow
             {
                 return null;
             }
-            foreach (MethodInfo m in t.GetMethods(AccessTools.all))
+            foreach (MethodInfo m in AccessTools.GetDeclaredMethods(t))
             {
                 ParameterInfo[] p = m.GetParameters();
-                if (m.Name == "Launch" && p.Length == 8
-                    && p[1].ParameterType == typeof(Vector2))
+                if (m.Name == "Launch" && p.Length == 3
+                    && p[0].ParameterType == typeof(Thing)
+                    && p[1].ParameterType == typeof(Vector2)
+                    && p[2].ParameterType == typeof(Thing))
                 {
                     return m;
                 }
@@ -573,14 +1153,20 @@ namespace AsAboveSoBelow
 
         private static bool Prepare()
         {
-            return TargetMethod() != null;
+            ABCECompat.launchSeamFound = TargetMethod() != null
+                && ABCECompat.fIntendedTarget != null && ABCECompat.fShotAngle != null
+                && ABCECompat.fShotRotation != null && ABCECompat.fShotHeight != null
+                && ABCECompat.fShotSpeed != null && ABCECompat.fMinCollision != null;
+            return ABCECompat.launchSeamFound;
         }
 
-        private static void Prefix(Thing __instance, Thing launcher, ref Vector2 origin)
+        private static void Prefix(Thing __instance, Thing __0, ref Vector2 __1)
         {
             try
             {
-                if (launcher == null || !launcher.Spawned || !ABCombatV2.Enabled)
+                Thing launcher = __0;
+                if (__instance == null || launcher == null || !launcher.Spawned
+                    || !ABCombatV2.Enabled)
                 {
                     return;
                 }
@@ -592,27 +1178,135 @@ namespace AsAboveSoBelow
                 }
                 // ⚠ THE VECTOR2'S y IS THE MAP'S z. CE flattens to 2D ground coordinates
                 // plus a separate metric height; the band axis lives in .y here.
-                IntVec3 originCell = new IntVec3(Mathf.FloorToInt(origin.x), 0,
-                    Mathf.FloorToInt(origin.y));
-                if (!originCell.InBounds(map))
+                Vector2 before = __1;
+                float angle = (float)ABCECompat.fShotAngle.GetValue(__instance);
+                float rotation = (float)ABCECompat.fShotRotation.GetValue(__instance);
+                float height = (float)ABCECompat.fShotHeight.GetValue(__instance);
+                float speed = (float)ABCECompat.fShotSpeed.GetValue(__instance);
+                if (!ABCECompat.TryRemap(__instance, map, bands, ref __1, ref angle,
+                        ref rotation, height, speed, false, out ABCECompat.Remap r))
                 {
-                    return;
+                    return; // same level, or not a verb's shot: CE as written
                 }
-                int bandFrom = bands.BandOf(originCell);
-                if (!ABCombatRelay.TryPeekSolutionFor(bandFrom, out ABShotSolution sol))
+                ABCECompat.fShotAngle.SetValue(__instance, angle);
+                ABCECompat.fShotRotation.SetValue(__instance, rotation);
+                ABCECompat.fMinCollision.SetValue(__instance,
+                    ABCECompat.MinCollisionFor(r.newDist));
+                if (r.viaOpening)
                 {
-                    return; // not a cross-band cast this tick: vanilla-CE behaviour
+                    ABCECompat.fIgnoreRoof?.SetValue(__instance, true);
+                    ABCECompat.AdjustFuse(__instance, r, speed, angle);
+                    ABCECompat.ceOpeningEmergences++;
                 }
-                origin = new Vector2(origin.x,
-                    origin.y + (sol.targetBand - sol.rootBand) * bands.Slot);
+                if (!r.solved)
+                {
+                    ABCECompat.ceLaunchUnsolved++;
+                }
                 ABCECompat.ceOriginsRemapped++;
-                ABCombatRelay.Register(__instance, launcher, sol.rootBand, sol.targetBand, sol);
-                ABV2Debug.Combat("CE projectile origin remapped band " + sol.rootBand + " -> "
-                    + sol.targetBand + " at " + origin);
+                ABCombatRelay.Register(__instance, launcher, r.bandFrom, r.bandTo, r.sol);
+                if (ABV2Debug.LogCombat)
+                {
+                    ABV2Debug.Combat("CE projectile " + __instance.def.defName + " origin "
+                        + before + " (band " + r.bandFrom + ") -> " + __1 + " (band "
+                        + r.bandTo + ") " + (r.viaOpening
+                            ? "out of opening " + r.sol.opening
+                            : r.solved ? "shooter's column (shell)"
+                                : "shooter's column: NO PARKED SOLUTION")
+                        + ", aim dist " + r.oldDist.ToString("0.0") + " -> "
+                        + r.newDist.ToString("0.0"));
+                }
             }
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.Combat, e, "CE cross-band projectile origin");
+            }
+        }
+    }
+
+    /// <summary>
+    /// SEAM 3b: INSTANT WEAPONS. A projectile whose props say <c>isInstant</c> (lasers and
+    /// the like) is never launched: TryCastShot calls <c>ProjectileCE.RayCast</c>, which
+    /// walks a ray from the origin it is given and resolves the hit on the spot. Seam 3 never
+    /// saw these, so every cross-level laser shot was a ray along the shooter's own level
+    /// toward a point translated onto it. Same remap, instant ballistics (a straight line).
+    /// </summary>
+    [HarmonyPatch]
+    public static class Patch_CE_ProjectileRayCast_ABCrossBand
+    {
+        private static MethodBase TargetMethod()
+        {
+            Type t = ABCECompat.ProjectileCE;
+            if (t == null)
+            {
+                return null;
+            }
+            foreach (MethodInfo m in AccessTools.GetDeclaredMethods(t))
+            {
+                ParameterInfo[] p = m.GetParameters();
+                if (m.Name == "RayCast" && p.Length >= 6
+                    && p[0].ParameterType == typeof(Thing)
+                    && p[2].ParameterType == typeof(Vector2)
+                    && p[3].ParameterType == typeof(float)
+                    && p[4].ParameterType == typeof(float)
+                    && p[5].ParameterType == typeof(float))
+                {
+                    return m;
+                }
+            }
+            return null;
+        }
+
+        private static bool Prepare()
+        {
+            return TargetMethod() != null && ABCECompat.fIntendedTarget != null;
+        }
+
+        /// <summary>RayCast(launcher, verbProps, origin, shotAngle, shotRotation (degrees,
+        /// converted inside), shotHeight, ...).</summary>
+        private static void Prefix(Thing __instance, Thing __0, ref Vector2 __2,
+            ref float __3, ref float __4, float __5)
+        {
+            try
+            {
+                Thing launcher = __0;
+                if (__instance == null || launcher == null || !launcher.Spawned
+                    || !ABCombatV2.Enabled)
+                {
+                    return;
+                }
+                Map map = launcher.Map;
+                ABBandMap bands = ABBands.CompOf(map);
+                if (bands == null || !bands.Banded)
+                {
+                    return;
+                }
+                Vector2 before = __2;
+                if (!ABCECompat.TryRemap(__instance, map, bands, ref __2, ref __3, ref __4,
+                        __5, 0f, true, out ABCECompat.Remap r))
+                {
+                    return;
+                }
+                if (r.viaOpening)
+                {
+                    ABCECompat.fIgnoreRoof?.SetValue(__instance, true);
+                    ABCECompat.ceOpeningEmergences++;
+                }
+                if (!r.solved)
+                {
+                    ABCECompat.ceLaunchUnsolved++;
+                }
+                ABCECompat.ceRayCastsRemapped++;
+                if (ABV2Debug.LogCombat)
+                {
+                    ABV2Debug.Combat("CE ray " + __instance.def.defName + " origin " + before
+                        + " (band " + r.bandFrom + ") -> " + __2 + " (band " + r.bandTo + ") "
+                        + (r.viaOpening ? "out of opening " + r.sol.opening
+                            : "shooter's column"));
+                }
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Combat, e, "CE cross-band instant shot");
             }
         }
     }

@@ -1,0 +1,202 @@
+{
+  "version": 1,
+  "buildId": 69,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-26T19:05:49.476Z",
+  "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642",
+  "focus": "the god-mode link fix in ABAirSpawnGuard/Building_ABStairs2 and the void CastPositionFinder prefix with postfix fallback",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 0,
+    "note": 12
+  },
+  "findings": [
+    {
+      "severity": "note",
+      "title": "IsDerivedLevelSpawn exempts every Building_ABStairs2, not only far ends, from the floating rule as well",
+      "detail": "`t is Building_ABStairs2` makes the prefix return before the floating rule for every link spawn, not just the ones EstablishEnd makes. Player placement is protected by PlaceWorker_ABLinkApproach. Paths that skip PlaceWorkers do not get that protection, e.g. vanilla's 'Spawn thing' dev tool (DebugThingPlaceHelper.DebugSpawn places with GenPlace, no PlaceWorker). A link spawned that way over open air used to be dropped to footing by TryFindFooting and will now stay where it was put. Exempting only while the existing `spawningCounterpart` flag (Building_ABStairs2.cs:107, private today) is set would limit the stairs half to real far ends. The carrier half is intended (review 68) and should stay unconditional.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABAirSpawnGuard.cs:187"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Far ends placed with the old dev action stay unowned; nothing passes the faction on after spawn",
+      "detail": "The fix sets the far end's faction before its spawn from now on. Building_ABStairs2 does not override SetFaction, though, and nothing repairs ownership on load. Far ends made before build 69 by 'AB2: place stairs', or under any near end whose faction changes after spawn, keep their old owner (null lets canOpenFactionlessDoors animals through, as the new comment itself says). The changelog's 'works in existing saves' is still true for the reported bug, because those god-mode ladders were destroyed rather than left unowned. This is only worth recording in the ledger.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/Building_ABStairs2.cs:375"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Shot probe restores the cover counters but still adds to the shaft counters",
+      "detail": "The new probe block saves and restores localized, pointBlankSkipped and crossAnswered 'so a probe between a reset and a report does not pose as combat'. But its ABCombatV2.TrySolve call goes through ABShaft.TrySolve, and so does the cover read when Large Pawns is present (via CrossLevelSight). ABShaft.TrySolve increments cacheHits, solves and misses (ABShaft.cs:284-294), and those are not saved. Dev tool only; either save those three too or narrow the comment.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2Combat.cs:170"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Large Pawns rewrite binds only at launch; confirm the dev line in a run with Large Pawns before shipping the changelog line",
+      "detail": "verify_patches can only list both transpilers as runtime targets. The decompiled Large Pawns postfixes each contain exactly one call to the 7-argument LineOfSight overload that VanillaLos names (CoverUtility_CalculateOverallBlockChance_LargePatch.cs:48, CoverUtility_CalculateCoverGiverSet_LargePatch.cs:82), so each should report 'rewrote 1'. The ledger says 0069 has not been run in game. The Large Pawns changelog line rests on that dev line and a non-zero largePawnsCrossSight in the combat report.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/LargePawnsCompat.cs:190"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Changelog adds 1.5.6 directly above 1.5.4 while the ledger records fixes 'in 1.5.5'",
+      "detail": "Several ledger entries (rock edges, #830) say 'fixed in 1.5.5'. The diff inserts '## 1.5.6 - unreleased' directly above '## 1.5.4 - 2026-09-25'. Either 1.5.5 has no changelog section or those fixes are listed nowhere. My tool calls ran out before I could check the release, so this is unverified. Check it before release.",
+      "evidence": {
+        "kind": "index",
+        "ref": "About/Changelog.txt:4"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Acquisition debug string is concatenated on every hit even with combat logging off",
+      "detail": "Line 331 builds the log message on every successful cross-band acquisition (two LabelShortCap reads, an IntVec3.ToString and a float format), and it does this before ABV2Debug.Combat checks LogCombat. Wrapping the call in `if (ABV2Debug.LogCombat)` avoids that garbage on the paths that re-scan while a cross-band enemy stays in view.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABV2Debug.cs:130"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Reused vanilla blast-radius term scans radial cells without a band check",
+      "detail": "The comment on BlastRadiusOffset says vanilla's FriendlyFireBlastRadiusTargetScoreOffset is band-correct as written. It walks GenRadial cells around the target with only an InBounds check. For a target standing within ai_AvoidFriendlyFireRadius of its band's edge, those cells run into the gutter and possibly the next band. Whether that ever counts a pawn on another level depends on the gutter's width compared with the largest AI friendly-fire radius and on whether gutter cells block GenSight. I did not verify either. If the gutter can be narrower than the radius, add a BandOf filter in a local copy.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse.AI/AttackTargetFinder.cs:486"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "NeedReachable's CanReach runs before the cached shaft solve",
+      "detail": "PassesFlags ends with the pawn's CanReach, which runs a region flood when it fails. It runs before ABCombatV2.TrySolveWithin, whose result is cached. That is vanilla's order (innerValidator runs before CanShootAtFromCurrentPosition), so this is parity and not a bug. On a banded map, though, 'unreachable but in range' is common. Moving the solve and the smoke-line test ahead of the NeedReachable block would pay the flood only for targets that can actually be shot. The set of accepted targets stays the same because both tests must pass.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/ABCombatAcquisition.cs:295"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Every cover query on every map pays Snapshot + Exit thread-static traffic, unbanded maps included",
+      "detail": "Both prefixes call ABCombatCover.Snapshot() (4 [ThreadStatic] reads) and both finalizers call Exit() (4 [ThreadStatic] writes) on every CalculateOverallBlockChance / CalculateCoverGiverSet call. That happens even on flat maps, where Enter changes nothing and the restore does nothing. CastPositionFinder.CastPositionPreference calls it once per candidate cell, and AttackTargetFinder once per target. One cheap change at Source/V2/ABCombatCover.cs:250 and :277: set a `live` flag on the Scope only when ABBands.CompOf(map)?.Banded is true, and have the finalizers return early when it is false. Thread-static cost in Unity's Mono is my estimate, not a measurement.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/ABCombatCover.cs:250"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A nested same-level cover call keeps the from-below flag whatever its shooter position is",
+      "detail": "In Enter's same-band branch, the flag is inherited from the enclosing cross-level call no matter which shooterLoc the nested call passes. Only Large Pawns makes nested calls in the corpus (VFE Security's postfixes never call back), and it always passes the carried shooterLoc, so this is correct today. If you want the flag kept to that one case, only inherit it when `crossMap == map && shooterLoc == crossCarried` and clear it otherwise. A future mod whose postfix asks about a different shooter would then not lose its point-blank discount by accident.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "CoverUtility.CalculateOverallBlockChance"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Transpiler is the right call over the corpus's usual postfix on ShotReport.HitReportFor; record why",
+      "detail": "Most corpus mods (8) postfix this target, and kit.updraft solves the same cross-level problem with a postfix that overwrites distance, factorFromShooterAndDist and factorFromEquipment. Here a postfix that recalculated factorFromEquipment would throw away donald.vcr's statBump, which VCR's transpiler adds right after GetHitChanceFactor. Swapping only the op_Subtraction operand keeps it, and oels.vehiclemapframework's transpiler leaves that call in place, so the swap still arms. Nothing to change; a short line in the banner saying so would stop a later pass from turning it back into a postfix.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "ShotReport.HitReportFor (kit.updraft Patch_ShotReport_HitReportFor_CrossBand.cs:6; donald.vcr ShotReport_HitReportFor_Patch.cs:12)"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The smoke postfix runs on the target-scan path, not only the tooltip",
+      "detail": "Vanilla AttackTargetFinder.FriendlyFireConeTargetScoreOffset calls HitReportFor once for each candidate target in each scan. For every cross-level candidate the postfix does a second TrySolve (the comment says it hits the shaft cache) plus up to two ShootLine walks. It is cheap if the cache hits as claimed; compare the smokeRewalks counter against how often pawns pick targets in the planned in-game test.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Assembly-CSharp/Verse.AI/AttackTargetFinder.cs:554"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: Patch_GenSpawn_ABNoAirSpawn prefix (ABAirSpawnGuard.cs:329) resolves to one GenSpawn.Spawn overload; both Large Pawns transpilers are runtime targets",
+    "precedents GenSpawn.Spawn: ours is a void prefix that cannot skip the original, the same approach as 8 corpus mods, so no conflict",
+    "EstablishEnd and V2PlaceStairs set the faction before spawn, matching vanilla Designator_Build.cs:499 (god mode) and DebugThingPlaceHelper.DebugSpawn",
+    "Thing.SetFactionDirect only errors when !def.CanHaveFaction; link defs are Building_Door subclasses",
+    "Far end SpawnSetup returns early on spawningCounterpart, so it never builds a counterpart of its own",
+    "ABColumnNetworks.IsCarrier is null-safe (ABColumnNetworks.cs:186); IsLooseDecoration's only caller is the GenSpawn prefix",
+    "Carriers are spawned through GenSpawn.Spawn(ThingDef,...) (Building_ABColumn.cs:475), so the exemption reaches them",
+    "No map-generation code in this mod spawns AB2 link defs, so the decoration rule never had a job to do on links",
+    "Large Pawns decompiled postfixes: the only LineOfSight calls are the 7-argument overload VanillaLos names (GenSight.cs:20), one per postfix",
+    "ABCombatCover scope is restored in a Finalizer that runs after Large Pawns' postfix; Enter is gated on ABCombatV2.Enabled; ABGuard.Disable logs once, so no error spam",
+    "LargePawnsCompat.Rewrite warns when it swaps nothing (patch-success-always) and edits instructions in place, keeping labels",
+    "ABCombatV2.leanSolves is only incremented in the shoot-line patch, so the probe does not inflate it",
+    "pyxis board: As above, So below 2 has 0 Circinus error classes attributed to its frames",
+    "Postfix on AttackTargetFinder.BestAttackTarget binds (verify_patches: 1 of 1 resolved); every named parameter (searcher, flags, validator, minDist, maxDist, locus, maxTravelRadiusFromLocus, canBashDo…",
+    "Patch approach against precedents: 13 corpus prefixes on this target only widen maxDist (VFECore, VEF.Weapons, kit.updraft read); a postfix gated on __result == null cannot skip or override another m…",
+    "PassesFlags order and content against vanilla innerValidator: lord veto, NeedNotUnderThickRoof, LOSBlockableByGas at both ends, ThreatDisabled only under NeedThreat/NeedAutoTargetable, IsAutoTargetab…",
+    "NeedReachable branch matches vanilla's private AttackTargetFinder.CanReach exactly (pawn CanReach Touch/Danger.Some with bash flags; non-pawn TraverseMode PassDoors/NoPassClosedDoors)",
+    "InAggroMentalState early return matches vanilla's ranged-branch gate; a melee verb returns null as before",
+    "PickByScore is equivalent to GetAvailableShootingTargetsByScore plus TryRandomElementByWeight: below 1 the best wins outright, otherwise targets within 30 of the best are weighted by InverseLerp; the…",
+    "ShootingScore uses every term of GetShootingTargetScore (distance clamp 40, aiming-at-me +10, last target +40 within 300 ticks, cover x10, NonCombatantScore 50/25, ai_TargetHasRangedAttackScoreOffset…",
+    "BlastRadiusOffset delegate type (IAttackTarget, IAttackTargetSearcher, Verb) -> float matches the private static method, and a null delegate is handled",
+    "outOfReach pre-filter is a true lower bound: ABShaft.CrossBandDistance = band-local horizontal + VerticalCostPerLevel * levels (ABShaft.cs:315), and the footprint padding covers ClosestCellTo on mult…",
+    "Shared AttackTargetsCache list is copied before the loop (GetPotentialTargetsFor clears and refills one list); ThreadStatic lists are lazily initialised with no field initialiser",
+    "NeedReachableIfCantHitFromMyPos is correctly ignored: every returned target has already passed the shoot solve from the searcher's own cell",
+    "Smoke-on-line test shares SolvedLineHasSmoke with the hit roll (ABCombatGeometry.cs:290), and the searcher-side smoke gate matches vanilla's losValidator(searcher.Position) under NeedLOSToAll",
+    "Exceptions in FindCrossBandTarget are caught and trip ABGuard.Combat once (ABGuard.cs:113), so they cannot spam the log",
+    "ABBands.CompOf is memoised, so the early return on unbanded maps is cheap on every null BestAttackTarget",
+    "Pyxis board: 0 Circinus error classes attribute to astryl.asabovesobelow2",
+    "verify_patches: all 5 targets in Source/V2/ABCombatCover.cs bind (CalculateCoverGiverSet prefix+finalizer, CalculateOverallBlockChance prefix+finalizer, TryFindAdjustedCoverInCell transpiler)",
+    "Prefix parameter names (target, ref shooterLoc, map) match the vanilla signatures; both prefixes return void and cannot skip the original (lint prefix-returns-void)",
+    "Transpiler: vanilla TryFindAdjustedCoverInCell has exactly one get_LengthHorizontal (the point-blank distance), the two AngleFlat reads are untouched, and the static ref IntVec3 replacement is stack-…",
+    "Transpiler counts its matches, sets pointBlankRuleArmed and warns on a count other than 1 (lint patch-success-always); returning float.MaxValue skips both vanilla thresholds",
+    "Finalizers reading __state: 92 corpus hits for the same pattern (e.g. aimmlegate.pawndiary)",
+    "Composition with vanillaexpanded.vfesecurity postfixes (they don't read shooterLoc) and neku.largepawns postfix (nested call with the carried shooterLoc, handled at Source/Compat/LargePawnsCompat.cs:…",
+    "Enter cannot leave partial state on a throw; ABGuard.Disable turns off ABCombatV2.Enabled, so a throwing Enter does not spam the log",
+    "ABBandMap.BandOf/InGutter/Translate cannot throw; band index direction (lower index = lower level) matches `bandShooter < bandTarget`",
+    "ABCombatPosition.ScopeEnemyBelow matches only the carried position on the main thread, and the CastPositionFinder scope is cleared in a finalizer (ABCombatPosition.cs:459), so it cannot leak into lat…",
+    "The old cover-emptying ShotReport patch is removed (tombstone at Source/V2/ABCombatGeometry.cs:320)",
+    "Acquisition cover term passes the shooter's real cell (Source/V2/ABCombatAcquisition.cs:420), so the from-below rule applies there",
+    "ABShaft balcony path only picks openings on the line between the two columns (Source/V2/ABShaft.cs:409-441), which supports the carried-column bearing",
+    "pyxis board: 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "verify_patches: all 7 attribute patches in Source/V2/ABCombatGeometry.cs bind (transpiler/prefix/postfix/finalizer on ShotReport.HitReportFor, prefix+finalizer on PawnRenderUtility.DrawEquipmentAndAp…",
+    "Prefix on HitReportFor returns void (lint prefix-returns-void) and cannot skip the original or other mods' prefixes",
+    "Prefix out __state / Finalizer(Map __state) pairing is supported by Harmony (corpus finalizers take __state, e.g. aimmlegate.pawndiary AbilityActivateLocalPatch.cs:47); the finalizer restores the par…",
+    "Transpiler targets the first IntVec3.op_Subtraction, which in vanilla HitReportFor is the distance line (ShotReport.cs:86); ShotDelta(a, b) keeps vanilla's argument order (target cell, caster positio…",
+    "Compatibility with donald.vcr's transpiler (hooks GetHitChanceFactor / CurWeatherAccuracyMultiplier) and its always-true prefix: no overlap",
+    "Compatibility with oels.vehiclemapframework's transpiler: it replaces the caster.Position loads but keeps the op_Subtraction call, so the swap still arms in either order",
+    "armed is reset on every transpiler pass and a missing subtraction logs one warning, which the counters also report (lint patch-success-always)",
+    "Postfix smoke re-check calls TrySolve with ignoreRange=false, the same limits as vanilla's TryFindShootLineFromTo call, and the unique-weapon exemption matches vanilla's flag",
+    "StructFieldRefAccess<ShotReport,float> on factorFromCoveringGas: the field exists in the indexed game build, ShotReport is a struct, and a null ref makes the postfix stand down",
+    "No corpus mod writes factorFromCoveringGas from a patch (VCR's GetTextReadout prefix only reads it), so the postfix overwrites nobody",
+    "BandOf / InGutter / Translate are arithmetic and cannot throw on the postfix path (ABBandMap.cs:514-557)",
+    "Cover now comes from the real target: ABCombatCover's CoverUtility patches check the same ABCombatV2.Enabled switch as the distance swap (ABCombatCover.cs:167)",
+    "The renamed patch class is referenced only by ABCombatAcquisition.cs:311 and ABDevTools.V2Combat.cs:41/76; the old name survives only in the tombstone comment",
+    "Pyxis board: As above, So below 2 has 0 Circinus error classes attributed to its code"
+  ],
+  "unreviewed": [
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABShaft.cs",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/Changelog.txt"
+  ],
+  "parts": 4
+}

@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "In-game test of build 0069: god-mode ladder links (#864) and cross-level combat parity (#849, #334).",
+      "cause": "Run #10 on build 0069, confirmed by the operator: god-mode ladders connect, and cross-level combat parity works in game. The rock-ledge look is unchanged: no rendering code differs from v1.5.5."
+    },
+    {
+      "symptom": "Fixing god-mode placed ladders (and other links) not connecting to the level above or below.",
+      "cause": "God-mode links fixed (build 0069): far end owned before spawn, link ends and carriers exempt from spawn relocation. Also review follow-ups on combat. Not run in game yet."
+    },
+    {
       "symptom": "In-game test of the combat parity pass (builds 0060-0064): cover, leaning and cast positions across levels.",
       "cause": "Test run #5 paused: map generated clean, combat not exercised yet. Operator hit god-mode ladders not linking; fixing that first."
     },
@@ -46,16 +54,6 @@
     {
       "symptom": "Fixing #787 properly: threading the real LocalTargetInfo from TrySegment through TryGetTransit and TryPlanFirstHop so the verification probe asks the same Touch question the job did.",
       "cause": "#787 fixed at build 0033. The verification probe got a bare cell, so vanilla's corner-touch exemption for edifices could not apply and a diagonal-only mining approach was refused. The job's real target is threaded through now.",
-      "version": "1.5.3"
-    },
-    {
-      "symptom": "Run #8 on build 0032: one stuck-probe reading on a miner refusing a cross-band designation should name the root cause of #787.",
-      "cause": "Run #8 named #787: the planner's verification probe paths to a bare cell, so vanilla's corner-touch exemption for edifices cannot apply and a diagonal-only mining approach is refused. The fixed stuck probe showed it in one reading.",
-      "version": "1.5.3"
-    },
-    {
-      "symptom": "Fixing the three defects in AB2: why is this pawn stuck: hardcoded refusal reason, a same-band verdict on cross-band pairs, and printing the pawn's neighbours instead of the destination's.",
-      "cause": "Stuck probe fixed at build 0032: it asks the router for the real refusal reason, no longer calls a cross-band NOT FOUND \"the re-issue loop\", and prints the destination's neighbours with island ids instead of the pawn's.",
       "version": "1.5.3"
     }
   ]

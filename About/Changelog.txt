@@ -12,6 +12,8 @@ Fixed
 - AI pawns count their cover against an enemy on another level when deciding whether to hold position and keep shooting.
 - Target choice across levels follows vanilla's rules. Player turrets no longer open up on raiders in unexplored areas, EMP weapons skip flesh targets, pawns ignore lit explosives, and the pick weighs distance, cover and who is shooting at them instead of taking the nearest.
 - With Large Pawns, a big pawn shot from another level no longer counts as fully covered by the walls under the shooter's feet.
+- Blind smoke over an opening stops turrets and pawns on another level from picking a target through it, as it does on one floor.
+- Ladders, stairs and elevators placed in god mode before the first unpause connect to the other level again. The far end was treated as map scenery, moved onto the level you built on, and destroyed the end you had just placed. Utility columns placed the same way no longer lose the link to the level above.
 
 All of it works in existing saves.
 
