@@ -36,7 +36,8 @@ namespace AsAboveSoBelow
                 + " verticalCostPerLevel=" + ABShaft.VerticalCostPerLevel);
             sb.AppendLine("  shaft: " + ABShaft.CounterReport()
                 + " leanSolves=" + ABCombatV2.leanSolves);
-            sb.AppendLine("  " + ABCombatCover.CounterReport());
+            sb.AppendLine("  " + ABCombatCover.CounterReport()
+                + " largePawnsCrossSight=" + LargePawnsCompat.crossAnswered);
             sb.AppendLine("  " + Patch_ShotReport_ABBandLocalDistance.CounterReport());
             sb.AppendLine("  " + ABCombatAcquisition.CounterReport());
             sb.AppendLine("  " + ABCombatPosition.CounterReport());
@@ -71,6 +72,7 @@ namespace AsAboveSoBelow
             ABShaft.ResetCounters();
             ABCombatV2.leanSolves = 0;
             ABCombatCover.ResetCounters();
+            LargePawnsCompat.crossAnswered = 0;
             Patch_ShotReport_ABBandLocalDistance.ResetCounters();
             ABCombatAcquisition.ResetCounters();
             ABCombatPosition.ResetCounters();

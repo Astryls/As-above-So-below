@@ -1,0 +1,158 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using Verse;
+
+namespace AsAboveSoBelow
+{
+    /// <summary>
+    /// LARGE PAWNS (neku.largepawns): cover for a big pawn shot from another level.
+    ///
+    /// Large Pawns postfixes both CoverUtility entry points. For a pawn bigger than one cell
+    /// it re-asks cover once per cell of the pawn's square and averages, and before each
+    /// per-cell ask it tests <c>GenSight.LineOfSight(shooterLoc, cell)</c>: a cell the shooter
+    /// cannot see counts as fully covered (overall chance), and its first blocker becomes a
+    /// cover thing (the cover list).
+    ///
+    /// ⚠ ACROSS LEVELS THAT TEST IS TAKEN FROM THE WRONG PLACE. ABCombatCover carries the
+    /// shooter's column onto the target's level so cover is measured from the true bearing,
+    /// and Large Pawns receives that carried cell as shooterLoc. For a colonist on a roof,
+    /// the carried column is INSIDE the building below, so every line from it to a thrumbo
+    /// outside crosses the building's own wall: every cell reads blocked, the overall chance
+    /// reads 1.0, and the thrumbo is immune to rooftop fire. The round never crosses that
+    /// wall; it comes down through the open air above the thrumbo.
+    ///
+    /// The fix answers Large Pawns' own question honestly rather than second-guessing its
+    /// result: its LineOfSight call is rewritten to <see cref="LineOfSight"/>, which, inside a
+    /// cross-level cover query and only for that query's carried cell, asks the shot solver
+    /// whether the shooter's REAL cell can put a round on that cell of the pawn. Everything
+    /// else Large Pawns does - the per-cell averaging, the cover list, its blocker search -
+    /// stays theirs, verbatim. Outside a cross-level query the replacement is vanilla
+    /// LineOfSight, argument for argument.
+    ///
+    /// No foreign type in any signature; both postfixes are found by name and the rewrite is
+    /// counted, because a transpiler that matches nothing looks exactly like one that worked.
+    /// </summary>
+    public static class LargePawnsCompat
+    {
+        internal const string OverallType =
+            "LargePawns.Patches.CoverUtility_CalculateOverallBlockChance_LargePatch";
+
+        internal const string GiversType =
+            "LargePawns.Patches.CoverUtility_CalculateCoverGiverSet_LargePatch";
+
+        internal static readonly MethodInfo VanillaLos = AccessTools.Method(typeof(GenSight),
+            nameof(GenSight.LineOfSight), new[]
+            {
+                typeof(IntVec3), typeof(IntVec3), typeof(Map), typeof(bool),
+                typeof(Func<IntVec3, bool>), typeof(int), typeof(int)
+            });
+
+        // Observe-only, for `AB2: combat report`.
+        public static int crossAnswered;
+
+        internal static MethodBase PostfixOf(string typeName)
+        {
+            Type t = AccessTools.TypeByName(typeName);
+            return t == null ? null : AccessTools.Method(t, "Postfix");
+        }
+
+        /// <summary>
+        /// Drop-in for <c>GenSight.LineOfSight</c> inside Large Pawns' two cover postfixes.
+        /// Public because the rewritten foreign method has to call it.
+        /// </summary>
+        public static bool LineOfSight(IntVec3 start, IntVec3 end, Map map, bool skipFirstCell,
+            Func<IntVec3, bool> validator, int halfXOffset, int halfZOffset)
+        {
+            try
+            {
+                if (ABCombatCover.TryCrossShooter(start, map, out IntVec3 real))
+                {
+                    crossAnswered++;
+                    // Range is not Large Pawns' question and not ours here: the verb has
+                    // already decided the shot is in range. Sight only.
+                    return ABShaft.TrySolve(map, real, end, float.MaxValue, 0f, false,
+                        out ABShotSolution _);
+                }
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Combat, e, "Large Pawns cross-level cover sight");
+            }
+            return GenSight.LineOfSight(start, end, map, skipFirstCell, validator, halfXOffset,
+                halfZOffset);
+        }
+
+        internal static IEnumerable<CodeInstruction> Rewrite(
+            IEnumerable<CodeInstruction> instructions, string where)
+        {
+            MethodInfo ours = AccessTools.Method(typeof(LargePawnsCompat), nameof(LineOfSight));
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            int swapped = 0;
+            for (int i = 0; i < code.Count; i++)
+            {
+                if ((code[i].opcode == OpCodes.Call || code[i].opcode == OpCodes.Callvirt)
+                    && (code[i].operand as MethodInfo) == VanillaLos)
+                {
+                    code[i].opcode = OpCodes.Call;
+                    code[i].operand = ours;
+                    swapped++;
+                }
+            }
+            if (swapped == 0)
+            {
+                Log.WarningOnce(ABLog.Tag + " Large Pawns bridge found no line-of-sight test to"
+                    + " correct in " + where + "; large pawns shot from another level may read as"
+                    + " fully covered.", 0x2B10E1 ^ where.GetHashCode());
+            }
+            else
+            {
+                ABLog.Dev("Large Pawns bridge rewrote " + swapped + " line-of-sight test(s) in "
+                    + where + ".");
+            }
+            return code;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_LargePawns_ABCrossLevelBlockChance
+    {
+        private static MethodBase TargetMethod()
+        {
+            return LargePawnsCompat.PostfixOf(LargePawnsCompat.OverallType);
+        }
+
+        private static bool Prepare()
+        {
+            return LargePawnsCompat.VanillaLos != null && TargetMethod() != null;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            return LargePawnsCompat.Rewrite(instructions, "the overall block chance postfix");
+        }
+    }
+
+    [HarmonyPatch]
+    public static class Patch_LargePawns_ABCrossLevelCoverGivers
+    {
+        private static MethodBase TargetMethod()
+        {
+            return LargePawnsCompat.PostfixOf(LargePawnsCompat.GiversType);
+        }
+
+        private static bool Prepare()
+        {
+            return LargePawnsCompat.VanillaLos != null && TargetMethod() != null;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            return LargePawnsCompat.Rewrite(instructions, "the cover list postfix");
+        }
+    }
+}

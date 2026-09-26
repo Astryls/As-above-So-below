@@ -183,24 +183,39 @@ namespace AsAboveSoBelow
         {
             MethodInfo getter = AccessTools.PropertyGetter(typeof(Thing), nameof(Thing.Position));
             MethodInfo ours = AccessTools.Method(typeof(ABCombatPosition), nameof(PositionOf));
+            FieldInfo targetField = AccessTools.Field(typeof(CastPositionRequest),
+                nameof(CastPositionRequest.target));
             List<CodeInstruction> code = new List<CodeInstruction>(instructions);
             int swapped = 0;
+            int targetReads = 0;
             for (int i = 0; i < code.Count; i++)
             {
                 if ((code[i].opcode == OpCodes.Callvirt || code[i].opcode == OpCodes.Call)
                     && (code[i].operand as MethodInfo) == getter)
                 {
+                    // Every Position read goes through PositionOf (the caster's pass straight
+                    // through), but the method only counts as ARMED on the reads that are
+                    // req.target.Position: those are the ones this exists for, and a build
+                    // or another mod's transpiler that moved them into a local would leave a
+                    // method full of caster reads and not one band-local target read.
+                    if (i > 0 && code[i - 1].opcode == OpCodes.Ldfld
+                        && (code[i - 1].operand as FieldInfo) == targetField)
+                    {
+                        targetReads++;
+                    }
                     code[i].opcode = OpCodes.Call;
                     code[i].operand = ours;
                     swapped++;
                 }
             }
-            armedMethods[slot] = swapped > 0;
-            if (swapped == 0)
+            armedMethods[slot] = targetReads > 0;
+            if (targetReads == 0)
             {
-                Log.Warning(ABLog.Tag + " cast position: no Thing.Position read found in"
-                    + " CastPositionFinder." + where + "; cross-level firing positions fall back"
-                    + " to the nearest-cell search, which ignores cover.");
+                // Once per method: Harmony re-runs this every time any mod patches it.
+                Log.WarningOnce(ABLog.Tag + " cast position: no req.target.Position read found"
+                    + " in CastPositionFinder." + where + " (" + swapped + " other Position"
+                    + " reads); cross-level firing positions fall back to the nearest-cell"
+                    + " search, which ignores cover.", 0x2B10F0 + slot);
             }
             return code;
         }

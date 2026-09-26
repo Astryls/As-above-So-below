@@ -51,8 +51,12 @@ namespace AsAboveSoBelow
     /// ⚠ THE REWRITE IS IN THE ARGUMENT, SO EVERY OTHER PATCH SEES IT. A ref-argument
     /// prefix at Priority.First changes <c>shooterLoc</c> before anyone else looks, and
     /// Harmony hands the modified value to later prefixes, the original and every postfix.
-    /// Large Pawns (which re-runs cover per cell of a big pawn from shooterLoc) and VFE
-    /// Security (trench cover, position-independent) therefore compose with it untouched.
+    /// VFE Security (trench cover, position-independent) composes with it untouched. Large
+    /// Pawns does NOT: it re-runs cover per cell of a big pawn and first asks GenSight
+    /// whether shooterLoc can see that cell, which from a carried column crosses walls the
+    /// round flies over or under - a thrumbo beside your building would read as fully covered
+    /// against your rooftop. LargePawnsCompat answers that one line-of-sight test across
+    /// levels (<see cref="ABCombatCover.TryCrossShooter"/>).
     ///
     /// Residuals, recorded, both in the shooter's favour and both left as vanilla wrote them:
     ///   * vanilla's overall-chance loop skips an adjacent cell that EQUALS the shooter's
@@ -74,6 +78,55 @@ namespace AsAboveSoBelow
         /// skew somebody else's cover.</summary>
         [ThreadStatic]
         private static bool fromBelow;
+
+        /// <summary>The cross-level query in progress on this thread, if any: the shooter's
+        /// REAL cell, the cell it was carried to, and the map. Read by the Large Pawns bridge,
+        /// whose per-cell line-of-sight test runs inside this query's postfixes and has to be
+        /// answered across levels rather than from the carried column. Inherited by nested
+        /// cover calls exactly like <see cref="fromBelow"/>.</summary>
+        [ThreadStatic]
+        private static Map crossMap;
+
+        [ThreadStatic]
+        private static IntVec3 crossReal;
+
+        [ThreadStatic]
+        private static IntVec3 crossCarried;
+
+        /// <summary>Everything Enter may change, saved whole so Exit puts back exactly what
+        /// the enclosing call had - including when Enter itself throws.</summary>
+        public struct Scope
+        {
+            public bool fromBelow;
+
+            public Map crossMap;
+
+            public IntVec3 crossReal;
+
+            public IntVec3 crossCarried;
+        }
+
+        internal static Scope Snapshot()
+        {
+            return new Scope
+            {
+                fromBelow = fromBelow,
+                crossMap = crossMap,
+                crossReal = crossReal,
+                crossCarried = crossCarried
+            };
+        }
+
+        /// <summary>
+        /// Inside a cross-level cover query whose shooter was carried to
+        /// <paramref name="carried"/>: the shooter's real cell. False everywhere else,
+        /// including every same-level query.
+        /// </summary>
+        internal static bool TryCrossShooter(IntVec3 carried, Map map, out IntVec3 real)
+        {
+            real = crossReal;
+            return crossMap != null && crossMap == map && carried == crossCarried;
+        }
 
         // Observe-only counters for `AB2: combat report`.
         public static int localized;
@@ -98,10 +151,11 @@ namespace AsAboveSoBelow
 
         /// <summary>
         /// Carry <paramref name="shooterLoc"/> onto the target's level when the two stand on
-        /// different ones. Returns the previous from-below flag for the caller's finalizer.
-        /// Cheap on purpose: CastPositionFinder calls this once per evaluated cell.
+        /// different ones. The caller takes a <see cref="Snapshot"/> first and hands it to
+        /// <see cref="Exit"/> in its finalizer. Cheap on purpose: CastPositionFinder calls
+        /// this once per evaluated cell.
         /// </summary>
-        internal static bool Enter(LocalTargetInfo target, ref IntVec3 shooterLoc, Map map)
+        internal static void Enter(LocalTargetInfo target, ref IntVec3 shooterLoc, Map map)
         {
             // ⚠ THE INHERITED FLAG IS LEFT ALONE ON EVERY EARLY RETURN. A cover call nested
             // inside a cover call comes from a patch on that same query - Large Pawns' postfix
@@ -110,26 +164,25 @@ namespace AsAboveSoBelow
             // the discount comes back for every large pawn shot from a lower floor while the
             // counter says the rule fired. Exit restores the saved value, which is what keeps
             // the flag confined to the outer call.
-            bool previous = fromBelow;
             if (map == null || !target.IsValid || !ABCombatV2.Enabled)
             {
-                return previous;
+                return;
             }
             ABBandMap bands = ABBands.CompOf(map);
             if (bands == null || !bands.Banded)
             {
-                return previous;
+                return;
             }
             IntVec3 cell = target.Cell;
             if (!cell.InBounds(map) || !shooterLoc.InBounds(map))
             {
-                return previous;
+                return;
             }
             int bandTarget = bands.BandOf(cell);
             int bandShooter = bands.BandOf(shooterLoc);
             if (bands.InGutter(cell) || bands.InGutter(shooterLoc))
             {
-                return previous;
+                return;
             }
             if (bandTarget == bandShooter)
             {
@@ -142,17 +195,23 @@ namespace AsAboveSoBelow
                 {
                     fromBelow = true;
                 }
-                return previous;
+                return;
             }
+            IntVec3 real = shooterLoc;
             shooterLoc = bands.Translate(shooterLoc, bandTarget);
             fromBelow = bandShooter < bandTarget;
+            crossMap = map;
+            crossReal = real;
+            crossCarried = shooterLoc;
             localized++;
-            return previous;
         }
 
-        internal static void Exit(bool previous)
+        internal static void Exit(Scope previous)
         {
-            fromBelow = previous;
+            fromBelow = previous.fromBelow;
+            crossMap = previous.crossMap;
+            crossReal = previous.crossReal;
+            crossCarried = previous.crossCarried;
         }
 
         /// <summary>
@@ -180,12 +239,14 @@ namespace AsAboveSoBelow
     {
         [HarmonyPriority(Priority.First)]
         private static void Prefix(LocalTargetInfo target, ref IntVec3 shooterLoc, Map map,
-            out bool __state)
+            out ABCombatCover.Scope __state)
         {
-            __state = false;
+            // Snapshot BEFORE the try: if Enter throws, the finalizer must put back what the
+            // enclosing call had, not a default that clears an inherited from-below flag.
+            __state = ABCombatCover.Snapshot();
             try
             {
-                __state = ABCombatCover.Enter(target, ref shooterLoc, map);
+                ABCombatCover.Enter(target, ref shooterLoc, map);
             }
             catch (Exception e)
             {
@@ -193,10 +254,10 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>A finalizer, not a postfix: the from-below flag is ambient state, and a
-        /// throw inside the original (or inside another mod's postfix) must not leave it set
-        /// for the next, unrelated cover query on this thread.</summary>
-        private static void Finalizer(bool __state)
+        /// <summary>A finalizer, not a postfix: the scope is ambient state, and a throw
+        /// inside the original (or inside another mod's postfix) must not leave it set for
+        /// the next, unrelated cover query on this thread.</summary>
+        private static void Finalizer(ABCombatCover.Scope __state)
         {
             ABCombatCover.Exit(__state);
         }
@@ -207,12 +268,12 @@ namespace AsAboveSoBelow
     {
         [HarmonyPriority(Priority.First)]
         private static void Prefix(LocalTargetInfo target, ref IntVec3 shooterLoc, Map map,
-            out bool __state)
+            out ABCombatCover.Scope __state)
         {
-            __state = false;
+            __state = ABCombatCover.Snapshot();
             try
             {
-                __state = ABCombatCover.Enter(target, ref shooterLoc, map);
+                ABCombatCover.Enter(target, ref shooterLoc, map);
             }
             catch (Exception e)
             {
@@ -220,7 +281,7 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void Finalizer(bool __state)
+        private static void Finalizer(ABCombatCover.Scope __state)
         {
             ABCombatCover.Exit(__state);
         }

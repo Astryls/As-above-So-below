@@ -180,6 +180,9 @@ namespace AsAboveSoBelow
             MethodInfo ours = AccessTools.Method(typeof(Patch_ShotReport_ABBandLocalDistance),
                 nameof(ShotDelta));
             List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            // Reset per pass: Harmony re-runs every transpiler on this method each time any
+            // mod adds a patch to it, and the flag has to describe the CURRENT body.
+            armed = false;
             // ⚠ THE FIRST SUBTRACTION ONLY. It is the distance line, the method's opening
             // statement. Anything further down that a future version adds is not ours to
             // re-measure without reading it first.
@@ -194,9 +197,10 @@ namespace AsAboveSoBelow
             }
             if (!armed)
             {
-                Log.Warning(ABLog.Tag + " shot report: no distance subtraction found in"
+                Log.WarningOnce(ABLog.Tag + " shot report: no distance subtraction found in"
                     + " ShotReport.HitReportFor; accuracy across levels will read the whole"
-                    + " stack as range.");
+                    + " stack as range, and smoke along a cross-level shot is not re-walked.",
+                    0x2B10F8);
             }
             return code;
         }

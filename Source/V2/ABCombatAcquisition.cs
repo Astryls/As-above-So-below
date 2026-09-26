@@ -82,17 +82,20 @@ namespace AsAboveSoBelow
 
         public static int rejectedByFlags;
 
+        public static int blindedBySmoke;
+
         public static void ResetCounters()
         {
             scans = 0;
             found = 0;
             rejectedByFlags = 0;
+            blindedBySmoke = 0;
         }
 
         public static string CounterReport()
         {
             return "acquisition: scans=" + scans + " found=" + found
-                + " rejectedByFlags=" + rejectedByFlags;
+                + " rejectedByFlags=" + rejectedByFlags + " blindedBySmoke=" + blindedBySmoke;
         }
 
         /// <summary>Vanilla's friendly-fire blast-radius term. It looks only at the target's
@@ -175,12 +178,17 @@ namespace AsAboveSoBelow
                 && !IgnoresAccuracyMaluses(verb)
                 && root.AnyGas(map, GasType.BlindSmoke))
             {
+                blindedBySmoke++;
                 return null;
             }
             // ⚠ COPIED, AS VANILLA COPIES IT. GetPotentialTargetsFor clears and refills ONE
             // shared list per call; the loop below calls out to validators, reachability, the
             // solver and CoverUtility, and any of those that queried the cache again would
             // rewrite the list under the loop - skipped or doubled candidates, no exception.
+            // This guards the CACHE refill only. Re-entry into this method from inside the
+            // loop (a validator that itself calls BestAttackTarget) would still clear the
+            // two thread-static lists under it - vanilla's static tmpTargets has the same
+            // exposure, so that is parity rather than a regression.
             List<IAttackTarget> shared = map.attackTargetsCache.GetPotentialTargetsFor(searcher);
             if (shared == null || shared.Count == 0)
             {
