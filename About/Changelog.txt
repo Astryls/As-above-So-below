@@ -13,6 +13,11 @@ Fixed
 - Target choice across levels follows vanilla's rules. Player turrets no longer open up on raiders in unexplored areas, EMP weapons skip flesh targets, pawns ignore lit explosives, and the pick weighs distance, cover and who is shooting at them instead of taking the nearest.
 - With Large Pawns, a big pawn shot from another level no longer counts as fully covered by the walls under the shooter's feet.
 - Blind smoke over an opening stops turrets and pawns on another level from picking a target through it, as it does on one floor.
+- Combat Extended: flak, time-fused and other bursting shells fired at another level now land there. Their launch skipped the step that moves a round onto the target's level, so they burst on the shooter's own level.
+- Combat Extended: turrets on a rooftop fire down through an opening. Their rounds used to start inside the building under the turret, above roof height, and hit that roof on the first tick. Rounds now come out of the opening the shot was aimed through.
+- Combat Extended: lasers and other instant weapons hit targets on another level. Their ray used to run along the shooter's own level.
+- Combat Extended: rounds fired between levels collide with walls and cover near the start of their flight. They used to pass through anything within about 38 cells of where they appeared.
+- Combat Extended: cover on the target's level counts against shots from another level, and pawns lean out to fire between levels, as in the vanilla fixes above. Moving targets are led again.
 - Ladders, stairs and elevators placed in god mode before the first unpause connect to the other level again. The far end was treated as map scenery, moved onto the level you built on, and destroyed the end you had just placed. Utility columns placed the same way no longer lose the link to the level above.
 
 All of it works in existing saves.

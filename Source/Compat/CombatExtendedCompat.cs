@@ -99,6 +99,8 @@ namespace AsAboveSoBelow
 
         internal static PropertyInfo pGravityPerWidth;
 
+        internal static FieldInfo fArmingDelay;
+
         private static Type tProjectilePropsCE;
 
         internal static bool suppressionSeamFound;
@@ -186,6 +188,7 @@ namespace AsAboveSoBelow
                 + " fusesAdjusted=" + ceFusesAdjusted
                 + (suppressionSeamFound ? "" : " | ⚠ suppression seam MISSING (CE renamed it)")
                 + (coverSeamArmed ? "" : " | ⚠ cover walk NOT ARMED (cross-level cover stripped instead)")
+                + (heightSeamArmed ? "" : " | ⚠ instant-shot height seam NOT ARMED")
                 + (launchSeamFound ? "" : " | ⚠ launch seam MISSING (rounds fly on the shooter's level)");
         }
 
@@ -249,6 +252,8 @@ namespace AsAboveSoBelow
             }
             if (tProjectilePropsCE != null)
             {
+                fArmingDelay = Typed(AccessTools.Field(tProjectilePropsCE, "armingDelay"),
+                    typeof(int));
                 pGravityPerWidth = AccessTools.Property(tProjectilePropsCE, "GravityPerWidth");
                 if (pGravityPerWidth != null && pGravityPerWidth.PropertyType != typeof(float))
                 {
@@ -410,6 +415,14 @@ namespace AsAboveSoBelow
 
         private static IntVec3 eyeCell;
 
+        /// <summary>The shooter's own column on the target's level. AdjustShotHeight measures
+        /// its distance from here, not from the entry cell: the launch angle it corrects was
+        /// solved at the shooter's band-local distance, and seam 3b then moves the whole shot
+        /// to the opening in one step (review 70). Measuring from the opening here as well
+        /// would count that move twice and aim a laser into the cover it was raised to
+        /// clear.</summary>
+        private static IntVec3 eyeColumn;
+
         /// <summary>Everything a seam 2a or 2c prefix hands its postfix and finalizer: the
         /// scope it replaced (restored by the finalizer, so nesting is exact), the band
         /// relation (+1 shooter above, -1 below, 0 same level or not ours) and whether this
@@ -420,6 +433,8 @@ namespace AsAboveSoBelow
 
             public IntVec3 prevCell;
 
+            public IntVec3 prevColumn;
+
             public int relation;
 
             public bool armed;
@@ -427,7 +442,10 @@ namespace AsAboveSoBelow
 
         internal static EyeScope OpenEye(Verb verb, LocalTargetInfo target)
         {
-            EyeScope scope = new EyeScope { prevCaster = eyeCaster, prevCell = eyeCell };
+            EyeScope scope = new EyeScope
+            {
+                prevCaster = eyeCaster, prevCell = eyeCell, prevColumn = eyeColumn
+            };
             // ⚠ CLEARED FIRST. A same-level call nested inside a cross-level scope for the
             // same caster must read the real position, not the enclosing call's eye.
             eyeCaster = null;
@@ -468,8 +486,10 @@ namespace AsAboveSoBelow
                 {
                     return scope;
                 }
+                IntVec3 column = bands.Translate(caster.Position, targetBand);
                 eyeCaster = caster;
                 eyeCell = entry;
+                eyeColumn = column.InBounds(map) ? column : entry;
                 scope.armed = true;
             }
             catch (Exception e)
@@ -484,6 +504,7 @@ namespace AsAboveSoBelow
         {
             eyeCaster = scope.prevCaster;
             eyeCell = scope.prevCell;
+            eyeColumn = scope.prevColumn;
         }
 
         /// <summary>Drop-in for <c>Thing.get_Position</c> inside CE's cover walk and height
@@ -499,13 +520,27 @@ namespace AsAboveSoBelow
             return t.Position;
         }
 
-        /// <summary>Rewrite every <c>Thing.Position</c> read in one CE method to
-        /// <see cref="CoverEye"/>. Returns how many it swapped; zero warns once.</summary>
+        /// <summary>Drop-in for <c>Thing.get_Position</c> inside AdjustShotHeight: the
+        /// shooter's column on the target's level (see eyeColumn).</summary>
+        public static IntVec3 HeightEye(Thing t)
+        {
+            if (eyeCaster != null && t == eyeCaster)
+            {
+                ceCoverEyeReads++;
+                return eyeColumn;
+            }
+            return t.Position;
+        }
+
+        /// <summary>Rewrite every <c>Thing.Position</c> read in one CE method to the named
+        /// eye. Returns how many it swapped; zero, or fewer than expected, warns once under
+        /// the caller's own key.</summary>
         internal static List<CodeInstruction> RewritePositionReads(
-            IEnumerable<CodeInstruction> input, string where, int expected, out int swapped)
+            IEnumerable<CodeInstruction> input, string where, int expected, string eyeName,
+            int warnKey, out int swapped)
         {
             MethodInfo getter = AccessTools.PropertyGetter(typeof(Thing), nameof(Thing.Position));
-            MethodInfo eye = AccessTools.Method(typeof(ABCECompat), nameof(CoverEye));
+            MethodInfo eye = AccessTools.Method(typeof(ABCECompat), eyeName);
             List<CodeInstruction> code = new List<CodeInstruction>(input);
             swapped = 0;
             if (getter == null || eye == null)
@@ -522,11 +557,13 @@ namespace AsAboveSoBelow
                     swapped++;
                 }
             }
-            if (swapped == 0)
+            if (swapped != expected)
             {
-                Log.WarningOnce(ABLog.Tag + " Combat Extended bridge found no position read to"
-                    + " redirect in " + where + "; cover across levels falls back to none.",
-                    0x2B10D2);
+                Log.WarningOnce(ABLog.Tag + " Combat Extended bridge redirected " + swapped
+                    + " of " + expected + " position reads in " + where + (swapped == 0
+                        ? "; cover across levels falls back to none."
+                        : "; CE's method changed shape, so check cover across levels."),
+                    warnKey);
             }
             else
             {
@@ -733,7 +770,15 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            int adjusted = Mathf.Max(1, ticks + Mathf.RoundToInt((r.newDist - r.oldDist) / perTick));
+            // CE's own floor: a bursting round never bursts before its arming delay.
+            int floor = 1;
+            if (fArmingDelay != null && proj.def?.projectile != null
+                && fArmingDelay.DeclaringType.IsInstanceOfType(proj.def.projectile))
+            {
+                floor = Mathf.Max(1, (int)fArmingDelay.GetValue(proj.def.projectile));
+            }
+            int adjusted = Mathf.Max(floor,
+                ticks + Mathf.RoundToInt((r.newDist - r.oldDist) / perTick));
             if (adjusted != ticks)
             {
                 f.SetValue(proj, adjusted);
@@ -905,7 +950,7 @@ namespace AsAboveSoBelow
                 // shift and the lighting range multiplier all read this one number.
                 ABCECompat.fShotDist.SetValue(__result,
                     (bands.Translate(__1, casterBand) - caster.Position).LengthHorizontal);
-                if (!__state.armed)
+                if (!__state.armed || !ABCECompat.coverSeamArmed)
                 {
                     // No eye, so CE walked the raw line through the stack: whatever it found
                     // is on some other level. The old model: no cover, no smoke.
@@ -974,7 +1019,8 @@ namespace AsAboveSoBelow
             IEnumerable<CodeInstruction> instructions)
         {
             List<CodeInstruction> code = ABCECompat.RewritePositionReads(instructions,
-                "Verb_LaunchProjectileCE.GetHighestCoverAndSmokeForTarget", 2, out int swapped);
+                "Verb_LaunchProjectileCE.GetHighestCoverAndSmokeForTarget", 2,
+                nameof(ABCECompat.CoverEye), 0x2B10D2, out int swapped);
             ABCECompat.coverSeamArmed = swapped > 0;
             return code;
         }
@@ -985,8 +1031,10 @@ namespace AsAboveSoBelow
     /// target's cover, from the tallest cover (the walk above) and the distance
     /// <c>target.Thing.Position</c> to <c>caster.Position</c>. Across levels that distance
     /// was a whole Slot and the correction came out as zero. With the eye open it is the
-    /// distance from the entry cell, which is where the ray now starts (seam 3b). The
-    /// target's own read passes through: CoverEye answers the eye only for the caster.
+    /// band-local distance from the shooter's column (HeightEye), the same distance the
+    /// launch angle was solved at; seam 3b then moves the finished shot to the opening in
+    /// one step. The nested cover walk still starts at the opening (CoverEye). The target's
+    /// own read passes through: both eyes answer only for the caster.
     /// </summary>
     [HarmonyPatch]
     public static class Patch_CE_AdjustShotHeight_ABTargetLevel
@@ -1031,7 +1079,8 @@ namespace AsAboveSoBelow
             IEnumerable<CodeInstruction> instructions)
         {
             List<CodeInstruction> code = ABCECompat.RewritePositionReads(instructions,
-                "Verb_LaunchProjectileCE.AdjustShotHeight", 2, out int swapped);
+                "Verb_LaunchProjectileCE.AdjustShotHeight", 2,
+                nameof(ABCECompat.HeightEye), 0x2B10D3, out int swapped);
             ABCECompat.heightSeamArmed = swapped > 0;
             return code;
         }
