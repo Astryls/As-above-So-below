@@ -418,7 +418,11 @@ namespace AsAboveSoBelow
                     // The ends the solution was found between, as vanilla returns them: a
                     // lean-out cell as the Source, a target's lean-out cell as the Dest.
                     resultingLine = new ShootLine(source, dest);
-                    if (source != root || dest != targ.Cell)
+                    // Leaning only: a turret's other cells or a building's other cells are
+                    // vanilla's footprint enumeration, not a lean, and would make the counter
+                    // read non-zero at a battlement for the wrong reason.
+                    if ((source != root && __instance.caster is Pawn)
+                        || (dest != targ.Cell && targ.Thing is Pawn))
                     {
                         ABCombatV2.leanSolves++;
                     }
