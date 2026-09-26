@@ -127,6 +127,30 @@ namespace AsAboveSoBelow
             V2ApplyBisect();
         }
 
+        /// <summary>A/B for the build 0052 stone border rule (SectionLayer_ABMountainCap.StoneBorderRule).
+        /// OFF restores build 0051's fades: every mass cell beside meadow ground takes one.</summary>
+        [DebugAction("As above", "AB2: toggle stone border rule", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleStoneBorderRule()
+        {
+            SectionLayer_ABMountainCap.StoneBorderRule = !SectionLayer_ABMountainCap.StoneBorderRule;
+            Messages.Message(
+                "AB2: stone border rule " + (SectionLayer_ABMountainCap.StoneBorderRule ? "ON (build 0053)" : "OFF (build 0051 fades)"),
+                MessageTypeDefOf.TaskCompletion, false);
+            V2ApplyBisect();
+        }
+
+        /// <summary>A/B for the build 0052 south filler stretch (SectionLayer_ABMountainCap.SouthFillerStretch).
+        /// OFF is vanilla's filler geometry.</summary>
+        [DebugAction("As above", "AB2: toggle south filler stretch", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2ToggleSouthFillerStretch()
+        {
+            SectionLayer_ABMountainCap.SouthFillerStretch = !SectionLayer_ABMountainCap.SouthFillerStretch;
+            Messages.Message(
+                "AB2: south filler stretch " + (SectionLayer_ABMountainCap.SouthFillerStretch ? "ON (build 0053)" : "OFF (vanilla)"),
+                MessageTypeDefOf.TaskCompletion, false);
+            V2ApplyBisect();
+        }
+
         /// <summary>A/B for option 3 (SectionLayer_ABMountainCap.LedgeRockTile): ON tiles every
         /// sky ledge cell with the rock atlas and fills the rim tiles' transparent corners with
         /// the drop; OFF restores the rough-stone field with edge tiles only on the rim, which

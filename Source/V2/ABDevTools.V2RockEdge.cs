@@ -191,6 +191,8 @@ namespace AsAboveSoBelow
             }
             sb.Append("  flags: ledgeRockTile=").Append(SectionLayer_ABMountainCap.LedgeRockTile)
                 .Append(" cornerFillers=").Append(SectionLayer_ABMountainCap.CornerFillersEnabled)
+                .Append(" stoneBorder=").Append(SectionLayer_ABMountainCap.StoneBorderRule)
+                .Append(" southStretch=").Append(SectionLayer_ABMountainCap.SouthFillerStretch)
                 .Append(" massFieldFade=").Append(SectionLayer_ABMountainCap.MassFieldFadeEnabled)
                 .Append(" rockRootFill=").Append(SectionLayer_ABRockRootFill.Enabled)
                 .AppendLine();

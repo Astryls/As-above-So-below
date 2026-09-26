@@ -1154,7 +1154,8 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                if (d == ABDefOf.AB_RoofSurface ? (touchesPlateau || touchesOpen) : (touchesOpen || touchesRoof))
+                if (StoneBorderRule
+                    && (d == ABDefOf.AB_RoofSurface ? (touchesPlateau || touchesOpen) : (touchesOpen || touchesRoof)))
                 {
                     continue; // this cell is the only stone between two different things
                 }
@@ -1506,6 +1507,16 @@ namespace AsAboveSoBelow
         /// it (off = bare atlas tiles, baked rounding visible at every junction).</summary>
         internal static bool CornerFillersEnabled = true;
 
+        /// <summary>Dev A/B switch (debug action "AB2: toggle stone border rule"): the build
+        /// 0052 rule in EmitMeadowFadeAt that withholds a fade from a mass cell sitting between
+        /// two different things. Run #11 reported build 0053 as worse than 0051; this and
+        /// SouthFillerStretch are the only two render changes between them.</summary>
+        internal static bool StoneBorderRule = true;
+
+        /// <summary>Dev A/B switch (debug action "AB2: toggle south filler stretch"): the
+        /// build 0052 stretch in AddCornerFiller. OFF is vanilla's geometry exactly.</summary>
+        internal static bool SouthFillerStretch = true;
+
         /// <summary>Vanilla Graphic_LinkedCornerFiller geometry: CoverOffsetDist
         /// (DistCenterCorner - CoverSizeCornerCorner / 2) works out to exactly a
         /// quarter cell, so each 0.5 x 0.5 filler is the quarter-cell square at
@@ -1566,7 +1577,7 @@ namespace AsAboveSoBelow
             float z0 = cz - sz * 0.5f;
             // Gated on z alone: an off-map WEST/EAST diagonal only widens the quad in x,
             // and still needs the stretch; an off-map SOUTH one was already moved down.
-            if (dz < 0 && diag.z >= 0)
+            if (SouthFillerStretch && dz < 0 && diag.z >= 0)
             {
                 z0 -= FillerNorthShift;
             }

@@ -152,6 +152,8 @@ namespace AsAboveSoBelow
                 + " rockRootFill=" + SectionLayer_ABRockRootFill.Enabled
                 + " ledgeRockTile=" + SectionLayer_ABMountainCap.LedgeRockTile
                 + " cornerFillers=" + SectionLayer_ABMountainCap.CornerFillersEnabled
+                + " stoneBorder=" + SectionLayer_ABMountainCap.StoneBorderRule
+                + " southStretch=" + SectionLayer_ABMountainCap.SouthFillerStretch
                 + " shadowFix=" + SectionLayer_ABRockRootFill.ShadowFixActive;
         }
     }
