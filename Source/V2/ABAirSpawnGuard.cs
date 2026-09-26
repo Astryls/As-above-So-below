@@ -109,7 +109,9 @@ namespace AsAboveSoBelow
         // tick 0, so the window can stay open for as long as the player looks around before
         // unpausing. Requiring the thing to be unfactioned keeps the rule aimed at scattered
         // scenery and away from anything the player or a faction owns - which also means dev
-        // mode placement during that pause behaves normally.
+        // mode placement during that pause behaves normally - for the thing placed. Things WE derive
+        // from it onto another level are exempted separately (IsDerivedLevelSpawn), because the
+        // faction gate alone did not cover them.
 
         // ⚠⚠ AND IT IS SCOPED TO THE MAP IT WAS ARMED FOR, WHICH THE TICK ALONE CANNOT DO.
         //

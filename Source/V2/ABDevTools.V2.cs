@@ -722,8 +722,11 @@ namespace AsAboveSoBelow
             {
                 ClearCell(map, cell);
                 Thing t = ThingMaker.MakeThing(def, GenStuff.DefaultStuffFor(def));
-                Thing spawned = GenSpawn.Spawn(t, cell, map, WipeMode.Vanish);
-                spawned.SetFaction(Faction.OfPlayer);
+                // Owned BEFORE the spawn: the far end is created inside SpawnSetup and takes
+                // this end's faction there. Setting it afterwards left the far end unowned
+                // for good (a factionless door lets canOpenFactionlessDoors animals through).
+                t.SetFactionDirect(Faction.OfPlayer);
+                GenSpawn.Spawn(t, cell, map, WipeMode.Vanish);
                 Messages.Message("AB2: placed " + def.label + " at " + cell + ".",
                     MessageTypeDefOf.TaskCompletion, false);
             }
