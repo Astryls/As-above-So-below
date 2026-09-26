@@ -31,10 +31,20 @@ namespace AsAboveSoBelow
     /// GL's inspector lying about every basement cell; truth was preferred and the
     /// asymmetry is recorded in the schematic as open work rather than hidden here.
     ///
+    /// HOW A CELL IS WRITTEN. A sky cell that inherits the surface (the default) gets the
+    /// surface cell's whole ENTRY copied up via <c>SetEntry</c>, so biome VARIANT layers ride
+    /// along and GL's entry list gains nothing; every other cell (a basement, an open-sky
+    /// level with inheritance off) goes through <c>SetBiome</c>, whose <c>MakeEntry</c> returns
+    /// the existing entry for that base biome (<c>IsEquivalent</c> before it ever allocates),
+    /// so the entry list grows by at most one per distinct level biome, not per cell. The
+    /// surface slot's gutter rows are GL's and are not touched either.
+    ///
     /// Runs twice per map, both idempotent: once at the end of the in-window carve, when the
-    /// bands first exist, and once from <c>ABBandMap.FinalizeInit</c>, which also repairs a
-    /// save written by 1.5.x (GL scribes the grid, so the wrong rows are IN the save). The
-    /// load-time pass may run on the loader thread; nothing here touches Unity.
+    /// bands first exist and the GL transplant (which runs inside the mutator hooks, long
+    /// before) has already lifted the surface rows, and once from <c>ABBandMap.FinalizeInit</c>,
+    /// which also repairs a save written by 1.5.x (GL scribes the grid, so the wrong rows are
+    /// IN the save). The load-time pass may run on the loader thread; nothing here touches
+    /// Unity.
     /// </summary>
     internal static class ABGLBiomeGridSync
     {
@@ -60,16 +70,24 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
+                // Entry copy is preferred for inheriting sky cells; when it cannot be bound the
+                // def write still gives every cell the right biome, at the cost of one extra
+                // entry per variant surface entry.
+                bool entries = GeologicalLandformsCompat.TryEntryAccessors(map,
+                    out Func<IntVec3, object> entryAt, out Action<IntVec3, object> setEntry);
                 CellRect surface = bands.RectOfBand(bands.surfaceBand);
                 int w = map.Size.x;
                 int height = map.Size.z;
                 int rewritten = 0;
+                int copied = 0;
                 for (int z = 0; z < height; z++)
                 {
-                    if (z >= surface.minZ && z <= surface.maxZ)
+                    IntVec3 probe = new IntVec3(0, 0, z);
+                    if (bands.LevelOf(probe) == 0)
                     {
-                        continue; // the surface band is GL's own output, lifted by the transplant
+                        continue; // the surface slot, gutter rows included, is GL's own output
                     }
+                    bool sky = bands.LevelOf(probe) > 0;
                     for (int x = 0; x < w; x++)
                     {
                         IntVec3 c = new IntVec3(x, 0, z);
@@ -78,13 +96,36 @@ namespace AsAboveSoBelow
                         {
                             continue;
                         }
+                        if (sky && entries)
+                        {
+                            // Inheriting from the column below: carry the surface entry itself,
+                            // variant layers and all. BiomeOf already read the surface cell
+                            // through the same seam, so `want` IS that entry's biome whenever
+                            // this branch is taken with inheritance on.
+                            IntVec3 under = bands.Translate(c, bands.surfaceBand);
+                            if (bands.InGutter(under))
+                            {
+                                under.z = surface.maxZ;
+                            }
+                            if (under.InBounds(map) && ReferenceEquals(read(under), want))
+                            {
+                                object entry = entryAt(under);
+                                if (entry != null)
+                                {
+                                    setEntry(c, entry);
+                                    copied++;
+                                    continue;
+                                }
+                            }
+                        }
                         write(c, want);
                         rewritten++;
                     }
                 }
-                lastRewritten = rewritten;
-                ABLog.Dev("V2: GL biome grid reconciled (" + why + "): " + rewritten
-                    + " off-surface cell(s) rewritten to their level's biome.");
+                lastRewritten = rewritten + copied;
+                ABLog.Dev("V2: GL biome grid reconciled (" + why + "): " + copied
+                    + " sky cell(s) given the surface entry beneath them, " + rewritten
+                    + " cell(s) rewritten to their level's biome.");
             }
             catch (Exception e)
             {

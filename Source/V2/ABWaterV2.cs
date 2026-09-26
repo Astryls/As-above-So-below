@@ -262,8 +262,10 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                if (!ABBandedGeneration.TryPendingSurfaceRect(map, out CellRect surface, out int slot)
-                    || slot <= 0 || surface.Height <= 0 || surface.Height >= map.Size.z)
+                // One definition of "banded generation" (ABBandLocal); the rect itself comes
+                // from the same pending layout the geometry helper read.
+                if (!ABBandLocal.TryBandGeometry(map, out _, out _, out _)
+                    || !ABBandedGeneration.TryPendingSurfaceRect(map, out CellRect surface, out _))
                 {
                     return; // ordinary map: the stack IS the band
                 }

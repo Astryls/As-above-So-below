@@ -413,6 +413,11 @@ namespace AsAboveSoBelow
                     // is (§56s). After the carve, not before: the basement biome is chosen
                     // by the cavern carve.
                     ABGLBiomeGridSync.Sync(map, bands, "carve");
+                    ABLog.Dev("V2: §100 field centring this session: "
+                        + Patch_Translate_ABSurfaceCentre.redirected + " half-stack translate(s)"
+                        + " moved to the surface centre, "
+                        + Patch_TileMutatorWorker_River_ABBandEdgeNodes.rebased + " river edge-node"
+                        + " pair(s) rebased onto the band.");
                     if (GeologicalLandformsCompat.DiagEnabled)
                     {
                         GeologicalLandformsCompat.Diag("V2: surface band AFTER  carve ["

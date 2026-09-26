@@ -77,6 +77,8 @@ namespace AsAboveSoBelow
         private static MethodInfo biomeGridBiomeAt;
         private static MethodInfo biomeGridSetBiome;
         private static MethodInfo biomeGridEnabled;
+        private static MethodInfo biomeGridEntryAt;
+        private static MethodInfo biomeGridSetEntry;
         private static MethodInfo openGroundFractionFor;
         private static PropertyInfo openGroundFractionProp;
 
@@ -134,6 +136,25 @@ namespace AsAboveSoBelow
                     biomeGridBiomeAt = AccessTools.DeclaredMethod(biomeGrid, "BiomeAt", new[] { typeof(IntVec3) });
                     biomeGridSetBiome = AccessTools.DeclaredMethod(biomeGrid, "SetBiome", new[] { typeof(IntVec3), typeof(BiomeDef) });
                     biomeGridEnabled = AccessTools.DeclaredPropertyGetter(biomeGrid, "Enabled");
+                    // §56s: the Entry-based pair, for copying a surface cell's entry - variant
+                    // layers included - onto the sky cell above it. Resolved by shape (one
+                    // IntVec3 in; IntVec3 plus one reference-type parameter in) so GL's Entry
+                    // type is never named here.
+                    biomeGridEntryAt = AccessTools.DeclaredMethod(biomeGrid, "EntryAt", new[] { typeof(IntVec3) });
+                    foreach (MethodInfo m in biomeGrid.GetMethods(BindingFlags.Instance | BindingFlags.Public))
+                    {
+                        if (m.Name != "SetEntry")
+                        {
+                            continue;
+                        }
+                        ParameterInfo[] ps = m.GetParameters();
+                        if (ps.Length == 2 && ps[0].ParameterType == typeof(IntVec3)
+                            && ps[1].ParameterType.IsClass && ps[1].ParameterType != typeof(BiomeDef))
+                        {
+                            biomeGridSetEntry = m;
+                            break;
+                        }
+                    }
                     openGroundFractionUpdate = AccessTools.DeclaredMethod(biomeGrid, "UpdateOpenGroundFraction");
                     openGroundFractionFor = AccessTools.DeclaredMethod(biomeGrid, "GetOpenGroundFractionFor",
                         new[] { typeof(IntVec3), typeof(bool), typeof(bool) });
@@ -454,6 +475,70 @@ namespace AsAboveSoBelow
             {
                 read = null;
                 write = null;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Bind the ENTRY-based pair on this map's grid: <c>EntryAt(IntVec3)</c> and
+        /// <c>SetEntry(IntVec3, Entry)</c>, exposed as <c>object</c>.
+        ///
+        /// §56s needs these because a sky cell that inherits the surface must carry the
+        /// surface's whole entry. GL applies biome VARIANTS as layers on an entry and
+        /// <c>Entry.Biome</c> is the variant-applied def; writing that def back through
+        /// <c>SetBiome</c> would make <c>MakeEntry</c> mint a new entry whose BASE is the
+        /// variant output, and GL's entry list would gain one spurious biome per variant.
+        /// Copying the entry keeps the layers, the base and the dedupe intact.
+        ///
+        /// Compiled expressions rather than <c>MethodInfo.Invoke</c>: <c>Entry</c> cannot sit
+        /// in an <c>Action&lt;IntVec3, object&gt;</c> by variance (parameters are contravariant),
+        /// so the cast to GL's type is emitted inside the lambda. Fails to null on any shape
+        /// surprise, and the caller then falls back to <c>SetBiome</c>.
+        /// </summary>
+        internal static bool TryEntryAccessors(Map map, out Func<IntVec3, object> entryAt,
+            out Action<IntVec3, object> setEntry)
+        {
+            entryAt = null;
+            setEntry = null;
+            Resolve();
+            if (map == null || biomeGrid == null || biomeGridEntryAt == null || biomeGridSetEntry == null)
+            {
+                return false;
+            }
+            object grid = null;
+            List<MapComponent> comps = map.components;
+            for (int i = 0; i < comps.Count; i++)
+            {
+                if (comps[i] != null && biomeGrid.IsInstanceOfType(comps[i]))
+                {
+                    grid = comps[i];
+                    break;
+                }
+            }
+            if (grid == null)
+            {
+                return false;
+            }
+            try
+            {
+                Type entryType = biomeGridSetEntry.GetParameters()[1].ParameterType;
+                var gridConst = System.Linq.Expressions.Expression.Constant(grid, biomeGrid);
+                var cell = System.Linq.Expressions.Expression.Parameter(typeof(IntVec3), "c");
+                var entryObj = System.Linq.Expressions.Expression.Parameter(typeof(object), "e");
+                entryAt = System.Linq.Expressions.Expression.Lambda<Func<IntVec3, object>>(
+                    System.Linq.Expressions.Expression.Convert(
+                        System.Linq.Expressions.Expression.Call(gridConst, biomeGridEntryAt, cell), typeof(object)),
+                    cell).Compile();
+                setEntry = System.Linq.Expressions.Expression.Lambda<Action<IntVec3, object>>(
+                    System.Linq.Expressions.Expression.Call(gridConst, biomeGridSetEntry, cell,
+                        System.Linq.Expressions.Expression.Convert(entryObj, entryType)),
+                    cell, entryObj).Compile();
+                return true;
+            }
+            catch
+            {
+                entryAt = null;
+                setEntry = null;
                 return false;
             }
         }
@@ -1457,10 +1542,16 @@ namespace AsAboveSoBelow
             return scopeDepth > 0 && ReferenceEquals(scopeMap, map) ? scopeRows : 0;
         }
 
-        private static void Prefix(Map map)
+        /// <summary>Bound POSITIONALLY (<c>__0</c>): the installed build names the parameter
+        /// <c>map</c>, but the name is the one thing a decompile cannot promise and the wrong
+        /// name throws at patch time. <c>__state</c> says whether THIS invocation armed the
+        /// scope, so the finalizer releases exactly what its own prefix took.</summary>
+        private static void Prefix(Map __0, out bool __state)
         {
+            __state = false;
             try
             {
+                Map map = __0;
                 if (!ABGuard.On(ABGuard.LevelGen) || map == null)
                 {
                     return;
@@ -1473,7 +1564,15 @@ namespace AsAboveSoBelow
                 {
                     scopeMap = map;
                     scopeRows = h;
+                    if (!reported)
+                    {
+                        reported = true;
+                        ABLog.Dev("V2: GL biome transition tidy scoped to the anchor rows (Map.Size"
+                            + " reads swapped: " + sizeSwaps + "; flood fills clamped to " + h
+                            + " rows).");
+                    }
                 }
+                __state = true;
             }
             catch (Exception e)
             {
@@ -1481,12 +1580,15 @@ namespace AsAboveSoBelow
             }
         }
 
+        private static bool reported;
+
         /// <summary>FINALIZER, not a postfix (§18a): a scope left armed after a throw inside GL
         /// would clamp every later flood fill on this thread to a band that no longer exists.
-        /// Depth-counted so a re-entrant call cannot release the outer scope early.</summary>
-        private static void Finalizer(Map map)
+        /// Releases only when its own prefix armed, so a nested call on an unbanded map can
+        /// never let the outer scope go early.</summary>
+        private static void Finalizer(bool __state)
         {
-            if (scopeDepth > 0 && --scopeDepth == 0)
+            if (__state && scopeDepth > 0 && --scopeDepth == 0)
             {
                 scopeMap = null;
                 scopeRows = 0;

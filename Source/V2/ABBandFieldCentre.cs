@@ -51,6 +51,16 @@ namespace AsAboveSoBelow
     /// <c>ABBandLocal</c>'s remap stop being a stack-centred window and become a plain fold
     /// of every band onto the surface band's rows (identity for the surface itself).
     ///
+    /// ⚠ BOTH AXES MUST MATCH. Every half-height idiom in vanilla also passes
+    /// <c>x = -Size.x / 2</c> (FalloffAtAngle, Valley, Mountain, Crevasse, MixedBiome, Iceberg,
+    /// CoastalAtoll, CoastalIsland: all of them). A field anchored at a POINT - the lake noise
+    /// at <c>-lakeCenter</c>, CaveLakes and LavaCaves at <c>-allCell</c>, Biomes! Caverns'
+    /// tubes at a random cell - has an arbitrary x, and its z can land on half the stack
+    /// height by chance (GetLakeCenter rolls z over 80% of the stack, and on a two-below-one-
+    /// above plan the stack centre is the surface band's first row). Matching z alone would
+    /// have moved such a lake's field half a band while <c>waterInfo.lakeCenter</c>, which the
+    /// river anchors on, stayed put. Requiring x too excludes every point-anchored field.
+    ///
     /// ⚠ EXACT MATCH ONLY, AND HERE IS THE REJECTED ALTERNATIVE. CoastalAtoll's third module
     /// is translated by <c>-Size.z * (0.5 ± 0.08)</c>, a jittered centre, and it was tempting
     /// to match "any z within 40-60% of the stack" and rescale the fraction onto the band.
@@ -75,15 +85,16 @@ namespace AsAboveSoBelow
         new[] { typeof(double), typeof(double), typeof(double), typeof(ModuleBase) })]
     public static class Patch_Translate_ABSurfaceCentre
     {
-        /// <summary>Translates rewritten during the current generation; reset by the map-size
-        /// prefix at the start of each. Observe-only, printed by the generation profile.</summary>
+        /// <summary>Translates rewritten so far this session, cumulative. Observe-only: the
+        /// carve narrates it under verbose logging so a run can tell "nothing needed moving"
+        /// from "the patch never fired".</summary>
         internal static int redirected;
 
         /// <summary>Half a cell: catches <c>(float)(-Size.z) / 2f</c>, <c>-Size.z / 2</c> (int)
         /// and <c>-Size.z * 0.5f</c> for odd and even heights alike, and nothing else.</summary>
         private const double Tolerance = 0.5;
 
-        private static void Prefix(ref double z)
+        private static void Prefix(double x, ref double z)
         {
             try
             {
@@ -101,9 +112,9 @@ namespace AsAboveSoBelow
                     return; // ordinary map
                 }
                 double stackCentre = map.Size.z / 2.0;
-                if (Math.Abs(z + stackCentre) > Tolerance)
+                if (Math.Abs(z + stackCentre) > Tolerance || Math.Abs(x + map.Size.x / 2.0) > Tolerance)
                 {
-                    return; // not "the middle of the map"
+                    return; // not "the middle of the map" on both axes
                 }
                 // Keep the caller's own sub-cell rounding (int vs float derivation) and move
                 // the centre, so the only thing that changes is WHICH band it is the middle of.
