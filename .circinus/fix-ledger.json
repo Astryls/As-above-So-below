@@ -2,23 +2,28 @@
   "entries": [
     {
       "symptom": "Sky-level mountain top: rock tile on every ledge cell (option 3), rock fill under rim tiles so rounded corners show the drop, plateau fade drawn above the tile.",
-      "cause": "#830 verified in run #12 (build 0054): south filler stretch removes the rock corner squares, stone border kept before plateaus, no plateau over built ruins. Unreleased."
+      "cause": "#830 verified in run #12 (build 0054): south filler stretch removes the rock corner squares, stone border kept before plateaus, no plateau over built ruins. Unreleased.",
+      "version": "1.5.5"
     },
     {
       "symptom": "Re-testing rock edges at build 0042: sky-edge lighting no longer dimmed by the thick roof, shade narrowed to unroofed casters.",
-      "cause": "Build 0042 retest: lighting fix works, but the squares persisted ON and OFF. Probe (build 0043) traced them to the mountain cap: flat rim tile beside rough-stone field on ledge cells."
+      "cause": "Build 0042 retest: lighting fix works, but the squares persisted ON and OFF. Probe (build 0043) traced them to the mountain cap: flat rim tile beside rough-stone field on ledge cells.",
+      "version": "1.5.5"
     },
     {
       "symptom": "Building option A: rock edge root fill on every level (Shadow Fix behaviour on the surface, see-below ground under sky-level edge walls)",
-      "cause": "Rock root fill built (builds 36-40): sky edge walls get the neighbour's ground under their corners, all levels get Shadow Fix-style shade. 4 reviews addressed; not yet run in game."
+      "cause": "Rock root fill built (builds 36-40): sky edge walls get the neighbour's ground under their corners, all levels get Shadow Fix-style shade. 4 reviews addressed; not yet run in game.",
+      "version": "1.5.5"
     },
     {
       "symptom": "Mockup comparing sky-level rock edge fills (surface view vs rock continuing) with real textures, before building our own shadow root fill",
-      "cause": "Rock edge mockup written (rock-edge-fill.html): vanilla, Shadow Fix, sky level today, option A (surface below), option B (rock fill), from the real Rock_Atlas and soil textures. Waiting on a pick before any code."
+      "cause": "Rock edge mockup written (rock-edge-fill.html): vanilla, Shadow Fix, sky level today, option A (surface below), option B (rock fill), from the real Rock_Atlas and soil textures. Waiting on a pick before any code.",
+      "version": "1.5.5"
     },
     {
       "symptom": "Compat test launch alongside the Workshop Shadow Fix mod",
-      "cause": "Run #6 with Shadow Fix: no errors from either mod. Shadow Fix does not reach sky levels: those walls are thick-roofed and stand on dark AB_MountainTop, so their rounded rock corners show black."
+      "cause": "Run #6 with Shadow Fix: no errors from either mod. Shadow Fix does not reach sky levels: those walls are thick-roofed and stand on dark AB_MountainTop, so their rounded rock corners show black.",
+      "version": "1.5.5"
     },
     {
       "symptom": "Run #9 on build 0035: verify the #787 fix with the new diagonal-only designator, and take the two unproven compat seams (#782, #783) while the map is up.",
