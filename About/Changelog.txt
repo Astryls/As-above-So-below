@@ -1,13 +1,13 @@
 Changelog
 As above, So below II
 
-## 1.5.3 - 2026-09-25
+## 1.5.4 - 2026-09-25
 
 Fixed
 - Items kept in Adaptive Storage Framework containers were drawn a second time at their own cell when seen from a level above, on top of or beside the shelf, and ignored the container's hide-contents setting. The see-below view now leaves them to the container, which draws them the way its graphics say.
 - With Geological Landforms, every level's plants and animals were chosen from GL's biome grid, whose rows outside the surface hold the biome transition sampled out of range. Basements lost their cave biome and sky levels grew the neighbouring tile's plants. Off-surface cells now answer with their own level's biome ahead of GL, and GL's grid is rewritten to match on generation and on load, so an existing save is repaired too.
 - Biome Transitions' terrain-patch tidy pass, which stops a marsh or gravel patch being chopped along the biome line, was switched off on stacked maps. It runs again, confined to the rows it belongs to.
-- Terrain features that centre themselves on the map by half its height (valleys, mountain ridges, crevasses, mixed-biome splits, the sea half of bays, coves, fjords and coastal islands) were centred on the middle of the whole stack. With one level above and one below that is the surface, so nothing showed; with two sky levels or no basement the feature landed in a level the carve erased. They now centre on the surface level. New maps only.
+- Terrain features that centre themselves on the map by half its height (valleys, mountain ridges, crevasses, mixed-biome splits, the sea half of bays, coves, fjords and coastal islands) were centred on the middle of the whole stack. With one level above and one below that is the surface, so nothing showed; with two sky levels or no basement the feature landed in a level the carve erased. They now centre on the surface level. New maps only. One known leftover: the inner ring of a coastal atoll, which jitters its centre by a random fraction of the stack, still sits off the level on those plans.
 - Plateaus jittered their centre by a fraction of the whole stack's height and often straddled a seam or missed the level. The jitter is a fraction of the level now. New maps only.
 - Rivers ran edge to edge of the whole stack rather than the level. The river itself still crossed the level, but a river island sat at the stack's midpoint, a delta split a fraction of the stack downstream and a confluence joined off the level. Their endpoints are now the level's edges. New maps only.
 - Ancient vents and other placers that keep a margin from the map edge measured it against the stack, so they could sit against a level seam. The margin is measured against the level now.

@@ -135,8 +135,11 @@ namespace AsAboveSoBelow
     ///
     /// Vanilla's <c>MapGenUtility.BiomeAt(map, c)</c> is a one-line extension that delegates
     /// to <c>MixedBiomeMapComponent.GetBiomeAt</c>, which the prefix above answers per band.
-    /// GL 1.7 (the shipped 1.6 build) prefixes <c>MapGenUtility.BiomeAt</c> itself at
-    /// priority 600 and returns its own <c>BiomeGrid</c> whenever that grid is enabled -
+    /// GL 1.7 (the shipped 1.6 build, read from the decompiled 1.7.13.1 assembly:
+    /// <c>GeologicalLandforms.Patches.Patch_RimWorld_MapGenUtility.BiomeAt_Prefix</c>; the
+    /// fetched v1.6.0 GitHub source predates it and transpiles WildPlantSpawner instead)
+    /// prefixes <c>MapGenUtility.BiomeAt</c> itself at priority 600 and returns its own
+    /// <c>BiomeGrid</c> whenever that grid is enabled -
     /// which it is on every map with a biome transition, a biome variant or a landform that
     /// authors biomes. That prefix returns false, so the component is never reached and every
     /// level's plants and animals were read off GL's grid, whose rows outside the surface
