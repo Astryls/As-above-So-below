@@ -557,6 +557,46 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
+    /// The same question in cells rather than as a yes/no: "how many cells to the nearest
+    /// edge" - answered per BAND, for the same reason as <see cref="Patch_GenGrid_ABBandCloseToEdge"/>.
+    ///
+    /// <c>IntVec3Utility.DistanceToEdge</c> is <c>min(x, z, Size.x-1-x, Size.z-1-z)</c>, so on
+    /// a stack the z terms are the distance to the deepest floor and the highest sky and
+    /// never bind for a surface cell: a cell one row from the seam reports itself a hundred
+    /// cells inland. Nineteen call sites, every one a placement margin: Odyssey's ancient
+    /// vents (<c>TileMutatorWorker_AncientVent</c>, "at least Size.x/8 from the edge", the
+    /// case that found this), the special-tree and flesh-sack gensteps, the insect lair and
+    /// undercave interest placers, <c>LargeBuildingCellFinder</c>, <c>DropCellFinder</c>'s
+    /// edge test and the pollution spreader. All of them mean the edge of the LEVEL, and
+    /// re-basing on the cell's own band rect makes each one right with its own margin.
+    ///
+    /// x is measured against the band rect too, which is the map's own x range, so an
+    /// unbanded map and the x axis of a banded one are unchanged.
+    /// </summary>
+    [HarmonyPatch(typeof(IntVec3Utility), nameof(IntVec3Utility.DistanceToEdge))]
+    public static class Patch_IntVec3Utility_ABBandDistanceToEdge
+    {
+        private static bool Prefix(IntVec3 v, Map map, ref int __result)
+        {
+            try
+            {
+                if (!ABBandSafety.TryBandRectOf(map, v, out CellRect band))
+                {
+                    return true; // ordinary map
+                }
+                int dx = Mathf.Min(v.x - band.minX, band.maxX - v.x);
+                int dz = Mathf.Min(v.z - band.minZ, band.maxZ - v.z);
+                __result = Mathf.Max(Mathf.Min(dx, dz), 0);
+                return false;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
     /// A floor under the seam margin, for gensteps that declare none.
     ///
     /// Every stock scatterer starts its override with `if (!base.CanScatterAt(...)) return

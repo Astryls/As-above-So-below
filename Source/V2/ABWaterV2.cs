@@ -213,6 +213,85 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
+    /// THE RIVER'S ENDS BELONG ON THE BAND'S EDGES, NOT THE STACK'S.
+    ///
+    /// <c>GetMapEdgeNodes</c> shoots a line through <c>riverCenter</c> at the river's heading
+    /// and intersects it with a rect 25 cells larger than <c>map.Size</c> on every side. With
+    /// the centre pinned to the surface band (above) the river does cross the level - a
+    /// straight line through the band's interior leaves through its top and bottom rows - so
+    /// the plain river looked right and this went unnoticed. Everything that positions itself
+    /// ALONG that segment is wrong by the stack's height:
+    ///
+    ///   - <c>RiverIsland</c> puts its island at the parameter t = 0.5 of the segment, i.e.
+    ///     the STACK's midpoint, and fades it by <c>riverIslandCentrality</c> from there;
+    ///   - <c>RiverDelta</c> runs its trunk for <c>InitialLengthRange</c> of the segment
+    ///     before it splits, so the fan lands a fraction of the stack downstream;
+    ///   - <c>RiverConfluence</c> joins its tributary at a t-value along the trunk;
+    ///   - the base river's bend envelope, <c>-4t² + 4t</c>, peaks at the stack midpoint and
+    ///     is stretched flat across the band.
+    ///
+    /// With the default plan the stack midpoint is close to the band's and only the stretch
+    /// shows; with two sky levels or no basement the island and the delta fan are generated
+    /// into a band the carve erases and the surface gets a featureless river.
+    ///
+    /// The postfix recomputes the two intersections against the SURFACE band's rect with the
+    /// same 25-cell overhang, so the segment is exactly the one an ordinary band-tall map
+    /// would have produced and every consumer above is right without knowing levels exist.
+    /// The heading and the slope arithmetic are vanilla's own (the <c>angle</c> argument is
+    /// re-derived identically); only the rect changes. If the line somehow misses the band
+    /// rect twice - it cannot, the centre is inside it - vanilla's answer stands.
+    /// </summary>
+    [HarmonyPatch(typeof(TileMutatorWorker_River), "GetMapEdgeNodes")]
+    public static class Patch_TileMutatorWorker_River_ABBandEdgeNodes
+    {
+        private static readonly AccessTools.FieldRef<TileMutatorWorker_River, IntVec3> RiverCentre =
+            AccessTools.FieldRefAccess<TileMutatorWorker_River, IntVec3>("riverCenter");
+
+        /// <summary>Vanilla's own overhang, so the nodes sit off-map exactly as far as they do
+        /// on an ordinary map and the depth maps (sized +50) still cover them.</summary>
+        private const float Overhang = 25f;
+
+        internal static int rebased;
+
+        private static void Postfix(TileMutatorWorker_River __instance, Map map, float angle,
+            ref ValueTuple<Vector3, Vector3> __result)
+        {
+            try
+            {
+                if (!ABGuard.On(ABGuard.LevelGen) || map == null)
+                {
+                    return;
+                }
+                if (!ABBandedGeneration.TryPendingSurfaceRect(map, out CellRect surface, out int slot)
+                    || slot <= 0 || surface.Height <= 0 || surface.Height >= map.Size.z)
+                {
+                    return; // ordinary map: the stack IS the band
+                }
+                IntVec3 centre = RiverCentre(__instance);
+                float slope = Mathf.Tan((450f - angle) % 360f * (Mathf.PI / 180f));
+                var hits = new List<Vector2>();
+                GenGeo.LineRectIntersection(new Vector2(centre.x, centre.z), slope,
+                    new Vector2(-Overhang, surface.minZ - Overhang),
+                    new Vector2(map.Size.x + Overhang, surface.maxZ + 1 + Overhang), ref hits);
+                if (hits.Count < 2)
+                {
+                    return;
+                }
+                __result = new ValueTuple<Vector3, Vector3>(
+                    new Vector3(hits[0].x, 0f, hits[0].y),
+                    new Vector3(hits[1].x, 0f, hits[1].y));
+                rebased++;
+                ABLog.Dev("V2: river edge nodes rebased onto the surface band: "
+                    + __result.Item1 + " -> " + __result.Item2 + ".");
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce(ABLog.Tag + " V2: river edge-node patch threw: " + e, 762195909);
+            }
+        }
+    }
+
+    /// <summary>
     /// Same remap for the lake centre, and it matters twice over: the lake noise is built
     /// from it directly, AND <c>TileMutatorWorker_River.Init</c> PREFERS an existing
     /// <c>waterInfo.lakeCenter</c> over its own roll - so a lakeshore-with-river tile would
