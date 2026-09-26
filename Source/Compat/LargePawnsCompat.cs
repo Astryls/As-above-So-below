@@ -34,6 +34,12 @@ namespace AsAboveSoBelow
     ///
     /// No foreign type in any signature; both postfixes are found by name and the rewrite is
     /// counted, because a transpiler that matches nothing looks exactly like one that worked.
+    ///
+    /// Residual, recorded: when the answer is "cannot see that cell", Large Pawns' cover-list
+    /// postfix goes on to name the first blocker on the line from the CARRIED column, which
+    /// across levels can be the building under the shooter's roof or nothing at all. That
+    /// only chooses which thing a cover-blocked round flies into, and only for cells no
+    /// opening reaches.
     /// </summary>
     public static class LargePawnsCompat
     {
@@ -53,6 +59,9 @@ namespace AsAboveSoBelow
         // Observe-only, for `AB2: combat report`.
         public static int crossAnswered;
 
+        [ThreadStatic]
+        private static List<IntVec3> tmpLean;
+
         internal static MethodBase PostfixOf(string typeName)
         {
             Type t = AccessTools.TypeByName(typeName);
@@ -71,10 +80,7 @@ namespace AsAboveSoBelow
                 if (ABCombatCover.TryCrossShooter(start, map, out IntVec3 real))
                 {
                     crossAnswered++;
-                    // Range is not Large Pawns' question and not ours here: the verb has
-                    // already decided the shot is in range. Sight only.
-                    return ABShaft.TrySolve(map, real, end, float.MaxValue, 0f, false,
-                        out ABShotSolution _);
+                    return CrossLevelSight(map, real, end);
                 }
             }
             catch (Exception e)
@@ -83,6 +89,53 @@ namespace AsAboveSoBelow
             }
             return GenSight.LineOfSight(start, end, map, skipFirstCell, validator, halfXOffset,
                 halfZOffset);
+        }
+
+        /// <summary>
+        /// Can the shooter at <paramref name="real"/> put a round on <paramref name="cell"/>
+        /// on another level? Its own cell first, then its lean-out cells, exactly the order
+        /// the verb's own shot uses (ABCombatV2.SolveWithLeaning) - a pawn at a battlement
+        /// gap that can only shoot by leaning would otherwise read every cell of a big target
+        /// as covered. Range is not Large Pawns' question and not ours here: the verb has
+        /// already decided the shot is in range. Sight only.
+        ///
+        /// CoverUtility carries no verb, so a turret here is offered a pawn's lean cells too.
+        /// Turrets rarely stand against a wall end, and the only effect is a slightly lower
+        /// cover reading for a big pawn from such a turret.
+        /// </summary>
+        private static bool CrossLevelSight(Map map, IntVec3 real, IntVec3 cell)
+        {
+            if (ABShaft.TrySolve(map, real, cell, float.MaxValue, 0f, false,
+                    out ABShotSolution _))
+            {
+                return true;
+            }
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands == null || !bands.Banded)
+            {
+                return false;
+            }
+            int band = bands.BandOf(real);
+            if (tmpLean == null)
+            {
+                tmpLean = new List<IntVec3>();
+            }
+            ABCombatV2.LeanCells(real, bands.Translate(cell, band), map, tmpLean);
+            for (int i = 0; i < tmpLean.Count; i++)
+            {
+                IntVec3 src = tmpLean[i];
+                if (src == real || !src.InBounds(map) || bands.BandOf(src) != band
+                    || bands.InGutter(src))
+                {
+                    continue;
+                }
+                if (ABShaft.TrySolve(map, src, cell, float.MaxValue, 0f, false,
+                        out ABShotSolution _))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         internal static IEnumerable<CodeInstruction> Rewrite(

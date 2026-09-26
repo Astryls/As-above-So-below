@@ -209,8 +209,7 @@ namespace AsAboveSoBelow
             if (caster is Pawn)
             {
                 sources.Add(root);
-                ShootLeanUtility.LeanShootingSourcesFromTo(root,
-                    bands.Translate(nearest, rootBand), map, tmpLean);
+                LeanCells(root, bands.Translate(nearest, rootBand), map, tmpLean);
                 for (int i = 0; i < tmpLean.Count; i++)
                 {
                     IntVec3 c = tmpLean[i];
@@ -282,8 +281,7 @@ namespace AsAboveSoBelow
             }
             if (t is Pawn)
             {
-                ShootLeanUtility.LeanShootingSourcesFromTo(t.Position, shooterHere, map,
-                    tmpLean);
+                LeanCells(t.Position, shooterHere, map, tmpLean);
                 // Vanilla lists the lean cells before the pawn's own. Which one passes first
                 // changes nothing about WHETHER the pawn is hittable, only which opening is
                 // parked for the render - so the own cell leads.
@@ -320,6 +318,53 @@ namespace AsAboveSoBelow
         private static bool OnBand(Map map, ABBandMap bands, IntVec3 c, int band)
         {
             return c.InBounds(map) && bands.BandOf(c) == band && !bands.InGutter(c);
+        }
+
+        [ThreadStatic]
+        private static List<IntVec3> tmpLeanQuadrant;
+
+        private static readonly IntVec3[] Quadrants =
+        {
+            new IntVec3(5, 0, 5), new IntVec3(5, 0, -5), new IntVec3(-5, 0, -5),
+            new IntVec3(-5, 0, 5)
+        };
+
+        /// <summary>
+        /// <c>ShootLeanUtility.LeanShootingSourcesFromTo</c>, with one case vanilla never
+        /// meets: the other party carried onto this level lands ON this cell (one stands
+        /// directly above the other). Vanilla takes the bearing from <c>AngleFlat</c>, which
+        /// answers 0 for a zero vector, so only the north- and east-facing leans would ever be
+        /// offered - and that pair is exactly the one the solver cannot take from the root (a
+        /// shared column has no opening), so a lean is the ONLY way the shot exists and it
+        /// would work in two directions out of four. With no bearing, every lean is offered:
+        /// the union of the four diagonal bearings, each of which opens two of vanilla's four
+        /// lean triggers. Also used by the Large Pawns bridge.
+        /// </summary>
+        internal static void LeanCells(IntVec3 at, IntVec3 toward, Map map,
+            List<IntVec3> outCells)
+        {
+            if (toward != at)
+            {
+                ShootLeanUtility.LeanShootingSourcesFromTo(at, toward, map, outCells);
+                return;
+            }
+            outCells.Clear();
+            if (tmpLeanQuadrant == null)
+            {
+                tmpLeanQuadrant = new List<IntVec3>();
+            }
+            for (int q = 0; q < Quadrants.Length; q++)
+            {
+                ShootLeanUtility.LeanShootingSourcesFromTo(at, at + Quadrants[q], map,
+                    tmpLeanQuadrant);
+                for (int i = 0; i < tmpLeanQuadrant.Count; i++)
+                {
+                    if (!outCells.Contains(tmpLeanQuadrant[i]))
+                    {
+                        outCells.Add(tmpLeanQuadrant[i]);
+                    }
+                }
+            }
         }
 
         /// <summary>
