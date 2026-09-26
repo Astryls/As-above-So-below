@@ -84,18 +84,25 @@ namespace AsAboveSoBelow
 
         public static int blindedBySmoke;
 
+        public static int outOfReach;
+
+        public static int smokeOnLine;
+
         public static void ResetCounters()
         {
             scans = 0;
             found = 0;
             rejectedByFlags = 0;
             blindedBySmoke = 0;
+            outOfReach = 0;
+            smokeOnLine = 0;
         }
 
         public static string CounterReport()
         {
             return "acquisition: scans=" + scans + " found=" + found
-                + " rejectedByFlags=" + rejectedByFlags + " blindedBySmoke=" + blindedBySmoke;
+                + " outOfReach=" + outOfReach + " rejectedByFlags=" + rejectedByFlags
+                + " blindedBySmoke=" + blindedBySmoke + " smokeOnLine=" + smokeOnLine;
         }
 
         /// <summary>Vanilla's friendly-fire blast-radius term. It looks only at the target's
@@ -233,6 +240,18 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
+                // Vanilla tests InHorDistOf(maxDist) BEFORE innerValidator, so its CanReach
+                // (a region flood when it fails) is only paid for targets in range. The
+                // band-local horizontal distance is a lower bound on the solved one (the
+                // solver adds the level charge), padded by the footprint because the solver
+                // measures to the NEAREST cell of the target's rect. Review 66.
+                float reach = maxRange + Mathf.Max(t.def.size.x, t.def.size.z);
+                if ((bands.Translate(t.Position, rootBand) - root).LengthHorizontalSquared
+                    > reach * reach)
+                {
+                    outOfReach++;
+                    continue;
+                }
                 if (!searcherThing.HostileTo(t))
                 {
                     continue;
@@ -271,8 +290,25 @@ namespace AsAboveSoBelow
                 // The same enumeration the shot itself will use - lean-out cells included -
                 // so "I can shoot that" here and "the shot happens" at cast time agree.
                 if (!ABCombatV2.TrySolveWithin(verb, root, t, maxRange, perTargetMin,
-                        out ABShotSolution _))
+                        out ABShotSolution sol, out IntVec3 lineSource, out IntVec3 lineDest))
                 {
+                    continue;
+                }
+                // Vanilla's CanSee(thing, losValidator): under LOSBlockableByGas, blind smoke
+                // on ANY cell of the line hides a pawn target (NeedLOSToPawns) or a non-pawn
+                // (NeedLOSToNonPawns). PassesFlags only tests the two end cells; this walks
+                // the line the shot would actually take, through its opening, with the same
+                // walk the hit roll uses. Review 66.
+                if ((flags & TargetScanFlags.LOSBlockableByGas) != TargetScanFlags.None
+                    && ((t is Pawn && (flags & TargetScanFlags.NeedLOSToPawns)
+                            != TargetScanFlags.None)
+                        || (!(t is Pawn) && (flags & TargetScanFlags.NeedLOSToNonPawns)
+                            != TargetScanFlags.None))
+                    && !IgnoresAccuracyMaluses(verb)
+                    && ABCombatGeometry.SolvedLineHasSmoke(map, bands, sol, lineSource,
+                        lineDest))
+                {
+                    smokeOnLine++;
                     continue;
                 }
                 float score = ShootingScore(target, t, searcher, searcherThing, verb, bands,

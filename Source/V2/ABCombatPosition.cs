@@ -130,6 +130,11 @@ namespace AsAboveSoBelow
             public bool enemyBelow;
 
             public bool entered;
+
+            /// <summary>Set instead of <see cref="entered"/> when the transpilers did not arm:
+            /// vanilla ran unrewritten (band-narrowed validator only) and the postfix owes the
+            /// substitute search if it came back empty.</summary>
+            public bool fallback;
         }
 
         internal static ScopeState Enter(Thing target, IntVec3 local, bool enemyBelow)
@@ -338,10 +343,16 @@ namespace AsAboveSoBelow
     /// <summary>
     /// The single interception. For a cross-band pair it narrows the request to the caster's
     /// own level and opens the band-local scope, then lets VANILLA'S search run; the finalizer
-    /// closes the scope whatever happens inside. Only if the transpilers could not arm does it
-    /// fall back to the substitute search and skip vanilla (whose unrewritten body is a
-    /// guaranteed false for a cross-band pair: it clips its candidate square around the
-    /// target's real cell, a Slot away).
+    /// closes the scope whatever happens inside. If the transpilers could not arm, vanilla
+    /// still runs (band-narrowed validator, no scope) and the POSTFIX runs the substitute
+    /// search when it comes back empty, which for a cross-band pair it nearly always does: the
+    /// unrewritten body clips its candidate square around the target's real cell, a Slot away.
+    ///
+    /// ⚠ NEVER SKIP THE ORIGINAL HERE. The fallback used to return false from the prefix,
+    /// and the only way to reach it is an arm check that failed, which is exactly when another
+    /// mod has rewritten these methods (CAI 5000 and VFE Security both transpile
+    /// TryFindCastPosition). Skipping would have switched their code off for every cross-level
+    /// fight on precisely the installs that run them. Review 66.
     ///
     /// Same-band pairs never enter this code and pay one band compare.
     ///
@@ -399,11 +410,13 @@ namespace AsAboveSoBelow
                     }
                     return true;
                 }
-                __result = ABCombatPosition.TryFindBandLocalCastPosition(newReq, out dest);
-                ABV2Debug.Combat("cast position for " + caster.LabelShortCap + " vs "
-                    + target.LabelShortCap + " across bands (fallback search): "
-                    + (__result ? dest.ToString() : "NONE"));
-                return false;
+                // Not armed: vanilla runs unrewritten, still confined to this level, and the
+                // postfix substitutes if it finds nothing.
+                Func<IntVec3, bool> innerFallback = newReq.validator;
+                newReq.validator = c => bands.BandOf(c) == band && !bands.InGutter(c)
+                    && (innerFallback == null || innerFallback(c));
+                __state = new ABCombatPosition.ScopeState { fallback = true };
+                return true;
             }
             catch (Exception e)
             {
@@ -412,9 +425,28 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        private static void Postfix(CastPositionRequest newReq, IntVec3 dest, bool __result,
-            ABCombatPosition.ScopeState __state)
+        private static void Postfix(CastPositionRequest newReq, ref IntVec3 dest,
+            ref bool __result, ABCombatPosition.ScopeState __state)
         {
+            if (__state.fallback && !__result)
+            {
+                try
+                {
+                    __result = ABCombatPosition.TryFindBandLocalCastPosition(newReq, out dest);
+                    if (ABV2Debug.LogCombat)
+                    {
+                        ABV2Debug.Combat("cast position for " + newReq.caster?.LabelShortCap
+                            + " vs " + newReq.target?.LabelShortCap
+                            + " across bands (fallback search): "
+                            + (__result ? dest.ToString() : "NONE"));
+                    }
+                }
+                catch (Exception e)
+                {
+                    ABGuard.Disable(ABGuard.Combat, e, "V2 cross-band cast position fallback");
+                }
+                return;
+            }
             if (__state.entered && ABV2Debug.LogCombat)
             {
                 ABV2Debug.Combat("cast position for " + newReq.caster?.LabelShortCap

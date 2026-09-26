@@ -56,6 +56,15 @@ namespace AsAboveSoBelow
                 typeof(Func<IntVec3, bool>), typeof(int), typeof(int)
             });
 
+        internal const string PackageId = "neku.largepawns";
+
+        /// <summary>Asked first by both Prepare()s: on an install without Large Pawns this
+        /// spares AccessTools.TypeByName its fallback scan of every loaded type, four times
+        /// per launch. The "_steam" suffix is how a local copy beside a subscription shows.
+        /// </summary>
+        internal static bool Active => ModsConfig.IsActive(PackageId)
+            || ModsConfig.IsActive(PackageId + "_steam");
+
         // Observe-only, for `AB2: combat report`.
         public static int crossAnswered;
 
@@ -102,6 +111,12 @@ namespace AsAboveSoBelow
         /// CoverUtility carries no verb, so a turret here is offered a pawn's lean cells too.
         /// Turrets rarely stand against a wall end, and the only effect is a slightly lower
         /// cover reading for a big pawn from such a turret.
+        ///
+        /// Known residual (review 66): a MULTI-CELL caster is asked from its Position only,
+        /// while the verb's shot tries every occupied cell. A 2x2 turret whose only line to
+        /// the other level runs from a non-Position cell still reads a big pawn as fully
+        /// covered. Fix if it is ever reported: look up the building at <c>real</c> and try
+        /// its OccupiedRect the way SolveWithLeaning does.
         /// </summary>
         private static bool CrossLevelSight(Map map, IntVec3 real, IntVec3 cell)
         {
@@ -179,7 +194,8 @@ namespace AsAboveSoBelow
 
         private static bool Prepare()
         {
-            return LargePawnsCompat.VanillaLos != null && TargetMethod() != null;
+            return LargePawnsCompat.Active && LargePawnsCompat.VanillaLos != null
+                && TargetMethod() != null;
         }
 
         private static IEnumerable<CodeInstruction> Transpiler(
@@ -199,7 +215,8 @@ namespace AsAboveSoBelow
 
         private static bool Prepare()
         {
-            return LargePawnsCompat.VanillaLos != null && TargetMethod() != null;
+            return LargePawnsCompat.Active && LargePawnsCompat.VanillaLos != null
+                && TargetMethod() != null;
         }
 
         private static IEnumerable<CodeInstruction> Transpiler(

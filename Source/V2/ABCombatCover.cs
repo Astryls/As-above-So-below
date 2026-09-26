@@ -225,12 +225,16 @@ namespace AsAboveSoBelow
         /// </summary>
         public static float PointBlankDistance(ref IntVec3 delta)
         {
-            if (fromBelow)
+            float d = delta.LengthHorizontal;
+            // 2.9 is vanilla's outer threshold (under 1.9 a third, under 2.9 two thirds).
+            // Past it the answer is the same either way, so only reads the rule actually
+            // changed are counted and the combat report can tell "it bit" from "far anyway".
+            if (fromBelow && d < 2.9f)
             {
                 pointBlankSkipped++;
                 return float.MaxValue;
             }
-            return delta.LengthHorizontal;
+            return d;
         }
     }
 

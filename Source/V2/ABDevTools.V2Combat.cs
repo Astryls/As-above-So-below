@@ -169,11 +169,24 @@ namespace AsAboveSoBelow
                 // lean-out cells at both ends, so print the verdict the verb actually gets.
                 bool shot = ABCombatV2.TrySolve(verb, shooter.Position, t,
                     out ABShotSolution vs, out IntVec3 src, out IntVec3 dst);
+                string cover = "";
+                if (shot)
+                {
+                    // The cover read goes through the counted prefixes; put the counters back
+                    // so a probe between a reset and a report does not pose as combat.
+                    int savedLocalized = ABCombatCover.localized;
+                    int savedPointBlank = ABCombatCover.pointBlankSkipped;
+                    int savedLargePawns = LargePawnsCompat.crossAnswered;
+                    cover = CoverUtility.CalculateOverallBlockChance(t, shooter.Position, map)
+                        .ToStringPercent();
+                    ABCombatCover.localized = savedLocalized;
+                    ABCombatCover.pointBlankSkipped = savedPointBlank;
+                    LargePawnsCompat.crossAnswered = savedLargePawns;
+                }
                 sb.AppendLine("    verb verdict with lean-out cells: " + (shot
                     ? "SHOT from " + src + " at " + dst
                         + (vs.overhead ? " (overhead)" : " via opening " + vs.opening)
-                        + ", cover " + CoverUtility.CalculateOverallBlockChance(t,
-                            shooter.Position, map).ToStringPercent()
+                        + ", cover " + cover
                     : "no shot"));
             }
             if (examined == 0)

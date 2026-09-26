@@ -110,13 +110,25 @@ namespace AsAboveSoBelow
         public static bool TrySolveWithin(Verb verb, IntVec3 root, LocalTargetInfo targ,
             float range, float minRange, out ABShotSolution sol)
         {
+            return TrySolveWithin(verb, root, targ, range, minRange, out sol, out IntVec3 _,
+                out IntVec3 _);
+        }
+
+        /// <summary>As above, with the two ends of the line (see the 7-argument
+        /// TrySolve), for callers that walk it: acquisition's smoke test.</summary>
+        public static bool TrySolveWithin(Verb verb, IntVec3 root, LocalTargetInfo targ,
+            float range, float minRange, out ABShotSolution sol, out IntVec3 source,
+            out IntVec3 dest)
+        {
             sol = default(ABShotSolution);
+            source = root;
+            dest = targ.Cell;
             if (!OwnsPair(verb, root, targ))
             {
                 return false;
             }
-            return SolveWithLeaning(verb, root, targ, range, minRange, out sol, out IntVec3 _,
-                out IntVec3 _);
+            return SolveWithLeaning(verb, root, targ, range, minRange, out sol, out source,
+                out dest);
         }
 
         [ThreadStatic]

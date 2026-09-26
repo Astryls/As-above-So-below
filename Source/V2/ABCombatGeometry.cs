@@ -254,29 +254,18 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                // The shot the report describes, range aside - vanilla walks the line it got
-                // from TryFindShootLineFromTo(caster.Position, target), which is this. The
-                // solve is memoised per tick, so this is a cache hit for any report built on
-                // a tick that also cast or validated.
+                // The shot the report describes - vanilla walks the line it got from
+                // TryFindShootLineFromTo(caster.Position, target), which is this, with the
+                // same range limits (the gate above already says vanilla found it in range).
+                // Same limits means the same shaft cache key, so this is a hit for mortars as
+                // well as direct fire (asking with ignoreRange missed and thrashed the slot
+                // for overhead verbs; review 66).
                 if (!ABCombatV2.TrySolve(verb, root, target, out ABShotSolution sol,
-                        out IntVec3 source, out IntVec3 dest, ignoreRange: true))
+                        out IntVec3 source, out IntVec3 dest))
                 {
                     return; // no line: vanilla left the factor at 1, which is right
                 }
-                int bandFrom = bands.BandOf(source);
-                int bandTo = bands.BandOf(dest);
-                bool smoke;
-                if (sol.overhead || !sol.opening.IsValid)
-                {
-                    // A shell has no opening; the smoke that matters is on the target's level,
-                    // along the bearing it comes in on.
-                    smoke = LineHasSmoke(map, bands.Translate(source, bandTo), dest);
-                }
-                else
-                {
-                    smoke = LineHasSmoke(map, source, bands.Translate(sol.opening, bandFrom))
-                        || LineHasSmoke(map, bands.Translate(sol.opening, bandTo), dest);
-                }
+                bool smoke = SolvedLineHasSmoke(map, bands, sol, source, dest);
                 smokeRewalks++;
                 GasRef(ref __result) = smoke ? 0.7f : 1f;
             }
@@ -289,6 +278,26 @@ namespace AsAboveSoBelow
         private static void Finalizer(Map __state)
         {
             scopeMap = __state;
+        }
+
+        /// <summary>
+        /// Blind smoke anywhere along a solved cross-level shot: source to the opening on the
+        /// shooter's level, then the opening to dest on the target's. A shell has no opening;
+        /// the smoke that matters is on the target's level, along the bearing it comes in on.
+        /// One walk for the hit roll (above) and for acquisition's line-of-sight test
+        /// (ABCombatAcquisition), so the two can never disagree about a smokescreen.
+        /// </summary>
+        internal static bool SolvedLineHasSmoke(Map map, ABBandMap bands, ABShotSolution sol,
+            IntVec3 source, IntVec3 dest)
+        {
+            int bandFrom = bands.BandOf(source);
+            int bandTo = bands.BandOf(dest);
+            if (sol.overhead || !sol.opening.IsValid)
+            {
+                return LineHasSmoke(map, bands.Translate(source, bandTo), dest);
+            }
+            return LineHasSmoke(map, source, bands.Translate(sol.opening, bandFrom))
+                || LineHasSmoke(map, bands.Translate(sol.opening, bandTo), dest);
         }
 
         /// <summary>Vanilla's test, on one band-local segment: any blind smoke on the
