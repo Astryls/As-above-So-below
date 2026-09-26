@@ -180,6 +180,11 @@ namespace AsAboveSoBelow
         [System.ThreadStatic]
         private static System.Text.StringBuilder trace;
 
+        /// <summary>⚠ Every call site is written <c>if (trace != null) Trace(...)</c> so the
+        /// argument string is never BUILT outside an Explain. The null test in here is too
+        /// late for that: the concatenation and the float ToStrings run before the call. Since
+        /// the lean search, the no-shot path solves up to ~81 pairs per query (review 68).
+        /// </summary>
         private static void Trace(string line)
         {
             trace?.AppendLine("    " + line);
@@ -348,12 +353,12 @@ namespace AsAboveSoBelow
                 // down wherever it was aimed. Minimum range therefore still bites, measured
                 // horizontally, which is why a mortar cannot drop one on the level directly
                 // below its own feet.
-                Trace("overhead: band-local horizontal " + horizontal.ToString("0.0")
+                if (trace != null) Trace("overhead: band-local horizontal " + horizontal.ToString("0.0")
                     + " vs range " + range.ToString("0.0") + " / minRange "
                     + minRange.ToString("0.0"));
                 if (horizontal > range || horizontal < minRange)
                 {
-                    Trace(horizontal > range ? "REJECT: beyond maximum range"
+                    if (trace != null) Trace(horizontal > range ? "REJECT: beyond maximum range"
                         : "REJECT: inside minimum range (a mortar cannot hit its own feet)");
                     return;
                 }
@@ -367,13 +372,13 @@ namespace AsAboveSoBelow
 
             int drop = Mathf.Abs(sol.bandDelta);
             float dist = LevelCharged(horizontal, drop);
-            Trace("levels apart " + drop + ", band-local horizontal "
+            if (trace != null) Trace("levels apart " + drop + ", band-local horizontal "
                 + horizontal.ToString("0.0") + " + vertical cost "
                 + (VerticalCostPerLevel * drop).ToString("0.0") + " = " + dist.ToString("0.0")
                 + " vs range " + range.ToString("0.0"));
             if (dist > range || dist < minRange)
             {
-                Trace(dist > range ? "REJECT: beyond maximum range"
+                if (trace != null) Trace(dist > range ? "REJECT: beyond maximum range"
                     : "REJECT: inside minimum range");
                 return;
             }
@@ -389,10 +394,10 @@ namespace AsAboveSoBelow
             // FAST PATH: straight down (or up) the shaft. The opening directly over the lower
             // participant, which is the old rule and still the overwhelmingly common case -
             // someone standing in a stairwell mouth. One terrain read and one line of sight.
-            Trace("upper participant " + upper + " (band " + upperBand + "), lower " + lower
+            if (trace != null) Trace("upper participant " + upper + " (band " + upperBand + "), lower " + lower
                 + " (band " + lowerBand + "), drift cap " + driftCap.ToString("0.0"));
             IntVec3 direct = bands.Translate(lower, upperBand);
-            Trace("fast path: opening directly over the lower participant at " + direct);
+            if (trace != null) Trace("fast path: opening directly over the lower participant at " + direct);
             if (Accepts(map, bands, direct, upper, lower, upperBand, lowerBand, driftCap))
             {
                 fastHits++;
@@ -408,14 +413,14 @@ namespace AsAboveSoBelow
             // back from the lip would actually use, and the drift cap terminates the walk
             // early instead of being tested as an afterthought.
             walks++;
-            Trace("balcony path: walking the line from " + direct + " toward " + upper);
+            if (trace != null) Trace("balcony path: walking the line from " + direct + " toward " + upper);
             IntVec3 from = direct;
             int dx = upper.x - from.x;
             int dz = upper.z - from.z;
             int steps = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz));
             if (steps <= 0)
             {
-                Trace("REJECT: the two participants share a column and the fast path failed");
+                if (trace != null) Trace("REJECT: the two participants share a column and the fast path failed");
                 return;
             }
             int maxSteps = Mathf.Min(steps, Mathf.CeilToInt(driftCap));
@@ -435,7 +440,7 @@ namespace AsAboveSoBelow
                     return;
                 }
             }
-            Trace("REJECT: no cell on the line from the target's column to the shooter is an "
+            if (trace != null) Trace("REJECT: no cell on the line from the target's column to the shooter is an "
                 + "open column with sight at both ends (tried " + maxSteps + ")");
         }
 
@@ -447,7 +452,7 @@ namespace AsAboveSoBelow
             if (!opening.InBounds(map) || bands.BandOf(opening) != upperBand
                 || bands.InGutter(opening))
             {
-                Trace(opening + ": off map, wrong band, or in the gutter");
+                if (trace != null) Trace(opening + ": off map, wrong band, or in the gutter");
                 return false;
             }
             // The cone under the hole. Measured from the OPENING to the LOWER participant,
@@ -456,7 +461,7 @@ namespace AsAboveSoBelow
             float drift = (openingInLower - lower).LengthHorizontal;
             if (drift > driftCap)
             {
-                Trace(opening + ": drift " + drift.ToString("0.0") + " exceeds cap "
+                if (trace != null) Trace(opening + ": drift " + drift.ToString("0.0") + " exceeds cap "
                     + driftCap.ToString("0.0") + " (outside the cone under the hole)");
                 return false;
             }
@@ -467,19 +472,19 @@ namespace AsAboveSoBelow
             if (opening != upper
                 && !GenSight.LineOfSight(upper, opening, map, skipFirstCell: true))
             {
-                Trace(opening + ": no line of sight from " + upper
+                if (trace != null) Trace(opening + ": no line of sight from " + upper
                     + " to the opening within band " + upperBand);
                 return false;
             }
             if (openingInLower != lower
                 && !GenSight.LineOfSight(openingInLower, lower, map, skipFirstCell: true))
             {
-                Trace(opening + ": open column and sight from above, but no line of sight from "
+                if (trace != null) Trace(opening + ": open column and sight from above, but no line of sight from "
                     + "the opening's mouth " + openingInLower + " to " + lower
                     + " within band " + lowerBand);
                 return false;
             }
-            Trace(opening + ": ACCEPTED (drift " + drift.ToString("0.0") + ")");
+            if (trace != null) Trace(opening + ": ACCEPTED (drift " + drift.ToString("0.0") + ")");
             return true;
         }
 
@@ -511,7 +516,7 @@ namespace AsAboveSoBelow
         {
             if (map.terrainGrid.TerrainAt(opening) != ABDefOf.AB_OpenAir)
             {
-                Trace(opening + ": terrain is "
+                if (trace != null) Trace(opening + ": terrain is "
                     + map.terrainGrid.TerrainAt(opening).defName
                     + ", not AB_OpenAir - nothing to shoot through");
                 return false;
@@ -525,7 +530,7 @@ namespace AsAboveSoBelow
                 if (!c.InBounds(map) || bands.InGutter(c)
                     || map.terrainGrid.TerrainAt(c) != ABDefOf.AB_OpenAir)
                 {
-                    Trace(opening + ": column blocked at " + c + " (band " + b + ", terrain "
+                    if (trace != null) Trace(opening + ": column blocked at " + c + " (band " + b + ", terrain "
                         + (c.InBounds(map) ? map.terrainGrid.TerrainAt(c).defName : "off map")
                         + ") - the shot would have to pass through an intervening floor");
                     return false;

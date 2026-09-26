@@ -363,8 +363,10 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(CastPositionFinder), nameof(CastPositionFinder.TryFindCastPosition))]
     public static class Patch_CastPositionFinder_ABCrossBand
     {
-        private static bool Prefix(ref CastPositionRequest newReq, ref IntVec3 dest,
-            ref bool __result, out ABCombatPosition.ScopeState __state)
+        // VOID on purpose (review 68): nothing here may skip the original, and a void
+        // signature says so to every compat tool that lists "can skip" patches.
+        private static void Prefix(ref CastPositionRequest newReq,
+            out ABCombatPosition.ScopeState __state)
         {
             __state = default(ABCombatPosition.ScopeState);
             try
@@ -374,22 +376,22 @@ namespace AsAboveSoBelow
                 if (caster == null || target == null || !caster.Spawned || !target.Spawned
                     || !ABCombatV2.Enabled)
                 {
-                    return true;
+                    return;
                 }
                 Map map = caster.Map;
                 if (target.Map != map)
                 {
-                    return true;
+                    return;
                 }
                 ABBandMap bands = ABBands.CompOf(map);
                 if (bands == null || !bands.Banded)
                 {
-                    return true;
+                    return;
                 }
                 int band = bands.BandOf(caster.Position);
                 if (band == bands.BandOf(target.Position))
                 {
-                    return true; // one level: vanilla's search, untouched
+                    return; // one level: vanilla's search, untouched
                 }
                 if (ABCombatPosition.vanillaSearchArmed)
                 {
@@ -408,7 +410,7 @@ namespace AsAboveSoBelow
                             + target.LabelShortCap + " across bands: vanilla search, target"
                             + " carried to " + bands.Translate(target.Position, band));
                     }
-                    return true;
+                    return;
                 }
                 // Not armed: vanilla runs unrewritten, still confined to this level, and the
                 // postfix substitutes if it finds nothing.
@@ -416,13 +418,11 @@ namespace AsAboveSoBelow
                 newReq.validator = c => bands.BandOf(c) == band && !bands.InGutter(c)
                     && (innerFallback == null || innerFallback(c));
                 __state = new ABCombatPosition.ScopeState { fallback = true };
-                return true;
             }
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.Combat, e, "V2 cross-band cast position");
             }
-            return true;
         }
 
         private static void Postfix(CastPositionRequest newReq, ref IntVec3 dest,

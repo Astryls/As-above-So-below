@@ -240,30 +240,23 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                // Vanilla tests InHorDistOf(maxDist) BEFORE innerValidator, so its CanReach
-                // (a region flood when it fails) is only paid for targets in range. The
-                // band-local horizontal distance is a lower bound on the solved one (the
-                // solver adds the level charge), padded by the footprint because the solver
-                // measures to the NEAREST cell of the target's rect. Review 66.
+                if (!searcherThing.HostileTo(t))
+                {
+                    continue;
+                }
+                // Every cheap geometric rejection comes BEFORE PassesFlags, whose last step is
+                // NeedReachable's CanReach (a region flood when it fails), as in vanilla: it
+                // tests InHorDistOf(maxDist) outside innerValidator and the locus radius at
+                // its top. Hostility first only so the counter below measures enemies.
+                //
+                // Range: the band-local horizontal distance is a lower bound on the solved one
+                // (the solver adds the level charge), padded by the footprint because the
+                // solver measures to the NEAREST cell of the target's rect. Review 66.
                 float reach = maxRange + Mathf.Max(t.def.size.x, t.def.size.z);
                 if ((bands.Translate(t.Position, rootBand) - root).LengthHorizontalSquared
                     > reach * reach)
                 {
                     outOfReach++;
-                    continue;
-                }
-                if (!searcherThing.HostileTo(t))
-                {
-                    continue;
-                }
-                if (validator != null && !validator(t))
-                {
-                    continue;
-                }
-                if (!PassesFlags(searcher, searcherThing, lord, searcherPawn, t,
-                        target, flags, onlyTargetMachines, verb, canBashDoors, canBashFences))
-                {
-                    rejectedByFlags++;
                     continue;
                 }
                 // Siege and defend-point lords cap how far a member may stray from its flag.
@@ -279,6 +272,16 @@ namespace AsAboveSoBelow
                         rejectedByFlags++;
                         continue;
                     }
+                }
+                if (validator != null && !validator(t))
+                {
+                    continue;
+                }
+                if (!PassesFlags(searcher, searcherThing, lord, searcherPawn, t,
+                        target, flags, onlyTargetMachines, verb, canBashDoors, canBashFences))
+                {
+                    rejectedByFlags++;
+                    continue;
                 }
                 // The verb's own minimum range, per target, exactly as vanilla's
                 // canTakeTargetsCloserThanEffectiveMinRange:false branch does it - except

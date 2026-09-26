@@ -370,6 +370,15 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
+                // A link's far end or a column's carrier sits on the level it was put on by
+                // design; neither rule below may move it (see IsDerivedLevelSpawn). Link ends
+                // stand on a landing CarveLanding laid first, but a carrier on the cell one
+                // level up has no such guarantee, and dropping it down the column would
+                // silently unjoin the networks (review 68).
+                if (ABAirSpawnGuard.IsDerivedLevelSpawn(newThing))
+                {
+                    return;
+                }
                 ABBandMap bands = ABBands.CompOf(map);
                 if (bands == null || !bands.Banded)
                 {
