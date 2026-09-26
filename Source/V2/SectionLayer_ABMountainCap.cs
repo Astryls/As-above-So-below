@@ -1090,6 +1090,49 @@ namespace AsAboveSoBelow
             adj[5] = MeadowAt(map, grid, c + IntVec3.North + IntVec3.West);
             adj[6] = MeadowAt(map, grid, c + IntVec3.North + IntVec3.East);
             adj[7] = MeadowAt(map, grid, c + IntVec3.South + IntVec3.East);
+
+            // THE STONE BORDER RULE (run #10: "there should always be a minimum of a 1
+            // stone border before a plateau"). Generation guarantees a ledge ring of at
+            // least one cell, but a fan laid over that one cell from the plateau side, with
+            // a drop or a rooftop on its other side, hides it: the plateau then reads as
+            // running straight to the edge. So a cell that ALSO touches something that is
+            // neither mass nor the same kind of ground takes no fade from the plateau, and a
+            // rooftop does not fade onto a cell the plateau also touches. Interior ledge
+            // cells, which have mass or the one meadow around them, keep their fades.
+            bool anyMeadow = false;
+            for (int i = 0; i < 8 && !anyMeadow; i++)
+            {
+                anyMeadow = adj[i] != null;
+            }
+            if (!anyMeadow)
+            {
+                return false; // most mass cells: skip the neighbour scan below
+            }
+            TerrainDef cap = ABDefOf.AB_MountainTop;
+            bool touchesOpen = false;
+            bool touchesRoof = false;
+            bool touchesPlateau = false;
+            for (int i = 0; i < 8; i++)
+            {
+                IntVec3 n = c + GenAdj.AdjacentCells[i];
+                if (!n.InBounds(map) || IsMassCell(map, grid, cap, n))
+                {
+                    continue;
+                }
+                TerrainDef nt = grid.TerrainAt(n);
+                if (nt == ABDefOf.AB_RoofSurface)
+                {
+                    touchesRoof = true;
+                }
+                else if (IsMeadowGround(nt))
+                {
+                    touchesPlateau = true;
+                }
+                else
+                {
+                    touchesOpen = true;
+                }
+            }
             bool emitted = false;
             for (int i = 0; i < 8; i++)
             {
@@ -1110,6 +1153,10 @@ namespace AsAboveSoBelow
                 if (seen)
                 {
                     continue;
+                }
+                if (d == ABDefOf.AB_RoofSurface ? touchesPlateau : (touchesOpen || touchesRoof))
+                {
+                    continue; // this cell is the only stone between two different things
                 }
                 Material mat = FadeClone(map.terrainGrid.GetMaterial(d, false, null));
                 if (mat == null)
@@ -1507,7 +1554,21 @@ namespace AsAboveSoBelow
                     sz *= 5f;
                 }
             }
-            AddCornerQuad(sub, cx - sx * 0.5f, cz - sz * 0.5f, cx + sx * 0.5f, cz + sz * 0.5f,
+            // A SOUTH filler keeps its bottom edge on the cell edge. Vanilla shifts all
+            // four north by FillerNorthShift and relies on the cell to the south printing
+            // its own north fillers over the strip that uncovers. Ours often has no such
+            // partner: a ledge cell above a standing rock wall links south to it (both are
+            // mass), but the wall's vanilla sprite does not link north to terrain and prints
+            // no filler. The uncovered strip left the atlas tile's corner notch showing as a
+            // black dot at every cell junction along the top of a wall row, with the filler's
+            // flat tone as a pale strip above it (run #6; worse with fillers off, run #10).
+            // Stretching the quad down to the edge covers the notch whoever is below.
+            float z0 = cz - sz * 0.5f;
+            if (dz < 0 && diag.InBounds(map))
+            {
+                z0 -= FillerNorthShift;
+            }
+            AddCornerQuad(sub, cx - sx * 0.5f, z0, cx + sx * 0.5f, cz + sz * 0.5f,
                 y + FillerAltBias, color);
         }
 
