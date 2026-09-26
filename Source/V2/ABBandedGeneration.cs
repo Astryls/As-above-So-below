@@ -409,6 +409,10 @@ namespace AsAboveSoBelow
                             + GeologicalLandformsCompat.TopEdificesIn(map, probe.minZ, probe.Height));
                     }
                     Carve(map, bands);
+                    // The bands exist now, so GL's biome grid can be told what each level
+                    // is (§56s). After the carve, not before: the basement biome is chosen
+                    // by the cavern carve.
+                    ABGLBiomeGridSync.Sync(map, bands, "carve");
                     if (GeologicalLandformsCompat.DiagEnabled)
                     {
                         GeologicalLandformsCompat.Diag("V2: surface band AFTER  carve ["

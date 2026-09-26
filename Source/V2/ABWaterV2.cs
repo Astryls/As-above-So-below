@@ -262,11 +262,21 @@ namespace AsAboveSoBelow
     /// ~190 wide is fully saturated: all ocean, or all land.
     ///
     /// The correction is a coordinate rewrite, not a rebuild:
-    ///     <c>z' = (z % Slot) + (map.Size.z - bandHeight) / 2</c>
+    ///     <c>z' = (z % Slot) + surfaceBand * Slot</c>
     /// The modulo puts EVERY band on the same rows, so the ocean lands in the same place on
-    /// every level - which is what a stacked coastal colony wants. The offset re-centres the
-    /// band on the field's centre, giving exactly the window an ordinary bandHeight-tall map
-    /// would see.
+    /// every level - which is what a stacked coastal colony wants. The offset is the surface
+    /// band's first row, so the surface reads the field at its own coordinates and every
+    /// other band reads it where the surface does.
+    ///
+    /// ⚠ REVISED BY §100 (ABBandFieldCentre). The offset used to be a window centred on the
+    /// STACK, <c>(Size.z - bandHeight) / 2</c>, because the coast field was stack-centred and
+    /// the remap moved the sample to meet it. That could never serve Bay, Cove, Fjord or
+    /// Peninsula, whose SHAPE is built on <c>map.Center</c> (surface-centred since
+    /// ABStructureFit) and SmoothMin'd into the same <c>coastNoise</c> as the stack-centred
+    /// falloff: one sample coordinate cannot meet two centres, and on any plan where the
+    /// surface is not the middle band the shape and its sea came out a band apart. The field
+    /// is now surface-centred at construction (the <c>Translate</c> constructor rewrites the
+    /// half-stack-height idiom), so both halves agree and this remap is a plain fold.
     ///
     /// NO SCALING, deliberately. Stretching band-local z to span the full map height is the
     /// obvious way to "fit" the gradient and it would have skewed every coastline that is not
@@ -284,8 +294,11 @@ namespace AsAboveSoBelow
     /// handed one; that also makes this work during a MAP PREVIEW, which sets the same field
     /// and whose band layout TryPendingSurfaceRect infers from the size.
     ///
-    /// STILL OPEN: Basin, Cavern, Chasm, Cliffs, Hollow and Valley use FalloffAtAngle too and
-    /// carry the same mis-centring, but they do not share this sampling hook.
+    /// Basin, Cavern, Chasm, Cliffs, Hollow and Valley fold a FalloffAtAngle into fields of
+    /// their own and do not share this sampling hook; they used to be listed here as STILL
+    /// OPEN. They are closed by §100 at the field rather than at a sampler: FalloffAtAngle's
+    /// final translate is the half-stack-height idiom and is rewritten to the surface centre,
+    /// where their <c>map.Center</c>-anchored shapes already sit.
     /// </summary>
     [HarmonyPatch(typeof(TileMutatorWorker_Coast), "GetNoiseValue")]
     public static class Patch_TileMutatorWorker_Coast_ABBandLocal

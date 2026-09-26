@@ -278,6 +278,15 @@ namespace AsAboveSoBelow
                         {
                             continue;
                         }
+                        // An item Adaptive Storage owns is printed by its CONTAINER's Print
+                        // (arranged, recoloured or hidden as its GraphicsDef says); printing
+                        // it here as well is what put stored items outside their shelves when
+                        // seen from above. Same rule as their TakePrintFrom prefix, which our
+                        // direct t.Print(this) below never passes through.
+                        if (AdaptiveStorageCompat.HidesFromSectionLayer(t, map))
+                        {
+                            continue;
+                        }
                         if (!IsPrintAnchor(t, below, map, bands, terrainGrid, air, drop))
                         {
                             continue;

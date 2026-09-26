@@ -416,6 +416,12 @@ namespace AsAboveSoBelow
                 Log.Error(ABLog.Tag + " V2: sky-sync repair threw (map left as-is): " + e);
             }
 
+            // Geological Landforms scribes its per-cell biome grid, so a save written before
+            // §56s carries the out-of-range rows in it; reconcile every level's rows here,
+            // where the grid has been loaded and our band layout is known. Idempotent, so a
+            // freshly generated map (already reconciled at the carve) pays one read per cell.
+            ABGLBiomeGridSync.Sync(map, this, "finalize-init");
+
             // Always open on the ground floor. Runs for a new colony AND for a loaded save,
             // so a save taken while looking at the sky or the basement still comes back to
             // the surface. The camera has to be moved explicitly rather than left to the

@@ -206,6 +206,15 @@ namespace AsAboveSoBelow
     /// The symptom would be identical to the one that originally exposed §6e: a coastal
     /// colony generating with its entire surface band underwater.
     ///
+    /// ⚠ §100 CHANGED WHAT THIS REMAP MEANS. The island field mixes both centring idioms -
+    /// a <c>map.Center</c> falloff (surface-centred since ABStructureFit) and two
+    /// <c>Translate(-Size.z/2)</c> modules (stack-centred) - so the old stack-centred window
+    /// met one half and missed the other on every plan where the surface is not the middle
+    /// band. The half-stack-height translate is now rewritten to the surface centre at
+    /// construction (<c>ABBandFieldCentre</c>), every module is surface-centred, and
+    /// <c>ABBandLocal.TryRemap</c> is a fold onto the surface rows: identity here, and the
+    /// same island on every other level.
+    ///
     /// ONE INTERCEPTION FIXES THE FAMILY. Unlike the vanilla coast workers, VEE declares its
     /// own <c>protected virtual float GetNoiseValue(IntVec3 cell)</c>, and it is the single
     /// point where the field is read by both passes. That is the "find the ONE virtual
