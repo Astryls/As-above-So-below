@@ -1097,7 +1097,7 @@ namespace AsAboveSoBelow
             // a drop or a rooftop on its other side, hides it: the plateau then reads as
             // running straight to the edge. So a cell that ALSO touches something that is
             // neither mass nor the same kind of ground takes no fade from the plateau, and a
-            // rooftop does not fade onto a cell the plateau also touches. Interior ledge
+            // rooftop does not fade onto a cell the plateau or a drop also touches. Interior ledge
             // cells, which have mass or the one meadow around them, keep their fades.
             bool anyMeadow = false;
             for (int i = 0; i < 8 && !anyMeadow; i++)
@@ -1154,7 +1154,7 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                if (d == ABDefOf.AB_RoofSurface ? touchesPlateau : (touchesOpen || touchesRoof))
+                if (d == ABDefOf.AB_RoofSurface ? (touchesPlateau || touchesOpen) : (touchesOpen || touchesRoof))
                 {
                     continue; // this cell is the only stone between two different things
                 }
@@ -1564,7 +1564,9 @@ namespace AsAboveSoBelow
             // flat tone as a pale strip above it (run #6; worse with fillers off, run #10).
             // Stretching the quad down to the edge covers the notch whoever is below.
             float z0 = cz - sz * 0.5f;
-            if (dz < 0 && diag.InBounds(map))
+            // Gated on z alone: an off-map WEST/EAST diagonal only widens the quad in x,
+            // and still needs the stretch; an off-map SOUTH one was already moved down.
+            if (dz < 0 && diag.z >= 0)
             {
                 z0 -= FillerNorthShift;
             }
