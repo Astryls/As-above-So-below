@@ -285,7 +285,7 @@ namespace AsAboveSoBelow
         /// shooter's level, then the opening to dest on the target's. A shell has no opening;
         /// the smoke that matters is on the target's level, along the bearing it comes in on.
         /// One walk for the hit roll (above) and for acquisition's line-of-sight test
-        /// (ABCombatAcquisition), so the two can never disagree about a smokescreen.
+        /// (ABCombatAcquisition calls it here), so the two can never disagree about a smokescreen.
         /// </summary>
         internal static bool SolvedLineHasSmoke(Map map, ABBandMap bands, ABShotSolution sol,
             IntVec3 source, IntVec3 dest)

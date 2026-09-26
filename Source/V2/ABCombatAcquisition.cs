@@ -305,7 +305,7 @@ namespace AsAboveSoBelow
                         || (!(t is Pawn) && (flags & TargetScanFlags.NeedLOSToNonPawns)
                             != TargetScanFlags.None))
                     && !IgnoresAccuracyMaluses(verb)
-                    && ABCombatGeometry.SolvedLineHasSmoke(map, bands, sol, lineSource,
+                    && Patch_ShotReport_ABBandLocalDistance.SolvedLineHasSmoke(map, bands, sol, lineSource,
                         lineDest))
                 {
                     smokeOnLine++;
