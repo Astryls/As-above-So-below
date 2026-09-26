@@ -1,0 +1,255 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using RimWorld;
+using Verse;
+
+namespace AsAboveSoBelow
+{
+    /// <summary>
+    /// COVER ACROSS LEVELS, answered where every consumer asks it.
+    ///
+    /// Reported as (card #849): "When pawns on the lower floor shoot pawns upstairs, cover is
+    /// completely ignored." That was true, and it was deliberate: the old ShotReport patch
+    /// emptied the cover list of every cross-band shot on the theory that the opening's
+    /// drift cone WAS the cover model. Players read it as a bug, and they were right to - a
+    /// pawn behind sandbags at the edge of a roof is behind sandbags.
+    ///
+    /// ⚠ THE FIX IS AT <c>CoverUtility</c>, NOT AT THE SHOT REPORT, BECAUSE COVER HAS FOUR
+    /// CONSUMERS AND THEY ALL ASK THESE TWO METHODS:
+    ///   * ShotReport.HitReportFor - the hit roll, the tooltip, and the "missed into the
+    ///     sandbag" branch of TryCastShot,
+    ///   * JobGiver_AIFightEnemy - "I have cover from my enemy, so hold here and shoot",
+    ///   * CastPositionFinder.CastPositionPreference - where the AI chooses to stand,
+    ///   * AttackTargetFinder.GetShootingTargetScore - prefer the target that is NOT in cover,
+    /// plus every mod that copies one of those (Perspective Shift's SeekAtWill, VEF's drafted
+    /// jobs, tactical-group finders). Each of them hands CoverUtility the shooter's REAL
+    /// cell, which across bands is a whole Slot north or south of the target, so the angle
+    /// test found cover due north or due south and the distance test always read "far".
+    ///
+    /// THE RULE: when shooter and target stand on different levels, cover is measured from
+    /// the shooter's own column CARRIED ONTO THE TARGET'S LEVEL. That is the true horizontal
+    /// bearing the round arrives from - the opening the solver picks always lies on the line
+    /// between the two columns, so the bearing is the same whichever opening it uses - and
+    /// it is exactly what vanilla would compute if both stood on one floor. Walls, sandbags
+    /// and embrasures then protect against fire from above and below with vanilla's angles
+    /// and vanilla's block chances.
+    ///
+    /// ⚠ ONE DELIBERATE DEPARTURE, BY THE OPERATOR'S CALL: FIRE FROM BELOW GETS NO
+    /// POINT-BLANK DISCOUNT. Vanilla cuts cover to a third when the shooter is under 1.9 cells
+    /// from it and to two thirds under 2.9, because a shooter standing at a sandbag can fire
+    /// over it. Carried across levels that rule rewards exactly the wrong pawn: a raider at
+    /// the FOOT of your wall, whose column lands beside the parapet, would shoot past it at
+    /// your pawn on the roof as if standing on it. Shooting up past a parapet a storey above
+    /// you is harder, not easier. So for a shooter on a lower level the discount is skipped
+    /// (Patch_CoverUtility_ABNoPointBlankFromBelow); fire from ABOVE keeps it, which is the
+    /// honest reading there - plunging fire from beside a wall's top does pass over cover
+    /// hugging its foot.
+    ///
+    /// ⚠ THE REWRITE IS IN THE ARGUMENT, SO EVERY OTHER PATCH SEES IT. A ref-argument
+    /// prefix at Priority.First changes <c>shooterLoc</c> before anyone else looks, and
+    /// Harmony hands the modified value to later prefixes, the original and every postfix.
+    /// Large Pawns (which re-runs cover per cell of a big pawn from shooterLoc) and VFE
+    /// Security (trench cover, position-independent) therefore compose with it untouched.
+    ///
+    /// Residual, recorded: vanilla's overall-chance loop skips an adjacent cell that EQUALS
+    /// the shooter's cell. Carried across levels that can match a cell the shooter is only
+    /// under or over - a rooftop shooter directly above the wall a target hugs does not count
+    /// that wall, which is right; a shooter directly beneath a parapet sandbag, firing up
+    /// through an opening elsewhere, does not count that sandbag, which is generous. The
+    /// second needs the shooter indoors under the roof with an opening within the drift cap,
+    /// and it is left as vanilla wrote it.
+    /// </summary>
+    public static class ABCombatCover
+    {
+        /// <summary>Set for the duration of one CoverUtility call whose shooter stands on a
+        /// LOWER level than its target. Read by the transpiled point-blank test.
+        /// ThreadStatic because CoverUtility is reached from threaded target finders in
+        /// optimisation mods, and a torn flag would silently skew somebody else's cover.</summary>
+        [ThreadStatic]
+        private static bool fromBelow;
+
+        // Observe-only counters for `AB2: combat report`.
+        public static int localized;
+
+        public static int pointBlankSkipped;
+
+        /// <summary>False when the point-blank transpiler found nothing to rewrite; the
+        /// report says so, because then fire from below plays by vanilla's discount.</summary>
+        internal static bool pointBlankRuleArmed;
+
+        public static void ResetCounters()
+        {
+            localized = 0;
+            pointBlankSkipped = 0;
+        }
+
+        public static string CounterReport()
+        {
+            return "cover: localized=" + localized + " pointBlankSkipped(from below)="
+                + pointBlankSkipped + (pointBlankRuleArmed ? "" : " [from-below rule NOT ARMED]");
+        }
+
+        /// <summary>
+        /// Carry <paramref name="shooterLoc"/> onto the target's level when the two stand on
+        /// different ones. Returns the previous from-below flag for the caller's finalizer.
+        /// Cheap on purpose: CastPositionFinder calls this once per evaluated cell.
+        /// </summary>
+        internal static bool Enter(LocalTargetInfo target, ref IntVec3 shooterLoc, Map map)
+        {
+            bool previous = fromBelow;
+            fromBelow = false;
+            if (map == null || !target.IsValid || !ABCombatV2.Enabled)
+            {
+                return previous;
+            }
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands == null || !bands.Banded)
+            {
+                return previous;
+            }
+            IntVec3 cell = target.Cell;
+            if (!cell.InBounds(map) || !shooterLoc.InBounds(map))
+            {
+                return previous;
+            }
+            int bandTarget = bands.BandOf(cell);
+            int bandShooter = bands.BandOf(shooterLoc);
+            if (bandTarget == bandShooter || bands.InGutter(cell) || bands.InGutter(shooterLoc))
+            {
+                return previous;
+            }
+            shooterLoc = bands.Translate(shooterLoc, bandTarget);
+            fromBelow = bandShooter < bandTarget;
+            localized++;
+            return previous;
+        }
+
+        internal static void Exit(bool previous)
+        {
+            fromBelow = previous;
+        }
+
+        /// <summary>
+        /// Drop-in for <c>IntVec3.LengthHorizontal</c> at the one place
+        /// <c>CoverUtility.TryFindAdjustedCoverInCell</c> reads it: the shooter-to-cover
+        /// distance behind the point-blank discount. Vanilla's value everywhere except inside
+        /// a from-below call, where it answers "far" so the discount never applies.
+        ///
+        /// Public because the rewritten vanilla method has to be able to call it; nothing in
+        /// this assembly should.
+        /// </summary>
+        public static float PointBlankDistance(ref IntVec3 delta)
+        {
+            if (fromBelow)
+            {
+                pointBlankSkipped++;
+                return float.MaxValue;
+            }
+            return delta.LengthHorizontal;
+        }
+    }
+
+    [HarmonyPatch(typeof(CoverUtility), nameof(CoverUtility.CalculateCoverGiverSet))]
+    public static class Patch_CoverUtility_ABCrossBandCoverGivers
+    {
+        [HarmonyPriority(Priority.First)]
+        private static void Prefix(LocalTargetInfo target, ref IntVec3 shooterLoc, Map map,
+            out bool __state)
+        {
+            __state = false;
+            try
+            {
+                __state = ABCombatCover.Enter(target, ref shooterLoc, map);
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Combat, e, "V2 cross-band cover givers");
+            }
+        }
+
+        /// <summary>A finalizer, not a postfix: the from-below flag is ambient state, and a
+        /// throw inside the original (or inside another mod's postfix) must not leave it set
+        /// for the next, unrelated cover query on this thread.</summary>
+        private static void Finalizer(bool __state)
+        {
+            ABCombatCover.Exit(__state);
+        }
+    }
+
+    [HarmonyPatch(typeof(CoverUtility), nameof(CoverUtility.CalculateOverallBlockChance))]
+    public static class Patch_CoverUtility_ABCrossBandBlockChance
+    {
+        [HarmonyPriority(Priority.First)]
+        private static void Prefix(LocalTargetInfo target, ref IntVec3 shooterLoc, Map map,
+            out bool __state)
+        {
+            __state = false;
+            try
+            {
+                __state = ABCombatCover.Enter(target, ref shooterLoc, map);
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Combat, e, "V2 cross-band block chance");
+            }
+        }
+
+        private static void Finalizer(bool __state)
+        {
+            ABCombatCover.Exit(__state);
+        }
+    }
+
+    /// <summary>
+    /// The from-below rule: rewrite the single <c>IntVec3.get_LengthHorizontal</c> call in
+    /// <c>TryFindAdjustedCoverInCell</c> (the shooter-to-cover distance; the two angle reads
+    /// are <c>AngleFlat</c>, a different getter) to <see cref="ABCombatCover.PointBlankDistance"/>.
+    /// Only the call operand changes, so labels and anyone else's transpiler output survive.
+    ///
+    /// ⚠ COUNTED, because a transpiler that matches nothing looks exactly like one that
+    /// worked. Zero matches leaves vanilla's discount in place for fire from below (plain
+    /// parity, which is the safe direction) and says so once.
+    /// </summary>
+    [HarmonyPatch(typeof(CoverUtility), "TryFindAdjustedCoverInCell")]
+    public static class Patch_CoverUtility_ABNoPointBlankFromBelow
+    {
+        private static bool Prepare()
+        {
+            return AccessTools.Method(typeof(CoverUtility), "TryFindAdjustedCoverInCell") != null;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo length = AccessTools.PropertyGetter(typeof(IntVec3),
+                nameof(IntVec3.LengthHorizontal));
+            MethodInfo ours = AccessTools.Method(typeof(ABCombatCover),
+                nameof(ABCombatCover.PointBlankDistance));
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            int swapped = 0;
+            for (int i = 0; i < code.Count; i++)
+            {
+                if ((code[i].opcode == OpCodes.Call || code[i].opcode == OpCodes.Callvirt)
+                    && (code[i].operand as MethodInfo) == length)
+                {
+                    code[i].opcode = OpCodes.Call;
+                    code[i].operand = ours;
+                    swapped++;
+                }
+            }
+            ABCombatCover.pointBlankRuleArmed = swapped == 1;
+            if (swapped != 1)
+            {
+                Log.Warning(ABLog.Tag + " cover: expected exactly one shooter-to-cover distance"
+                    + " read in CoverUtility.TryFindAdjustedCoverInCell, found " + swapped
+                    + ". " + (swapped == 0
+                        ? "Fire from a lower level keeps vanilla's point-blank cover discount."
+                        : "All of them now skip the discount for fire from below; report this."));
+            }
+            return code;
+        }
+    }
+}

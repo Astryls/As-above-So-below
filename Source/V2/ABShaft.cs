@@ -296,6 +296,29 @@ namespace AsAboveSoBelow
             return sol.valid;
         }
 
+        /// <summary>
+        /// The distance a cross-band shot is charged for RANGE: the band-local horizontal plus
+        /// <see cref="VerticalCostPerLevel"/> per level crossed. One formula, used by the
+        /// solver below and by the verb bridge's once-from-the-root range test
+        /// (ABCombatV2.SolveWithLeaning), so a lean-out shot and a straight one can never be
+        /// charged differently for the same pair of positions.
+        ///
+        /// ⚠ RANGE ONLY. Accuracy is deliberately measured on the band-local horizontal
+        /// alone (Patch_ShotReport_ABBandLocalDistance), i.e. exactly as if both stood on one
+        /// level - the parity the operator asked for.
+        /// </summary>
+        public static float CrossBandDistance(ABBandMap bands, IntVec3 root, IntVec3 target)
+        {
+            int bandRoot = bands.BandOf(root);
+            float horizontal = (bands.Translate(target, bandRoot) - root).LengthHorizontal;
+            return LevelCharged(horizontal, Mathf.Abs(bands.BandOf(target) - bandRoot));
+        }
+
+        private static float LevelCharged(float horizontal, int levels)
+        {
+            return horizontal + VerticalCostPerLevel * levels;
+        }
+
         private static long Key(Map map, IntVec3 a, IntVec3 b, bool overhead)
         {
             long ia = map.cellIndices.CellToIndex(a);
@@ -343,7 +366,7 @@ namespace AsAboveSoBelow
             }
 
             int drop = Mathf.Abs(sol.bandDelta);
-            float dist = horizontal + VerticalCostPerLevel * drop;
+            float dist = LevelCharged(horizontal, drop);
             Trace("levels apart " + drop + ", band-local horizontal "
                 + horizontal.ToString("0.0") + " + vertical cost "
                 + (VerticalCostPerLevel * drop).ToString("0.0") + " = " + dist.ToString("0.0")

@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -44,9 +47,140 @@ namespace AsAboveSoBelow
     /// (AIFightEnemies, AIDefendPawn, AIDefendPoint, AIAbilityFight, MetalhorrorFight,
     /// ShamblerFight) bottoms out here, so this is the choke point - the same reasoning that
     /// made GenUI.ThingsUnderMouse the single interception for player targeting.
+    ///
+    /// ⚠⚠ AND IT NOW RUNS VANILLA'S OWN SEARCH, BAND-LOCAL, INSTEAD OF A SUBSTITUTE (card
+    /// #849, "pawns use cover across levels"). The first fix replaced the finder outright
+    /// with "nearest cell that can hit", which meant a raider fighting a pawn on the roof
+    /// never once considered cover, optimal range, the avoid grid or known danger - it
+    /// stepped to the closest firing cell and stood in the open. Every defect of vanilla's
+    /// search across bands is ONE read: <c>req.target.Position</c>, the target's real cell a
+    /// Slot away. So the search is left intact and that read is answered differently:
+    /// <see cref="PositionOf"/> hands back the target carried onto the caster's level for the
+    /// duration of one cross-band search, and the request's validator is narrowed to the
+    /// caster's own level so the search square (which is centred on that carried position and
+    /// can overhang a seam) never offers a cell on another floor. What falls out is vanilla
+    /// exactly: CastPositionPreference's cover-from-target term asks CoverUtility about two
+    /// cells on one level, the optimal-range term measures the true horizontal, and
+    /// CanHitTargetFrom - which still sees the REAL target - asks ABShaft.
+    ///
+    /// The substitute search below survives as the fallback for a vanilla build whose
+    /// methods the transpiler can no longer read.
     /// </summary>
     public static class ABCombatPosition
     {
+        // ------------------------------------------------------------------------------
+        // BAND-LOCAL SCOPE FOR VANILLA'S SEARCH
+        // ------------------------------------------------------------------------------
+
+        /// <summary>The target of the cross-band search in progress on this thread, and
+        /// where it stands once carried onto the caster's level. Null outside a search.</summary>
+        [ThreadStatic]
+        private static Thing scopeTarget;
+
+        [ThreadStatic]
+        private static IntVec3 scopeLocal;
+
+        /// <summary>Set at patch time, one slot per vanilla method (TryFindCastPosition,
+        /// EvaluateCell, CastPositionPreference). The search is band-local only when all three
+        /// had their target-position reads rewritten; anything less would be half band-local,
+        /// so the prefix uses the substitute instead.
+        ///
+        /// ⚠ SLOTS, NOT A COUNT. Harmony re-runs every transpiler on a method each time any
+        /// mod adds a patch to it (Large Pawns postfixes CastPositionPreference), so counting
+        /// transpiler invocations would read 4 or 5 and never equal 3.</summary>
+        private static readonly bool[] armedMethods = new bool[3];
+
+        internal static bool vanillaSearchArmed =>
+            armedMethods[0] && armedMethods[1] && armedMethods[2];
+
+        private static int ArmedCount =>
+            (armedMethods[0] ? 1 : 0) + (armedMethods[1] ? 1 : 0) + (armedMethods[2] ? 1 : 0);
+
+        public static int vanillaSearches;
+
+        /// <summary>
+        /// Drop-in for <c>Thing.get_Position</c> inside CastPositionFinder. The caster's reads
+        /// and every read outside a cross-band search pass straight through.
+        ///
+        /// Public because the rewritten vanilla methods have to call it.
+        /// </summary>
+        public static IntVec3 PositionOf(Thing t)
+        {
+            if (t != null && t == scopeTarget)
+            {
+                return scopeLocal;
+            }
+            return t.Position;
+        }
+
+        public struct ScopeState
+        {
+            public Thing target;
+
+            public IntVec3 local;
+
+            public bool entered;
+        }
+
+        internal static ScopeState Enter(Thing target, IntVec3 local)
+        {
+            ScopeState previous = new ScopeState
+            {
+                target = scopeTarget,
+                local = scopeLocal,
+                entered = true
+            };
+            scopeTarget = target;
+            scopeLocal = local;
+            vanillaSearches++;
+            return previous;
+        }
+
+        internal static void Exit(ScopeState previous)
+        {
+            if (!previous.entered)
+            {
+                return;
+            }
+            scopeTarget = previous.target;
+            scopeLocal = previous.local;
+        }
+
+        /// <summary>Rewrite every <c>Thing.get_Position</c> call in one vanilla method to
+        /// <see cref="PositionOf"/>. Only the call operand changes (and callvirt becomes call,
+        /// since the replacement is static with the same stack shape), so labels, exception
+        /// blocks and other mods' transpiler output survive.</summary>
+        internal static IEnumerable<CodeInstruction> RewritePositionReads(
+            IEnumerable<CodeInstruction> instructions, int slot, string where)
+        {
+            MethodInfo getter = AccessTools.PropertyGetter(typeof(Thing), nameof(Thing.Position));
+            MethodInfo ours = AccessTools.Method(typeof(ABCombatPosition), nameof(PositionOf));
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            int swapped = 0;
+            for (int i = 0; i < code.Count; i++)
+            {
+                if ((code[i].opcode == OpCodes.Callvirt || code[i].opcode == OpCodes.Call)
+                    && (code[i].operand as MethodInfo) == getter)
+                {
+                    code[i].opcode = OpCodes.Call;
+                    code[i].operand = ours;
+                    swapped++;
+                }
+            }
+            armedMethods[slot] = swapped > 0;
+            if (swapped == 0)
+            {
+                Log.Warning(ABLog.Tag + " cast position: no Thing.Position read found in"
+                    + " CastPositionFinder." + where + "; cross-level firing positions fall back"
+                    + " to the nearest-cell search, which ignores cover.");
+            }
+            return code;
+        }
+
+        // ------------------------------------------------------------------------------
+        // THE SUBSTITUTE (fallback only)
+        // ------------------------------------------------------------------------------
+
         /// <summary>How far from its current cell a pawn will look for a firing position on a
         /// cross-band target. Deliberately small: standing still and firing is the correct
         /// answer almost always, because the balcony rule already lets it shoot from anywhere
@@ -62,6 +196,7 @@ namespace AsAboveSoBelow
 
         public static void ResetCounters()
         {
+            vanillaSearches = 0;
             solvedInPlace = 0;
             solvedByStep = 0;
             noPosition = 0;
@@ -69,15 +204,19 @@ namespace AsAboveSoBelow
 
         public static string CounterReport()
         {
-            return "castPos: inPlace=" + solvedInPlace + " stepped=" + solvedByStep
+            return "castPos: vanillaSearches=" + vanillaSearches
+                + (vanillaSearchArmed ? "" : " [vanilla search NOT ARMED, " + ArmedCount
+                    + "/3 methods]")
+                + " | fallback inPlace=" + solvedInPlace + " stepped=" + solvedByStep
                 + " none=" + noPosition;
         }
 
         /// <summary>
-        /// Band-local cast position search. Runs ONLY for a cross-band pair, where vanilla's
-        /// answer is a guaranteed false.
+        /// FALLBACK band-local cast position search: used only when the transpilers above could
+        /// not arm vanilla's own search. Runs ONLY for a cross-band pair.
         ///
-        /// ⚠ NO COVER SCORING, AND THAT IS A DELIBERATE OMISSION RATHER THAN AN OVERSIGHT.
+        /// ⚠ NO COVER SCORING. The original reasoning, kept for the record (it was overruled
+        /// by the operator in the cover pass, and the vanilla search above is the answer):
         /// Vanilla's evaluator weighs cover from the target, distance preference, avoid grids
         /// and reservations, all computed against the target's real cell. Reproducing that in
         /// band-local terms would be a second copy of a long private method - and §14 is
@@ -154,18 +293,26 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// The single interception, prefixed rather than postfixed because vanilla's failure is
-    /// structural: by the time it returns, it has clipped its candidate rect into the target's
-    /// band and there is nothing left to repair.
+    /// The single interception. For a cross-band pair it narrows the request to the caster's
+    /// own level and opens the band-local scope, then lets VANILLA'S search run; the finalizer
+    /// closes the scope whatever happens inside. Only if the transpilers could not arm does it
+    /// fall back to the substitute search and skip vanilla (whose unrewritten body is a
+    /// guaranteed false for a cross-band pair: it clips its candidate square around the
+    /// target's real cell, a Slot away).
     ///
     /// Same-band pairs never enter this code and pay one band compare.
+    ///
+    /// ⚠ <c>ref CastPositionRequest</c> ON A BY-VALUE PARAMETER IS DELIBERATE: Harmony passes
+    /// the argument slot, so the narrowed validator is what vanilla's body receives. The
+    /// caller's own copy of the struct is untouched.
     /// </summary>
     [HarmonyPatch(typeof(CastPositionFinder), nameof(CastPositionFinder.TryFindCastPosition))]
     public static class Patch_CastPositionFinder_ABCrossBand
     {
-        private static bool Prefix(CastPositionRequest newReq, ref IntVec3 dest,
-            ref bool __result)
+        private static bool Prefix(ref CastPositionRequest newReq, ref IntVec3 dest,
+            ref bool __result, out ABCombatPosition.ScopeState __state)
         {
+            __state = default(ABCombatPosition.ScopeState);
             try
             {
                 Pawn caster = newReq.caster;
@@ -185,13 +332,32 @@ namespace AsAboveSoBelow
                 {
                     return true;
                 }
-                if (bands.BandOf(caster.Position) == bands.BandOf(target.Position))
+                int band = bands.BandOf(caster.Position);
+                if (band == bands.BandOf(target.Position))
                 {
-                    return true; // one level: vanilla's search is correct and much better
+                    return true; // one level: vanilla's search, untouched
+                }
+                if (ABCombatPosition.vanillaSearchArmed)
+                {
+                    // The caster's own level, playable rows only. Checked FIRST, ahead of the
+                    // caller's validator, so a cell over the seam costs one compare and never
+                    // reaches a reachability query.
+                    Func<IntVec3, bool> inner = newReq.validator;
+                    newReq.validator = c => bands.BandOf(c) == band && !bands.InGutter(c)
+                        && (inner == null || inner(c));
+                    __state = ABCombatPosition.Enter(target,
+                        bands.Translate(target.Position, band));
+                    if (ABV2Debug.LogCombat)
+                    {
+                        ABV2Debug.Combat("cast position for " + caster.LabelShortCap + " vs "
+                            + target.LabelShortCap + " across bands: vanilla search, target"
+                            + " carried to " + bands.Translate(target.Position, band));
+                    }
+                    return true;
                 }
                 __result = ABCombatPosition.TryFindBandLocalCastPosition(newReq, out dest);
                 ABV2Debug.Combat("cast position for " + caster.LabelShortCap + " vs "
-                    + target.LabelShortCap + " across bands: "
+                    + target.LabelShortCap + " across bands (fallback search): "
                     + (__result ? dest.ToString() : "NONE"));
                 return false;
             }
@@ -200,6 +366,65 @@ namespace AsAboveSoBelow
                 ABGuard.Disable(ABGuard.Combat, e, "V2 cross-band cast position");
             }
             return true;
+        }
+
+        private static void Postfix(CastPositionRequest newReq, IntVec3 dest, bool __result,
+            ABCombatPosition.ScopeState __state)
+        {
+            if (__state.entered && ABV2Debug.LogCombat)
+            {
+                ABV2Debug.Combat("cast position for " + newReq.caster?.LabelShortCap
+                    + " across bands: " + (__result ? dest.ToString() : "NONE"));
+            }
+        }
+
+        /// <summary>The scope is ambient state read by every Thing.Position in the finder; a
+        /// throw anywhere inside must not leave it pointing at this target.</summary>
+        private static void Finalizer(ABCombatPosition.ScopeState __state)
+        {
+            ABCombatPosition.Exit(__state);
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            return ABCombatPosition.RewritePositionReads(instructions, 0, "TryFindCastPosition");
+        }
+    }
+
+    /// <summary>The per-cell half of vanilla's search: range-from-target, reservation,
+    /// danger, and the CanHitTargetFrom call (which keeps the REAL target, because the verb
+    /// is not a Thing.Position read).</summary>
+    [HarmonyPatch(typeof(CastPositionFinder), "EvaluateCell")]
+    public static class Patch_CastPositionFinder_ABEvaluateCellBandLocal
+    {
+        private static bool Prepare()
+        {
+            return AccessTools.Method(typeof(CastPositionFinder), "EvaluateCell") != null;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            return ABCombatPosition.RewritePositionReads(instructions, 1, "EvaluateCell");
+        }
+    }
+
+    /// <summary>The scoring half: cover from the target (CoverUtility, now asked about two
+    /// cells on one level), distance from the caster, and the optimal-range preference.</summary>
+    [HarmonyPatch(typeof(CastPositionFinder), "CastPositionPreference")]
+    public static class Patch_CastPositionFinder_ABPreferenceBandLocal
+    {
+        private static bool Prepare()
+        {
+            return AccessTools.Method(typeof(CastPositionFinder), "CastPositionPreference") != null;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(
+            IEnumerable<CodeInstruction> instructions)
+        {
+            return ABCombatPosition.RewritePositionReads(instructions, 2,
+                "CastPositionPreference");
         }
     }
 }

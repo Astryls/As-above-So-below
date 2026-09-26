@@ -34,7 +34,10 @@ namespace AsAboveSoBelow
                 + " clickThrough=" + ABBelowClickThrough.Enabled);
             sb.AppendLine("  geometry rule: driftPerLevel=" + ABShaft.MaxDriftPerLevel
                 + " verticalCostPerLevel=" + ABShaft.VerticalCostPerLevel);
-            sb.AppendLine("  shaft: " + ABShaft.CounterReport());
+            sb.AppendLine("  shaft: " + ABShaft.CounterReport()
+                + " leanSolves=" + ABCombatV2.leanSolves);
+            sb.AppendLine("  " + ABCombatCover.CounterReport());
+            sb.AppendLine("  " + Patch_ShotReport_ABBandLocalDistance.CounterReport());
             sb.AppendLine("  " + ABCombatAcquisition.CounterReport());
             sb.AppendLine("  " + ABCombatPosition.CounterReport());
             sb.AppendLine("  " + ABCombatTargeting.CounterReport());
@@ -66,6 +69,9 @@ namespace AsAboveSoBelow
         private static void V2ResetCombatCounters()
         {
             ABShaft.ResetCounters();
+            ABCombatV2.leanSolves = 0;
+            ABCombatCover.ResetCounters();
+            Patch_ShotReport_ABBandLocalDistance.ResetCounters();
             ABCombatAcquisition.ResetCounters();
             ABCombatPosition.ResetCounters();
             ABCombatTargeting.ResetCounters();
@@ -157,6 +163,16 @@ namespace AsAboveSoBelow
                     + ", hostile=" + shooter.HostileTo(t) + ")");
                 sb.Append(ABShaft.Explain(map, shooter.Position, t.Position,
                     verb.EffectiveRange, verb.verbProps.EffectiveMinRange(t, shooter), overhead));
+                // The trace above is the root-to-target pair only. The shot itself also tries
+                // lean-out cells at both ends, so print the verdict the verb actually gets.
+                bool shot = ABCombatV2.TrySolve(verb, shooter.Position, t,
+                    out ABShotSolution vs, out IntVec3 src, out IntVec3 dst);
+                sb.AppendLine("    verb verdict with lean-out cells: " + (shot
+                    ? "SHOT from " + src + " at " + dst
+                        + (vs.overhead ? " (overhead)" : " via opening " + vs.opening)
+                        + ", cover " + CoverUtility.CalculateOverallBlockChance(t,
+                            shooter.Position, map).ToStringPercent()
+                    : "no shot"));
             }
             if (examined == 0)
             {
