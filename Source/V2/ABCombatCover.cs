@@ -54,20 +54,24 @@ namespace AsAboveSoBelow
     /// Large Pawns (which re-runs cover per cell of a big pawn from shooterLoc) and VFE
     /// Security (trench cover, position-independent) therefore compose with it untouched.
     ///
-    /// Residual, recorded: vanilla's overall-chance loop skips an adjacent cell that EQUALS
-    /// the shooter's cell. Carried across levels that can match a cell the shooter is only
-    /// under or over - a rooftop shooter directly above the wall a target hugs does not count
-    /// that wall, which is right; a shooter directly beneath a parapet sandbag, firing up
-    /// through an opening elsewhere, does not count that sandbag, which is generous. The
-    /// second needs the shooter indoors under the roof with an opening within the drift cap,
-    /// and it is left as vanilla wrote it.
+    /// Residuals, recorded, both in the shooter's favour and both left as vanilla wrote them:
+    ///   * vanilla's overall-chance loop skips an adjacent cell that EQUALS the shooter's
+    ///     cell. Carried across levels that can match a cell the shooter is only under or
+    ///     over - a rooftop shooter directly above the wall a target hugs does not count that
+    ///     wall, which is right; a shooter directly beneath a parapet sandbag, firing up
+    ///     through an opening elsewhere, does not count that sandbag, which is generous.
+    ///   * when the carried column lands ON the target's cell (shooter directly beneath or
+    ///     above it, firing through a lean-out cell's column), vanilla's `shooterLoc == cell`
+    ///     guard gives the target no cover at all: there is no bearing to measure.
+    /// Both need the shooter under or over the target with an opening within the drift cap.
     /// </summary>
     public static class ABCombatCover
     {
         /// <summary>Set for the duration of one CoverUtility call whose shooter stands on a
-        /// LOWER level than its target. Read by the transpiled point-blank test.
-        /// ThreadStatic because CoverUtility is reached from threaded target finders in
-        /// optimisation mods, and a torn flag would silently skew somebody else's cover.</summary>
+        /// LOWER level than its target (and inherited by cover calls nested inside it). Read
+        /// by the transpiled point-blank test. ThreadStatic because CoverUtility is reached
+        /// from threaded target finders in optimisation mods, and a torn flag would silently
+        /// skew somebody else's cover.</summary>
         [ThreadStatic]
         private static bool fromBelow;
 
@@ -99,8 +103,14 @@ namespace AsAboveSoBelow
         /// </summary>
         internal static bool Enter(LocalTargetInfo target, ref IntVec3 shooterLoc, Map map)
         {
+            // ⚠ THE INHERITED FLAG IS LEFT ALONE ON EVERY EARLY RETURN. A cover call nested
+            // inside a cover call comes from a patch on that same query - Large Pawns' postfix
+            // re-asks CoverUtility per cell of a big target, handing it the shooterLoc we
+            // already carried onto the target's level - and it must inherit "from below", or
+            // the discount comes back for every large pawn shot from a lower floor while the
+            // counter says the rule fired. Exit restores the saved value, which is what keeps
+            // the flag confined to the outer call.
             bool previous = fromBelow;
-            fromBelow = false;
             if (map == null || !target.IsValid || !ABCombatV2.Enabled)
             {
                 return previous;
@@ -117,8 +127,21 @@ namespace AsAboveSoBelow
             }
             int bandTarget = bands.BandOf(cell);
             int bandShooter = bands.BandOf(shooterLoc);
-            if (bandTarget == bandShooter || bands.InGutter(cell) || bands.InGutter(shooterLoc))
+            if (bands.InGutter(cell) || bands.InGutter(shooterLoc))
             {
+                return previous;
+            }
+            if (bandTarget == bandShooter)
+            {
+                // One level as asked - but the AI's firing-position search asks it that way
+                // ON PURPOSE: it carries its enemy onto the caster's level before scoring
+                // cover (ABCombatPosition), so an enemy on a lower floor arrives here looking
+                // like a same-floor one. Without this the search would value a parapet cell
+                // at a third of the cover the hit roll then gives it.
+                if (ABCombatPosition.ScopeEnemyBelow(shooterLoc))
+                {
+                    fromBelow = true;
+                }
                 return previous;
             }
             shooterLoc = bands.Translate(shooterLoc, bandTarget);

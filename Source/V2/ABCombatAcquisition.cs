@@ -129,6 +129,9 @@ namespace AsAboveSoBelow
         [ThreadStatic]
         private static List<Candidate> tmpCandidates;
 
+        [ThreadStatic]
+        private static List<IAttackTarget> tmpPotential;
+
         public static IAttackTarget FindCrossBandTarget(IAttackTargetSearcher searcher,
             TargetScanFlags flags, Predicate<Thing> validator, float minDistance,
             float maxDistance, IntVec3 locus, float maxTravelRadiusFromLocus,
@@ -146,6 +149,10 @@ namespace AsAboveSoBelow
             {
                 return null;
             }
+            // Vanilla's onlyRanged forces its ranged branch for a searcher whose verb would
+            // otherwise send it to the melee search. Across levels there is no melee branch
+            // at all (OwnsPair refuses melee verbs), so the verb test below is the whole of
+            // that decision and onlyRanged has nothing left to change.
             Verb verb = searcher.CurrentEffectiveVerb;
             if (verb == null || verb.verbProps == null || verb.verbProps.IsMeleeAttack)
             {
@@ -160,11 +167,32 @@ namespace AsAboveSoBelow
             }
             IntVec3 root = searcherThing.Position;
             int rootBand = bands.BandOf(root);
-            List<IAttackTarget> candidates = map.attackTargetsCache.GetPotentialTargetsFor(searcher);
-            if (candidates == null || candidates.Count == 0)
+            // Vanilla's LOSBlockableByGas, searcher half: standing in blind smoke with a scan
+            // that needs line of sight sees nothing on any level. Decided before the loop so
+            // it neither walks the candidates nor reads as N flag rejections.
+            if ((flags & TargetScanFlags.LOSBlockableByGas) != TargetScanFlags.None
+                && (flags & TargetScanFlags.NeedLOSToAll) != TargetScanFlags.None
+                && !IgnoresAccuracyMaluses(verb)
+                && root.AnyGas(map, GasType.BlindSmoke))
             {
                 return null;
             }
+            // ⚠ COPIED, AS VANILLA COPIES IT. GetPotentialTargetsFor clears and refills ONE
+            // shared list per call; the loop below calls out to validators, reachability, the
+            // solver and CoverUtility, and any of those that queried the cache again would
+            // rewrite the list under the loop - skipped or doubled candidates, no exception.
+            List<IAttackTarget> shared = map.attackTargetsCache.GetPotentialTargetsFor(searcher);
+            if (shared == null || shared.Count == 0)
+            {
+                return null;
+            }
+            if (tmpPotential == null)
+            {
+                tmpPotential = new List<IAttackTarget>();
+            }
+            List<IAttackTarget> candidates = tmpPotential;
+            candidates.Clear();
+            candidates.AddRange(shared);
 
             scans++;
             // ⚠ THESE ARRIVE ALREADY CLAMPED now that the hook is on BestAttackTarget: its
@@ -175,10 +203,6 @@ namespace AsAboveSoBelow
             float maxRange = Mathf.Min(maxDistance, verb.EffectiveRange);
             Lord lord = searcherPawn?.GetLord();
             bool onlyTargetMachines = verb.IsEMP();
-            bool gasBlocks = (flags & TargetScanFlags.LOSBlockableByGas) != TargetScanFlags.None
-                && (flags & TargetScanFlags.NeedLOSToAll) != TargetScanFlags.None
-                && !IgnoresAccuracyMaluses(verb)
-                && root.AnyGas(map, GasType.BlindSmoke);
 
             if (tmpCandidates == null)
             {
@@ -209,7 +233,7 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                if (gasBlocks || !PassesFlags(searcher, searcherThing, lord, searcherPawn, t,
+                if (!PassesFlags(searcher, searcherThing, lord, searcherPawn, t,
                         target, flags, onlyTargetMachines, verb, canBashDoors, canBashFences))
                 {
                     rejectedByFlags++;
@@ -253,6 +277,7 @@ namespace AsAboveSoBelow
             }
             IAttackTarget best = PickByScore(shootable, bestScore);
             shootable.Clear();
+            candidates.Clear();
             if (best != null)
             {
                 found++;

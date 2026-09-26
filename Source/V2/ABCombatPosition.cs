@@ -72,13 +72,21 @@ namespace AsAboveSoBelow
         // BAND-LOCAL SCOPE FOR VANILLA'S SEARCH
         // ------------------------------------------------------------------------------
 
-        /// <summary>The target of the cross-band search in progress on this thread, and
-        /// where it stands once carried onto the caster's level. Null outside a search.</summary>
-        [ThreadStatic]
+        /// <summary>The target of the cross-band search in progress, and where it stands once
+        /// carried onto the caster's level. Null outside a search.
+        ///
+        /// ⚠ PLAIN STATICS, NOT [ThreadStatic], ON PURPOSE. After the transpilers every
+        /// Thing.Position read in the finder calls PositionOf - every AI search in the game,
+        /// flat maps included - and a thread-local lookup there is paid several times per
+        /// evaluated cell. CastPositionFinder keeps its own search state (req, bestSpot) in
+        /// plain statics, so it is main-thread-only by construction and so is this.</summary>
         private static Thing scopeTarget;
 
-        [ThreadStatic]
         private static IntVec3 scopeLocal;
+
+        /// <summary>True when the target of the search in progress stands on a LOWER level
+        /// than the caster: its fire comes from below.</summary>
+        private static bool scopeEnemyBelow;
 
         /// <summary>Set at patch time, one slot per vanilla method (TryFindCastPosition,
         /// EvaluateCell, CastPositionPreference). The search is band-local only when all three
@@ -119,19 +127,23 @@ namespace AsAboveSoBelow
 
             public IntVec3 local;
 
+            public bool enemyBelow;
+
             public bool entered;
         }
 
-        internal static ScopeState Enter(Thing target, IntVec3 local)
+        internal static ScopeState Enter(Thing target, IntVec3 local, bool enemyBelow)
         {
             ScopeState previous = new ScopeState
             {
                 target = scopeTarget,
                 local = scopeLocal,
+                enemyBelow = scopeEnemyBelow,
                 entered = true
             };
             scopeTarget = target;
             scopeLocal = local;
+            scopeEnemyBelow = enemyBelow;
             vanillaSearches++;
             return previous;
         }
@@ -144,6 +156,22 @@ namespace AsAboveSoBelow
             }
             scopeTarget = previous.target;
             scopeLocal = previous.local;
+            scopeEnemyBelow = previous.enemyBelow;
+        }
+
+        /// <summary>
+        /// Asked by ABCombatCover for a same-level cover query: is this the search's carried
+        /// enemy, and does its real fire come from below? CastPositionPreference scores cover
+        /// against the CARRIED position, so without this the from-below rule would apply to
+        /// the hit roll and not to the choice of where to stand.
+        ///
+        /// Main thread only, because the scope is (see above): a worker thread's cover query
+        /// can never be part of a search.
+        /// </summary>
+        internal static bool ScopeEnemyBelow(IntVec3 shooterLoc)
+        {
+            return scopeTarget != null && scopeEnemyBelow && shooterLoc == scopeLocal
+                && UnityData.IsInMainThread;
         }
 
         /// <summary>Rewrite every <c>Thing.get_Position</c> call in one vanilla method to
@@ -346,7 +374,8 @@ namespace AsAboveSoBelow
                     newReq.validator = c => bands.BandOf(c) == band && !bands.InGutter(c)
                         && (inner == null || inner(c));
                     __state = ABCombatPosition.Enter(target,
-                        bands.Translate(target.Position, band));
+                        bands.Translate(target.Position, band),
+                        bands.BandOf(target.Position) < band);
                     if (ABV2Debug.LogCombat)
                     {
                         ABV2Debug.Combat("cast position for " + caster.LabelShortCap + " vs "

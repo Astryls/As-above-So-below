@@ -128,9 +128,11 @@ namespace AsAboveSoBelow
         [ThreadStatic]
         private static List<IntVec3> tmpDests;
 
-        // Observe-only, for `AB2: combat report`: shots that only exist because someone
-        // leaned. If this stays zero through a firefight at a battlement, the enumeration is
-        // not being reached.
+        // Observe-only, for `AB2: combat report`: cross-band shoot lines (validations and
+        // casts alike) that resolved through a lean-out cell at either end. Counted in the
+        // shoot-line patch only, so probes, overlays and report re-solves do not inflate it.
+        // If this stays zero through a firefight at a battlement, the enumeration is not
+        // being reached.
         public static int leanSolves;
 
         /// <summary>
@@ -255,10 +257,6 @@ namespace AsAboveSoBelow
                         sol = found;
                         source = src;
                         dest = dst;
-                        if (src != root || dst != targ.Cell)
-                        {
-                            leanSolves++;
-                        }
                         return true;
                     }
                 }
@@ -420,6 +418,10 @@ namespace AsAboveSoBelow
                     // The ends the solution was found between, as vanilla returns them: a
                     // lean-out cell as the Source, a target's lean-out cell as the Dest.
                     resultingLine = new ShootLine(source, dest);
+                    if (source != root || dest != targ.Cell)
+                    {
+                        ABCombatV2.leanSolves++;
+                    }
                     __result = true;
                     return false;
                 }

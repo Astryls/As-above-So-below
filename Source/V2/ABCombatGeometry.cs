@@ -108,8 +108,16 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(ShotReport), nameof(ShotReport.HitReportFor))]
     public static class Patch_ShotReport_ABBandLocalDistance
     {
-        private static readonly FieldInfo GasField =
-            AccessTools.Field(typeof(ShotReport), "factorFromCoveringGas");
+        /// <summary>By-ref access to the private smoke factor: no boxing, no reflection per
+        /// report (the tooltip builds one every frame). Null if a future build renames the
+        /// field; the smoke re-walk then stands down and the distance swap is unaffected.</summary>
+        private static readonly AccessTools.StructFieldRef<ShotReport, float> GasRef = MakeGasRef();
+
+        private static AccessTools.StructFieldRef<ShotReport, float> MakeGasRef()
+        {
+            FieldInfo f = AccessTools.Field(typeof(ShotReport), "factorFromCoveringGas");
+            return f == null ? null : AccessTools.StructFieldRefAccess<ShotReport, float>(f);
+        }
 
         [ThreadStatic]
         private static Map scopeMap;
@@ -133,11 +141,6 @@ namespace AsAboveSoBelow
         {
             localizedReports = 0;
             smokeRewalks = 0;
-        }
-
-        private static bool Prepare()
-        {
-            return GasField != null;
         }
 
         /// <summary>
@@ -222,7 +225,14 @@ namespace AsAboveSoBelow
             try
             {
                 Map map = scopeMap;
-                if (map == null || verb == null || !target.IsValid)
+                if (map == null || verb == null || !target.IsValid || GasRef == null)
+                {
+                    return;
+                }
+                // Vanilla counts smoke only when TryFindShootLineFromTo(caster.Position,
+                // target) found a line, range included, and writes an Invalid line when it
+                // did not. Out of range therefore means factor 1, as on one floor.
+                if (!__result.ShootLine.Source.IsValid)
                 {
                     return;
                 }
@@ -264,9 +274,7 @@ namespace AsAboveSoBelow
                         || LineHasSmoke(map, bands.Translate(sol.opening, bandTo), dest);
                 }
                 smokeRewalks++;
-                object boxed = __result;
-                GasField.SetValue(boxed, smoke ? 0.7f : 1f);
-                __result = (ShotReport)boxed;
+                GasRef(ref __result) = smoke ? 0.7f : 1f;
             }
             catch (Exception e)
             {
@@ -280,13 +288,11 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>Vanilla's test, on one band-local segment: any blind smoke on the
-        /// ShootLine's points.</summary>
+        /// ShootLine's points, both ends included. A one-cell segment (a shooter standing on
+        /// the opening's own column) is that one cell, exactly as vanilla counts smoke on the
+        /// shooter's own cell.</summary>
         private static bool LineHasSmoke(Map map, IntVec3 from, IntVec3 to)
         {
-            if (from == to)
-            {
-                return false;
-            }
             foreach (IntVec3 c in new ShootLine(from, to).Points())
             {
                 if (c.InBounds(map) && c.AnyGas(map, GasType.BlindSmoke))
