@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "In-game test of the combat parity pass (builds 0060-0064): cover, leaning and cast positions across levels.",
+      "cause": "Test run #5 paused: map generated clean, combat not exercised yet. Operator hit god-mode ladders not linking; fixing that first."
+    },
+    {
+      "symptom": "Vanilla combat parity across levels: shooting up through openings and cover (vanilla CoverUtility) resolving across levels; CE compat follows after",
+      "cause": "Combat parity built (0060-0064): cover across levels, no point-blank discount from below, vanilla leaning, band-local cast positions, acquisition parity (#334), Large Pawns bridge. #849/#334 in Testing, not run in game yet."
+    },
+    {
       "symptom": "Sky-level mountain top: rock tile on every ledge cell (option 3), rock fill under rim tiles so rounded corners show the drop, plateau fade drawn above the tile.",
       "cause": "#830 verified in run #12 (build 0054): south filler stretch removes the rock corner squares, stone border kept before plateaus, no plateau over built ruins. Unreleased.",
       "version": "1.5.5"
@@ -48,16 +56,6 @@
     {
       "symptom": "Fixing the three defects in AB2: why is this pawn stuck: hardcoded refusal reason, a same-band verdict on cross-band pairs, and printing the pawn's neighbours instead of the destination's.",
       "cause": "Stuck probe fixed at build 0032: it asks the router for the real refusal reason, no longer calls a cross-band NOT FOUND \"the re-issue loop\", and prints the destination's neighbours with island ids instead of the pawn's.",
-      "version": "1.5.3"
-    },
-    {
-      "symptom": "Run #7 on build 0031: one cross-band mining refusal is all it takes to settle #787, now that the anchor islands are printed alongside the islands sought.",
-      "cause": "#787 mechanism found: the planner drops its only link because the destination-leg probe fails, while the island flood calls that target touchable from the ladder's island. Root cause unnamed, four theories dead. Fix the probe next.",
-      "version": "1.5.3"
-    },
-    {
-      "symptom": "Adding the missing log line to the Smarter Deconstruction roof-scan clamp, then one run to settle #782, #783 and #787 together.",
-      "cause": "Roof-scan clamp now reports itself, confirmed running in run #6 but never at a seam (#783). #787 narrowed to one branch: all 12 refusals are \"no link chain\". Build 0031 prints the anchor islands to name it.",
       "version": "1.5.3"
     }
   ]

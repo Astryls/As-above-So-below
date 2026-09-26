@@ -1,6 +1,20 @@
 Changelog
 As above, So below II
 
+## 1.5.6 - unreleased
+
+Fixed
+- Cover works between levels. A pawn behind sandbags, walls or embrasures is protected from fire coming up from the level below or down from the level above, with the same angles and block chances as on one floor, and the hit chance tooltip lists that cover. Every shot between levels used to ignore cover completely.
+- A shooter on a lower level gets no point blank bonus against cover a storey above it. Vanilla weakens cover when the shooter stands right beside it, so a raider at the foot of your wall used to shoot past your parapet as if standing on it.
+- Pawns lean out around a wall end or a battlement gap to fire at another level, and can be hit where they lean out, as on one floor. A pawn beside a wall at the edge of a level used to be unable to shoot down and impossible to shoot back.
+- Shots between levels apply Ideology's lit and dark accuracy modifiers and the weather penalty when either end is outdoors. Both were skipped. Blind smoke now counts along the path the round actually flies.
+- AI pawns fighting an enemy on another level pick firing positions the vanilla way: behind cover facing the enemy, near their weapon's best range, away from known danger. They used to take the nearest cell with a line of fire and stand in the open.
+- AI pawns count their cover against an enemy on another level when deciding whether to hold position and keep shooting.
+- Target choice across levels follows vanilla's rules. Player turrets no longer open up on raiders in unexplored areas, EMP weapons skip flesh targets, pawns ignore lit explosives, and the pick weighs distance, cover and who is shooting at them instead of taking the nearest.
+- With Large Pawns, a big pawn shot from another level no longer counts as fully covered by the walls under the shooter's feet.
+
+All of it works in existing saves.
+
 ## 1.5.4 - 2026-09-25
 
 Fixed

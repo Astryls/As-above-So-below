@@ -157,10 +157,34 @@ namespace AsAboveSoBelow
 
         /// <summary>Scenery placed by something that does not know levels exist. Faction-owned
         /// things are excluded: they belong to somebody, and somebody's property is not
-        /// scenery.</summary>
+        /// scenery. So is anything this mod derives onto a chosen level on purpose.</summary>
         internal static bool IsLooseDecoration(Thing t)
         {
-            return t != null && t.Faction == null && RestsOnGround(t);
+            return t != null && t.Faction == null && !IsDerivedLevelSpawn(t)
+                && RestsOnGround(t);
+        }
+
+        /// <summary>
+        /// Things WE spawn onto a specific level because another thing asked for it: the far
+        /// end of a link (Building_ABStairs2.EstablishEnd) and a column's carrier on the cell
+        /// above (Building_ABColumn.EnsureCarrierAt). Their level IS their meaning, so the
+        /// decoration rule must never move them, whoever owns them.
+        ///
+        /// ⚠ THE FACTION GATE ABOVE DID NOT COVER THEM, AND THAT WAS THE "GOD MODE LADDERS
+        /// DO NOT CONNECT" REPORT. The comment on the window promised that dev placement
+        /// during the tick-0 pause behaves normally, and for the thing the player placed it
+        /// does (Designator_Build sets the player faction before spawning). But the far end
+        /// was spawned unfactioned and given its faction AFTER GenSpawn returned, and
+        /// carriers never have one. So a ladder placed in god mode before the first unpause
+        /// had its far end relocated onto the surface band, which put it on the placed
+        /// ladder's own cell, where WipeMode.Vanish destroyed the ladder the player had just
+        /// built. Player.log: "Decoration spawn moved to the surface band: AB2_LadderDown
+        /// (76, 0, 412) -> (76, 0, 220)". Normal construction never met it because a frame
+        /// cannot finish on the tick the map was made.
+        /// </summary>
+        internal static bool IsDerivedLevelSpawn(Thing t)
+        {
+            return t is Building_ABStairs2 || ABColumnNetworks.IsCarrier(t.def);
         }
 
         /// <summary>

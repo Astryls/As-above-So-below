@@ -365,6 +365,17 @@ namespace AsAboveSoBelow
                 try
                 {
                     Thing t = ThingMaker.MakeThing(cpDef, Stuff ?? GenStuff.DefaultStuffFor(cpDef));
+                    // Owned BEFORE it spawns, as vanilla's own god-mode placement does. Every
+                    // spawn-time consumer (lister registration, ABAirSpawnGuard's decoration
+                    // window, other mods' GenSpawn prefixes) then sees the far end as the
+                    // player's building rather than as unowned scenery. Setting it after the
+                    // spawn is what let the tick-0 decoration rule move a god-mode ladder's far
+                    // end onto the placed ladder and wipe it (see ABAirSpawnGuard
+                    // .IsDerivedLevelSpawn, which also exempts link ends outright).
+                    if (Faction != null)
+                    {
+                        t.SetFactionDirect(Faction);
+                    }
                     // ROTATION MUST MATCH THIS END. GenAdj.AdjustForRotation shifts a
                     // building's OccupiedRect by a cell for any EVEN dimension:
                     //     if (size.x % 2 == 0) center.x += num;
@@ -383,10 +394,6 @@ namespace AsAboveSoBelow
                     // rotation as an invariant; this is the line that makes it true.
                     cp = (Building_ABStairs2)GenSpawn.Spawn(t, farCell, map, Rotation,
                         WipeMode.Vanish);
-                    if (Faction != null)
-                    {
-                        cp.SetFaction(Faction);
-                    }
                 }
                 finally
                 {
