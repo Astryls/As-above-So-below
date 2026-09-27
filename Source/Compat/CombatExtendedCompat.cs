@@ -238,6 +238,17 @@ namespace AsAboveSoBelow
             tTurretCE = AccessTools.TypeByName("CombatExtended.Building_TurretGunCE");
             tFireArcCE = AccessTools.TypeByName("CombatExtended.CompFireArc");
             tProjectilePropsCE = AccessTools.TypeByName("CombatExtended.ProjectilePropertiesCE");
+            Type tCEUtility = AccessTools.TypeByName("CombatExtended.CE_Utility");
+            if (tCEUtility != null)
+            {
+                mBoundsFor = AccessTools.Method(tCEUtility, "GetBoundsFor",
+                    new[] { typeof(Thing) });
+                if (mBoundsFor != null && (!mBoundsFor.IsStatic
+                    || mBoundsFor.ReturnType != typeof(Bounds)))
+                {
+                    mBoundsFor = null;
+                }
+            }
             if (tShiftVecReport != null)
             {
                 fCover = AccessTools.Field(tShiftVecReport, "cover");
@@ -670,6 +681,61 @@ namespace AsAboveSoBelow
             public float oldHeight;
 
             public float newHeight;
+
+            /// <summary>CE's vertical miss at the target, moved onto the ground along the
+            /// bearing (positive: the round would have passed over, so it lands beyond).</summary>
+            public float alongBearing;
+        }
+
+        /// <summary>Cap on <see cref="Remap.alongBearing"/>. A vertical miss big enough to hit
+        /// it is a wild shot anyway; the cap only stops a pathological angle from sending a
+        /// round down half a map away.</summary>
+        internal const float MaxCeilingMiss = 6f;
+
+        /// <summary>CE_Utility.GetBoundsFor(Thing): the collision box CE tests rounds against.
+        /// Held as a MethodInfo so no CE type appears in a signature.</summary>
+        internal static MethodInfo mBoundsFor;
+
+        internal static bool TryTargetBounds(LocalTargetInfo t, Map map, out Bounds box)
+        {
+            box = default(Bounds);
+            if (mBoundsFor == null || !t.HasThing || t.Thing == null || !t.Thing.Spawned
+                || t.Thing.Map != map)
+            {
+                return false;
+            }
+            try
+            {
+                box = (Bounds)mBoundsFor.Invoke(null, new object[] { t.Thing });
+            }
+            catch (Exception e)
+            {
+                // Stand the lookup down for the session: the ceiling entry still works on
+                // the 1:1 mapping and the MinCeilingRun floor, just without the box.
+                mBoundsFor = null;
+                ABLog.Dev("CE bridge: GetBoundsFor threw (" + e.GetType().Name
+                    + "), ceiling entries continue without the target's collision box.");
+                return false;
+            }
+            return box.size.sqrMagnitude > 0f;
+        }
+
+        /// <summary>Height of a CE round at horizontal distance <paramref name="x"/> from
+        /// where it was launched: the parabola <see cref="TryBallisticAngle"/> inverts, or a
+        /// straight line for an instant or weightless round.</summary>
+        internal static float HeightAt(bool straight, float g, float speed, float h0,
+            float angle, float x)
+        {
+            float y = h0 + x * Mathf.Tan(angle);
+            if (!straight)
+            {
+                float vc = speed * Mathf.Cos(angle);
+                if (vc > 0.001f)
+                {
+                    y -= g * x * x / (2f * vc * vc);
+                }
+            }
+            return y;
         }
 
         /// <summary>CE's wall height (<c>CollisionVertical.WallCollisionHeight</c>), which is
@@ -772,54 +838,99 @@ namespace AsAboveSoBelow
             }
             r.oldHeight = shotHeight;
             r.newHeight = shotHeight;
-            float bearing = shotRotation;
+            float g = 0f;
+            if (pGravityPerWidth != null && proj.def?.projectile != null
+                && tProjectilePropsCE != null
+                && tProjectilePropsCE.IsInstanceOfType(proj.def.projectile))
+            {
+                g = (float)pGravityPerWidth.GetValue(proj.def.projectile, null);
+            }
+            // A weightless round flies a straight line, and the straight-line angle is exact
+            // for it; without this the ballistic formula refuses g = 0 and the round kept an
+            // uncorrected angle (review 72, note 3).
+            bool straight = instant || g <= 0f;
+            float targetHeight = fIntendedTargetHeight != null
+                ? (float)fIntendedTargetHeight.GetValue(proj)
+                : 0f;
+            float angleIn = shotAngle;
+            Vector2 dir = FlightDir(shotRotation);
             if (r.viaOpening && bandTo < bandFrom)
             {
                 r.fromCeiling = true;
                 r.newHeight = CeilingHeight;
+                // CE's over/under lives only in the launch angle: sway, vertical spread and
+                // the range-estimate error. From gun height that angle carries the round over
+                // or under the target; from the ceiling on a steep descent the same angle
+                // barely moves where it lands, so shots from above would hit on the lateral
+                // spread alone (review 72). The vertical miss at the target's distance is
+                // turned into a miss along the bearing instead, at the target's own width to
+                // height ratio, so a shot that would have cleared the head at level lands
+                // behind the target and one that would have hit the chest still hits. The
+                // ratio keeps CE's vertical hit chance for a centre-aimed shot; mapping 1:1
+                // at the crossing distance would have turned every tall target's near miss
+                // into several cells of overshoot.
+                bool haveBox = TryTargetBounds(intended, map, out Bounds box);
+                float over = HeightAt(straight, g, shotSpeed, r.oldHeight, angleIn, r.oldDist)
+                    - targetHeight;
+                float ratio = 1f;
+                if (haveBox && box.extents.y > 0.01f)
+                {
+                    float across = Mathf.Abs(dir.x) * box.extents.x
+                        + Mathf.Abs(dir.y) * box.extents.z;
+                    ratio = across / box.extents.y;
+                }
+                r.alongBearing = Mathf.Clamp(over * ratio, -MaxCeilingMiss, MaxCeilingMiss);
+                aimThere += dir * r.alongBearing;
                 if ((aimThere - newOrigin).magnitude < MinCeilingRun)
                 {
-                    newOrigin = aimThere - FlightDir(bearing) * MinCeilingRun;
+                    newOrigin = aimThere - dir * MinCeilingRun;
                     r.pulledBack = true;
+                }
+                // A target taller than the ceiling or wider than a cell (a thrumbo, a big
+                // mech, a flyer) can still hold the entry point inside its collision box, and
+                // CE counts a round that STARTS inside a box as a hit (review 72, should 1).
+                if (haveBox)
+                {
+                    Bounds grown = box;
+                    grown.Expand(0.1f);
+                    for (int i = 0; i < 40
+                        && grown.Contains(new Vector3(newOrigin.x, CeilingHeight, newOrigin.y));
+                        i++)
+                    {
+                        newOrigin -= dir * 0.25f;
+                        r.pulledBack = true;
+                    }
                 }
             }
             r.newDist = (aimThere - newOrigin).magnitude;
             if (r.viaOpening && r.newDist > 0.05f)
             {
                 shotRotation = RotationOf(aimThere - newOrigin);
-                float g = 0f;
-                if (pGravityPerWidth != null && proj.def?.projectile != null
-                    && tProjectilePropsCE != null
-                    && tProjectilePropsCE.IsInstanceOfType(proj.def.projectile))
-                {
-                    g = (float)pGravityPerWidth.GetValue(proj.def.projectile, null);
-                }
-                float targetHeight = fIntendedTargetHeight != null
-                    ? (float)fIntendedTargetHeight.GetValue(proj)
-                    : 0f;
                 float dhBefore = targetHeight - r.oldHeight;
-                float dhAfter = targetHeight - r.newHeight;
-                if (TryBallisticAngle(instant, g, shotSpeed, r.oldDist, dhBefore,
+                if (r.fromCeiling)
+                {
+                    // The miss is in the aim point now, so the angle is the exact one that
+                    // reaches it from the ceiling, with nothing added.
+                    if (TryBallisticAngle(straight, g, shotSpeed, r.newDist,
+                            targetHeight - CeilingHeight, out float exact))
+                    {
+                        shotAngle = exact;
+                    }
+                    else
+                    {
+                        // Only a non-positive launch speed gets here. Keep the gun-height
+                        // entry rather than a ceiling round at a gun-height angle, which
+                        // would sail on for the whole original distance.
+                        r.fromCeiling = false;
+                        r.newHeight = r.oldHeight;
+                    }
+                }
+                else if (TryBallisticAngle(straight, g, shotSpeed, r.oldDist, dhBefore,
                         out float before)
-                    && TryBallisticAngle(instant, g, shotSpeed, r.newDist, dhAfter,
+                    && TryBallisticAngle(straight, g, shotSpeed, r.newDist, dhBefore,
                         out float after))
                 {
                     shotAngle += after - before;
-                }
-                else if (r.fromCeiling)
-                {
-                    // No angle that reaches the aim point from the ceiling: keep the old
-                    // gun-height entry rather than launch a ceiling round at a gun-height
-                    // angle, which would sail on for the whole original distance.
-                    r.fromCeiling = false;
-                    r.newHeight = r.oldHeight;
-                    if (TryBallisticAngle(instant, g, shotSpeed, r.oldDist, dhBefore,
-                            out float b2)
-                        && TryBallisticAngle(instant, g, shotSpeed, r.newDist, dhBefore,
-                            out float a2))
-                    {
-                        shotAngle += a2 - b2;
-                    }
                 }
             }
             else if (r.fromCeiling)
@@ -1375,7 +1486,9 @@ namespace AsAboveSoBelow
                             ? ", enters at the ceiling (height " + r.oldHeight.ToString("0.00")
                                 + " -> " + r.newHeight.ToString("0.00") + ", angle "
                                 + (angleBefore * Mathf.Rad2Deg).ToString("0.0") + " -> "
-                                + (angle * Mathf.Rad2Deg).ToString("0.0") + " deg"
+                                + (angle * Mathf.Rad2Deg).ToString("0.0") + " deg, vertical miss "
+                                + r.alongBearing.ToString("+0.00;-0.00;0.00")
+                                + " along the bearing"
                                 + (r.pulledBack ? ", pulled back along the bearing" : "")
                                 + ")"
                             : ""));
