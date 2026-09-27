@@ -682,8 +682,9 @@ namespace AsAboveSoBelow
             /// target's level at the hole in its ceiling.</summary>
             public bool fromCeiling;
 
-            /// <summary>The entry point was pulled back along the shooter's bearing because
-            /// the hole was (almost) directly over the aim point.</summary>
+            /// <summary>The entry point was pulled back (along the shooter's bearing, then the
+            /// flight line) because the hole was (almost) directly over the aim point or over
+            /// the target's box.</summary>
             public bool pulledBack;
 
             public float oldHeight;
@@ -691,7 +692,8 @@ namespace AsAboveSoBelow
             public float newHeight;
 
             /// <summary>CE's vertical miss at the target, moved onto the ground along the
-            /// bearing (positive: the round would have passed over, so it lands beyond).</summary>
+            /// round's flight line (positive: the round would have passed over, so it lands
+            /// beyond).</summary>
             public float alongBearing;
 
             /// <summary>Ceiling entries only: entry to the target's own position, the
@@ -699,9 +701,10 @@ namespace AsAboveSoBelow
             public float runToTarget;
         }
 
-        /// <summary>Cap on <see cref="Remap.alongBearing"/>. A vertical miss big enough to hit
-        /// it is a wild shot anyway; the cap only stops a pathological angle from sending a
-        /// round down half a map away.</summary>
+        /// <summary>Cap on <see cref="Remap.alongBearing"/> per cell of run (at least one), so a
+        /// capped shot crosses the target at the same fraction of the drop whatever the run;
+        /// raised further when needed to clear a tall target's box. A vertical miss big enough
+        /// to reach it is a wild shot anyway.</summary>
         internal const float MaxCeilingMiss = 6f;
 
         /// <summary>CE_Utility.GetBoundsFor(Thing): the collision box CE tests rounds against.
@@ -985,15 +988,35 @@ namespace AsAboveSoBelow
                     pulled = true;
                 }
             }
-            float run = (aim - entry).magnitude;
             float hw = haveBox
                 ? Mathf.Abs(flight.x) * box.extents.x + Mathf.Abs(flight.y) * box.extents.z
                 : 0f;
+            // The loop above only fires when the entry height is inside the box. A target
+            // shorter than the ceiling but wider than the run (a 2x2 turret, a large pawn)
+            // leaves the entry over its footprint, the near face BEHIND the entry, and every
+            // low miss descending through the top face as a hit (review 76). Step the entry
+            // off the footprint along the flight.
+            if (haveBox && (aim - entry).magnitude < hw + 0.1f)
+            {
+                entry = aim - flight * (hw + 0.1f);
+                pulled = true;
+            }
+            float run = (aim - entry).magnitude;
             float over = HeightAt(straight, g, shotSpeed, r.oldHeight, angleIn, r.oldDist)
                 - targetHeight;
             // Scaled with the run so a capped shot always crosses the target at the same
             // fraction of the drop (6/7 of it at most), whatever the run.
             float cap = MaxCeilingMiss * Mathf.Max(1f, run);
+            if (haveBox)
+            {
+                // A capped shot must still clear the box top at the far face, or a shot CE
+                // missed high becomes a hit on a tall target aimed at a low point.
+                float eTop = box.max.y - targetHeight;
+                if (eTop > 0f && eTop < drop * 0.95f)
+                {
+                    cap = Mathf.Max(cap, (run * eTop + drop * hw) / (drop - eTop) + 0.25f);
+                }
+            }
             float along;
             if (over >= drop * 0.95f)
             {
@@ -1008,6 +1031,10 @@ namespace AsAboveSoBelow
                 along = (run * over - drop * hw) / (drop - over);
             }
             along = Mathf.Clamp(along, -(run - 0.1f), cap);
+            if (float.IsNaN(along) || float.IsInfinity(along))
+            {
+                return false; // a NaN angle or height from upstream: keep the plain remap
+            }
             aim += flight * along;
             // In practice this cannot fail: the descent is short and downhill, well inside
             // any CE round's range. A non-positive launch speed on a non-instant round is
@@ -1562,8 +1589,8 @@ namespace AsAboveSoBelow
                                 + (angleBefore * Mathf.Rad2Deg).ToString("0.0") + " -> "
                                 + (angle * Mathf.Rad2Deg).ToString("0.0") + " deg, vertical miss "
                                 + r.alongBearing.ToString("+0.00;-0.00;0.00")
-                                + " along the bearing"
-                                + (r.pulledBack ? ", pulled back along the bearing" : "")
+                                + " along the flight"
+                                + (r.pulledBack ? ", entry pulled back" : "")
                                 + ")"
                             : ""));
                 }
