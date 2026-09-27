@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "CE cross-level targeting: turrets firing down launch on their own band (#702/#121), and bring the CE shoot-line and cover seams up to the vanilla parity pass (#849).",
+      "cause": "CE cross-level pass built (0071): bursting shells remapped, rounds exit the opening, instant weapons, target-level cover, leaning. Fixes #702/#121 downward fire. Not run in game."
+    },
+    {
       "symptom": "In-game test of build 0069: god-mode ladder links (#864) and cross-level combat parity (#849, #334).",
       "cause": "Run #10 on build 0069, confirmed by the operator: god-mode ladders connect, and cross-level combat parity works in game. The rock-ledge look is unchanged: no rendering code differs from v1.5.5."
     },
@@ -49,11 +53,6 @@
     {
       "symptom": "Adding a dev action that finds and designates a diagonal-only mining target, so #787 can be set up deterministically instead of hoping the mining frontier produces one.",
       "cause": "Added \"AB2: designate a diagonal-only mine target\" at build 0035. It finds the #787 shape on the viewed band, or says why that band cannot produce one. Designates only, no carving, so a pass is a pass on a real configuration.",
-      "version": "1.5.3"
-    },
-    {
-      "symptom": "Fixing #787 properly: threading the real LocalTargetInfo from TrySegment through TryGetTransit and TryPlanFirstHop so the verification probe asks the same Touch question the job did.",
-      "cause": "#787 fixed at build 0033. The verification probe got a bare cell, so vanilla's corner-touch exemption for edifices could not apply and a diagonal-only mining approach was refused. The job's real target is threaded through now.",
       "version": "1.5.3"
     }
   ]

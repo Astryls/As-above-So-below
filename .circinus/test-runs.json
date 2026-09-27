@@ -215,6 +215,27 @@
       "reason": "game-closed",
       "errorClasses": 1,
       "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642"
+    },
+    {
+      "startedAt": 1790452632708,
+      "endedAt": 1790453013315,
+      "reason": "game-closed",
+      "errorClasses": 17,
+      "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642"
+    },
+    {
+      "startedAt": 1790542099799,
+      "endedAt": 1790542395141,
+      "reason": "game-closed",
+      "errorClasses": 24,
+      "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642"
+    },
+    {
+      "startedAt": 1790543879214,
+      "endedAt": 1790544183250,
+      "reason": "game-closed",
+      "errorClasses": 31,
+      "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642"
     }
   ]
 }

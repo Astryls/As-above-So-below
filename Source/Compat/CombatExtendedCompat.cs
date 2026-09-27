@@ -151,6 +151,14 @@ namespace AsAboveSoBelow
 
         public static int ceFusesAdjusted;
 
+        /// <summary>Rounds fired DOWN that entered the target's level at the hole in its
+        /// ceiling (CE's wall height) instead of at the shooter's gun height.</summary>
+        public static int ceCeilingEntries;
+
+        /// <summary>Of those, the ones whose hole was so nearly over the aim point that the
+        /// entry was pulled back along the shooter's bearing to keep a real descent.</summary>
+        public static int ceCeilingPullbacks;
+
         public static void ResetCounters()
         {
             ceShotsSolved = 0;
@@ -166,6 +174,8 @@ namespace AsAboveSoBelow
             ceLaunchUnsolved = 0;
             ceRayCastsRemapped = 0;
             ceFusesAdjusted = 0;
+            ceCeilingEntries = 0;
+            ceCeilingPullbacks = 0;
         }
 
         public static string CounterReport()
@@ -186,6 +196,8 @@ namespace AsAboveSoBelow
                 + " unsolvedLaunches=" + ceLaunchUnsolved
                 + " rayCasts=" + ceRayCastsRemapped
                 + " fusesAdjusted=" + ceFusesAdjusted
+                + " ceilingEntries=" + ceCeilingEntries
+                + " ceilingPullbacks=" + ceCeilingPullbacks
                 + (suppressionSeamFound ? "" : " | ⚠ suppression seam MISSING (CE renamed it)")
                 + (coverSeamArmed ? "" : " | ⚠ cover walk NOT ARMED (cross-level cover stripped instead)")
                 + (heightSeamArmed ? "" : " | ⚠ instant-shot height seam NOT ARMED")
@@ -646,7 +658,29 @@ namespace AsAboveSoBelow
             public int bandTo;
 
             public ABShotSolution sol;
+
+            /// <summary>The round is coming DOWN through an opening and now enters the
+            /// target's level at the hole in its ceiling.</summary>
+            public bool fromCeiling;
+
+            /// <summary>The entry point was pulled back along the shooter's bearing because
+            /// the hole was (almost) directly over the aim point.</summary>
+            public bool pulledBack;
+
+            public float oldHeight;
+
+            public float newHeight;
         }
+
+        /// <summary>CE's wall height (<c>CollisionVertical.WallCollisionHeight</c>), which is
+        /// also where CE puts a roof: the height of the hole a round comes down through.
+        /// A literal, because CollisionVertical is a CE type and nothing here may name one.</summary>
+        internal const float CeilingHeight = 2f;
+
+        /// <summary>The shortest horizontal run a round coming down through a hole is allowed
+        /// before its aim point. Below this the descent is near vertical, and at zero the
+        /// round would start inside whoever it was aimed at.</summary>
+        internal const float MinCeilingRun = 0.5f;
 
         /// <summary>
         /// Move a CE round that is about to fly on the shooter's level onto the target's.
@@ -667,9 +701,24 @@ namespace AsAboveSoBelow
         /// mouth needs the rotation re-aimed at the same point and the launch angle corrected
         /// for the new distance, or the round flies parallel to the aim line and lands at the
         /// wrong range.
+        ///
+        /// ⚠⚠ A ROUND FIRED DOWN ENTERS AT THE CEILING, NOT AT GUN HEIGHT (run #70). The fast
+        /// path puts the opening directly over the lower participant, which for a downward
+        /// shot is the TARGET. Emerging there at the shooter's gun height started the round
+        /// inside the target's collision box, and CE's <c>TryCollideWith</c> returns true on
+        /// <c>bounds.Contains(LastPos)</c> before it looks at the ray: every such shot hit,
+        /// whatever the shooter's skill or the gun's spread (Cochran's six rounds at aim dist
+        /// 0.0-0.3). A round that comes down through a hole enters the level at the hole's
+        /// height, so it starts at <see cref="CeilingHeight"/> and descends onto the aim
+        /// point CE already chose, spread included: a hit needs that point on the target, and
+        /// a miss lands in the ground just past it. When the hole is (almost) over the aim
+        /// point the entry is pulled back along the shooter's bearing to
+        /// <see cref="MinCeilingRun"/>, so the descent is steep but not vertical. Upward shots
+        /// are untouched: their opening is over the SHOOTER, and the round still has the whole
+        /// aim distance to fly.
         /// </summary>
         internal static bool TryRemap(Thing proj, Map map, ABBandMap bands, ref Vector2 origin,
-            ref float shotAngle, ref float shotRotation, float shotHeight, float shotSpeed,
+            ref float shotAngle, ref float shotRotation, ref float shotHeight, float shotSpeed,
             bool instant, out Remap r)
         {
             r = default(Remap);
@@ -721,6 +770,19 @@ namespace AsAboveSoBelow
                 // column, which is also what the vanilla side falls back to.
                 newOrigin = new Vector2(origin.x, origin.y + shift);
             }
+            r.oldHeight = shotHeight;
+            r.newHeight = shotHeight;
+            float bearing = shotRotation;
+            if (r.viaOpening && bandTo < bandFrom)
+            {
+                r.fromCeiling = true;
+                r.newHeight = CeilingHeight;
+                if ((aimThere - newOrigin).magnitude < MinCeilingRun)
+                {
+                    newOrigin = aimThere - FlightDir(bearing) * MinCeilingRun;
+                    r.pulledBack = true;
+                }
+            }
             r.newDist = (aimThere - newOrigin).magnitude;
             if (r.viaOpening && r.newDist > 0.05f)
             {
@@ -735,11 +797,46 @@ namespace AsAboveSoBelow
                 float targetHeight = fIntendedTargetHeight != null
                     ? (float)fIntendedTargetHeight.GetValue(proj)
                     : 0f;
-                float dh = targetHeight - shotHeight;
-                if (TryBallisticAngle(instant, g, shotSpeed, r.oldDist, dh, out float before)
-                    && TryBallisticAngle(instant, g, shotSpeed, r.newDist, dh, out float after))
+                float dhBefore = targetHeight - r.oldHeight;
+                float dhAfter = targetHeight - r.newHeight;
+                if (TryBallisticAngle(instant, g, shotSpeed, r.oldDist, dhBefore,
+                        out float before)
+                    && TryBallisticAngle(instant, g, shotSpeed, r.newDist, dhAfter,
+                        out float after))
                 {
                     shotAngle += after - before;
+                }
+                else if (r.fromCeiling)
+                {
+                    // No angle that reaches the aim point from the ceiling: keep the old
+                    // gun-height entry rather than launch a ceiling round at a gun-height
+                    // angle, which would sail on for the whole original distance.
+                    r.fromCeiling = false;
+                    r.newHeight = r.oldHeight;
+                    if (TryBallisticAngle(instant, g, shotSpeed, r.oldDist, dhBefore,
+                            out float b2)
+                        && TryBallisticAngle(instant, g, shotSpeed, r.newDist, dhBefore,
+                            out float a2))
+                    {
+                        shotAngle += a2 - b2;
+                    }
+                }
+            }
+            else if (r.fromCeiling)
+            {
+                // Unreachable after the pull-back (newDist is MinCeilingRun at least), kept so
+                // a future edit to the run floor cannot leave a ceiling height on an
+                // un-re-aimed round.
+                r.fromCeiling = false;
+                r.newHeight = r.oldHeight;
+            }
+            if (r.fromCeiling)
+            {
+                shotHeight = r.newHeight;
+                ceCeilingEntries++;
+                if (r.pulledBack)
+                {
+                    ceCeilingPullbacks++;
                 }
             }
             origin = newOrigin;
@@ -752,7 +849,8 @@ namespace AsAboveSoBelow
         /// <summary>A bursting round's fuse was set from the distance the shooter aimed at;
         /// the round now starts nearer to or further from that point, so the fuse moves by
         /// the same amount of flight.</summary>
-        internal static void AdjustFuse(Thing proj, Remap r, float shotSpeed, float shotAngle)
+        internal static void AdjustFuse(Thing proj, Remap r, float shotSpeed, float angleBefore,
+            float angleAfter)
         {
             Type t = proj.GetType();
             if (!fuseFields.TryGetValue(t, out FieldInfo f))
@@ -765,11 +863,16 @@ namespace AsAboveSoBelow
                 return;
             }
             int ticks = (int)f.GetValue(proj);
-            float perTick = shotSpeed / 60f * Mathf.Cos(shotAngle);
-            if (ticks <= 0 || perTick < 0.001f)
+            // Horizontal cells per tick before and after the remap. They differ once a round
+            // fired down enters at the ceiling: its descent is steep, so it covers the short
+            // run left to the aim point slowly, and the fuse has to be counted in THAT flight.
+            float perTickBefore = shotSpeed / 60f * Mathf.Cos(angleBefore);
+            float perTickAfter = shotSpeed / 60f * Mathf.Cos(angleAfter);
+            if (ticks <= 0 || perTickBefore < 0.001f)
             {
                 return;
             }
+            float flightAfter = perTickAfter < 0.001f ? 0f : r.newDist / perTickAfter;
             // CE's own floor: a bursting round never bursts before its arming delay.
             int floor = 1;
             if (fArmingDelay != null && proj.def?.projectile != null
@@ -778,7 +881,7 @@ namespace AsAboveSoBelow
                 floor = Mathf.Max(1, (int)fArmingDelay.GetValue(proj.def.projectile));
             }
             int adjusted = Mathf.Max(floor,
-                ticks + Mathf.RoundToInt((r.newDist - r.oldDist) / perTick));
+                ticks + Mathf.RoundToInt(flightAfter - r.oldDist / perTickBefore));
             if (adjusted != ticks)
             {
                 f.SetValue(proj, adjusted);
@@ -1232,19 +1335,24 @@ namespace AsAboveSoBelow
                 float rotation = (float)ABCECompat.fShotRotation.GetValue(__instance);
                 float height = (float)ABCECompat.fShotHeight.GetValue(__instance);
                 float speed = (float)ABCECompat.fShotSpeed.GetValue(__instance);
+                float angleBefore = angle;
                 if (!ABCECompat.TryRemap(__instance, map, bands, ref __1, ref angle,
-                        ref rotation, height, speed, false, out ABCECompat.Remap r))
+                        ref rotation, ref height, speed, false, out ABCECompat.Remap r))
                 {
                     return; // same level, or not a verb's shot: CE as written
                 }
                 ABCECompat.fShotAngle.SetValue(__instance, angle);
                 ABCECompat.fShotRotation.SetValue(__instance, rotation);
+                // The 3-argument Launch reads shotHeight for DistanceTraveled, the flight
+                // time and the starting position, so a ceiling entry set here is the one
+                // the round flies from.
+                ABCECompat.fShotHeight.SetValue(__instance, height);
                 ABCECompat.fMinCollision.SetValue(__instance,
                     ABCECompat.MinCollisionFor(r.newDist));
                 if (r.viaOpening)
                 {
                     ABCECompat.fIgnoreRoof?.SetValue(__instance, true);
-                    ABCECompat.AdjustFuse(__instance, r, speed, angle);
+                    ABCECompat.AdjustFuse(__instance, r, speed, angleBefore, angle);
                     ABCECompat.ceOpeningEmergences++;
                 }
                 if (!r.solved)
@@ -1262,7 +1370,15 @@ namespace AsAboveSoBelow
                             : r.solved ? "shooter's column (shell)"
                                 : "shooter's column: NO PARKED SOLUTION")
                         + ", aim dist " + r.oldDist.ToString("0.0") + " -> "
-                        + r.newDist.ToString("0.0"));
+                        + r.newDist.ToString("0.0")
+                        + (r.fromCeiling
+                            ? ", enters at the ceiling (height " + r.oldHeight.ToString("0.00")
+                                + " -> " + r.newHeight.ToString("0.00") + ", angle "
+                                + (angleBefore * Mathf.Rad2Deg).ToString("0.0") + " -> "
+                                + (angle * Mathf.Rad2Deg).ToString("0.0") + " deg"
+                                + (r.pulledBack ? ", pulled back along the bearing" : "")
+                                + ")"
+                            : ""));
                 }
             }
             catch (Exception e)
@@ -1313,7 +1429,7 @@ namespace AsAboveSoBelow
         /// <summary>RayCast(launcher, verbProps, origin, shotAngle, shotRotation (degrees,
         /// converted inside), shotHeight, ...).</summary>
         private static void Prefix(Thing __instance, Thing __0, ref Vector2 __2,
-            ref float __3, ref float __4, float __5)
+            ref float __3, ref float __4, ref float __5)
         {
             try
             {
@@ -1330,8 +1446,10 @@ namespace AsAboveSoBelow
                     return;
                 }
                 Vector2 before = __2;
+                // __5 is shotHeight, by ref: an instant shot fired down starts its ray at
+                // the ceiling like any other round (see TryRemap).
                 if (!ABCECompat.TryRemap(__instance, map, bands, ref __2, ref __3, ref __4,
-                        __5, 0f, true, out ABCECompat.Remap r))
+                        ref __5, 0f, true, out ABCECompat.Remap r))
                 {
                     return;
                 }
