@@ -201,6 +201,10 @@ namespace AsAboveSoBelow
                 + (suppressionSeamFound ? "" : " | ⚠ suppression seam MISSING (CE renamed it)")
                 + (coverSeamArmed ? "" : " | ⚠ cover walk NOT ARMED (cross-level cover stripped instead)")
                 + (heightSeamArmed ? "" : " | ⚠ instant-shot height seam NOT ARMED")
+                + (tProjectilePropsCE == null || pGravityPerWidth != null ? ""
+                    : " | ⚠ GravityPerWidth NOT FOUND (every remapped round treated as straight)")
+                + (mBoundsFor != null ? ""
+                    : " | ⚠ GetBoundsFor NOT FOUND (ceiling entries ignore the target's box)")
                 + (launchSeamFound ? "" : " | ⚠ launch seam MISSING (rounds fly on the shooter's level)");
         }
 
@@ -852,55 +856,12 @@ namespace AsAboveSoBelow
             float targetHeight = fIntendedTargetHeight != null
                 ? (float)fIntendedTargetHeight.GetValue(proj)
                 : 0f;
-            float angleIn = shotAngle;
-            Vector2 dir = FlightDir(shotRotation);
+            float ceilingAngle = 0f;
             if (r.viaOpening && bandTo < bandFrom)
             {
-                r.fromCeiling = true;
-                r.newHeight = CeilingHeight;
-                // CE's over/under lives only in the launch angle: sway, vertical spread and
-                // the range-estimate error. From gun height that angle carries the round over
-                // or under the target; from the ceiling on a steep descent the same angle
-                // barely moves where it lands, so shots from above would hit on the lateral
-                // spread alone (review 72). The vertical miss at the target's distance is
-                // turned into a miss along the bearing instead, at the target's own width to
-                // height ratio, so a shot that would have cleared the head at level lands
-                // behind the target and one that would have hit the chest still hits. The
-                // ratio keeps CE's vertical hit chance for a centre-aimed shot; mapping 1:1
-                // at the crossing distance would have turned every tall target's near miss
-                // into several cells of overshoot.
-                bool haveBox = TryTargetBounds(intended, map, out Bounds box);
-                float over = HeightAt(straight, g, shotSpeed, r.oldHeight, angleIn, r.oldDist)
-                    - targetHeight;
-                float ratio = 1f;
-                if (haveBox && box.extents.y > 0.01f)
-                {
-                    float across = Mathf.Abs(dir.x) * box.extents.x
-                        + Mathf.Abs(dir.y) * box.extents.z;
-                    ratio = across / box.extents.y;
-                }
-                r.alongBearing = Mathf.Clamp(over * ratio, -MaxCeilingMiss, MaxCeilingMiss);
-                aimThere += dir * r.alongBearing;
-                if ((aimThere - newOrigin).magnitude < MinCeilingRun)
-                {
-                    newOrigin = aimThere - dir * MinCeilingRun;
-                    r.pulledBack = true;
-                }
-                // A target taller than the ceiling or wider than a cell (a thrumbo, a big
-                // mech, a flyer) can still hold the entry point inside its collision box, and
-                // CE counts a round that STARTS inside a box as a hit (review 72, should 1).
-                if (haveBox)
-                {
-                    Bounds grown = box;
-                    grown.Expand(0.1f);
-                    for (int i = 0; i < 40
-                        && grown.Contains(new Vector3(newOrigin.x, CeilingHeight, newOrigin.y));
-                        i++)
-                    {
-                        newOrigin -= dir * 0.25f;
-                        r.pulledBack = true;
-                    }
-                }
+                r.fromCeiling = TryCeilingEntry(intended, map, straight, g, shotSpeed,
+                    shotAngle, FlightDir(shotRotation), targetHeight, ref r, ref aimThere,
+                    ref newOrigin, out ceilingAngle);
             }
             r.newDist = (aimThere - newOrigin).magnitude;
             if (r.viaOpening && r.newDist > 0.05f)
@@ -911,19 +872,7 @@ namespace AsAboveSoBelow
                 {
                     // The miss is in the aim point now, so the angle is the exact one that
                     // reaches it from the ceiling, with nothing added.
-                    if (TryBallisticAngle(straight, g, shotSpeed, r.newDist,
-                            targetHeight - CeilingHeight, out float exact))
-                    {
-                        shotAngle = exact;
-                    }
-                    else
-                    {
-                        // Only a non-positive launch speed gets here. Keep the gun-height
-                        // entry rather than a ceiling round at a gun-height angle, which
-                        // would sail on for the whole original distance.
-                        r.fromCeiling = false;
-                        r.newHeight = r.oldHeight;
-                    }
+                    shotAngle = ceilingAngle;
                 }
                 else if (TryBallisticAngle(straight, g, shotSpeed, r.oldDist, dhBefore,
                         out float before)
@@ -932,14 +881,6 @@ namespace AsAboveSoBelow
                 {
                     shotAngle += after - before;
                 }
-            }
-            else if (r.fromCeiling)
-            {
-                // Unreachable after the pull-back (newDist is MinCeilingRun at least), kept so
-                // a future edit to the run floor cannot leave a ceiling height on an
-                // un-re-aimed round.
-                r.fromCeiling = false;
-                r.newHeight = r.oldHeight;
             }
             if (r.fromCeiling)
             {
@@ -951,6 +892,86 @@ namespace AsAboveSoBelow
                 }
             }
             origin = newOrigin;
+            return true;
+        }
+
+        /// <summary>
+        /// The ceiling entry for a round fired DOWN through an opening: where it enters the
+        /// target's level, where it is now aimed, and the angle that gets it there. Either
+        /// commits all of it (true) or touches nothing (false), so a round that cannot take
+        /// the ceiling entry keeps the ordinary gun-height remap intact rather than half of
+        /// each.
+        ///
+        /// CE's over/under lives only in the launch angle: sway, vertical spread and the
+        /// range-estimate error. From gun height that angle carries the round over or under
+        /// the target; from the ceiling on a steep descent the same angle barely moves where
+        /// it lands, so shots from above would hit on the lateral spread alone (review 72).
+        /// The vertical miss at the target's distance is therefore moved into the aim point,
+        /// along the bearing: a shot that would have cleared the head lands behind the target,
+        /// one that would have gone under lands in front of it.
+        ///
+        /// The scale is the ratio that keeps CE's vertical hit window. A descending line with
+        /// slope s (height lost per cell) crosses a box of half-width w and half-height h
+        /// whenever its aim point at centre height is within w + h/s of the centre, and at
+        /// level the same shot hits whenever its vertical miss is within h. So a vertical miss
+        /// e maps to e * (w/h + 1/s), with 1/s = run / (ceiling - target height) (review 73).
+        /// Without the 1/s term a round clipping the top of the box on the way down hit at
+        /// about twice CE's vertical window.
+        /// </summary>
+        private static bool TryCeilingEntry(LocalTargetInfo intended, Map map, bool straight,
+            float g, float shotSpeed, float angleIn, Vector2 dir, float targetHeight,
+            ref Remap r, ref Vector2 aimThere, ref Vector2 newOrigin, out float angle)
+        {
+            angle = 0f;
+            Vector2 aim = aimThere;
+            Vector2 entry = newOrigin;
+            bool pulled = false;
+            bool haveBox = TryTargetBounds(intended, map, out Bounds box);
+            float over = HeightAt(straight, g, shotSpeed, r.oldHeight, angleIn, r.oldDist)
+                - targetHeight;
+            float drop = Mathf.Max(0.25f, CeilingHeight - targetHeight);
+            float run = Mathf.Max(MinCeilingRun, (aim - entry).magnitude);
+            float ratio = run / drop;
+            if (haveBox && box.extents.y > 0.01f)
+            {
+                float across = Mathf.Abs(dir.x) * box.extents.x
+                    + Mathf.Abs(dir.y) * box.extents.z;
+                ratio += across / box.extents.y;
+            }
+            float along = Mathf.Clamp(over * ratio, -MaxCeilingMiss, MaxCeilingMiss);
+            aim += dir * along;
+            if ((aim - entry).magnitude < MinCeilingRun)
+            {
+                entry = aim - dir * MinCeilingRun;
+                pulled = true;
+            }
+            // A target taller than the ceiling or wider than a cell (a thrumbo, a big mech, a
+            // flyer) can still hold the entry point inside its collision box, and CE counts a
+            // round that STARTS inside a box as a hit (review 72).
+            if (haveBox)
+            {
+                Bounds grown = box;
+                grown.Expand(0.1f);
+                for (int i = 0; i < 40
+                    && grown.Contains(new Vector3(entry.x, CeilingHeight, entry.y)); i++)
+                {
+                    entry -= dir * 0.25f;
+                    pulled = true;
+                }
+            }
+            // In practice this cannot fail: the descent is short and downhill, well inside
+            // any CE round's range. A non-positive launch speed on a non-instant round is
+            // the only way, and then the ordinary remap is the better answer.
+            if (!TryBallisticAngle(straight, g, shotSpeed, (aim - entry).magnitude,
+                    targetHeight - CeilingHeight, out angle))
+            {
+                return false;
+            }
+            aimThere = aim;
+            newOrigin = entry;
+            r.newHeight = CeilingHeight;
+            r.alongBearing = along;
+            r.pulledBack = pulled;
             return true;
         }
 
