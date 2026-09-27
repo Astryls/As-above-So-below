@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "buildId": 75,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-27T22:09:24.637Z",
+  "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642",
+  "focus": "Build 0075: TryCeilingEntry now pulls the entry back first, then places the vertical miss with along = run*over/(drop-over) so the pivoting line crosses the target at CE's own miss height; round-level GravityPerWidth; boundsThrew flag",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 4
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Ceiling-entry miss is solved on the target's centre line, but CE tests hits against the whole box",
+      "detail": "CE counts a hit when the flight ray meets the target's collision box (CanCollideWith: bounds.IntersectRay(ShotLine), ProjectileCE.cs:1190), not where the ray crosses the target's centre. At R = MinCeilingRun = 0.5 the descent is steep, so the box's depth along the bearing (half-depth hw) widens the hit window both ways. Human numbers (D≈1.5, box top 0.5 over aim height, hw≈0.25): high shots up to e≈0.83 hit (CE level: 0.5), and low shots with e between about -2.5 and -0.5 enter the near face and hit, where CE's round would have met the ground first. One change at line 975-977: use box.extents from TryTargetBounds (already called above) and solve against the box's faces, not its centre. For e >= 0 use the far face: a = (R*e + D*hw)/(D - e). For e < 0 use the near face: a = (R*e - D*hw)/(D - e). Then a ray above the box at the far face misses high, and one below it at the near face misses low, which is CE's window.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:975"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "The miss is placed along the shooter's bearing, not along the round's own entry-to-aim line",
+      "detail": "`aim += dir * along` (line 978) and the pull-backs use the shooter's bearing `dir`. The pivot formula assumes entry, target and aim point lie on one line with the entry behind the target. The MinCeilingRun pull-back only enforces that when |aim - entry| < 0.5. Once the aim point is 0.5+ cells from the hole, the entry is not moved. That happens with lateral spread, with CE's target lead, when a walking pawn is drawn between cells while the hole is over its Position cell, or with a non-fast-path opening. After line 896 re-aims the rotation, the round flies along (aim - entry), and the miss is added at an angle to that. If the hole is ahead of the aim point, a high miss moves the aim point toward the entry and the round lands short. Placing the miss along (aim - entry).normalized keeps the formula's geometry wherever the hole sits.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:978"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The flat MaxCeilingMiss cap turns clear-over shots into hits on tall targets",
+      "detail": "A capped (or over >= 0.95*drop) shot crosses the target at 6D/(R+6), whatever CE's miss was. For a human (D≈1.5) that stays above the box. But a target whose box top is high relative to D gets hit: the doc comment's own case (top 0.75 over aim, D≈1, R=2) sits right on the edge, and larger R hits. That covers bursting shells over big animals and mechs, and runs lengthened by the bounds walk. Scaling the cap with the run (MaxCeilingMiss * Mathf.Max(1f, run)) pins the capped crossing at 6D/7.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:701"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The drop floor disagrees with the angle solve for tall aim heights",
+      "detail": "drop = Max(0.25, CeilingHeight - targetHeight) feeds the formula, but TryBallisticAngle solves for the real drop, targetHeight - CeilingHeight. Under a roof CE clamps aim height to 2 (Verb_LaunchProjectileCE.cs:494), so targets aimed at between 1.75 and 2 get a formula D that is not the one the round flies.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:972"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The GetBoundsFor failure log will always name TargetInvocationException",
+      "detail": "MethodInfo.Invoke wraps whatever GetBoundsFor throws, so e.GetType().Name in the boundsThrew log is always TargetInvocationException. Logging e.InnerException?.GetType().Name ?? e.GetType().Name names the real cause.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:724"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "minCollisionDistance now includes the moved aim point",
+      "detail": "MinCollisionFor(r.newDist) is measured to the moved aim point (up to R+6), so it rises to 1.5 cells from the entry. The intended target is exempt (ProjectileCE.cs:1104), so only bystanders near the hole are skipped. Measuring from R alone would match CE's own target-distance rule.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:1494"
+      }
+    }
+  ],
+  "checked": [
+    "Round-level GravityPerWidth: the 8-argument Launch sets ProjectileCE.GravityPerWidth before calling the 3-argument overload (ProjectileCE.cs:741-750), so reading the field in the 3-argument prefix ge…",
+    "CE_Utility.GetBoundsFor(Thing) exists as public static Bounds (CE_Utility.cs:967); the explicit typeof(Thing) argument excludes the (IntVec3, RoofDef) overload",
+    "HeightAt matches CE's GetHeightAtTicks parabola, and TryBallisticAngle matches CE's low-branch angle formula",
+    "The pivot algebra a = R*e/(D-e) is right for a straight line on the centre line, and low shots stay ahead of the hole (|a| < R) before the clamp",
+    "The ceiling entry at height 2 (the bottom of CE's roof box) is not caught by TryCollideWithRoof, because ignoreRoof is set on every viaOpening launch (ProjectileCE.cs:1149)",
+    "TryCeilingEntry commits all or nothing; the ordinary remap is untouched when the angle solve fails",
+    "The boundsThrew / mBoundsFor stand-down path and the CounterReport wording",
+    "Typed() reflection guards on the new fields degrade the one seam that reads them rather than throwing an InvalidCast",
+    "verify_patches on CombatExtendedCompat.cs: 16 runtime (TargetMethod) targets, none that fail statically; binding is only confirmed by a launch",
+    "RayCast path: instant rounds take the straight-line branch, so the zero round-level gravity there is harmless"
+  ],
+  "unreviewed": [
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/Changelog.txt",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/Compat/CombatExtendedCompat.cs"
+  ],
+  "parts": 1
+}

@@ -693,6 +693,10 @@ namespace AsAboveSoBelow
             /// <summary>CE's vertical miss at the target, moved onto the ground along the
             /// bearing (positive: the round would have passed over, so it lands beyond).</summary>
             public float alongBearing;
+
+            /// <summary>Ceiling entries only: entry to the target's own position, the
+            /// distance CE's minimum-collision rule is measured on.</summary>
+            public float runToTarget;
         }
 
         /// <summary>Cap on <see cref="Remap.alongBearing"/>. A vertical miss big enough to hit
@@ -729,7 +733,8 @@ namespace AsAboveSoBelow
                 // the 1:1 mapping and the MinCeilingRun floor, just without the box.
                 mBoundsFor = null;
                 boundsThrew = true;
-                ABLog.Dev("CE bridge: GetBoundsFor threw (" + e.GetType().Name
+                ABLog.Dev("CE bridge: GetBoundsFor threw ("
+                    + (e.InnerException ?? e).GetType().Name
                     + "), ceiling entries continue without the target's collision box.");
                 return false;
             }
@@ -926,20 +931,28 @@ namespace AsAboveSoBelow
         /// along the bearing: a shot that would have cleared the head lands behind the target,
         /// one that would have gone under lands between the hole and the target.
         ///
-        /// The scale makes the new line cross the target's own position at the same height
-        /// CE's shot would have: target height + e, where e is CE's vertical miss there. The
-        /// line pivots about the fixed entry (run R before the target, drop D above the aim
-        /// height), so it crosses the target at height + D*a/(R+a) when aimed a cells beyond;
-        /// solving for that equal to e gives a = R*e/(D-e) (review 74). CE's box test then
-        /// meets the same crossing height it would have met at level, so the hit window is
-        /// CE's own. The two linear scalings tried before it (w/h in build 73, w/h + R/D in
-        /// build 74) assumed a line sliding parallel to itself, and a pivoting line reads
-        /// every high shot as closer to the head than it was: with a box top 0.75 over the
-        /// aim height and R = 2, every high shot hit.
+        /// The scale reproduces CE's own hit window. CE hits when its ray meets the target's
+        /// box; at level, a vertical miss e hits when target height + e is inside the box's
+        /// height. A line descending from the entry (run R before the target, drop D above the
+        /// aim height) and aimed a cells beyond the target's centre is lowest inside the box
+        /// at the FAR face and highest at the NEAR face (half-depth hw along the flight). So a
+        /// high miss (e >= 0) is placed to pass the far face at height + e,
+        /// a = (R*e + D*hw)/(D - e), and a low miss to pass the near face at height + e,
+        /// a = (R*e - D*hw)/(D - e) (review 75): the round misses high or low exactly where
+        /// CE's level shot would have. Three earlier scalings got this wrong in turn: w/h
+        /// (build 73) and w/h + R/D (build 74) assumed a line sliding parallel to itself, and
+        /// the centre-line pivot (build 75) ignored that CE tests the whole box, not its
+        /// centre, so a steep descent still hit high shots up to e = 0.83 against CE's 0.5.
+        ///
+        /// The miss is placed along the round's own flight (entry to aim), not the shooter's
+        /// bearing: with lateral spread, a lead, or an opening not on the bearing line the two
+        /// differ, and the formula's geometry only holds on the flight line.
         ///
         /// The entry is pulled back BEFORE the miss is placed, so R is the real run and the
-        /// aim point always stays ahead of the entry (a > -R): a low shot lands short, never
-        /// behind the hole on the shooter's side.
+        /// aim point stays ahead of the entry: a low shot lands short, never behind the hole
+        /// on the shooter's side. It enters at the ceiling, or a quarter cell above the aim
+        /// height when a tall target is aimed at near or above the ceiling (CE clamps a roofed
+        /// aim height to 2), so the drop the formula uses is the drop the round flies.
         /// </summary>
         private static bool TryCeilingEntry(LocalTargetInfo intended, Map map, bool straight,
             float g, float shotSpeed, float angleIn, Vector2 dir, float targetHeight,
@@ -949,46 +962,67 @@ namespace AsAboveSoBelow
             Vector2 aim = aimThere;
             Vector2 entry = newOrigin;
             bool pulled = false;
+            float entryHeight = Mathf.Max(CeilingHeight, targetHeight + 0.25f);
+            float drop = entryHeight - targetHeight;
             if ((aim - entry).magnitude < MinCeilingRun)
             {
                 entry = aim - dir * MinCeilingRun;
                 pulled = true;
             }
+            Vector2 flight = (aim - entry).normalized;
             // A target taller than the ceiling or wider than a cell (a thrumbo, a big mech, a
             // flyer) can still hold the entry point inside its collision box, and CE counts a
             // round that STARTS inside a box as a hit (review 72).
-            if (TryTargetBounds(intended, map, out Bounds box))
+            bool haveBox = TryTargetBounds(intended, map, out Bounds box);
+            if (haveBox)
             {
                 Bounds grown = box;
                 grown.Expand(0.1f);
                 for (int i = 0; i < 40
-                    && grown.Contains(new Vector3(entry.x, CeilingHeight, entry.y)); i++)
+                    && grown.Contains(new Vector3(entry.x, entryHeight, entry.y)); i++)
                 {
-                    entry -= dir * 0.25f;
+                    entry -= flight * 0.25f;
                     pulled = true;
                 }
             }
             float run = (aim - entry).magnitude;
-            float drop = Mathf.Max(0.25f, CeilingHeight - targetHeight);
+            float hw = haveBox
+                ? Mathf.Abs(flight.x) * box.extents.x + Mathf.Abs(flight.y) * box.extents.z
+                : 0f;
             float over = HeightAt(straight, g, shotSpeed, r.oldHeight, angleIn, r.oldDist)
                 - targetHeight;
-            float along = over >= drop * 0.95f
-                ? MaxCeilingMiss // would have passed the target above the ceiling line
-                : Mathf.Clamp(run * over / (drop - over), -(run - 0.1f), MaxCeilingMiss);
-            aim += dir * along;
+            // Scaled with the run so a capped shot always crosses the target at the same
+            // fraction of the drop (6/7 of it at most), whatever the run.
+            float cap = MaxCeilingMiss * Mathf.Max(1f, run);
+            float along;
+            if (over >= drop * 0.95f)
+            {
+                along = cap; // would have passed above the entry height itself
+            }
+            else if (over >= 0f)
+            {
+                along = (run * over + drop * hw) / (drop - over);
+            }
+            else
+            {
+                along = (run * over - drop * hw) / (drop - over);
+            }
+            along = Mathf.Clamp(along, -(run - 0.1f), cap);
+            aim += flight * along;
             // In practice this cannot fail: the descent is short and downhill, well inside
             // any CE round's range. A non-positive launch speed on a non-instant round is
             // the only way, and then the ordinary remap is the better answer.
             if (!TryBallisticAngle(straight, g, shotSpeed, (aim - entry).magnitude,
-                    targetHeight - CeilingHeight, out angle))
+                    -drop, out angle))
             {
                 return false;
             }
             aimThere = aim;
             newOrigin = entry;
-            r.newHeight = CeilingHeight;
+            r.newHeight = entryHeight;
             r.alongBearing = along;
             r.pulledBack = pulled;
+            r.runToTarget = run;
             return true;
         }
 
@@ -1496,8 +1530,10 @@ namespace AsAboveSoBelow
                 // time and the starting position, so a ceiling entry set here is the one
                 // the round flies from.
                 ABCECompat.fShotHeight.SetValue(__instance, height);
+                // CE measures this on the distance to the TARGET; a ceiling entry's newDist
+                // runs to the moved aim point instead, up to the miss cap past it.
                 ABCECompat.fMinCollision.SetValue(__instance,
-                    ABCECompat.MinCollisionFor(r.newDist));
+                    ABCECompat.MinCollisionFor(r.fromCeiling ? r.runToTarget : r.newDist));
                 if (r.viaOpening)
                 {
                     ABCECompat.fIgnoreRoof?.SetValue(__instance, true);
