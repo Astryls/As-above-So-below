@@ -109,7 +109,7 @@ namespace AsAboveSoBelow
         /// falls through to vanilla - correct, because the preview renders terrain and
         /// terrain gensteps do not consult Map.Center.
         /// </summary>
-        [HarmonyPatch(typeof(Map), "get_Center")]
+        [HarmonyPatch(typeof(Map), nameof(Map.Center), MethodType.Getter)]
         public static class Patch_Map_ABSurfaceCenter
         {
             private static bool Prefix(Map __instance, ref IntVec3 __result)
