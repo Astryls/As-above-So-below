@@ -382,6 +382,8 @@ namespace AsAboveSoBelow
                 sb.AppendLine("  no valid destination");
             }
 
+            StuckProbeAISection(sb, pawn, map);
+
             // The PAWN'S OWN 8 neighbours: what constrains movement off its cell. This is
             // rarely the answer on a stuck report - it catches a boxed-in pawn and little
             // else - and for a Touch job the interesting eight are the DESTINATION'S, printed
@@ -407,6 +409,179 @@ namespace AsAboveSoBelow
             Log.Warning(ABLog.Tag + " V2 stuck probe:\n" + sb);
             Messages.Message("AB2: stuck probe written to log.",
                 MessageTypeDefOf.TaskCompletion, false);
+        }
+
+        /// <summary>
+        /// WHY IS THIS PAWN CHOOSING TO STAND HERE - the question the movement half above
+        /// cannot answer (card #1047).
+        ///
+        /// ⚠ BOTH PROBES THAT OPENED #1047 PASSED EVERY MOVEMENT TEST. A shambler on `Wait`
+        /// and a raider on `Wait_Wander`, each with a found path, a same-island destination and
+        /// no pending transit: nothing was wrong with how they MOVE, so the verdict lives in
+        /// the think tree, and the old probe printed none of it. This section prints the
+        /// inputs the assault givers read: the lord and its duty (with the focus's band), the
+        /// job giver that issued the current job, `mindState.enemyTarget` with both
+        /// reachability answers, and the census `JobGiver_AIGotoNearestHostile` walks, split by
+        /// band, so "every target is on another level and none is reachable" can be read off
+        /// directly. Hostile pawns also get the leap AI's traced decision, because that giver
+        /// only runs once the duty produced nothing.
+        ///
+        /// Read-only: CanReach, TryGetTransit and the leap trace (which restores its own
+        /// counters and writes no cooldown). Nothing here changes mindState.
+        /// </summary>
+        private static void StuckProbeAISection(StringBuilder sb, Pawn pawn, Map map)
+        {
+            try
+            {
+                int now = Find.TickManager.TicksGame;
+                Faction player = Faction.OfPlayer;
+                bool hostile = player != null && pawn.HostileTo(player);
+                sb.AppendLine("  AI:");
+                sb.AppendLine("    faction=" + (pawn.Faction?.Name ?? "none")
+                    + " hostileToPlayer=" + hostile
+                    + " level=" + ABBands.LevelOf(map, pawn.Position)
+                    + " mutant=" + (pawn.mutant?.Def?.defName ?? "-")
+                    + " mentalState=" + (pawn.MentalStateDef?.defName ?? "-")
+                    + " downed=" + pawn.Downed + " drafted=" + pawn.Drafted);
+                Job cj = pawn.CurJob;
+                if (cj != null)
+                {
+                    sb.AppendLine("    current job " + cj.def.defName
+                        + " from giver=" + (cj.jobGiver?.GetType().Name ?? "-")
+                        + " tree=" + (cj.jobGiverThinkTree?.defName ?? "-")
+                        + " age=" + (now - cj.startTick) + "t expiry=" + cj.expiryInterval
+                        + " targetA=" + cj.targetA);
+                }
+
+                Verse.AI.Group.Lord lord = pawn.GetLord();
+                if (lord == null)
+                {
+                    sb.AppendLine("    lord: none");
+                }
+                else
+                {
+                    sb.AppendLine("    lord: " + (lord.LordJob?.GetType().Name ?? "?")
+                        + " toil=" + (lord.CurLordToil?.GetType().Name ?? "?")
+                        + " pawns=" + lord.ownedPawns.Count
+                        + " ticksInToil=" + lord.ticksInToil);
+                }
+                PawnDuty duty = pawn.mindState?.duty;
+                if (duty == null)
+                {
+                    sb.AppendLine("    duty: none");
+                }
+                else
+                {
+                    IntVec3 fc = duty.focus.IsValid ? duty.focus.Cell : IntVec3.Invalid;
+                    sb.AppendLine("    duty: " + duty.def.defName
+                        + " focus=" + (fc.IsValid
+                            ? fc + " band " + ABBands.BandOf(map, fc)
+                              + (ABBands.SameBand(map, fc, pawn.Position)
+                                  ? " (own band)" : " (OTHER BAND)")
+                            : "-")
+                        + " radius=" + duty.radius.ToString("0.#"));
+                }
+
+                Thing et = pawn.mindState?.enemyTarget;
+                if (et == null)
+                {
+                    sb.AppendLine("    enemyTarget: none");
+                }
+                else
+                {
+                    bool etSame = et.Spawned && ABBands.SameBand(map, et.Position, pawn.Position);
+                    sb.AppendLine("    enemyTarget: " + et.LabelShort + " at " + et.Position
+                        + " band " + ABBands.BandOf(map, et.Position)
+                        + (etSame ? " (own band)" : " (OTHER BAND)")
+                        + " engaged " + (now - pawn.mindState.lastEngageTargetTick) + "t ago");
+                    if (et.Spawned && et.Map == map)
+                    {
+                        sb.AppendLine("      CanReach Touch/Deadly="
+                            + pawn.CanReach(et, PathEndMode.Touch, Danger.Deadly)
+                            + "  CanReach PassAllDestroyable="
+                            + pawn.CanReach(et, PathEndMode.Touch, Danger.Deadly, false, false,
+                                TraverseMode.PassAllDestroyablePlayerOwnedThings));
+                        if (!etSame)
+                        {
+                            bool gt = ABWormhole.TryGetTransit(map, pawn.Position, et.Position,
+                                pawn, out Building_Door n1, out Building_Door f1, et);
+                            sb.AppendLine("      transit to it: " + (gt
+                                ? "YES via " + n1.Position + " -> " + f1.Position
+                                : "NONE - " + ABWormhole.LastRefusalText));
+                        }
+                    }
+                }
+
+                // The census JobGiver_AIGotoNearestHostile walks. Its filter, restated
+                // for the probe: not threat-disabled, auto-targetable, reachable OnCell at
+                // Deadly. A raider on Wait_Wander with every row failing here is a duty
+                // that had nothing to go to.
+                var targets = map.attackTargetsCache.GetPotentialTargetsFor(pawn);
+                int total = targets.Count;
+                int ownBand = 0;
+                int usable = 0;
+                int usableOwnBand = 0;
+                var rows = new List<KeyValuePair<float, string>>();
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    Thing t = targets[i]?.Thing;
+                    if (t == null || !t.Spawned)
+                    {
+                        continue;
+                    }
+                    bool same = ABBands.SameBand(map, t.Position, pawn.Position);
+                    if (same)
+                    {
+                        ownBand++;
+                    }
+                    bool disabled = targets[i].ThreatDisabled(pawn);
+                    bool auto = AttackTargetFinder.IsAutoTargetable(targets[i]);
+                    bool reach = !disabled && auto
+                        && pawn.CanReach(t, PathEndMode.OnCell, Danger.Deadly);
+                    if (reach)
+                    {
+                        usable++;
+                        if (same)
+                        {
+                            usableOwnBand++;
+                        }
+                    }
+                    // Own band first, then raw distance: the rows worth reading are the
+                    // near ones and the ones on the pawn's own level.
+                    float key = (same ? 0f : 1e6f) + t.Position.DistanceToSquared(pawn.Position);
+                    rows.Add(new KeyValuePair<float, string>(key,
+                        t.LabelShort + " at " + t.Position + " band "
+                        + ABBands.BandOf(map, t.Position)
+                        + " threatDisabled=" + disabled + " autoTargetable=" + auto
+                        + " reachOnCell=" + reach));
+                }
+                sb.AppendLine("    hostile targets (AIGotoNearestHostile's census): " + total
+                    + " total, " + ownBand + " on own band; " + usable
+                    + " usable (" + usableOwnBand + " on own band)");
+                rows.Sort((a, b) => a.Key.CompareTo(b.Key));
+                for (int i = 0; i < rows.Count && i < 8; i++)
+                {
+                    sb.AppendLine("      " + rows[i].Value);
+                }
+                if (total > 0 && usable == 0)
+                {
+                    sb.AppendLine("    >> NO USABLE HOSTILE TARGET: an assault duty's goto-hostile"
+                        + " node returns nothing, and the pawn falls through to trashing,"
+                        + " sapping, or wander. If the targets are on another band, the"
+                        + " transit line and the link permissions are the question.");
+                }
+
+                if (hostile)
+                {
+                    sb.AppendLine("    leap AI (runs only when the duty gave nothing):");
+                    sb.Append(ABBandLeapAI.Explain(pawn));
+                }
+                sb.AppendLine("    " + ABShamblerCrossLevel.CounterReport());
+            }
+            catch (System.Exception e)
+            {
+                sb.AppendLine("  AI section THREW: " + e.Message);
+            }
         }
 
         /// <summary>

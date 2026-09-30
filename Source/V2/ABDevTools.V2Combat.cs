@@ -54,6 +54,7 @@ namespace AsAboveSoBelow
             sb.AppendLine(VanillaGravshipCompat.CounterReport());
             sb.AppendLine("  " + ABCECompat.CounterReport());
             sb.AppendLine("  " + ABCEHuntCompat.CounterReport());
+            sb.AppendLine("  " + ABShamblerCrossLevel.CounterReport());
             if (map != null)
             {
                 ABBandMap bands = ABBands.CompOf(map);

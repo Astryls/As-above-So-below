@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Investigating a reported CE bug: pawns stuck in a hunt job loop (report handed over from another agent's session).",
+      "cause": "CE hunt crash fixed in build 0080, not run in game: CE's hunt range check now measures on the hunter's level, the fallback cast search honours range, and a loop guard stops any driver re-asking forever."
+    },
+    {
       "symptom": "CE cross-level targeting: turrets firing down launch on their own band (#702/#121), and bring the CE shoot-line and cover seams up to the vanilla parity pass (#849).",
       "cause": "CE cross-level pass built (0071): bursting shells remapped, rounds exit the opening, instant weapons, target-level cover, leaning. Fixes #702/#121 downward fire. Not run in game."
     },
@@ -48,11 +52,6 @@
     {
       "symptom": "Run #9 on build 0035: verify the #787 fix with the new diagonal-only designator, and take the two unproven compat seams (#782, #783) while the map is up.",
       "cause": "Run #9 clean: 0 refusals, 15 cross-band mining transits, 0 errors. #784 and #787 to Shipped. #782 and #783 stay in Testing: their code ships in this release but neither seam has ever fired.",
-      "version": "1.5.3"
-    },
-    {
-      "symptom": "Adding a dev action that finds and designates a diagonal-only mining target, so #787 can be set up deterministically instead of hoping the mining frontier produces one.",
-      "cause": "Added \"AB2: designate a diagonal-only mine target\" at build 0035. It finds the #787 shape on the viewed band, or says why that band cannot produce one. Designates only, no carving, so a pass is a pass on a real configuration.",
       "version": "1.5.3"
     }
   ]
