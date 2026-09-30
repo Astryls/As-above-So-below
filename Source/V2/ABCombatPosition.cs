@@ -242,8 +242,89 @@ namespace AsAboveSoBelow
 
         public static int noPosition;
 
+        // ------------------------------------------------------------------------------
+        // THE STAND-STILL LOOP GUARD
+        // ------------------------------------------------------------------------------
+
+        /// <summary>How many "stand where you are" answers one pawn may get for one target in
+        /// one frame of one tick before the next one is refused. A real loop runs hundreds of
+        /// times; a legitimate caller asks once or twice.</summary>
+        private const int StandStillLoopLimit = 4;
+
+        private static Pawn loopPawn;
+
+        private static Thing loopTarget;
+
+        private static int loopFrame = -1;
+
+        private static int loopTick = -1;
+
+        private static int loopCount;
+
+        public static int standStillLoopsBroken;
+
+        /// <summary>
+        /// A cross-level search answered with the caster's own cell. Is this the same pawn,
+        /// the same target, the same frame and the same tick as the last several? Then a job
+        /// driver is looping on the answer and the next one is refused.
+        ///
+        /// ⚠ WHY A DRIVER CAN LOOP ON ONE STACK. A goto-cast-position toil passes the answer
+        /// to StartPath; vanilla StartPath on the pawn's own cell calls PatherArrived
+        /// synchronously, which starts the next toil, and a driver whose next toil tests the
+        /// position with its OWN rule (CE's hunt driver tests raw map distance against its
+        /// hunting range) and jumps back to the goto toil re-enters this finder without the
+        /// tick ever advancing. That recursion overflowed the main thread's stack and killed
+        /// the game inside ntdll with nothing in Player.log (card #1045). CE's rule is
+        /// corrected in ABCEHuntCompat; this is the net under every other driver with the
+        /// same shape. Refusing makes the finder return false, and every caller treats that as
+        /// "no firing position" (CE ends the hunt as Incompletable, vanilla's AI declines).
+        ///
+        /// Frame AND tick, because the tick alone stands still while the game is paused and a
+        /// player can issue the same order several times over while paused, on separate
+        /// frames. One slot, because the loop is on one stack: nothing else searches in
+        /// between. Main thread only, like the finder itself.
+        /// </summary>
+        internal static bool StandStillLoopTrips(Pawn caster, Thing target, IntVec3 dest)
+        {
+            if (caster == null || dest != caster.Position)
+            {
+                loopPawn = null;
+                return false;
+            }
+            int frame = Time.frameCount;
+            int tick = Find.TickManager != null ? Find.TickManager.TicksGame : 0;
+            if (caster == loopPawn && target == loopTarget && frame == loopFrame
+                && tick == loopTick)
+            {
+                loopCount++;
+            }
+            else
+            {
+                loopPawn = caster;
+                loopTarget = target;
+                loopFrame = frame;
+                loopTick = tick;
+                loopCount = 1;
+            }
+            if (loopCount <= StandStillLoopLimit)
+            {
+                return false;
+            }
+            standStillLoopsBroken++;
+            Log.WarningOnce(ABLog.Tag + " " + caster.LabelShortCap + " was told to stand still"
+                + " and shoot " + (target != null ? target.LabelShortCap : "its target")
+                + " on another level " + loopCount + " times in one tick by "
+                + (caster.jobs?.curDriver != null ? caster.jobs.curDriver.GetType().FullName
+                    : "an unknown job driver")
+                + ", which re-checks the position with its own rule and asks again. The search"
+                + " now answers no position so the job ends instead of overflowing the stack."
+                + " Please report the driver named here.", 0x2B10F5);
+            return true;
+        }
+
         public static void ResetCounters()
         {
+            standStillLoopsBroken = 0;
             vanillaSearches = 0;
             solvedInPlace = 0;
             solvedByStep = 0;
@@ -256,7 +337,8 @@ namespace AsAboveSoBelow
                 + (vanillaSearchArmed ? "" : " [vanilla search NOT ARMED, " + ArmedCount
                     + "/3 methods]")
                 + " | fallback inPlace=" + solvedInPlace + " stepped=" + solvedByStep
-                + " none=" + noPosition;
+                + " none=" + noPosition
+                + " | standStillLoopsBroken=" + standStillLoopsBroken;
         }
 
         /// <summary>
@@ -286,21 +368,37 @@ namespace AsAboveSoBelow
             }
             Map map = caster.Map;
             LocalTargetInfo targ = target;
+            int band = ABBands.BandOf(map, caster.Position);
+            ABBandMap bands = ABBands.CompOf(map);
+
+            // ⚠ THE REQUEST'S RANGE FROM THE TARGET IS HONOURED, MEASURED BAND-LOCAL, the
+            // way vanilla's EvaluateCell honours it on one level (same two bounds). This
+            // search used to ignore it and answer "stand here" whenever the verb could hit,
+            // and Combat Extended's hunt driver asks with maxRangeFromTarget = its optimal
+            // hunting range, then re-checks that range itself and jumps straight back here if
+            // it fails. A cell outside the range the caller asked for is an answer the caller
+            // will refuse, and with StartPath arriving synchronously on the pawn's own cell
+            // that refusal recursed on one stack until it overflowed (the CE hunt crash,
+            // card #1045).
+            float maxSq = req.maxRangeFromTarget * req.maxRangeFromTarget;
+            bool rangeLimited = maxSq > 0.01f && maxSq < 250000f && bands != null;
+            IntVec3 carried = bands != null ? bands.Translate(target.Position, band)
+                : target.Position;
 
             // Standing still is the preferred answer: it costs no movement, keeps whatever
             // cover the pawn already has, and TryGiveJob turns `dest == pawn.Position` into
             // Wait_Combat, which is exactly "hold here and shoot".
-            if (verb.CanHitTargetFrom(caster.Position, targ))
+            if ((!rangeLimited
+                    || (caster.Position - carried).LengthHorizontalSquared <= maxSq)
+                && verb.CanHitTargetFrom(caster.Position, targ))
             {
                 dest = caster.Position;
                 solvedInPlace++;
                 return true;
             }
 
-            int band = ABBands.BandOf(map, caster.Position);
             int count = Mathf.Min(GenRadial.NumCellsInRadius(SearchRadius),
                 GenRadial.RadialPattern.Length);
-            ABBandMap bands = ABBands.CompOf(map);
             for (int i = 0; i < count; i++)
             {
                 IntVec3 c = caster.Position + GenRadial.RadialPattern[i];
@@ -311,6 +409,10 @@ namespace AsAboveSoBelow
                 // sent to stand on another floor entirely.
                 if (!c.InBounds(map) || bands == null || bands.BandOf(c) != band
                     || bands.InGutter(c))
+                {
+                    continue;
+                }
+                if (rangeLimited && (c - carried).LengthHorizontalSquared > maxSq)
                 {
                     continue;
                 }
@@ -445,12 +547,16 @@ namespace AsAboveSoBelow
                 {
                     ABGuard.Disable(ABGuard.Combat, e, "V2 cross-band cast position fallback");
                 }
-                return;
             }
-            if (__state.entered && ABV2Debug.LogCombat)
+            else if (__state.entered && ABV2Debug.LogCombat)
             {
                 ABV2Debug.Combat("cast position for " + newReq.caster?.LabelShortCap
                     + " across bands: " + (__result ? dest.ToString() : "NONE"));
+            }
+            if (__result && (__state.entered || __state.fallback)
+                && ABCombatPosition.StandStillLoopTrips(newReq.caster, newReq.target, dest))
+            {
+                __result = false;
             }
         }
 

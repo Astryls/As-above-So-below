@@ -53,6 +53,7 @@ namespace AsAboveSoBelow
                 + Patch_LordMaker_ABDefendBaseAnchor.anchorsMoved);
             sb.AppendLine(VanillaGravshipCompat.CounterReport());
             sb.AppendLine("  " + ABCECompat.CounterReport());
+            sb.AppendLine("  " + ABCEHuntCompat.CounterReport());
             if (map != null)
             {
                 ABBandMap bands = ABBands.CompOf(map);
@@ -85,6 +86,7 @@ namespace AsAboveSoBelow
             ABBandSenses.ResetCounters();
             ABBandArrivals.ResetCounters();
             ABCECompat.ResetCounters();
+            ABCEHuntCompat.huntDistancesLocalized = 0;
             Messages.Message("AB2: combat counters reset.", MessageTypeDefOf.TaskCompletion,
                 false);
         }
