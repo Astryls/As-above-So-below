@@ -220,7 +220,7 @@ namespace AsAboveSoBelow
                 Log.WarningOnce(ABLog.Tag + " cast position: no req.target.Position read found"
                     + " in CastPositionFinder." + where + " (" + swapped + " other Position"
                     + " reads); cross-level firing positions fall back to the nearest-cell"
-                    + " search, which ignores cover.", 0x2B10F0 + slot);
+                    + " search, which ignores cover.", 0x2B1100 + slot);
             }
             return code;
         }
@@ -279,6 +279,14 @@ namespace AsAboveSoBelow
         /// same shape. Refusing makes the finder return false, and every caller treats that as
         /// "no firing position" (CE ends the hunt as Incompletable, vanilla's AI declines).
         ///
+        /// ⚠ THE NET IS NOT CLEAN, ONLY SAFE. EndCurrentJob(Incompletable, startNewJob: true)
+        /// looks for a new job in the same tick, and a work giver may hand back the same job;
+        /// the guard's count is still past the limit, so it is refused at once, and after ten
+        /// of those Pawn_JobTracker logs "started 10 jobs in one tick" and gives the pawn an
+        /// error-recovery job. That is a logged error and a pawn that idles a moment, against
+        /// a stack overflow that closes the game. The real fix for any driver seen here is a
+        /// bridge like ABCEHuntCompat, which is why the warning names the driver.
+        ///
         /// Frame AND tick, because the tick alone stands still while the game is paused and a
         /// player can issue the same order several times over while paused, on separate
         /// frames. One slot, because the loop is on one stack: nothing else searches in
@@ -289,6 +297,7 @@ namespace AsAboveSoBelow
             if (caster == null || dest != caster.Position)
             {
                 loopPawn = null;
+                loopTarget = null;
                 return false;
             }
             int frame = Time.frameCount;
@@ -317,7 +326,8 @@ namespace AsAboveSoBelow
                 + (caster.jobs?.curDriver != null ? caster.jobs.curDriver.GetType().FullName
                     : "an unknown job driver")
                 + ", which re-checks the position with its own rule and asks again. The search"
-                + " now answers no position so the job ends instead of overflowing the stack."
+                + " now answers no position so the job ends instead of overflowing the stack;"
+                + " a '10 jobs in one tick' error for this pawn may follow and is harmless."
                 + " Please report the driver named here.", 0x2B10F5);
             return true;
         }
