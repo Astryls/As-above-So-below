@@ -39,14 +39,27 @@ namespace AsAboveSoBelow
     /// passes it through vanilla's open-door-hostile clause (the links are pinned open),
     /// and without this exclusion the horde would attack the stairs it is about to use.
     ///
-    /// ⚠ WHEN NO LINK CAN BE WALKED OR BASHED TO, THE TARGET IS DROPPED rather than waited
-    /// on. Vanilla's Wait exists because on a flat map a not-found path is a transient
+    /// ⚠ WHEN NO LINK CAN BE WALKED OR BASHED TO, THE SHAMBLER IS GIVEN NO JOB rather than
+    /// a Wait. Vanilla's Wait exists because on a flat map a not-found path is a transient
     /// (doors closing, a wall mid-build) and the target is reachable by CanReach's own
-    /// account; here it is permanent, and waiting on it is the reported freeze. Dropping it
-    /// lets the ShamblerSwarm/assault tree fall through to its wander node, and the next
-    /// target check (Hediff_Shambler, every few seconds) picks again. Animal shamblers land
-    /// here routinely: a hostile animal is refused by `Building_ABStairs2.PawnCanOpen` and
-    /// by ABStairsPermission's stripped hostile clause, so it has no crossing at all.
+    /// account; here it is permanent, and waiting on it is the reported freeze. A null job
+    /// lets the ShamblerSwarm/assault tree fall through to its wander node.
+    ///
+    /// ⚠ THE TARGET ITSELF IS KEPT (review 82). Clearing `mindState.enemyTarget` re-arms
+    /// `Hediff_Shambler`'s alert, whose next target check (NeedReachable, true across the
+    /// links) finds the same colonist, groans, force-ends the job and pulls every shambler
+    /// within 10 cells onto it, every 15-30 s. Kept, the alert stays gated, the tree just
+    /// wanders, and vanilla's own ShouldLoseTarget/UpdateEnemyTarget still retarget as usual.
+    /// The verdict is cached per pawn and target for `DropCacheTicks` so a wandering
+    /// shambler does not re-run the planner on every think.
+    ///
+    /// Animal shamblers land here routinely: a hostile animal is refused by
+    /// `Building_ABStairs2.PawnCanOpen` and by ABStairsPermission's stripped hostile clause.
+    /// ⚠ The planner does NOT ask that (it uses the pawn only for forbidden doors), so
+    /// `walkable` is additionally gated on `CanPhysicallyPass` at both link ends.
+    ///
+    /// Same level but another island (two plateaus on a sky level) is the same freeze and
+    /// is answered the same way: the early-out tests islands, not bands.
     ///
     /// Player-faction shamblers are untouched (vanilla skips the path test for them too).
     /// Any throw sets `broken` and the patch stands down for the session.
@@ -69,17 +82,69 @@ namespace AsAboveSoBelow
         /// (`CheckForBetterTargetInterval`, 240-540), so it re-thinks at the same cadence.</summary>
         private static readonly IntRange MeleeExpiry = new IntRange(240, 540);
 
+        /// <summary>How long a "no crossing" verdict stands for one pawn and target.</summary>
+        private const int DropCacheTicks = 600;
+
+        private static readonly System.Collections.Generic.Dictionary<int, DropVerdict> dropCache =
+            new System.Collections.Generic.Dictionary<int, DropVerdict>();
+
+        private struct DropVerdict
+        {
+            public int targetId;
+            public int untilTick;
+        }
+
+        public static void ResetCounters()
+        {
+            sentAtTarget = 0;
+            sentAtBlocker = 0;
+            targetsDropped = 0;
+            dropCacheHits = 0;
+        }
+
+        public static int dropCacheHits;
+
         public static string CounterReport()
         {
             return "shamblers across levels: sentAtTarget=" + sentAtTarget
                 + " sentAtBlocker=" + sentAtBlocker
-                + " targetsDropped=" + targetsDropped
+                + " noCrossing=" + targetsDropped + " (cached " + dropCacheHits + ")"
                 + (broken ? " [BROKEN, standing down]" : string.Empty);
         }
 
         private static bool IsLinkEnd(Thing t)
         {
             return t is Building_ABStairs2 || t is Building_ABAnchor;
+        }
+
+        private static bool LetsThrough(Building_Door near, Building_Door far, Pawn pawn)
+        {
+            return near != null && near.CanPhysicallyPass(pawn)
+                && (far == null || far.CanPhysicallyPass(pawn));
+        }
+
+        private static bool Drop(Pawn pawn, Thing target, int now, out bool drop)
+        {
+            drop = true;
+            targetsDropped++;
+            dropCache[pawn.thingIDNumber] = new DropVerdict
+            {
+                targetId = target.thingIDNumber,
+                untilTick = now + DropCacheTicks
+            };
+            if (dropCache.Count > 256)
+            {
+                // Dead shamblers never come back to claim their entry. A clear is cheaper
+                // than an expiry sweep and costs at most one re-plan per live shambler.
+                dropCache.Clear();
+            }
+            if (ABLog.DevEnabled)
+            {
+                ABLog.Dev("shambler " + pawn.LabelShort + " at " + pawn.Position
+                    + " has no crossing to " + target.LabelShort + " at " + target.Position
+                    + "; wandering instead of waiting (target kept)");
+            }
+            return true;
         }
 
         private static Job MeleeJob(Thing target)
@@ -106,16 +171,37 @@ namespace AsAboveSoBelow
                 return false;
             }
             Map map = pawn.Map;
-            if (map == null || enemyTarget.Map != map || !ABBands.Banded(map)
-                || ABBands.SameBand(map, pawn.Position, enemyTarget.Position))
+            if (map == null || enemyTarget.Map != map || !ABBands.Banded(map))
             {
                 return false;
+            }
+            if (ABBands.SameBand(map, pawn.Position, enemyTarget.Position)
+                && !ABBandComponents.KnownDifferentComponents(map, pawn.Position,
+                    enemyTarget.Position, pawn))
+            {
+                return false;
+            }
+            int now = Find.TickManager.TicksGame;
+            if (dropCache.TryGetValue(pawn.thingIDNumber, out DropVerdict v)
+                && v.targetId == enemyTarget.thingIDNumber && now < v.untilTick)
+            {
+                dropCacheHits++;
+                drop = true;
+                return true;
             }
 
             // Pawn-aware first: if the shambler can walk to a link, the pather will segment
             // the trip itself and the melee job is the whole answer.
             bool walkable = ABWormhole.TryGetTransit(map, pawn.Position, enemyTarget.Position,
-                pawn, out Building_Door near, out Building_Door _, enemyTarget);
+                pawn, out Building_Door near, out Building_Door far, enemyTarget);
+            // The planner uses the pawn only for forbidden doors; whether the link lets a
+            // HOSTILE through is ABStairsPermission's answer (humanlike yes, animal no).
+            if (walkable && !LetsThrough(near, far, pawn))
+            {
+                // The link itself refuses this pawn (a hostile animal shambler). No wall on
+                // this level is worth bashing for a crossing it can never make.
+                return Drop(pawn, enemyTarget, now, out drop);
+            }
             if (!walkable)
             {
                 // Otherwise ask which link a pawn that could open doors would use, and see
@@ -126,8 +212,7 @@ namespace AsAboveSoBelow
             if (near == null || !near.Spawned
                 || !ABBands.SameBand(map, pawn.Position, near.Position))
             {
-                drop = true;
-                return true;
+                return Drop(pawn, enemyTarget, now, out drop);
             }
 
             PathFinderCostTuning? tuning = null;
@@ -144,8 +229,7 @@ namespace AsAboveSoBelow
             {
                 if (!path.Found)
                 {
-                    drop = true;
-                    return true;
+                    return Drop(pawn, enemyTarget, now, out drop);
                 }
                 Thing blocker = path.FirstBlockingBuilding(out IntVec3 _, pawn);
                 if (blocker != null && !IsLinkEnd(blocker))
@@ -157,10 +241,9 @@ namespace AsAboveSoBelow
             }
             if (!walkable)
             {
-                // Nothing to bash on this level, and still no crossing this pawn may use:
-                // the link itself refuses it (a hostile animal shambler).
-                drop = true;
-                return true;
+                // Nothing to bash on the way to the link, yet the planner found no walk to
+                // it: the islands disagree with the path grid. Not a trip to promise.
+                return Drop(pawn, enemyTarget, now, out drop);
             }
             job = MeleeJob(enemyTarget);
             sentAtTarget++;
@@ -179,20 +262,6 @@ namespace AsAboveSoBelow
                         out bool drop))
                 {
                     return true;
-                }
-                if (drop)
-                {
-                    ABShamblerCrossLevel.targetsDropped++;
-                    if (pawn.mindState.enemyTarget == enemyTarget)
-                    {
-                        pawn.mindState.enemyTarget = null;
-                    }
-                    if (ABLog.DevEnabled)
-                    {
-                        ABLog.Dev("shambler " + pawn.LabelShort + " at " + pawn.Position
-                            + " dropped cross-level target " + enemyTarget.LabelShort + " at "
-                            + enemyTarget.Position + ": no link it can walk or bash to");
-                    }
                 }
                 __result = job;
                 return false;

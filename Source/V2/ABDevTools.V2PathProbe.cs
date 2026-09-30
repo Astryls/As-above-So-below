@@ -536,7 +536,14 @@ namespace AsAboveSoBelow
                     }
                     bool disabled = targets[i].ThreatDisabled(pawn);
                     bool auto = AttackTargetFinder.IsAutoTargetable(targets[i]);
-                    bool reach = !disabled && auto
+                    // The giver's non-combatant clause (ignoreNonCombatants is false by
+                    // default, so a non-combatant pawn counts only in sight) and its fog
+                    // clause for player shooters.
+                    bool combatantOrSeen = !(t is Pawn tp) || tp.IsCombatant()
+                        || GenSight.LineOfSightToThing(pawn.Position, tp, map);
+                    bool fogOk = pawn.Faction == null || !pawn.Faction.IsPlayer
+                        || !t.Position.Fogged(map);
+                    bool reach = !disabled && auto && combatantOrSeen && fogOk
                         && pawn.CanReach(t, PathEndMode.OnCell, Danger.Deadly);
                     if (reach)
                     {
@@ -553,7 +560,9 @@ namespace AsAboveSoBelow
                         t.LabelShort + " at " + t.Position + " band "
                         + ABBands.BandOf(map, t.Position)
                         + " threatDisabled=" + disabled + " autoTargetable=" + auto
-                        + " reachOnCell=" + reach));
+                        + " combatantOrSeen=" + combatantOrSeen
+                        + (fogOk ? string.Empty : " FOGGED")
+                        + " usable=" + reach));
                 }
                 sb.AppendLine("    hostile targets (AIGotoNearestHostile's census): " + total
                     + " total, " + ownBand + " on own band; " + usable
@@ -563,7 +572,14 @@ namespace AsAboveSoBelow
                 {
                     sb.AppendLine("      " + rows[i].Value);
                 }
-                if (total > 0 && usable == 0)
+                if (pawn.mutant != null)
+                {
+                    sb.AppendLine("    (a mutant picks targets through MutantUtility.FindShamblerTarget"
+                        + " and keeps them by ShouldLoseTarget; the census above is the"
+                        + " assault giver's, not the shambler's acquisition. The enemyTarget"
+                        + " line is the one to read.)");
+                }
+                else if (total > 0 && usable == 0)
                 {
                     sb.AppendLine("    >> NO USABLE HOSTILE TARGET: an assault duty's goto-hostile"
                         + " node returns nothing, and the pawn falls through to trashing,"
