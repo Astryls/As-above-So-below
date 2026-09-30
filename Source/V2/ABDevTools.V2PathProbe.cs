@@ -453,7 +453,7 @@ namespace AsAboveSoBelow
                         + " targetA=" + cj.targetA);
                 }
 
-                Verse.AI.Group.Lord lord = pawn.GetLord();
+                Verse.AI.Group.Lord lord = Verse.AI.Group.LordUtility.GetLord(pawn);
                 if (lord == null)
                 {
                     sb.AppendLine("    lord: none");
