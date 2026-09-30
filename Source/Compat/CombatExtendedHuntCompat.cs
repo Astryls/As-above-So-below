@@ -147,7 +147,7 @@ namespace AsAboveSoBelow
             foreach (MethodInfo m in AccessTools.GetDeclaredMethods(type))
             {
                 if (m.IsStatic || m.IsAbstract || m.ReturnType != typeof(bool)
-                    || m.GetParameters().Length != 0)
+                    || m.GetParameters().Length != 0 || m.GetMethodBody() == null)
                 {
                     continue;
                 }
