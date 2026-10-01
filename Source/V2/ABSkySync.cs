@@ -352,6 +352,23 @@ namespace AsAboveSoBelow
             }
         }
 
+        /// <summary>The columns an edifice event can change the answer for. A built edifice
+        /// reaches one cell past its footprint, because PregenRoofOver asks a column's
+        /// 8-neighbours whether they are built: deconstruct a vault wall and the ring cell
+        /// beside it has to re-derive now, not on the next load. Rock stays at its own
+        /// footprint - it is never "built", so it changes no neighbour's answer, and it is
+        /// what Map.FinalizeLoading re-registers tens of thousands of at a time.</summary>
+        internal static CellRect SyncRectFor(Building ed)
+        {
+            CellRect rect = ed.OccupiedRect();
+            if (ed.def == null || ed.def.mineable
+                || (ed.def.building != null && ed.def.building.isNaturalRock))
+            {
+                return rect;
+            }
+            return rect.ExpandedBy(1);
+        }
+
         /// <summary>
         /// Probe support: replays SyncAbove's gates over <paramref name="below"/> WITHOUT
         /// acting, and names the one that decided the outcome.
@@ -604,7 +621,7 @@ namespace AsAboveSoBelow
             {
                 if (ed != null)
                 {
-                    ABSkySync.SyncAbove(MapRef(__instance), ed.OccupiedRect());
+                    ABSkySync.SyncAbove(MapRef(__instance), ABSkySync.SyncRectFor(ed));
                 }
             }
             catch (Exception e)
@@ -629,7 +646,7 @@ namespace AsAboveSoBelow
             {
                 if (ed != null)
                 {
-                    ABSkySync.SyncAbove(MapRef(__instance), ed.OccupiedRect());
+                    ABSkySync.SyncAbove(MapRef(__instance), ABSkySync.SyncRectFor(ed));
                 }
             }
             catch (Exception e)

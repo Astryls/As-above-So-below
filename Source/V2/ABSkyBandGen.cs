@@ -171,8 +171,13 @@ namespace AsAboveSoBelow
             // rim against the ring and not against the roof tiles. Only cells within one
             // step of a built column can qualify, so the per-cell predicate (nine grid
             // reads) is paid for a few hundred cells and not the band.
+            //
+            // Not in vacuum. ABSkySync.Resolve answers a natural roof there with the
+            // asteroid rule (mountain top, nothing projects), and a vault left in the mass
+            // is exactly that; taking it out would write open air the first reload turned
+            // back into mountain top (review 85).
             bool[] pregenRoof = null;
-            if (anyBuilt)
+            if (anyBuilt && !ABOrbitRules.InVacuum(map))
             {
                 bool[] nearBuilt = Dilate(built, w, h, 1);
                 for (int z = 0; z < h; z++)
@@ -315,10 +320,9 @@ namespace AsAboveSoBelow
                     if (pregenRoof != null && pregenRoof[idx])
                     {
                         // A vault under the mountain's own roof, and its ring: roof tiles,
-                        // whichever kind of roof is below (pass 1b already required one).
-                        grid.SetTerrain(c, ABOrbitRules.ProjectsUpperLevel(map, below)
-                            ? ABDefOf.AB_RoofSurface
-                            : air);
+                        // whichever kind of roof is below (pass 1b required one, and it
+                        // never marks a cell in vacuum, so ProjectsUpperLevel holds).
+                        grid.SetTerrain(c, ABDefOf.AB_RoofSurface);
                     }
                     else if (roofBelow != null && !roofBelow.isNatural)
                     {
