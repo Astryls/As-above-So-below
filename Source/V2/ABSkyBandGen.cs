@@ -36,6 +36,19 @@ namespace AsAboveSoBelow
     /// rooftop, natural roof below -> mountain cap, nothing below -> open air (which is
     /// what SectionLayer_ABBelowV2 renders the level below through).
     ///
+    /// A PRE-GENERATED STRUCTURE IS NEVER MASS, AND THE MASS STANDS ONE CELL BACK FROM IT.
+    /// An ancient danger dug into a mountain keeps the mountain's thick roof over its
+    /// floors and walls (Sketch.Spawn only roofs cells that are not already roofed), so
+    /// every one of its columns passed the rockish test and the vault came up as ledge,
+    /// rock and fog, with the rim's atlas edge running along the roof tiles of whatever
+    /// part had a constructed roof (run #3 on build 0084, two screenshots). The rule the
+    /// operator set: a vault reads as ROOF TILES from above, all of it, and the rock rim is
+    /// pulled back one cell so its edge tile and outline never sit against them; that
+    /// pulled-back ring is roof too, not a moat. PregenRoofOver is the predicate, shared
+    /// with ABSkySync.Resolve so the load-time sweep reproduces exactly what was generated.
+    /// Generation only: a player's own base dug into the mountain keeps the summit over
+    /// it, because the summit is never derived terrain and the sync never rewrites it.
+    ///
     /// NOT PORTED from V1: outcrop mounts and hidden-valley breaching. Both are additive
     /// polish on top of this classification and can be layered in later.
     /// </summary>
@@ -147,6 +160,42 @@ namespace AsAboveSoBelow
                             solid[nidx] = true;
                             flood.Enqueue(nidx);
                         }
+                    }
+                }
+            }
+
+            // ---- pass 1b: pre-generated structures leave the mass ------------
+            //
+            // The vault's own columns and the one-cell ring around them come out of
+            // `solid` BEFORE the classifier runs, so the edge-distance BFS forms the ledge
+            // rim against the ring and not against the roof tiles. Only cells within one
+            // step of a built column can qualify, so the per-cell predicate (nine grid
+            // reads) is paid for a few hundred cells and not the band.
+            bool[] pregenRoof = null;
+            if (anyBuilt)
+            {
+                bool[] nearBuilt = Dilate(built, w, h, 1);
+                for (int z = 0; z < h; z++)
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        int idx = z * w + x;
+                        if (!nearBuilt[idx])
+                        {
+                            continue;
+                        }
+                        IntVec3 below = new IntVec3(rect.minX + x, 0, rect.minZ + z - slot);
+                        if (!below.InBounds(map) || roofs.RoofAt(below) == null
+                            || !PregenRoofOver(map, below))
+                        {
+                            continue;
+                        }
+                        if (pregenRoof == null)
+                        {
+                            pregenRoof = new bool[count];
+                        }
+                        pregenRoof[idx] = true;
+                        solid[idx] = false;
                     }
                 }
             }
@@ -263,7 +312,15 @@ namespace AsAboveSoBelow
                     // the two must agree or the load-time sweep rewrites this band.
                     IntVec3 below = new IntVec3(c.x, 0, c.z - slot);
                     RoofDef roofBelow = below.InBounds(map) ? roofs.RoofAt(below) : null;
-                    if (roofBelow != null && !roofBelow.isNatural)
+                    if (pregenRoof != null && pregenRoof[idx])
+                    {
+                        // A vault under the mountain's own roof, and its ring: roof tiles,
+                        // whichever kind of roof is below (pass 1b already required one).
+                        grid.SetTerrain(c, ABOrbitRules.ProjectsUpperLevel(map, below)
+                            ? ABDefOf.AB_RoofSurface
+                            : air);
+                    }
+                    else if (roofBelow != null && !roofBelow.isNatural)
                     {
                         grid.SetTerrain(c, ABOrbitRules.ProjectsUpperLevel(map, below)
                             ? ABDefOf.AB_RoofSurface
@@ -643,6 +700,55 @@ namespace AsAboveSoBelow
             TerrainDef t = map.terrainGrid.TerrainAt(below);
             return t != null && !t.natural
                 && (ABMod.ModContent == null || t.modContentPack != ABMod.ModContent);
+        }
+
+        /// <summary>BuiltBelow with its own grid reads, for callers that hold only a cell.</summary>
+        internal static bool BuiltBelow(Map map, IntVec3 below)
+        {
+            return below.InBounds(map)
+                && BuiltBelow(map, below, map.edificeGrid[below], map.roofGrid.RoofAt(below));
+        }
+
+        /// <summary>
+        /// Does the sky cell over <paramref name="below"/> wear a pre-generated structure's
+        /// roof tiles? True for a built column, and for any column whose 8-neighbour is a
+        /// built column under a roof: that second clause is the one-cell ring the rock rim
+        /// stands back from. The caller has already established that <paramref name="below"/>
+        /// itself is roofed; a built column with no roof at all (an ancient ruin's wall
+        /// stub) is left to the wall-top rule, exactly as a player's unroofed wall is.
+        ///
+        /// ⚠ ONE PREDICATE, TWO CALLERS, BY DESIGN. ABSkyBandGen writes AB_RoofSurface where
+        /// this is true and ABSkySync.Resolve answers AB_RoofSurface where this is true, so
+        /// the load-time full sweep (Map.FinalizeLoading re-registers every edifice and
+        /// re-derives the whole band) reproduces generation instead of turning the ring
+        /// back into mountain top. Derived terrain is the only kind the sync rewrites, and
+        /// the generated summit is never derived, so at play time this can only ever move a
+        /// vault's own tiles: deconstruct the vault, walls and floor both, and the mountain
+        /// takes the column back.
+        ///
+        /// Neighbours are read on the LEVEL BELOW, where a band-edge cell's neighbour is a
+        /// gutter row (never roofed, never built), so nothing leaks across a seam.
+        /// </summary>
+        internal static bool PregenRoofOver(Map map, IntVec3 below)
+        {
+            if (!below.InBounds(map))
+            {
+                return false;
+            }
+            if (BuiltBelow(map, below))
+            {
+                return true;
+            }
+            RoofGrid roofs = map.roofGrid;
+            for (int i = 0; i < 8; i++)
+            {
+                IntVec3 n = below + GenAdj.AdjacentCells[i];
+                if (n.InBounds(map) && roofs.RoofAt(n) != null && BuiltBelow(map, n))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Chebyshev dilation of a band-local mask.</summary>

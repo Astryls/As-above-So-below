@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "In-game run of build 0084: first launch without force after the Map.Center rewrite, watching the bridge for anything attributed to us and reading AB2: combat report for the unrun combat transpilers' arm flags.",
+      "cause": "Run #3 on build 0084: launched without force, 4-band desert map, only the expected generation profile warning. Screenshots show two sky-level faults over an ancient danger (ledge overlap, plateau over the vault): next work."
+    },
+    {
+      "symptom": "Rewriting Patch_Map_ABSurfaceCenter's \"get_Center\" string target as nameof(Map.Center) + MethodType.Getter so verify_patches resolves it and launches no longer need force.",
+      "cause": "Build 0084: Patch_Map_ABSurfaceCenter now targets nameof(Map.Center) with MethodType.Getter. Same MethodInfo, verify_patches resolves it (202 of 311, 0 unresolved), so run_test_cycle no longer needs force. Review 84 clean."
+    },
+    {
       "symptom": "Full Roslyn-backed code review of the whole mod: compiler and analyzer findings across four passes, flagging anything that would break a feature with a comment at the site and a report.",
       "cause": "Roslyn review done: 4 passes over 166 files, 209 Harmony targets and 343 reflection lookups verified, 96 foreign targets checked against shipped DLLs. No feature-breaking defect. Report and reusable checker in .circinus/review."
     },
@@ -40,16 +48,6 @@
     {
       "symptom": "Re-testing rock edges at build 0042: sky-edge lighting no longer dimmed by the thick roof, shade narrowed to unroofed casters.",
       "cause": "Build 0042 retest: lighting fix works, but the squares persisted ON and OFF. Probe (build 0043) traced them to the mountain cap: flat rim tile beside rough-stone field on ledge cells.",
-      "version": "1.5.5"
-    },
-    {
-      "symptom": "Building option A: rock edge root fill on every level (Shadow Fix behaviour on the surface, see-below ground under sky-level edge walls)",
-      "cause": "Rock root fill built (builds 36-40): sky edge walls get the neighbour's ground under their corners, all levels get Shadow Fix-style shade. 4 reviews addressed; not yet run in game.",
-      "version": "1.5.5"
-    },
-    {
-      "symptom": "Mockup comparing sky-level rock edge fills (surface view vs rock continuing) with real textures, before building our own shadow root fill",
-      "cause": "Rock edge mockup written (rock-edge-fill.html): vanilla, Shadow Fix, sky level today, option A (surface below), option B (rock fill), from the real Rock_Atlas and soil textures. Waiting on a pick before any code.",
       "version": "1.5.5"
     }
   ]

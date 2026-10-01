@@ -152,6 +152,7 @@ namespace AsAboveSoBelow
             thingsPlaced = 0;
             plantsPlaced = 0;
             ABBandScope.airRejections = 0;
+            ABBandScope.roofRejections = 0;
             ABBandScope.terrainRefusedOutOfBand = 0;
             ABBandScope.terrainRefusedVoid = 0;
             ABBandScope.terrainRefusedWaterAtDrop = 0;
@@ -227,7 +228,8 @@ namespace AsAboveSoBelow
                     + " biome terrain cell(s) on " + ABBandBiomeTerrain.bandsPainted
                     + " band(s), " + thingsPlaced + " thing(s), "
                     + plantsPlaced + " plant(s), " + ABBandScope.airRejections
-                    + " open-air cell(s) refused, terrain writes refused: "
+                    + " open-air cell(s) refused, " + ABBandScope.roofRejections
+                    + " rooftop spawn(s) refused, terrain writes refused: "
                     + ABBandScope.terrainRefusedVoid + " void / "
                     + ABBandScope.terrainRefusedOutOfBand + " out-of-band / "
                     + ABBandScope.terrainRefusedWaterAtDrop + " water-at-drop";

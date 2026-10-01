@@ -26,7 +26,9 @@ namespace AsAboveSoBelow
     ///
     /// THE RULE, in precedence order, applied to the cell one Slot above `below`:
     ///   1. constructed roof below    -> AB_RoofSurface (buildable AND walkable)
-    ///   2. natural roof below        -> AB_MountainTop (mountain mass)
+    ///   2. natural roof below        -> AB_MountainTop (mountain mass), unless the column
+    ///                                   is a pre-generated structure's or its one-cell
+    ///                                   ring (ABSkyBandGen.PregenRoofOver) -> AB_RoofSurface
     ///   3. impassable edifice below  -> AB_WallTop     (buildable, NOT walkable)
     ///   4. otherwise                 -> AB_OpenAir
     ///
@@ -314,6 +316,15 @@ namespace AsAboveSoBelow
                 // Matches ABSkyBandGen's own "outside the mass" classification, which has no
                 // edifice test at all - the two resolvers have to agree or a reload silently
                 // rewrites the map into a shape generation would never have produced.
+                //
+                // The one exception is the same on both sides: an ancient danger dug into
+                // the mountain wears roof tiles, ring included, and the generator wrote
+                // AB_RoofSurface there. Without this clause the load sweep would hand every
+                // one of those columns back to the mountain on the first reload.
+                if (projects && ABSkyBandGen.PregenRoofOver(map, below))
+                {
+                    return ABDefOf.AB_RoofSurface;
+                }
                 return ABDefOf.AB_MountainTop;
             }
             Building edifice = below.GetEdifice(map);
