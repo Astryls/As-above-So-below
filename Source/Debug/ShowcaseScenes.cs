@@ -3,8 +3,9 @@
 // Order is the Workshop pitch: the stack exists, you can see down through it, pawns walk between
 // levels, there is rock to dig below, a roof becomes a floor above, and fights cross levels.
 // Every scene places real buildings and fires real jobs; the mod's own code does the rest.
-// Record in a throwaway colony (the quicktest map is ideal): stairs open the basement and a roof
-// leaves its rooftop, which Stop does not undo.
+// Record in a throwaway colony (the quicktest map is ideal). The stairs and the room are LEFT
+// STANDING when the take ends: vanishing them would drop the roofs they hold (the landing apron,
+// the room's roof) and, through the sky sync, strand whoever is upstairs on one floating tile.
 #nullable enable
 using System.Collections.Generic;
 using System.Linq;
@@ -31,25 +32,53 @@ namespace AsAboveSoBelow
             new Scene("combat", "Fight across levels: shoot down through the openings", Combat),
         };
 
+        private static Map? takeMap;
+
         private static int savedViewBand = -1;
 
         private static CellRect? room;
 
+        private static Pawn? wolf;
+
+        private static Pawn? shooter;
+
         static partial void OnBegin()
         {
-            Map? map = Home;
-            ABBandMap? bands = map == null ? null : ABBands.CompOf(map);
-            savedViewBand = bands != null && bands.Banded ? ABBandView.CurrentBand(map!) : -1;
+            takeMap = Home;
+            ABBandMap? bands = takeMap == null ? null : ABBands.CompOf(takeMap);
+            savedViewBand = bands != null && bands.Banded ? ABBandView.CurrentBand(takeMap!) : -1;
             room = null;
+            wolf = null;
+            shooter = null;
         }
 
+        // Also runs when the game is unloaded mid-take: touch nothing unless the take's map is still live.
         static partial void OnStop()
         {
-            Map? map = Home;
-            if (map != null && savedViewBand >= 0)
+            Map? map = takeMap;
+            takeMap = null;
+            if (map == null || Current.Game == null || !Find.Maps.Contains(map))
+            {
+                return;
+            }
+            RemoveWolf();
+            if (shooter != null && shooter.Spawned && shooter.drafter != null)
+            {
+                shooter.drafter.Drafted = false;
+            }
+            if (savedViewBand >= 0)
             {
                 ABBandView.SetBand(map, savedViewBand);
             }
+        }
+
+        /// <summary>The kit leaves spawned pawns to the scene that made them.</summary>
+        private static void RemoveWolf()
+        {
+            if (wolf == null) return;
+            if (wolf.Spawned) wolf.Destroy(DestroyMode.Vanish);
+            else if (wolf.Corpse != null && wolf.Corpse.Spawned) wolf.Corpse.Destroy(DestroyMode.Vanish);
+            wolf = null;
         }
 
         private static Map? Home => Find.Maps.FirstOrDefault(m => m.IsPlayerHome);
@@ -70,10 +99,11 @@ namespace AsAboveSoBelow
 
         /// <summary>Switch the viewed level first: the camera is clamped to the viewed level, so framing a
         /// cell on another one would be pulled back.</summary>
-        private static void View(Map map, int band, IntVec3 cell, float size)
+        private static bool View(Map map, int band, IntVec3 cell, float size)
         {
-            ABBandView.SetBand(map, band, preserveXZ: false);
+            if (!ABBandView.SetBand(map, band, preserveXZ: false)) return false;
             FrameMap(cell, size);
+            return true;
         }
 
         private static Pawn? SurfaceColonist(Map map, ABBandMap bands, System.Func<Pawn, bool>? pred = null) =>
@@ -113,6 +143,8 @@ namespace AsAboveSoBelow
             return band.Contains(new IntVec3(r.minX, 0, r.minZ)) && band.Contains(new IntVec3(r.maxX, 0, r.maxZ));
         }
 
+        /// <summary>A clear w x h spot near a cell; with openMargin above 0, open sky over it and that many
+        /// cells around it on the level above.</summary>
         private static IntVec3? FindSpot(Map map, ABBandMap bands, IntVec3 near, int w, int h, int minDist, int openMargin)
         {
             foreach (IntVec3 c in GenRadial.RadialCellsAround(near, 30f, true))
@@ -126,7 +158,7 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                if (r.ExpandedBy(openMargin).Cells.All(x => x.InBounds(map) && OpenAbove(map, bands, x)))
+                if (openMargin <= 0 || r.ExpandedBy(openMargin).Cells.All(x => x.InBounds(map) && OpenAbove(map, bands, x)))
                 {
                     return c;
                 }
@@ -146,13 +178,10 @@ namespace AsAboveSoBelow
             // Owned before it spawns: the far end is made inside SpawnSetup and takes this faction.
             t.SetFactionDirect(Faction.OfPlayer);
             Thing placed = GenSpawn.Spawn(t, cell, map, Rot4.North, WipeMode.Vanish);
-            made.Add(Made(placed));
+            made.Add(placed);
             if (placed is Building_ABStairs2 link)
             {
-                foreach (Building_ABStairs2 far in link.Counterparts)
-                {
-                    made.Add(Made((Thing)far));
-                }
+                made.AddRange(link.Counterparts);
             }
             return made;
         }
@@ -265,7 +294,7 @@ namespace AsAboveSoBelow
             Thing? far = link.Skip(1).FirstOrDefault();
             if (far == null) { Skip("the stairs found no level to land on"); yield break; }
             yield return For(2f);
-            View(map, below, far.Position, 18f);
+            if (!View(map, below, far.Position, 18f)) { Skip("the level below did not open"); yield break; }
             ZoomMap(34f, 9f);
             yield return For(10f);
         }
@@ -287,7 +316,7 @@ namespace AsAboveSoBelow
                 ThingDef def = isDoor ? ThingDefOf.Door : ThingDefOf.Wall;
                 Thing t = ThingMaker.MakeThing(def, isDoor ? GenStuff.DefaultStuffFor(def) : wallStuff);
                 t.SetFactionDirect(Faction.OfPlayer);
-                Made(GenSpawn.Spawn(t, c, map, WipeMode.Vanish));
+                GenSpawn.Spawn(t, c, map, WipeMode.Vanish);
                 if (stepSeconds > 0f && i % 6 == 5) yield return For(stepSeconds);
             }
             foreach (IntVec3 c in r)
@@ -323,12 +352,13 @@ namespace AsAboveSoBelow
             if (!TryStack(out Map map, out ABBandMap bands)) yield break;
             int sky = bands.surfaceBand + 1;
             if (!bands.BandExists(sky)) { Skip("no level above the surface"); yield break; }
-            Pawn? shooter = SurfaceColonist(map, bands, p => p.equipment?.Primary?.def.IsRangedWeapon == true)
+            Pawn? gunner = SurfaceColonist(map, bands, p => p.equipment?.Primary?.def.IsRangedWeapon == true)
                 ?? SurfaceColonist(map, bands);
-            if (shooter == null) { Skip("no free colonist on the surface"); yield break; }
+            if (gunner == null) { Skip("no free colonist on the surface"); yield break; }
+            shooter = gunner;
             if (room == null)
             {
-                foreach (Wait? _ in BuildRoom(map, bands, shooter.Position, 0f)) { }
+                foreach (Wait? _ in BuildRoom(map, bands, gunner.Position, 0f)) { }
             }
             if (room == null) { Skip("no room to stand on"); yield break; }
             CellRect r = room.Value;
@@ -337,41 +367,48 @@ namespace AsAboveSoBelow
             IntVec3 wolfCell = new IntVec3(r.CenterCell.x, 0, r.minZ - 6);
             if (!Clear(map, wolfCell))
             {
-                wolfCell = GenRadial.RadialCellsAround(wolfCell, 4f, true).FirstOrDefault(c => Clear(map, c) && !r.Contains(c));
+                wolfCell = GenRadial.RadialCellsAround(wolfCell, 4f, true)
+                    .Where(c => Clear(map, c) && !r.Contains(c)).DefaultIfEmpty(IntVec3.Invalid).First();
             }
             PawnKindDef? kind = DefDatabase<PawnKindDef>.GetNamedSilentFail("Wolf_Timber");
             if (kind == null || !wolfCell.IsValid) { Skip("no timber wolf or no cell for it"); yield break; }
 
-            if (shooter.equipment.Primary?.def.IsRangedWeapon != true)
+            if (gunner.equipment.Primary?.def.IsRangedWeapon != true)
             {
                 ThingDef? rifle = DefDatabase<ThingDef>.GetNamedSilentFail("Gun_BoltActionRifle");
                 if (rifle == null) { Skip("no rifle def"); yield break; }
-                shooter.equipment.DestroyAllEquipment();
-                shooter.equipment.AddEquipment((ThingWithComps)Made(ThingMaker.MakeThing(rifle)));
+                ThingWithComps? own = gunner.equipment.Primary;
+                if (own != null)
+                {
+                    gunner.equipment.TryTransferEquipmentToContainer(own, gunner.inventory.innerContainer);
+                }
+                gunner.equipment.AddEquipment((ThingWithComps)Made(ThingMaker.MakeThing(rifle)));
             }
-            shooter.Position = perch;
-            shooter.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
+            gunner.Position = perch;
+            gunner.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
             View(map, sky, perch + new IntVec3(0, 0, -3), 20f);
-            SelectThing(shooter);
+            SelectThing(gunner);
             Speed(TimeSpeed.Normal);
             yield return For(1.5f);
 
-            Pawn wolf = Made(PawnGenerator.GeneratePawn(kind, null));
-            GenSpawn.Spawn(wolf, wolfCell, map);
-            wolf.mindState.mentalStateHandler.TryStartMentalState(MentalStateDefOf.Manhunter, forced: true);
-            shooter.drafter.Drafted = true;
-            shooter.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.AttackStatic, wolf), JobTag.Misc);
+            Pawn target = PawnGenerator.GeneratePawn(kind, null);
+            wolf = target;
+            GenSpawn.Spawn(target, wolfCell, map);
+            target.mindState.mentalStateHandler.TryStartMentalState(MentalStateDefOf.Manhunter, forced: true);
+            gunner.drafter.Drafted = true;
+            gunner.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.AttackStatic, target), JobTag.Misc);
             yield return Until(() =>
             {
-                if (wolf.Spawned && bands.BandOf(wolf.Position) == bands.surfaceBand)
+                if (target.Spawned && bands.BandOf(target.Position) == bands.surfaceBand)
                 {
-                    Vector3 lifted = bands.Translate(wolf.Position, sky).ToVector3Shifted();
-                    LookAt((lifted + shooter.DrawPos) * 0.5f);
+                    Vector3 lifted = bands.Translate(target.Position, sky).ToVector3Shifted();
+                    LookAt((lifted + gunner.DrawPos) * 0.5f);
                 }
-                return wolf.Dead || wolf.Downed || !wolf.Spawned;
+                return target.Dead || target.Downed || !target.Spawned;
             }, 16f);
             yield return For(2f);
-            if (shooter.Spawned && shooter.drafter != null) shooter.drafter.Drafted = false;
+            RemoveWolf();
+            if (gunner.Spawned && gunner.drafter != null) gunner.drafter.Drafted = false;
         }
     }
 }
