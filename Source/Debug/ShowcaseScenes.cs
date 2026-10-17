@@ -101,6 +101,10 @@ namespace AsAboveSoBelow
                     p.Position = land;
                     p.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
                 }
+                else
+                {
+                    Log.Warning("[" + Tag + " showcase] no ground cell near " + shooterHome + " to bring " + p.LabelShort + " back to; left on the rooftop.");
+                }
             }
             shooterHome = IntVec3.Invalid;
             if (p.drafter != null) p.drafter.Drafted = false;
@@ -176,7 +180,8 @@ namespace AsAboveSoBelow
         }
 
         private static bool Clear(Map map, IntVec3 c) =>
-            c.InBounds(map) && c.Standable(map) && c.GetEdifice(map) == null && c.GetFirstPawn(map) == null;
+            c.InBounds(map) && c.Standable(map) && c.GetEdifice(map) == null && c.GetFirstPawn(map) == null
+            && c.GetFirstItem(map) == null;
 
         private static bool OpenAbove(Map map, ABBandMap bands, IntVec3 c, int levelsUp = 1)
         {
