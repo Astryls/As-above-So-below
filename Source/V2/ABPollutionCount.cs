@@ -1,6 +1,8 @@
 using System;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
+using LudeonTK;
+using RimWorld;
 using Verse;
 
 namespace AsAboveSoBelow
@@ -109,6 +111,30 @@ namespace AsAboveSoBelow
                 recounts++;
             }
             return e.count;
+        }
+    }
+
+    public static partial class ABDevTools
+    {
+        [DebugAction("As above", "AB2: check pollution count cache",
+            allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2CheckPollutionCount()
+        {
+            Map map = Find.CurrentMap;
+            long t0 = ABPerfStats.Now();
+            int vanillaCount = map.pollutionGrid.AllPollutableCells.Count;
+            long tScan = ABPerfStats.Now() - t0;
+            ABPollutionCount.CountFor(map);
+            t0 = ABPerfStats.Now();
+            int cached = ABPollutionCount.CountFor(map);
+            long tCached = ABPerfStats.Now() - t0;
+            Log.Warning(ABLog.Tag + " pollutable cells: vanilla scan " + vanillaCount + " in "
+                + ABPerfStats.MsOf(tScan).ToString("0.000") + " ms, cached " + cached + " in "
+                + ABPerfStats.MsOf(tCached).ToString("0.000") + " ms"
+                + (vanillaCount == cached ? " (MATCH)" : " (MISMATCH)") + ", " + ABPollutionCount.recounts
+                + " recount(s) this session" + (ABPollutionCount.broken ? ", STOOD DOWN" : ""));
+            Messages.Message("AB2: pollution count " + (vanillaCount == cached ? "matches" : "MISMATCH") + ", see log.",
+                vanillaCount == cached ? MessageTypeDefOf.TaskCompletion : MessageTypeDefOf.RejectInput, false);
         }
     }
 
