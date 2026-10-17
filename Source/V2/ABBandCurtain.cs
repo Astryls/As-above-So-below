@@ -117,9 +117,11 @@ namespace AsAboveSoBelow
                         hideFlags = HideFlags.HideAndDontSave,
                         renderQueue = 1000, // Background: ahead of every map material
                     };
-                    m.SetInt("_SrcBlend", (int)BlendMode.Zero);
-                    m.SetInt("_DstBlend", (int)BlendMode.One);
-                    m.SetInt("_Cull", (int)CullMode.Off);
+                    // Unity's BlendMode.Zero / One and CullMode.Off: UnityStubs (1.7) ships
+                    // CompareFunction but not those two enums.
+                    m.SetInt("_SrcBlend", 0);
+                    m.SetInt("_DstBlend", 1);
+                    m.SetInt("_Cull", 0);
                     m.SetInt("_ZWrite", 1);
                     m.SetInt("_ZTest", (int)CompareFunction.Always);
                     depthCurtain = m;
