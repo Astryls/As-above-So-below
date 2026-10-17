@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -34,23 +35,24 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Selection brackets. Patched on the shared utility rather than SelectionDrawer, so
-    /// pawns, items and buildings are all covered by one interception.
+    /// Selection brackets for things seen through the floor.
     ///
-    /// The method is generic; the closed form actually used is resolved explicitly, since
-    /// Harmony cannot infer which instantiation to patch.
+    /// ⚠ 1.7 (run #5): this used to be a prefix on the generic
+    /// `SelectionDrawerUtility.CalculateSelectionBracketPositionsWorld<object>`. On 1.7's
+    /// CoreCLR runtime Harmony attached it (GetPatchInfo listed it) and it was never called,
+    /// not even by a direct call: an instantiation over a reference type runs the shared
+    /// canonical code, which the patch did not reach. Every bracket for a below thing was
+    /// drawn at its real position a whole Slot away, outside the view. So the caller is
+    /// transpiled instead: each call to the generic method in
+    /// `SelectionDrawer.DrawSelectionBracketFor` goes through `Calc`, a plain static, which
+    /// lifts the position and calls the original. The four bracket corners are computed
+    /// from that position and the draw loop pivots around `carryDrawPos` by a difference,
+    /// so lifting the input moves the whole bracket.
     /// </summary>
-    [HarmonyPatch]
+    [HarmonyPatch(typeof(SelectionDrawer), nameof(SelectionDrawer.DrawSelectionBracketFor))]
     public static class Patch_SelectionBrackets_ABBelow
     {
-        private static MethodBase TargetMethod()
-        {
-            MethodInfo open = AccessTools.Method(typeof(SelectionDrawerUtility),
-                "CalculateSelectionBracketPositionsWorld");
-            return open?.MakeGenericMethod(typeof(object));
-        }
-
-        internal static MethodBase Target => TargetMethod();
+        internal static int rewritten;
 
         internal static int calls;
 
@@ -60,7 +62,36 @@ namespace AsAboveSoBelow
 
         internal static Vector3 lastOut;
 
-        private static void Prefix(ref Vector3 worldPos)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo calc = AccessTools.Method(typeof(Patch_SelectionBrackets_ABBelow), nameof(Calc));
+            rewritten = 0;
+            foreach (CodeInstruction ins in instructions)
+            {
+                if ((ins.opcode == OpCodes.Call || ins.opcode == OpCodes.Callvirt)
+                    && ins.operand is MethodInfo m
+                    && m.Name == "CalculateSelectionBracketPositionsWorld"
+                    && m.DeclaringType == typeof(SelectionDrawerUtility)
+                    && m.IsGenericMethod
+                    && m.GetGenericArguments()[0] == typeof(object))
+                {
+                    ins.opcode = OpCodes.Call;
+                    ins.operand = calc;
+                    rewritten++;
+                }
+                yield return ins;
+            }
+            if (rewritten == 0)
+            {
+                Log.Warning(ABLog.Tag + " selection brackets: no CalculateSelectionBracketPositionsWorld<object>"
+                    + " call found in SelectionDrawer.DrawSelectionBracketFor; things seen through the floor"
+                    + " will show no brackets.");
+            }
+        }
+
+        public static void Calc(Vector3[] bracketLocs, object obj, Vector3 worldPos, Vector2 worldSize,
+            Dictionary<object, float> selectTimes, Vector2 textureSize, float jumpDistanceFactor,
+            float deselectedJumpFactor)
         {
             calls++;
             lastIn = worldPos;
@@ -76,6 +107,8 @@ namespace AsAboveSoBelow
             {
             }
             lastOut = worldPos;
+            SelectionDrawerUtility.CalculateSelectionBracketPositionsWorld(bracketLocs, obj, worldPos, worldSize,
+                selectTimes, textureSize, jumpDistanceFactor, deselectedJumpFactor);
         }
     }
 

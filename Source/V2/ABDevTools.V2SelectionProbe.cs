@@ -57,11 +57,8 @@ namespace AsAboveSoBelow
                 .Append(", view rect ").Append(Find.CameraDriver.CurrentViewRect)
                 .Append(", camera ").Append(Find.Camera.transform.position).Append(")");
 
-            MethodBase target = Patch_SelectionBrackets_ABBelow.Target;
-            Patches info = target == null ? null : Harmony.GetPatchInfo(target);
-            sb.Append("\n  bracket target: ").Append(target == null ? "NOT FOUND" : target.ToString())
-                .Append(", generic def ").Append(target != null && ((MethodInfo)target).IsGenericMethod)
-                .Append(", prefixes: ").Append(info == null ? "NONE" : info.Prefixes.Count + " (" + string.Join(", ", info.Owners) + ")");
+            sb.Append("\n  bracket transpiler: ").Append(Patch_SelectionBrackets_ABBelow.rewritten)
+                .Append(" call(s) rewritten in SelectionDrawer.DrawSelectionBracketFor");
             sb.Append("\n  bracket prefix: ").Append(Patch_SelectionBrackets_ABBelow.calls).Append(" call(s), ")
                 .Append(Patch_SelectionBrackets_ABBelow.localized).Append(" lifted; last ")
                 .Append(Patch_SelectionBrackets_ABBelow.lastIn).Append(" -> ").Append(Patch_SelectionBrackets_ABBelow.lastOut);
@@ -77,7 +74,7 @@ namespace AsAboveSoBelow
                     continue;
                 }
                 bool lifts = ABBelowSelectionDraw.TryLocalize(map, t.DrawPos, out Vector3 local);
-                SelectionDrawerUtility.CalculateSelectionBracketPositionsWorld(locs, (object)t, t.DrawPos,
+                Patch_SelectionBrackets_ABBelow.Calc(locs, t, t.DrawPos,
                     t.RotatedSize.ToVector2(), times, Vector2.one, 1f, 1f);
                 sb.Append("\n  selected ").Append(t.LabelShort).Append(" at ").Append(t.Position)
                     .Append(" band ").Append(ABBands.CompOf(map)?.BandOf(t.Position))
@@ -85,7 +82,7 @@ namespace AsAboveSoBelow
                     .Append(", bracket[0] ").Append(locs[0])
                     .Append(Find.CameraDriver.CurrentViewRect.Contains(locs[0].ToIntVec3()) ? " (in view)" : " (OUT OF VIEW)");
             }
-            sb.Append("\n  direct calls just now reached the prefix: ")
+            sb.Append("\n  direct calls just now reached the lift: ")
                 .Append(Patch_SelectionBrackets_ABBelow.calls > before ? "yes" : "NO");
             sb.Append("\n  drag box: ").Append(Patch_DragBox_ABProbe.activeCalls).Append(" active OnGUI call(s), ")
                 .Append(Patch_DragBox_ABProbe.validCalls).Append(" valid; last: ").Append(Patch_DragBox_ABProbe.last);
