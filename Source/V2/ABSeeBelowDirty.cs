@@ -31,6 +31,8 @@ namespace AsAboveSoBelow
         private static void Postfix(Map ___map)
         {
             ABBands.CompOf(___map)?.DirtySeeBelowCache();
+            // This wipe writes every terrain layer and raises no TerrainChanged.
+            ABPollutionCount.Invalidate(___map);
         }
     }
 

@@ -40,6 +40,47 @@ namespace AsAboveSoBelow
 
         public static int recounts;
 
+        internal static void Invalidate(Map map)
+        {
+            if (map != null && entries.TryGetValue(map, out Entry e))
+            {
+                e.stale = true;
+            }
+        }
+
+        /// <summary>Unpollutes every cell that is polluted but no longer pollutable (open air
+        /// that was polluted before AB_OpenAir set canBePolluted false). No pawn can reach those
+        /// cells to clean them, and leaving them in TrueCount over a count that excludes them
+        /// overstates the world tile, past 100% when the sky is a large share.</summary>
+        internal static void ClearAirPollution(Map map)
+        {
+            try
+            {
+                PollutionGrid grid = map.pollutionGrid;
+                if (grid == null || grid.TotalPollution == 0)
+                {
+                    return;
+                }
+                int cleared = 0;
+                foreach (IntVec3 c in map.AllCells)
+                {
+                    if (grid.IsPolluted(c) && !grid.EverPollutable(c))
+                    {
+                        grid.SetPolluted(c, false, silent: true);
+                        cleared++;
+                    }
+                }
+                if (cleared > 0)
+                {
+                    ABLog.Dev("pollution: cleared " + cleared + " polluted cell(s) that are not pollutable (open air, gutters).");
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Warning(ABLog.Tag + " pollution: clearing polluted open air failed (" + e.Message + ").");
+            }
+        }
+
         public static int CountFor(Map map)
         {
             if (!entries.TryGetValue(map, out Entry e))

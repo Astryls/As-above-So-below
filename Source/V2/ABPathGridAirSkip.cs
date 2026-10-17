@@ -283,7 +283,8 @@ namespace AsAboveSoBelow
         internal static WorkPlan PlanFor(PathFinderMapData data, int cells)
         {
             State s = StateFor(data, create: false);
-            if (s == null || !s.built || s.full || s.anyDirtyRow)
+            // A mod patching PathGridJob gets its patched Execute on every cell, dead runs too.
+            if (s == null || !s.built || s.full || s.anyDirtyRow || ABPathGridFastEval.ForeignPatched)
             {
                 return null;
             }

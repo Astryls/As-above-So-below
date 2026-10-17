@@ -37,7 +37,11 @@ namespace AsAboveSoBelow
 
         internal static string foreignOwners = "";
 
-        public static bool Usable
+        public static bool Usable => Enabled && !ForeignPatched;
+
+        /// <summary>Checked once, at the first banded grid job: Harmony patches go in at
+        /// startup.</summary>
+        public static bool ForeignPatched
         {
             get
             {
@@ -67,7 +71,7 @@ namespace AsAboveSoBelow
                             + " vanilla's own Execute.");
                     }
                 }
-                return Enabled && !foreignPatched;
+                return foreignPatched;
             }
         }
 
