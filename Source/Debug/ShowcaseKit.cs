@@ -172,9 +172,6 @@ namespace AsAboveSoBelow
             savedDevMode = Prefs.DevMode;
             savedGodMode = DebugSettings.godMode;
             savedLogVerbose = Prefs.LogVerbose;
-            // With verbose logging on, DeepProfiler dumps a trace for every camera move the kit makes; the game's
-            // message cap is hit within seconds and the begin/end lines the recorder cuts on are never written.
-            Prefs.LogVerbose = false;
             savedResetOnCrash = Prefs.ResetModsConfigOnCrash;
             foreach (Window w in Find.WindowStack.Windows.ToList())
             {
