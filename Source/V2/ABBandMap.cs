@@ -391,10 +391,6 @@ namespace AsAboveSoBelow
                 return;
             }
             ABWormholeRearmHook.Register(map);
-            // Cells polluted while open air still counted as pollutable (saves from before
-            // build 0093, and sky rows polluted by GenStep_Pollution before the carve
-            // cleared them) would otherwise stay in the numerator only.
-            ABPollutionCount.ClearAirPollution(map);
             // Same event, same reason: RegionsRoomsChanged is the only cheap, truthful signal
             // that regions moved. See the banner in ABBandComponents.
             ABBandComponents.Register(map);
@@ -419,6 +415,11 @@ namespace AsAboveSoBelow
             {
                 Log.Error(ABLog.Tag + " V2: sky-sync repair threw (map left as-is): " + e);
             }
+            // Cells polluted while open air still counted as pollutable (saves from before
+            // build 0093, and sky rows polluted by GenStep_Pollution before the carve
+            // cleared them) would otherwise stay in the numerator only. After the sky
+            // repair, which can turn ground back into open air.
+            ABPollutionCount.ClearAirPollution(map);
 
             // Geological Landforms scribes its per-cell biome grid, so a save written before
             // §56s carries the out-of-range rows in it; reconcile every level's rows here,

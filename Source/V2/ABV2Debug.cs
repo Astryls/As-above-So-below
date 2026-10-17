@@ -57,7 +57,7 @@ namespace AsAboveSoBelow
         ///
         /// THE BUILD CONFIGURATION DOES NOT SURVIVE THE TRIP TO THE WORKSHOP. `build_mod`
         /// runs `dotnet build` with no -c, which defaults to Debug and defines DEBUG. The
-        /// publish step COPIES Assemblies/*.dll into the upload; it does not rebuild in
+        /// publish step COPIES 1.6/Assemblies and 1.7/Assemblies into the upload; it does not rebuild in
         /// Release. The Debug binary IS the shipped binary.
         ///
         /// The banner that used to sit on LogTransit asserted the opposite - "the publish
