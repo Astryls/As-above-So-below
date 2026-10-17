@@ -328,7 +328,7 @@ namespace AsAboveSoBelow
                     swapped++;
                 }
             }
-            ABCombatCover.pointBlankRuleArmed = swapped == 1;
+            ABCombatCover.pointBlankRuleArmed = swapped >= 1;
             if (swapped != 1)
             {
                 Log.Warning(ABLog.Tag + " cover: expected exactly one shooter-to-cover distance"

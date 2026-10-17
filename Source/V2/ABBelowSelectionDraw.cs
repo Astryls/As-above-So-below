@@ -107,22 +107,28 @@ namespace AsAboveSoBelow
                     pivot = LocalIndex(code[i - 1]);
                 }
             }
-            if (pivot >= 0)
+            // Both reads or neither: lifting one of the two puts the corners back where they
+            // started, or lifts them twice.
+            List<int> sites = new List<int>();
+            for (int i = lastCall + 1; pivot >= 0 && i < code.Count; i++)
             {
-                for (int i = code.Count - 1; i > lastCall; i--)
+                if (code[i].IsLdloc() && code[i].opcode != OpCodes.Ldloca && code[i].opcode != OpCodes.Ldloca_S
+                    && LocalIndex(code[i]) == pivot)
                 {
-                    if (code[i].IsLdloc() && LocalIndex(code[i]) == pivot)
-                    {
-                        code.Insert(i + 1, new CodeInstruction(OpCodes.Call, liftPivot));
-                        pivotsLifted++;
-                    }
+                    sites.Add(i);
                 }
             }
-            if (pivotsLifted != 2)
+            if (sites.Count == 2)
             {
-                Log.Warning(ABLog.Tag + " selection brackets: lifted the draw pivot at " + pivotsLifted
-                    + " site(s), expected 2; brackets of stacked items or zoomed-out pawns seen through the"
-                    + " floor may sit off their thing.");
+                code.Insert(sites[1] + 1, new CodeInstruction(OpCodes.Call, liftPivot));
+                code.Insert(sites[0] + 1, new CodeInstruction(OpCodes.Call, liftPivot));
+                pivotsLifted = 2;
+            }
+            else
+            {
+                Log.Warning(ABLog.Tag + " selection brackets: found " + sites.Count + " read(s) of the draw pivot,"
+                    + " expected 2; left it alone, so brackets of stacked items or zoomed-out pawns seen"
+                    + " through the floor may sit off their thing.");
             }
             return code;
         }

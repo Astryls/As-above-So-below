@@ -50,8 +50,9 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Unpollutes every cell that is polluted but no longer pollutable (open air
-        /// that was polluted before AB_OpenAir set canBePolluted false). No pawn can reach those
+        /// <summary>Unpollutes every polluted cell whose terrain cannot be polluted (open air
+        /// that was polluted before AB_OpenAir set canBePolluted false). Natural rock over
+        /// polluted ground keeps it, as in vanilla. No pawn can reach those
         /// cells to clean them, and leaving them in TrueCount over a count that excludes them
         /// overstates the world tile, past 100% when the sky is a large share.</summary>
         internal static void ClearAirPollution(Map map)
@@ -66,7 +67,7 @@ namespace AsAboveSoBelow
                 int cleared = 0;
                 foreach (IntVec3 c in map.AllCells)
                 {
-                    if (grid.IsPolluted(c) && !grid.EverPollutable(c))
+                    if (grid.IsPolluted(c) && !c.GetTerrain(map).canBePolluted)
                     {
                         grid.SetPolluted(c, false, silent: true);
                         cleared++;
