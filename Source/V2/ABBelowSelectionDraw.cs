@@ -140,7 +140,7 @@ namespace AsAboveSoBelow
             if (ins.opcode == OpCodes.Ldloc_2) return 2;
             if (ins.opcode == OpCodes.Ldloc_3) return 3;
             if (ins.operand is LocalVariableInfo lv) return lv.LocalIndex;
-            if (ins.operand is int n) return n;
+            if (ins.operand is byte or ushort or int) return System.Convert.ToInt32(ins.operand);
             return -1;
         }
 
