@@ -84,6 +84,11 @@ namespace AsAboveSoBelow
             }
         }
 
+        private static bool ChangesCount(Building b)
+        {
+            return b != null && b.def.IsEdifice() && !b.def.EverPollutable;
+        }
+
         public static int CountFor(Map map)
         {
             if (!entries.TryGetValue(map, out Entry e))
@@ -91,8 +96,10 @@ namespace AsAboveSoBelow
                 e = new Entry();
                 entries.Add(map, e);
                 map.events.TerrainChanged += _ => e.stale = true;
-                map.events.BuildingSpawned += _ => e.stale = true;
-                map.events.BuildingDespawned += _ => e.stale = true;
+                // Only an edifice whose def is never pollutable changes EverPollutable for its
+                // cell; conduits, furniture and frames do not move the count.
+                map.events.BuildingSpawned += b => { if (ChangesCount(b)) e.stale = true; };
+                map.events.BuildingDespawned += b => { if (ChangesCount(b)) e.stale = true; };
             }
             int now = Find.TickManager != null ? Find.TickManager.TicksGame : 0;
             if (e.stale || now - e.countedAt >= RecountTicks || now < e.countedAt)

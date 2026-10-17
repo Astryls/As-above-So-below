@@ -94,6 +94,14 @@ namespace AsAboveSoBelow
             public int untilTick;
         }
 
+        /// <summary>Verdicts are keyed by pawn id with an absolute tick: an earlier save of
+        /// the same colony brings back the same ids at an earlier TicksGame.</summary>
+        [ABGameReset]
+        public static void ResetForNewGame()
+        {
+            dropCache.Clear();
+        }
+
         public static void ResetCounters()
         {
             sentAtTarget = 0;
@@ -207,7 +215,13 @@ namespace AsAboveSoBelow
                 // Otherwise ask which link a pawn that could open doors would use, and see
                 // whether the shambler can bash its way to it, as it would on a flat map.
                 ABWormhole.TryGetTransit(map, pawn.Position, enemyTarget.Position, null,
-                    out near, out Building_Door _, enemyTarget);
+                    out near, out far, enemyTarget);
+                if (near != null && !LetsThrough(near, far, pawn))
+                {
+                    // Same rule as the walkable branch: no wall is worth bashing toward a
+                    // link that will refuse this pawn once it gets there.
+                    return Drop(pawn, enemyTarget, now, out drop);
+                }
             }
             if (near == null || !near.Spawned
                 || !ABBands.SameBand(map, pawn.Position, near.Position))

@@ -1,7 +1,5 @@
 using System.Collections.Generic;
-using System.Reflection;
 using System.Text;
-using HarmonyLib;
 using LudeonTK;
 using RimWorld;
 using UnityEngine;
@@ -10,41 +8,11 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// Reported on 1.7: from a sky level, a thing selected on the level below gets no
-    /// selection brackets, and the click-and-drag rectangle does not draw. Selection itself
-    /// works. This records what each draw path saw so one run says which half is failing:
-    /// the bracket lift (did it run, did it lift the position into the viewed band) and
-    /// the drag box (was it active and valid, which rect, which GUI colour).
+    /// Reported on 1.7 (run #5): from a sky level, a thing selected on the level below got no
+    /// selection brackets. This says whether the bracket drawer reaches the lift, how many of
+    /// its calls and pivot reads the transpiler rewrote, and where each selected thing's
+    /// bracket lands against the view.
     /// </summary>
-    [HarmonyPatch(typeof(DragBox), nameof(DragBox.DragBoxOnGUI))]
-    public static class Patch_DragBox_ABProbe
-    {
-        internal static int activeCalls;
-
-        internal static int validCalls;
-
-        internal static string last = "never active";
-
-        private static void Prefix(DragBox __instance)
-        {
-            if (!__instance.active || !Prefs.DevMode)
-            {
-                return;
-            }
-            activeCalls++;
-            bool valid = __instance.IsValid;
-            if (valid)
-            {
-                validCalls++;
-            }
-            last = "frame " + Time.frameCount + " event " + Event.current?.type + ", valid=" + valid
-                + ", start " + __instance.start + ", raw mouse " + ABMouseDescend.RawMouseMapPosition()
-                + ", descended mouse " + UI.MouseMapPosition() + ", screen rect " + __instance.ScreenRect
-                + ", GUI.color " + GUI.color + ", GUI.enabled " + GUI.enabled
-                + ", ui start " + __instance.start.MapToUIPosition() + ", ui mouse " + UI.MousePositionOnUIInverted;
-        }
-    }
-
     public static partial class ABDevTools
     {
         private static int probeSeenCalls;
@@ -73,6 +41,8 @@ namespace AsAboveSoBelow
             Vector3 drawOut = Patch_SelectionBrackets_ABBelow.lastOut;
             int sinceLast = drawCalls - probeSeenCalls;
             probeSeenCalls = drawCalls;
+            try
+            {
             foreach (object o in Find.Selector.SelectedObjects)
             {
                 if (!(o is Thing t) || !t.Spawned)
@@ -89,15 +59,17 @@ namespace AsAboveSoBelow
                     .Append(", bracket[0] ").Append(locs[0])
                     .Append(Find.CameraDriver.CurrentViewRect.Contains(locs[0].ToIntVec3()) ? " (in view)" : " (OUT OF VIEW)");
             }
-            // The probe's own Calc calls above are not the draw path's: put its readout back.
-            Patch_SelectionBrackets_ABBelow.calls = drawCalls;
-            Patch_SelectionBrackets_ABBelow.localized = drawLifts;
-            Patch_SelectionBrackets_ABBelow.lastIn = drawIn;
-            Patch_SelectionBrackets_ABBelow.lastOut = drawOut;
+            }
+            finally
+            {
+                // The probe's own Calc calls above are not the draw path's: put its readout back.
+                Patch_SelectionBrackets_ABBelow.calls = drawCalls;
+                Patch_SelectionBrackets_ABBelow.localized = drawLifts;
+                Patch_SelectionBrackets_ABBelow.lastIn = drawIn;
+                Patch_SelectionBrackets_ABBelow.lastOut = drawOut;
+            }
             sb.Append("\n  the bracket drawer reached the lift ").Append(sinceLast)
                 .Append(" time(s) since the previous probe").Append(sinceLast == 0 ? " (NEVER: brackets are not being lifted)" : "");
-            sb.Append("\n  drag box: ").Append(Patch_DragBox_ABProbe.activeCalls).Append(" active OnGUI call(s), ")
-                .Append(Patch_DragBox_ABProbe.validCalls).Append(" valid; last: ").Append(Patch_DragBox_ABProbe.last);
             sb.Append("\n  ").Append(ABMouseDescend.CounterReport());
             Log.Warning(sb.ToString());
             Messages.Message("AB2: selection draw probe written to log.", MessageTypeDefOf.TaskCompletion, false);

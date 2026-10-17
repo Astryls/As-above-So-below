@@ -139,7 +139,7 @@ namespace AsAboveSoBelow
             if (ins.opcode == OpCodes.Ldloc_1) return 1;
             if (ins.opcode == OpCodes.Ldloc_2) return 2;
             if (ins.opcode == OpCodes.Ldloc_3) return 3;
-            if (ins.operand is LocalBuilder lb) return lb.LocalIndex;
+            if (ins.operand is LocalVariableInfo lv) return lv.LocalIndex;
             if (ins.operand is int n) return n;
             return -1;
         }
@@ -169,8 +169,9 @@ namespace AsAboveSoBelow
                     localized++;
                 }
             }
-            catch
+            catch (Exception e)
             {
+                ABGuard.Disable(ABGuard.Rendering, e, "V2 below selection brackets");
             }
             lastOut = worldPos;
             SelectionDrawerUtility.CalculateSelectionBracketPositionsWorld(bracketLocs, obj, worldPos, worldSize,
