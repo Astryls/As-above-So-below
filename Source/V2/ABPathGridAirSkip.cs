@@ -67,6 +67,8 @@ namespace AsAboveSoBelow
 
         public static long jobsVanilla;
 
+        public static long jobsFast;
+
         public static long deadCellsFilled;
 
         public static long liveTicks;
@@ -290,7 +292,8 @@ namespace AsAboveSoBelow
                 s.plan = BuildPlan(s.dead);
             }
             WorkPlan p = s.plan;
-            if (p.cells != cells || p.deadCells < cells * MinDeadShare)
+            // The fast evaluator is worth the plan on its own; the air fill alone is not.
+            if (p.cells != cells || (p.deadCells < cells * MinDeadShare && !ABPathGridFastEval.Usable))
             {
                 return null;
             }
@@ -314,7 +317,12 @@ namespace AsAboveSoBelow
                         {
                             jobsSkipped++;
                             deadCellsFilled += plan.deadCells;
-                            return ScheduleWithPlan(job, plan, dependsOn);
+                            bool fast = ABPathGridFastEval.Usable;
+                            if (fast)
+                            {
+                                jobsFast++;
+                            }
+                            return ScheduleWithPlan(job, plan, dependsOn, fast);
                         }
                     }
                 }
@@ -383,9 +391,9 @@ namespace AsAboveSoBelow
 
         public static long foreignGridJobs;
 
-        internal static JobHandle ScheduleWithPlan(PathGridJob job, WorkPlan plan, JobHandle dependsOn)
+        internal static JobHandle ScheduleWithPlan(PathGridJob job, WorkPlan plan, JobHandle dependsOn, bool fast)
         {
-            AirSkipGridJob wrapper = new AirSkipGridJob { inner = job, plan = plan };
+            AirSkipGridJob wrapper = new AirSkipGridJob { inner = job, plan = plan, fast = fast };
             int batch = Math.Max(1, plan.Count / (Math.Max(1, UnityData.MaxJobWorkerCount) * 4));
             return wrapper.Schedule(plan.Count, batch, dependsOn);
         }
@@ -401,6 +409,10 @@ namespace AsAboveSoBelow
                 + "\n      grid jobs: " + jobsSkipped + " on the air-skip plan, " + jobsVanilla
                 + " vanilla (unbanded map, another mod's cost arrays [" + foreignGridJobs + "], under " + (MinDeadShare * 100f).ToString("0")
                 + "% dead, or mask not built)"
+                + "\n      live cells by the fast evaluator: " + jobsFast + " job(s)"
+                + (ABPathGridFastEval.Usable ? "" : ABPathGridFastEval.Enabled
+                    ? " (STOOD DOWN: PathGridJob patched by" + ABPathGridFastEval.foreignOwners + ")"
+                    : " (OFF, dev toggle)")
                 + "\n      dead cells filled instead of evaluated: " + deadCellsFilled
                 + (jobsSkipped > 0 ? " (" + (deadCellsFilled / jobsSkipped) + " per job)" : "")
                 + "\n      worker CPU on plan jobs: live " + ABPerfStats.MsOf(liveTicks).ToString("0.00")
@@ -414,6 +426,7 @@ namespace AsAboveSoBelow
         {
             jobsSkipped = 0;
             jobsVanilla = 0;
+            jobsFast = 0;
             deadCellsFilled = 0;
             liveTicks = 0;
             deadTicks = 0;
@@ -436,6 +449,8 @@ namespace AsAboveSoBelow
 
         internal ABPathGridAirSkip.WorkPlan plan;
 
+        public bool fast;
+
         public void Execute(int item)
         {
             long t0 = Stopwatch.GetTimestamp();
@@ -448,6 +463,11 @@ namespace AsAboveSoBelow
                     grid[i] = 10000;
                 }
                 Interlocked.Add(ref ABPathGridAirSkip.deadTicks, Stopwatch.GetTimestamp() - t0);
+            }
+            else if (fast)
+            {
+                ABPathGridFastEval.EvaluateLive(ref inner, plan.start[item], end);
+                Interlocked.Add(ref ABPathGridAirSkip.liveTicks, Stopwatch.GetTimestamp() - t0);
             }
             else
             {
@@ -586,10 +606,21 @@ namespace AsAboveSoBelow
                 + " (mask rebuilds on the next gather).", MessageTypeDefOf.TaskCompletion, false);
         }
 
+        [DebugAction("As above", "AB2: toggle path grid fast evaluator",
+            allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        private static void V2TogglePathGridFastEval()
+        {
+            ABPathGridFastEval.Enabled = !ABPathGridFastEval.Enabled;
+            Messages.Message("AB2: path grid fast evaluator " + (ABPathGridFastEval.Enabled ? "ON" : "OFF") + ".",
+                MessageTypeDefOf.TaskCompletion, false);
+        }
+
         /// <summary>
-        /// Runs one real grid job both ways on this map, 20 times each, from a colonist's
-        /// request (Normal traverse otherwise), and compares the two outputs cell by cell.
-        /// Wall time includes Waylith's scheduling, which is what the tick pays.
+        /// Runs real grid jobs three ways on this map (vanilla's job, the air-skip plan with
+        /// vanilla's Execute, the plan with the fast evaluator) for several traverse modes,
+        /// and compares both plan outputs with vanilla's on every cell. Wall time includes
+        /// Waylith's scheduling, which is what the tick pays. Also times the per-path clears
+        /// and the pollutable-cell count, so the next perf decisions have numbers.
         /// </summary>
         [DebugAction("As above", "AB2: bench path grid air skip",
             allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -611,79 +642,170 @@ namespace AsAboveSoBelow
                 return;
             }
             ABPathGridAirSkip.WorkPlan plan = s.plan ?? (s.plan = ABPathGridAirSkip.BuildPlan(s.dead));
-            Pawn pawn = map.mapPawns.FreeColonistsSpawned.FirstOrFallback();
-            IntVec3 start = pawn != null ? pawn.Position : map.Center;
-            PathRequest request = pawn != null
-                ? map.pathFinder.CreateRequest(start, start, null, pawn, null)
-                : map.pathFinder.CreateRequest(start, start, null,
-                    TraverseParms.For(TraverseMode.PassDoors, Danger.Deadly), null);
-            PathFinder.GridJobOutput vanillaOut = default;
-            PathFinder.GridJobOutput skipOut = default;
-            vanillaOut.Initalize(cells);
-            skipOut.Initalize(cells);
+            Pawn colonist = map.mapPawns.FreeColonistsSpawned.FirstOrFallback();
+            Pawn animal = map.mapPawns.AllPawnsSpawned.FirstOrFallback(p => p.RaceProps.Animal);
+            IntVec3 start = colonist != null ? colonist.Position : map.Center;
+            var variants = new List<(string label, Func<PathRequest> make)>();
+            if (colonist != null)
+            {
+                variants.Add(("colonist " + colonist.LabelShort, () => map.pathFinder.CreateRequest(start, start, null, colonist, null)));
+            }
+            if (animal != null)
+            {
+                variants.Add(("animal " + animal.LabelShort, () => map.pathFinder.CreateRequest(animal.Position, animal.Position, null, animal, null)));
+            }
+            foreach (TraverseMode mode in new[] { TraverseMode.PassDoors, TraverseMode.PassAllDestroyableThings,
+                TraverseMode.PassAllDestroyablePlayerOwnedThings, TraverseMode.NoPassClosedDoorsOrWater,
+                TraverseMode.PassAllDestroyableThingsNotWater })
+            {
+                TraverseMode m = mode;
+                variants.Add((m.ToString(), () => map.pathFinder.CreateRequest(start, start, null,
+                    TraverseParms.For(m, Danger.Deadly), null)));
+            }
+            const int Rounds = 10;
+            int batch = UnityData.GetIdealBatchCount(cells);
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            sb.Append(ABLog.Tag).Append(" path grid air skip bench on ").Append(map.Size).Append(" (").Append(cells)
+                .Append(" cells, ").Append(plan.deadCells).Append(" dead = ")
+                .Append((100f * plan.deadCells / cells).ToString("0.0")).Append("%, ").Append(plan.Count)
+                .Append(" work items, ").Append(UnityData.MaxJobWorkerCount).Append(" job workers)")
+                .Append("\n  ms per grid job, wall: vanilla | air skip | air skip + fast evaluator   (outputs vs vanilla)");
+            int totalMismatches = 0;
+            foreach (var (label, make) in variants)
+            {
+                PathRequest request = make();
+                PathFinder.GridJobOutput vanillaOut = default;
+                PathFinder.GridJobOutput skipOut = default;
+                PathFinder.GridJobOutput fastOut = default;
+                vanillaOut.Initalize(cells);
+                skipOut.Initalize(cells);
+                fastOut.Initalize(cells);
+                try
+                {
+                    PathFinder.MapGridRequest query = PathFinder.MapGridRequest.For(request);
+                    PathGridJob job = default;
+                    data.ParameterizeGridJob(request, ref query, ref job, ref vanillaOut);
+                    PathGridJob skipJob = job;
+                    skipJob.grid = skipOut.grid;
+                    PathGridJob fastJob = job;
+                    fastJob.grid = fastOut.grid;
+                    // Pre-filled with junk so a cell the plan never wrote cannot match by luck.
+                    for (int i = 0; i < cells; i++)
+                    {
+                        skipOut.grid[i] = 12345;
+                        fastOut.grid[i] = 12345;
+                    }
+                    job.Schedule(cells, batch).Complete();
+                    ABPathGridAirSkip.ScheduleWithPlan(skipJob, plan, default, fast: false).Complete();
+                    ABPathGridAirSkip.ScheduleWithPlan(fastJob, plan, default, fast: true).Complete();
+                    long t0 = ABPerfStats.Now();
+                    for (int r = 0; r < Rounds; r++)
+                    {
+                        job.Schedule(cells, batch).Complete();
+                    }
+                    long tVanilla = ABPerfStats.Now() - t0;
+                    t0 = ABPerfStats.Now();
+                    for (int r = 0; r < Rounds; r++)
+                    {
+                        ABPathGridAirSkip.ScheduleWithPlan(skipJob, plan, default, fast: false).Complete();
+                    }
+                    long tSkip = ABPerfStats.Now() - t0;
+                    t0 = ABPerfStats.Now();
+                    for (int r = 0; r < Rounds; r++)
+                    {
+                        ABPathGridAirSkip.ScheduleWithPlan(fastJob, plan, default, fast: true).Complete();
+                    }
+                    long tFast = ABPerfStats.Now() - t0;
+                    int skipBad = 0;
+                    int fastBad = 0;
+                    string first = "";
+                    for (int i = 0; i < cells; i++)
+                    {
+                        int v = vanillaOut.grid[i];
+                        if (skipOut.grid[i] != v)
+                        {
+                            skipBad++;
+                        }
+                        if (fastOut.grid[i] != v)
+                        {
+                            if (fastBad < 3)
+                            {
+                                first += " " + map.cellIndices.IndexToCell(i) + " vanilla=" + v + " fast=" + fastOut.grid[i] + ";";
+                            }
+                            fastBad++;
+                        }
+                    }
+                    totalMismatches += skipBad + fastBad;
+                    sb.Append("\n  ").Append(label.PadRight(36))
+                        .Append((ABPerfStats.MsOf(tVanilla) / Rounds).ToString("0.000")).Append(" | ")
+                        .Append((ABPerfStats.MsOf(tSkip) / Rounds).ToString("0.000")).Append(" | ")
+                        .Append((ABPerfStats.MsOf(tFast) / Rounds).ToString("0.000")).Append("   ")
+                        .Append(skipBad == 0 && fastBad == 0 ? "IDENTICAL"
+                            : "MISMATCH skip=" + skipBad + " fast=" + fastBad + first);
+                }
+                finally
+                {
+                    vanillaOut.Dispose();
+                    skipOut.Dispose();
+                    fastOut.Dispose();
+                    request.Dispose();
+                }
+            }
+
+            // Per-path clears: PathFinderJob zeroes calcGrid (one CalcNode per cell) and
+            // PathGridDoorsBlockedJob a ushort and a bool grid, on every request.
             try
             {
-                PathFinder.MapGridRequest query = PathFinder.MapGridRequest.For(request);
-                PathGridJob job = default;
-                data.ParameterizeGridJob(request, ref query, ref job, ref vanillaOut);
-                PathGridJob skipJob = job;
-                skipJob.grid = skipOut.grid;
-                // The skip job writes stale garbage into its own output first, so a dead run
-                // the fill missed would show up as a mismatch instead of a lucky zero.
-                for (int i = 0; i < cells; i++)
+                Type calcNode = typeof(PathFinderJob).GetField("calcGrid").FieldType.GetGenericArguments()[0];
+                int nodeBytes = (int)typeof(System.Runtime.CompilerServices.Unsafe).GetMethod("SizeOf")
+                    .MakeGenericMethod(calcNode).Invoke(null, null);
+                int bytes = cells * (nodeBytes + 3);
+                var scratch = new Unity.Collections.NativeArray<byte>(bytes, Unity.Collections.Allocator.Persistent);
+                try
                 {
-                    skipOut.grid[i] = 12345;
-                }
-                const int Rounds = 20;
-                int batch = UnityData.GetIdealBatchCount(cells);
-                job.Schedule(cells, batch).Complete();
-                ABPathGridAirSkip.ScheduleWithPlan(skipJob, plan, default).Complete();
-                long t0 = ABPerfStats.Now();
-                for (int r = 0; r < Rounds; r++)
-                {
-                    job.Schedule(cells, batch).Complete();
-                }
-                long vanillaTicks = ABPerfStats.Now() - t0;
-                t0 = ABPerfStats.Now();
-                for (int r = 0; r < Rounds; r++)
-                {
-                    ABPathGridAirSkip.ScheduleWithPlan(skipJob, plan, default).Complete();
-                }
-                long skipTicks = ABPerfStats.Now() - t0;
-                int mismatches = 0;
-                string first = "";
-                for (int i = 0; i < cells; i++)
-                {
-                    if (vanillaOut.grid[i] != skipOut.grid[i])
+                    scratch.Clear();
+                    long t0 = ABPerfStats.Now();
+                    for (int r = 0; r < 50; r++)
                     {
-                        if (mismatches < 5)
-                        {
-                            first += " " + map.cellIndices.IndexToCell(i) + " vanilla=" + vanillaOut.grid[i]
-                                + " skip=" + skipOut.grid[i] + (s.dead[i] ? " (dead)" : " (live)") + ";";
-                        }
-                        mismatches++;
+                        scratch.Clear();
                     }
+                    long t = ABPerfStats.Now() - t0;
+                    sb.Append("\n  per-path clears: ").Append((bytes / 1048576f).ToString("0.00")).Append(" MB (")
+                        .Append(nodeBytes).Append(" B CalcNode + 3 B door grids per cell), ")
+                        .Append((ABPerfStats.MsOf(t) / 50).ToString("0.000")).Append(" ms per request on one thread");
                 }
-                Log.Warning(ABLog.Tag + " path grid air skip bench on " + map.Size + " (" + cells
-                    + " cells, " + plan.deadCells + " dead = "
-                    + (100f * plan.deadCells / cells).ToString("0.0") + "%, " + plan.Count
-                    + " work items, " + UnityData.MaxJobWorkerCount + " job workers), request from "
-                    + (pawn != null ? pawn.LabelShort : "no pawn") + ":"
-                    + "\n  vanilla : " + (ABPerfStats.MsOf(vanillaTicks) / Rounds).ToString("0.000") + " ms per grid job (wall)"
-                    + "\n  air skip: " + (ABPerfStats.MsOf(skipTicks) / Rounds).ToString("0.000") + " ms per grid job (wall)"
-                    + "\n  outputs : " + (mismatches == 0 ? "IDENTICAL on every cell"
-                        : mismatches + " MISMATCHED cell(s):" + first)
-                    + "\n  " + ABPathGridAirSkip.Report());
-                Messages.Message("AB2: path grid bench written to log"
-                    + (mismatches == 0 ? "." : " (MISMATCHES, see log)."),
-                    mismatches == 0 ? MessageTypeDefOf.TaskCompletion : MessageTypeDefOf.RejectInput, false);
+                finally
+                {
+                    scratch.Dispose();
+                }
             }
-            finally
+            catch (Exception e)
             {
-                vanillaOut.Dispose();
-                skipOut.Dispose();
-                request.Dispose();
+                sb.Append("\n  per-path clears: not measured (").Append(e.Message).Append(")");
             }
+
+            {
+                long t0 = ABPerfStats.Now();
+                int vanillaCount = map.pollutionGrid.AllPollutableCells.Count;
+                long tScan = ABPerfStats.Now() - t0;
+                t0 = ABPerfStats.Now();
+                int cached = ABPollutionCount.CountFor(map);
+                long tCached = ABPerfStats.Now() - t0;
+                sb.Append("\n  pollutable cells: vanilla scan ").Append(vanillaCount).Append(" in ")
+                    .Append(ABPerfStats.MsOf(tScan).ToString("0.000")).Append(" ms, cached ").Append(cached)
+                    .Append(" in ").Append(ABPerfStats.MsOf(tCached).ToString("0.000")).Append(" ms")
+                    .Append(vanillaCount == cached ? " (MATCH)" : " (MISMATCH)");
+                if (vanillaCount != cached)
+                {
+                    totalMismatches++;
+                }
+            }
+
+            sb.Append("\n  ").Append(ABPathGridAirSkip.Report());
+            Log.Warning(sb.ToString());
+            Messages.Message("AB2: path grid bench written to log"
+                + (totalMismatches == 0 ? "." : " (MISMATCHES, see log)."),
+                totalMismatches == 0 ? MessageTypeDefOf.TaskCompletion : MessageTypeDefOf.RejectInput, false);
         }
     }
 }

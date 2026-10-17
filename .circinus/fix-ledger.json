@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Porting to RimWorld 1.7 (Waylith, .NET 10): recompile, then a perf survey incl. the per-cell cost of air tiles. Circinus median share 1.113% across 284 measured runs.",
+      "cause": "1.7 port done (net10, 1.6 dll frozen at 0086, curtain moved to Waylith material state) and path grid air skip in: identical output, 3.20 to 2.96 ms per grid job. Runs #1-#2 clean. Circinus median share 1.113% across 284 measured runs."
+    },
+    {
       "symptom": "In-game run of build 0084: first launch without force after the Map.Center rewrite, watching the bridge for anything attributed to us and reading AB2: combat report for the unrun combat transpilers' arm flags.",
       "cause": "Run #3 on build 0084: launched without force, 4-band desert map, only the expected generation profile warning. Screenshots show two sky-level faults over an ancient danger (ledge overlap, plateau over the vault): next work."
     },
@@ -43,11 +47,6 @@
     {
       "symptom": "Sky-level mountain top: rock tile on every ledge cell (option 3), rock fill under rim tiles so rounded corners show the drop, plateau fade drawn above the tile.",
       "cause": "#830 verified in run #12 (build 0054): south filler stretch removes the rock corner squares, stone border kept before plateaus, no plateau over built ruins. Unreleased.",
-      "version": "1.5.5"
-    },
-    {
-      "symptom": "Re-testing rock edges at build 0042: sky-edge lighting no longer dimmed by the thick roof, shade narrowed to unroofed casters.",
-      "cause": "Build 0042 retest: lighting fix works, but the squares persisted ON and OFF. Probe (build 0043) traced them to the mountain cap: flat rim tile beside rough-stone field on ledge cells.",
       "version": "1.5.5"
     }
   ]
