@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.Serialization;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -284,7 +283,7 @@ namespace AsAboveSoBelow
             Section proxySection;
             try
             {
-                proxySection = (Section)FormatterServices.GetUninitializedObject(typeof(Section));
+                proxySection = (Section)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Section));
                 proxySection.botLeft = new IntVec3(section.botLeft.x, 0, section.botLeft.z - drop);
                 SectionMap(proxySection) = map;
             }

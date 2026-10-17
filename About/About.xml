@@ -119,6 +119,7 @@ Every one of these is optional. Nothing loads unless you already own the mod.
 [/list]</description>
   <supportedVersions>
     <li>1.6</li>
+    <li>1.7</li>
   </supportedVersions>
   <modDependencies>
     <li>

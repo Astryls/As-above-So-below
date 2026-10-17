@@ -88,11 +88,17 @@ namespace AsAboveSoBelow
         /// which is the same rule vanilla's own clippers apply, and the skyfaller relay
         /// (Silhouettes altitude) keeps drawing over the curtain as before.
         ///
-        /// Built from Unity's always-included <c>Hidden/Internal-Colored</c> because the
-        /// game ships no depth-only shader of its own: the blend, cull, ZWrite and ZTest
-        /// state of that shader are material properties, which is the whole reason it is
-        /// usable here. Resolved once; a build without it (null) simply draws no curtain on
-        /// space maps, which is the previous behaviour, and says so once under verbose.
+        /// On 1.7 (Waylith) there is no <c>Hidden/Internal-Colored</c>: Shader.Find only
+        /// resolves ShaderDefs, and the Unity state properties (_SrcBlend, _ZWrite, _ZTest,
+        /// _Cull) are read by nothing. Waylith's MaterialBindingCache.ResolvePipelineState
+        /// reads its own five instead: _BlendSrc/_BlendDst (Unity BlendMode numbering),
+        /// _ZWriteMode, _CullMode, and _ZTestMode, which is a plain on/off where 0 and 8
+        /// (Always) mean OFF. Vulkan writes no depth with the test off, so the curtain asks
+        /// for the test ON (4): its compare is the engine's fixed GreaterOrEqual (reverse Z),
+        /// and drawn first at the clipper altitude it passes against the cleared buffer
+        /// exactly as ZTest Always did. The shader is the game's own SolidColor ShaderDef.
+        /// Resolved once; a failure (null) draws no curtain on space maps and says so once
+        /// under verbose.
         /// </summary>
         private static Material DepthCurtain
         {
@@ -105,11 +111,11 @@ namespace AsAboveSoBelow
                 depthCurtainResolved = true;
                 try
                 {
-                    Shader shader = Shader.Find("Hidden/Internal-Colored");
+                    Shader shader = ShaderDatabase.SolidColor;
                     if (shader == null)
                     {
-                        ABLog.Dev("V2 band curtain: Hidden/Internal-Colored is not in this"
-                            + " build; space maps keep the clip-only curtain.");
+                        ABLog.Dev("V2 band curtain: ShaderDatabase.SolidColor is null;"
+                            + " space maps keep the clip-only curtain.");
                         return null;
                     }
                     Material m = new Material(shader)
@@ -117,13 +123,11 @@ namespace AsAboveSoBelow
                         hideFlags = HideFlags.HideAndDontSave,
                         renderQueue = 1000, // Background: ahead of every map material
                     };
-                    // Unity's BlendMode.Zero / One and CullMode.Off: UnityStubs (1.7) ships
-                    // CompareFunction but not those two enums.
-                    m.SetInt("_SrcBlend", 0);
-                    m.SetInt("_DstBlend", 1);
-                    m.SetInt("_Cull", 0);
-                    m.SetInt("_ZWrite", 1);
-                    m.SetInt("_ZTest", (int)CompareFunction.Always);
+                    m.SetInt("_BlendSrc", 0); // Zero
+                    m.SetInt("_BlendDst", 1); // One: colour and alpha left as they were
+                    m.SetInt("_CullMode", 0);
+                    m.SetInt("_ZWriteMode", 1);
+                    m.SetInt("_ZTestMode", 4);
                     depthCurtain = m;
                 }
                 catch (Exception e)
