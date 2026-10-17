@@ -1,0 +1,40 @@
+[h1]» INTRODUCTION[/h1]
+As above, So below II stacks up to seven playable levels into one colony: up to three in the sky, the surface, and up to three of solid rock underground. Every level is a band of the same real map, joined through the game's own region system, so colonists haul, build, cook, sleep and fight up and down the stack as ordinary work, with no extra orders from you. You choose how many levels each colony gets when you start it, and every level shares one cell budget.
+
+[h1]» WHAT IT COVERS[/h1]
+[list]
+[*][b]Getting between levels.[/b] Ladders (1 cell, cheap, traffic queues), staircases (1x2), grand staircases (3x3, wide enough that pawns going up and down stop waiting for each other) and elevators (2x2, one shaft serves every level it reaches). Placement shows the cells pawns enter from and refuses spots that would jam.
+[*][b]Sky levels.[/b] Summit terrain generates above mountains: plateaus, meadows, bare stone and ore. Roof a room and its rooftop becomes floor you can walk and build on, one level up.
+[*][b]Underground levels.[/b] Solid mineable rock, with about half again as much ore per level down. With Biomes! Caverns the basement generates as a cave system instead.
+[*][b]Looking down.[/b] From a sky level you see the real surface through open air: colonists, buildings, items and construction in progress, all live. Deeper levels fade with a falloff you can tune or turn off.
+[*][b]Fighting across levels.[/b] A pawn can shoot anything it can see through a real opening, up or down, and leans out around wall ends as it does on one level. Cover counts across levels. Turrets and raiders pick targets by the same rule, raiders look for covered firing spots, and mortars ignore levels entirely.
+[*][b]Arrivals.[/b] Raiders, visitors, traders and animals can arrive and leave by other levels, with a toggle per category. Upper levels are on and lower levels off by default. Anyone who can arrive by a level can also leave by one.
+[*][b]Climate by altitude.[/b] Each level has its own temperature offset and wind, fixed when the colony is created. Three presets: Gentle, Standard and Alpine.
+[*][b]Power and pipes.[/b] Power, pipe, climate and data columns merge the networks on the two levels they join. Pipe networks are read at runtime, so pipe mods nobody wrote a patch for still cross levels.
+[*][b]Animals.[/b] Pets follow their people between levels. Neutral wild grazers can use stairs; predators, manhunters and insects cannot.
+[*][b]Orbit (Odyssey).[/b] An orbital colony gets sky levels over platform ground only, and no basement.
+[*][b]Camera.[/b] Ctrl and the scroll wheel, or a keybind, switches levels and keeps the camera on the same spot one level up or down.
+[/list]
+
+[h1]» COMPATIBILITY[/h1]
+[list]
+[*][b]RimWorld 1.6 and 1.7.[/b] No DLC is required. Odyssey's orbital platforms, Anomaly's shamblers and Biotech's pollution are handled when you own them.
+[*][b]Adding it to a running save[/b] is safe. Maps created after that get levels; maps that already exist stay flat.
+[*][b]Removing it from a running save[/b] is not supported once a map has levels: the map keeps its stacked size, and the stairs, rooftops and open air it was built from are gone.
+[*][b]Harmony[/b] is the only dependency.
+[*][b]Bridged when installed:[/b] Biomes! Caverns, Combat Extended (experimental), Large Pawns, Giddy-Up 2, Common Sense, Smarter Construction, Smarter Deconstruction and Mining, Adaptive Storage Framework, the Vanilla Expanded pipe framework, Dubs Bad Hygiene, Rimefeller, Rimatomics, RimIOT, Eccentric Tech Defense Grid, Vanilla Factions Expanded, Better Mountains, Medieval Overhaul, Map Preview, Dubs Mint Minimap, Geological Landforms with Biome Transitions, Vanilla Landmarks Expanded, Vanilla Gravship Expanded and Progress Renderer. None of them is required.
+[*][b]Not compatible with[/b] the original As above, So below (this replaces it), MultiFloors, Z-Levels and Strata. Each stacks levels its own way, and two level models cannot share a colony.
+[/list]
+
+[h1]» FAQ[/h1]
+[b]Do I have to send colonists to other levels myself?[/b]
+No. Hauling, construction, meals, beds, medicine and recreation reach across levels on their own. A stockpile three levels up fills like any other stockpile.
+
+[b]Why can't my colonist shoot the raider on the level below?[/b]
+They need a line through a real opening: a stairwell, a hole in the floor, the edge of a rooftop. A solid floor blocks the shot both ways.
+
+[b]Does map generation take longer?[/b]
+Yes, by a few seconds, usually under four, since several levels are generated at once.
+
+[b]Where do I report a bug?[/b]
+In the comments here or on [url=https://discord.gg/cphgYG3zTF]the Discord[/url]. A Player.log and your level plan help most.
