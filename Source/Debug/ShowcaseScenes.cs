@@ -42,6 +42,10 @@ namespace AsAboveSoBelow
 
         private static Pawn? shooter;
 
+        private static IntVec3 shooterHome = IntVec3.Invalid;
+
+        private static ThingWithComps? shooterOwnWeapon;
+
         static partial void OnBegin()
         {
             takeMap = Home;
@@ -50,6 +54,8 @@ namespace AsAboveSoBelow
             room = null;
             wolf = null;
             shooter = null;
+            shooterHome = IntVec3.Invalid;
+            shooterOwnWeapon = null;
         }
 
         // Also runs when the game is unloaded mid-take: touch nothing unless the take's map is still live.
@@ -59,16 +65,46 @@ namespace AsAboveSoBelow
             takeMap = null;
             if (map == null || Current.Game == null || !Find.Maps.Contains(map))
             {
+                wolf = null;
+                shooter = null;
+                shooterOwnWeapon = null;
                 return;
             }
             RemoveWolf();
-            if (shooter != null && shooter.Spawned && shooter.drafter != null)
-            {
-                shooter.drafter.Drafted = false;
-            }
+            RestoreShooter(map);
             if (savedViewBand >= 0)
             {
                 ABBandView.SetBand(map, savedViewBand);
+            }
+        }
+
+        /// <summary>Back to the ground cell they were taken from (the rooftop is an island in open sky),
+        /// undrafted, with their own weapon in hand again. The kit has already destroyed the stand-in
+        /// rifle by the time OnStop runs.</summary>
+        private static void RestoreShooter(Map map)
+        {
+            Pawn? p = shooter;
+            shooter = null;
+            if (p == null || !p.Spawned || p.Map != map)
+            {
+                return;
+            }
+            if (p.drafter != null) p.drafter.Drafted = false;
+            ABBandMap? bands = ABBands.CompOf(map);
+            if (shooterHome.IsValid && bands != null && bands.BandOf(p.Position) != bands.BandOf(shooterHome)
+                && shooterHome.Standable(map))
+            {
+                p.Position = shooterHome;
+                p.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
+            }
+            shooterHome = IntVec3.Invalid;
+            ThingWithComps? own = shooterOwnWeapon;
+            shooterOwnWeapon = null;
+            if (own != null && p.equipment != null && p.equipment.Primary == null
+                && p.inventory.innerContainer.Contains(own))
+            {
+                p.inventory.innerContainer.Remove(own);
+                p.equipment.AddEquipment(own);
             }
         }
 
@@ -342,7 +378,7 @@ namespace AsAboveSoBelow
             foreach (Wait? w in BuildRoom(map, bands, near, 0.35f)) yield return w;
             if (room == null) { Skip("the room could not be built"); yield break; }
             yield return For(1.5f);
-            View(map, sky, bands.Translate(centre, sky), 20f);
+            View(map, sky, bands.Translate(room.Value.CenterCell, sky), 20f);
             ZoomMap(16f, 6f);
             yield return For(6f);
         }
@@ -352,8 +388,10 @@ namespace AsAboveSoBelow
             if (!TryStack(out Map map, out ABBandMap bands)) yield break;
             int sky = bands.surfaceBand + 1;
             if (!bands.BandExists(sky)) { Skip("no level above the surface"); yield break; }
-            Pawn? gunner = SurfaceColonist(map, bands, p => p.equipment?.Primary?.def.IsRangedWeapon == true)
-                ?? SurfaceColonist(map, bands);
+            // A pacifist would take the attack order and silently drop it.
+            Pawn? gunner = SurfaceColonist(map, bands, p => !p.WorkTagIsDisabled(WorkTags.Violent)
+                    && p.equipment?.Primary?.def.IsRangedWeapon == true)
+                ?? SurfaceColonist(map, bands, p => !p.WorkTagIsDisabled(WorkTags.Violent));
             if (gunner == null) { Skip("no free colonist on the surface"); yield break; }
             shooter = gunner;
             if (room == null)
@@ -368,7 +406,8 @@ namespace AsAboveSoBelow
             if (!Clear(map, wolfCell))
             {
                 wolfCell = GenRadial.RadialCellsAround(wolfCell, 4f, true)
-                    .Where(c => Clear(map, c) && !r.Contains(c)).DefaultIfEmpty(IntVec3.Invalid).First();
+                    .Where(c => Clear(map, c) && !r.Contains(c) && bands.BandOf(c) == bands.surfaceBand)
+                    .DefaultIfEmpty(IntVec3.Invalid).First();
             }
             PawnKindDef? kind = DefDatabase<PawnKindDef>.GetNamedSilentFail("Wolf_Timber");
             if (kind == null || !wolfCell.IsValid) { Skip("no timber wolf or no cell for it"); yield break; }
@@ -380,10 +419,16 @@ namespace AsAboveSoBelow
                 ThingWithComps? own = gunner.equipment.Primary;
                 if (own != null)
                 {
-                    gunner.equipment.TryTransferEquipmentToContainer(own, gunner.inventory.innerContainer);
+                    if (!gunner.equipment.TryTransferEquipmentToContainer(own, gunner.inventory.innerContainer))
+                    {
+                        Skip("could not stow the colonist's own weapon");
+                        yield break;
+                    }
+                    shooterOwnWeapon = own;
                 }
                 gunner.equipment.AddEquipment((ThingWithComps)Made(ThingMaker.MakeThing(rifle)));
             }
+            shooterHome = gunner.Position;
             gunner.Position = perch;
             gunner.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
             View(map, sky, perch + new IntVec3(0, 0, -3), 20f);
@@ -408,7 +453,6 @@ namespace AsAboveSoBelow
             }, 16f);
             yield return For(2f);
             RemoveWolf();
-            if (gunner.Spawned && gunner.drafter != null) gunner.drafter.Drafted = false;
         }
     }
 }
