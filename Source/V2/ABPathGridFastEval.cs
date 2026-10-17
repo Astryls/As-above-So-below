@@ -30,7 +30,11 @@ namespace AsAboveSoBelow
     /// </summary>
     public static class ABPathGridFastEval
     {
-        public static bool Enabled = true;
+        // Off by default. Run #4 measured it warm: 19.5 ns per live cell against vanilla's
+        // 9.5 ns once the tiered JIT has optimised vanilla's Execute (by the 11th grid job).
+        // It only won on the first ten jobs after load, when vanilla still runs unoptimised
+        // code. Kept behind the dev toggle so the comparison can be repeated.
+        public static bool Enabled = false;
 
         private static bool checkedForeign;
 
