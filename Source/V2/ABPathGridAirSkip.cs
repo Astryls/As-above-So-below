@@ -310,7 +310,7 @@ namespace AsAboveSoBelow
                     if (map != null && ABBands.Banded(map))
                     {
                         WorkPlan plan = PlanFor(finder.MapData, arrayLength);
-                        if (plan != null)
+                        if (plan != null && ReadsTheMaskedSources(job, finder.MapData))
                         {
                             jobsSkipped++;
                             deadCellsFilled += plan.deadCells;
@@ -326,6 +326,62 @@ namespace AsAboveSoBelow
             jobsVanilla++;
             return job.Schedule(arrayLength, innerloopBatchCount, dependsOn);
         }
+
+        /// <summary>
+        /// The mask describes the four arrays vanilla hands the job. A mod that swaps one in
+        /// a ParameterizeGridJob postfix (Turbojet Backpack gives flying pawns its own
+        /// walkable grid as pathGridDirect) is asking a different question, and filling its
+        /// dead runs with 10000 would overrule it. Compared by buffer address: both
+        /// read-only views are blittable structs whose first field is the native buffer
+        /// (NativeArray._buffer, NativeBitArray._header), checked by size once.
+        /// </summary>
+        internal static bool ReadsTheMaskedSources(PathGridJob job, PathFinderMapData data)
+        {
+            if (!layoutChecked)
+            {
+                layoutChecked = true;
+                layoutOk = Unsafe.SizeOf<Unity.Collections.NativeBitArray.ReadOnly>() == IntPtr.Size
+                    && Unsafe.SizeOf<Unity.Collections.NativeArray<int>.ReadOnly>() >= IntPtr.Size;
+                if (!layoutOk)
+                {
+                    Log.Warning(ABLog.Tag + " path grid air skip: the NativeArray layout is not the"
+                        + " one this build checks against; the cost grid keeps vanilla's full pass.");
+                }
+            }
+            if (!layoutOk)
+            {
+                return false;
+            }
+            var direct = job.pathGridDirect;
+            var normal = fNormal(data).Data;
+            var fenced = fFenced(data).Data;
+            IntPtr d = Unsafe.As<Unity.Collections.NativeArray<int>.ReadOnly, IntPtr>(ref direct);
+            if (d != Unsafe.As<Unity.Collections.NativeArray<int>.ReadOnly, IntPtr>(ref normal)
+                && d != Unsafe.As<Unity.Collections.NativeArray<int>.ReadOnly, IntPtr>(ref fenced))
+            {
+                foreignGridJobs++;
+                return false;
+            }
+            var building = job.building;
+            var ourBuilding = fBuildings(data).Buildings;
+            var fence = job.fence;
+            var ourFence = fFences(data).Data;
+            if (Unsafe.As<Unity.Collections.NativeBitArray.ReadOnly, IntPtr>(ref building)
+                    != Unsafe.As<Unity.Collections.NativeBitArray.ReadOnly, IntPtr>(ref ourBuilding)
+                || Unsafe.As<Unity.Collections.NativeBitArray.ReadOnly, IntPtr>(ref fence)
+                    != Unsafe.As<Unity.Collections.NativeBitArray.ReadOnly, IntPtr>(ref ourFence))
+            {
+                foreignGridJobs++;
+                return false;
+            }
+            return true;
+        }
+
+        private static bool layoutChecked;
+
+        private static bool layoutOk;
+
+        public static long foreignGridJobs;
 
         internal static JobHandle ScheduleWithPlan(PathGridJob job, WorkPlan plan, JobHandle dependsOn)
         {
@@ -343,7 +399,7 @@ namespace AsAboveSoBelow
                 : "on";
             return "path grid air skip: " + state
                 + "\n      grid jobs: " + jobsSkipped + " on the air-skip plan, " + jobsVanilla
-                + " vanilla (unbanded map, under " + (MinDeadShare * 100f).ToString("0")
+                + " vanilla (unbanded map, another mod's cost arrays [" + foreignGridJobs + "], under " + (MinDeadShare * 100f).ToString("0")
                 + "% dead, or mask not built)"
                 + "\n      dead cells filled instead of evaluated: " + deadCellsFilled
                 + (jobsSkipped > 0 ? " (" + (deadCellsFilled / jobsSkipped) + " per job)" : "")
@@ -365,6 +421,7 @@ namespace AsAboveSoBelow
             fullMaskBuilds = 0;
             rowRebuilds = 0;
             deadFlips = 0;
+            foreignGridJobs = 0;
         }
     }
 
@@ -423,6 +480,13 @@ namespace AsAboveSoBelow
                 Map map = ABPathGridAirSkip.MapOf(__instance);
                 if (map == null || !ABBands.Banded(map))
                 {
+                    // This tick's deltas go unseen; should the map read banded again later,
+                    // its mask must start over rather than trust rows nobody refreshed.
+                    ABPathGridAirSkip.State stale = ABPathGridAirSkip.StateFor(__instance, create: false);
+                    if (stale != null)
+                    {
+                        stale.full = true;
+                    }
                     return;
                 }
                 ABPathGridAirSkip.State s = ABPathGridAirSkip.StateFor(__instance, create: true);
