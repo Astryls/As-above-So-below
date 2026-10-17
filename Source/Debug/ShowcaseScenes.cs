@@ -48,6 +48,12 @@ namespace AsAboveSoBelow
 
         static partial void OnBegin()
         {
+            // With verbose logging on, DeepProfiler dumps a trace for every camera move; the message cap is hit
+            // within seconds and the begin/end lines the recorder cuts clips on are never written (take 1).
+            // The kit saved the value before calling this and restores it on every exit. The field, not the
+            // setter: the setter re-applies the resolution, which flashes an old frame into the capture.
+            if (PrefsDataField?.GetValue(null) is PrefsData prefs) prefs.logVerbose = false;
+            Log.ResetMessageCount();
             takeMap = Home;
             ABBandMap? bands = takeMap == null ? null : ABBands.CompOf(takeMap);
             savedViewBand = bands != null && bands.Banded ? ABBandView.CurrentBand(takeMap!) : -1;
