@@ -81,7 +81,8 @@ namespace AsAboveSoBelow
         /// This quad hides those rows the way a wall hides what is behind it: it is drawn
         /// FIRST (render queue 1000, before any map material), writes its depth at the
         /// clipper altitude, and leaves the colour buffer untouched (blend Zero/One). Every
-        /// map shader depth-tests with the default LEqual and sits at a lower altitude, so
+        /// map shader depth-tests (on 1.7 with the engine's fixed GreaterOrEqual, reverse Z)
+        /// and sits at a lower altitude, so
         /// every fragment they would put in the curtain's region is rejected and the
         /// planet the world camera composites behind the map stays exactly as it was.
         /// Silhouettes and MetaOverlays are ABOVE the clipper altitude and still draw,
@@ -92,7 +93,9 @@ namespace AsAboveSoBelow
         /// resolves ShaderDefs, and the Unity state properties (_SrcBlend, _ZWrite, _ZTest,
         /// _Cull) are read by nothing. Waylith's MaterialBindingCache.ResolvePipelineState
         /// reads its own five instead: _BlendSrc/_BlendDst (Unity BlendMode numbering),
-        /// _ZWriteMode, _CullMode, and _ZTestMode, which is a plain on/off where 0 and 8
+        /// _ZWriteMode, _CullMode, and _ZTestMode, all through TryGetFloat, which skips an
+        /// Int-typed property: SetInt is silently ignored, so these must be SetFloat.
+        /// _ZTestMode is a plain on/off where 0 and 8
         /// (Always) mean OFF. Vulkan writes no depth with the test off, so the curtain asks
         /// for the test ON (4): its compare is the engine's fixed GreaterOrEqual (reverse Z),
         /// and drawn first at the clipper altitude it passes against the cleared buffer
@@ -123,11 +126,11 @@ namespace AsAboveSoBelow
                         hideFlags = HideFlags.HideAndDontSave,
                         renderQueue = 1000, // Background: ahead of every map material
                     };
-                    m.SetInt("_BlendSrc", 0); // Zero
-                    m.SetInt("_BlendDst", 1); // One: colour and alpha left as they were
-                    m.SetInt("_CullMode", 0);
-                    m.SetInt("_ZWriteMode", 1);
-                    m.SetInt("_ZTestMode", 4);
+                    m.SetFloat("_BlendSrc", 0f); // Zero
+                    m.SetFloat("_BlendDst", 1f); // One: colour and alpha left as they were
+                    m.SetFloat("_CullMode", 0f);
+                    m.SetFloat("_ZWriteMode", 1f);
+                    m.SetFloat("_ZTestMode", 4f);
                     depthCurtain = m;
                 }
                 catch (Exception e)
