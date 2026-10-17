@@ -50,18 +50,32 @@ namespace AsAboveSoBelow
             return open?.MakeGenericMethod(typeof(object));
         }
 
+        internal static MethodBase Target => TargetMethod();
+
+        internal static int calls;
+
+        internal static int localized;
+
+        internal static Vector3 lastIn;
+
+        internal static Vector3 lastOut;
+
         private static void Prefix(ref Vector3 worldPos)
         {
+            calls++;
+            lastIn = worldPos;
             try
             {
                 if (ABBelowSelectionDraw.TryLocalize(Find.CurrentMap, worldPos, out Vector3 local))
                 {
                     worldPos = local;
+                    localized++;
                 }
             }
             catch
             {
             }
+            lastOut = worldPos;
         }
     }
 
