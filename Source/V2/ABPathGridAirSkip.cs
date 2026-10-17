@@ -344,7 +344,7 @@ namespace AsAboveSoBelow
                             deadCellsFilled += plan.deadCells;
                             int ordinal = ++realPlanJobs;
                             bool fast = ABPathGridFastEval.Usable;
-                            if (fast && ordinal <= SampleJobs && (ordinal & 1) == 0 && ABMod.DevEnabled)
+                            if (fast && ordinal <= SampleJobs && (ordinal & 1) == 0 && ABLog.DevEnabled)
                             {
                                 fast = false;
                             }
@@ -458,7 +458,7 @@ namespace AsAboveSoBelow
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
             sb.Append("\n      live ns per cell (worker CPU) by real job age, fast | vanilla Execute")
-                .Append(ABMod.DevEnabled ? " (first " + SampleJobs + " jobs alternate):" : " (vanilla column only fills with verbose logging on):");
+                .Append(ABLog.DevEnabled ? " (first " + SampleJobs + " jobs alternate):" : " (vanilla column only fills with verbose logging on):");
             for (int b = 0; b < AgeBucketStarts.Length; b++)
             {
                 string range = AgeBucketStarts[b] + (b + 1 < AgeBucketStarts.Length ? "-" + (AgeBucketStarts[b + 1] - 1) : "+");
