@@ -75,6 +75,30 @@ namespace AsAboveSoBelow
 
         public static long deadTicks;
 
+        // Live-cell CPU by the real job's age (its ordinal since load), split by evaluator, so
+        // the report shows whether the fast evaluator's lead survives vanilla's JIT warming up.
+        // Under verbose logging the first SampleJobs real jobs alternate between the two
+        // evaluators (their outputs are identical) to give both columns a timeline.
+        internal static readonly int[] AgeBucketStarts = { 1, 11, 51, 201, 1001 };
+
+        private const int SampleJobs = 1000;
+
+        internal static readonly long[] ageTicks = new long[AgeBucketStarts.Length * 2];
+
+        internal static readonly long[] ageCells = new long[AgeBucketStarts.Length * 2];
+
+        private static int realPlanJobs;
+
+        internal static int AgeBucketOf(int ordinal)
+        {
+            int b = 0;
+            while (b + 1 < AgeBucketStarts.Length && ordinal >= AgeBucketStarts[b + 1])
+            {
+                b++;
+            }
+            return b;
+        }
+
         public static int planBuilds;
 
         public static int fullMaskBuilds;
@@ -318,12 +342,17 @@ namespace AsAboveSoBelow
                         {
                             jobsSkipped++;
                             deadCellsFilled += plan.deadCells;
+                            int ordinal = ++realPlanJobs;
                             bool fast = ABPathGridFastEval.Usable;
+                            if (fast && ordinal <= SampleJobs && (ordinal & 1) == 0 && ABMod.DevEnabled)
+                            {
+                                fast = false;
+                            }
                             if (fast)
                             {
                                 jobsFast++;
                             }
-                            return ScheduleWithPlan(job, plan, dependsOn, fast);
+                            return ScheduleWithPlan(job, plan, dependsOn, fast, AgeBucketOf(ordinal));
                         }
                     }
                 }
@@ -392,9 +421,10 @@ namespace AsAboveSoBelow
 
         public static long foreignGridJobs;
 
-        internal static JobHandle ScheduleWithPlan(PathGridJob job, WorkPlan plan, JobHandle dependsOn, bool fast)
+        internal static JobHandle ScheduleWithPlan(PathGridJob job, WorkPlan plan, JobHandle dependsOn, bool fast,
+            int ageBucket = -1)
         {
-            AirSkipGridJob wrapper = new AirSkipGridJob { inner = job, plan = plan, fast = fast };
+            AirSkipGridJob wrapper = new AirSkipGridJob { inner = job, plan = plan, fast = fast, ageBucket = ageBucket };
             int batch = Math.Max(1, plan.Count / (Math.Max(1, UnityData.MaxJobWorkerCount) * 4));
             return wrapper.Schedule(plan.Count, batch, dependsOn);
         }
@@ -418,13 +448,40 @@ namespace AsAboveSoBelow
                 + (jobsSkipped > 0 ? " (" + (deadCellsFilled / jobsSkipped) + " per job)" : "")
                 + "\n      worker CPU on plan jobs: live " + ABPerfStats.MsOf(liveTicks).ToString("0.00")
                 + " ms, dead fill " + ABPerfStats.MsOf(deadTicks).ToString("0.00") + " ms"
+                + AgeReport()
                 + "\n      mask: " + fullMaskBuilds + " full build(s), " + rowRebuilds
                 + " row rebuild(s), " + deadFlips + " cell flip(s), " + planBuilds + " plan build(s)"
                 + (jobs == 0 ? "\n      (no grid job scheduled yet: nothing has pathed since load)" : "");
         }
 
+        private static string AgeReport()
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            sb.Append("\n      live ns per cell (worker CPU) by real job age, fast | vanilla Execute")
+                .Append(ABMod.DevEnabled ? " (first " + SampleJobs + " jobs alternate):" : " (vanilla column only fills with verbose logging on):");
+            for (int b = 0; b < AgeBucketStarts.Length; b++)
+            {
+                string range = AgeBucketStarts[b] + (b + 1 < AgeBucketStarts.Length ? "-" + (AgeBucketStarts[b + 1] - 1) : "+");
+                sb.Append("\n        jobs ").Append(range.PadRight(9)).Append(NsPerCell(b * 2 + 1)).Append(" | ").Append(NsPerCell(b * 2));
+            }
+            return sb.ToString();
+        }
+
+        private static string NsPerCell(int slot)
+        {
+            long cells = Interlocked.Read(ref ageCells[slot]);
+            if (cells == 0)
+            {
+                return "-";
+            }
+            double ns = ABPerfStats.MsOf(Interlocked.Read(ref ageTicks[slot])) * 1e6 / cells;
+            return ns.ToString("0.0") + " (" + cells + " cells)";
+        }
+
         public static void ResetStats()
         {
+            Array.Clear(ageTicks, 0, ageTicks.Length);
+            Array.Clear(ageCells, 0, ageCells.Length);
             jobsSkipped = 0;
             jobsVanilla = 0;
             jobsFast = 0;
@@ -452,6 +509,9 @@ namespace AsAboveSoBelow
 
         public bool fast;
 
+        public int ageBucket;
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void Execute(int item)
         {
             long t0 = Stopwatch.GetTimestamp();
@@ -468,7 +528,7 @@ namespace AsAboveSoBelow
             else if (fast)
             {
                 ABPathGridFastEval.EvaluateLive(ref inner, plan.start[item], end);
-                Interlocked.Add(ref ABPathGridAirSkip.liveTicks, Stopwatch.GetTimestamp() - t0);
+                RecordLive(t0, end - plan.start[item], 1);
             }
             else
             {
@@ -476,7 +536,19 @@ namespace AsAboveSoBelow
                 {
                     inner.Execute(i);
                 }
-                Interlocked.Add(ref ABPathGridAirSkip.liveTicks, Stopwatch.GetTimestamp() - t0);
+                RecordLive(t0, end - plan.start[item], 0);
+            }
+        }
+
+        private void RecordLive(long t0, int cells, int fastSlot)
+        {
+            long dt = Stopwatch.GetTimestamp() - t0;
+            Interlocked.Add(ref ABPathGridAirSkip.liveTicks, dt);
+            if (ageBucket >= 0)
+            {
+                int slot = ageBucket * 2 + fastSlot;
+                Interlocked.Add(ref ABPathGridAirSkip.ageTicks[slot], dt);
+                Interlocked.Add(ref ABPathGridAirSkip.ageCells[slot], cells);
             }
         }
     }
@@ -672,6 +744,9 @@ namespace AsAboveSoBelow
                 .Append(" work items, ").Append(UnityData.MaxJobWorkerCount).Append(" job workers)")
                 .Append("\n  ms per grid job, wall: vanilla | air skip | air skip + fast evaluator   (outputs vs vanilla)");
             int totalMismatches = 0;
+            for (int pass = 1; pass <= 2; pass++)
+            {
+            sb.Append("\n  pass ").Append(pass).Append(pass == 1 ? " (as found)" : " (after pass 1 warmed every path)");
             foreach (var (label, make) in variants)
             {
                 PathRequest request = make();
@@ -752,6 +827,7 @@ namespace AsAboveSoBelow
                     request.Dispose();
                 }
             }
+            }
 
             // Per-path clears: PathFinderJob zeroes calcGrid (one CalcNode per cell) and
             // PathGridDoorsBlockedJob a ushort and a bool grid, on every request.
@@ -789,6 +865,7 @@ namespace AsAboveSoBelow
                 long t0 = ABPerfStats.Now();
                 int vanillaCount = map.pollutionGrid.AllPollutableCells.Count;
                 long tScan = ABPerfStats.Now() - t0;
+                ABPollutionCount.CountFor(map);
                 t0 = ABPerfStats.Now();
                 int cached = ABPollutionCount.CountFor(map);
                 long tCached = ABPerfStats.Now() - t0;

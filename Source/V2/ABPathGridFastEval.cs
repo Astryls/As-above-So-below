@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 using Verse;
@@ -75,6 +76,9 @@ namespace AsAboveSoBelow
             }
         }
 
+        // Straight to optimised code: the tiered JIT's first tier is unoptimised, and a method
+        // called a few hundred times per grid job can sit there a long while.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         internal static void EvaluateLive(ref PathGridJob job, int start, int end)
         {
             var tp = job.traverseParams;
