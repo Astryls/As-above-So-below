@@ -42,6 +42,7 @@ namespace AsAboveSoBelow
             // the render side is its own reset.
             ABPathBandScope.ResetStats();
             ABPerfStats.ResetRender();
+            ABPathGridAirSkip.ResetStats();
             Messages.Message("AB2: all perf counters reset (path + render).",
                 MessageTypeDefOf.TaskCompletion, false);
         }

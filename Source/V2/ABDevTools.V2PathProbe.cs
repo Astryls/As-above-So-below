@@ -647,7 +647,8 @@ namespace AsAboveSoBelow
                     ? "\n      (zero is the pass condition - nothing is being handed to vanilla undoable)"
                     : "\n      NON-ZERO: each one costs a wasted path job + a yellow vanilla warning.");
 
-            Log.Warning(ABLog.Tag + " " + ABPathBandScope.Report() + fauna + paths);
+            Log.Warning(ABLog.Tag + " " + ABPathBandScope.Report() + fauna + paths
+                + "\n  " + ABPathGridAirSkip.Report());
             Messages.Message("AB2: pathing report written to log.",
                 MessageTypeDefOf.TaskCompletion, false);
         }
