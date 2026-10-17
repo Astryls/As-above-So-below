@@ -89,15 +89,21 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            if (p.drafter != null) p.drafter.Drafted = false;
             ABBandMap? bands = ABBands.CompOf(map);
-            if (shooterHome.IsValid && bands != null && bands.BandOf(p.Position) != bands.BandOf(shooterHome)
-                && shooterHome.Standable(map))
+            if (shooterHome.IsValid && bands != null && bands.BandOf(p.Position) != bands.BandOf(shooterHome))
             {
-                p.Position = shooterHome;
-                p.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
+                int homeBand = bands.BandOf(shooterHome);
+                IntVec3 land = shooterHome;
+                if (land.Standable(map)
+                    || CellFinder.TryFindRandomCellNear(shooterHome, map, 6,
+                        c => c.Standable(map) && bands.BandOf(c) == homeBand, out land))
+                {
+                    p.Position = land;
+                    p.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
+                }
             }
             shooterHome = IntVec3.Invalid;
+            if (p.drafter != null) p.drafter.Drafted = false;
             ThingWithComps? own = shooterOwnWeapon;
             shooterOwnWeapon = null;
             if (own != null && p.equipment != null && p.equipment.Primary == null
@@ -107,6 +113,12 @@ namespace AsAboveSoBelow
                 p.equipment.AddEquipment(own);
             }
         }
+
+        /// <summary>Not a pacifist (the attack order is taken and silently dropped) and not wearing a
+        /// shield that refuses ranged verbs.</summary>
+        private static bool CanShoot(Pawn p) =>
+            !p.WorkTagIsDisabled(WorkTags.Violent)
+            && (p.apparel == null || !p.apparel.WornApparel.Any(a => a.TryGetComp<CompShield>()?.Props.blocksRangedWeapons == true));
 
         /// <summary>The kit leaves spawned pawns to the scene that made them.</summary>
         private static void RemoveWolf()
@@ -337,9 +349,12 @@ namespace AsAboveSoBelow
 
         /// <summary>A 7x7 walled, roofed room on the surface with open sky around it, built once per take
         /// and shared by the rooftop and combat scenes. Null when there is no room for it.</summary>
-        private static IEnumerable<Wait?> BuildRoom(Map map, ABBandMap bands, IntVec3 near, float stepSeconds)
+        private static IEnumerable<Wait?> BuildRoom(Map map, ABBandMap bands, IntVec3 near, float stepSeconds,
+            IntVec3? framed = null)
         {
-            IntVec3? corner = FindSpot(map, bands, near, 7, 7, 6, 3);
+            IntVec3? corner = framed.HasValue && new CellRect(framed.Value.x, framed.Value.z, 7, 7).Cells.All(c => Clear(map, c))
+                ? framed
+                : FindSpot(map, bands, near, 7, 7, 6, 3);
             if (corner == null) yield break;
             CellRect r = new CellRect(corner.Value.x, corner.Value.z, 7, 7);
             ThingDef wallStuff = GenStuff.DefaultStuffFor(ThingDefOf.Wall);
@@ -375,7 +390,7 @@ namespace AsAboveSoBelow
             View(map, bands.surfaceBand, centre, 20f);
             Speed(TimeSpeed.Normal);
             yield return For(1f);
-            foreach (Wait? w in BuildRoom(map, bands, near, 0.35f)) yield return w;
+            foreach (Wait? w in BuildRoom(map, bands, near, 0.35f, corner)) yield return w;
             if (room == null) { Skip("the room could not be built"); yield break; }
             yield return For(1.5f);
             View(map, sky, bands.Translate(room.Value.CenterCell, sky), 20f);
@@ -389,9 +404,8 @@ namespace AsAboveSoBelow
             int sky = bands.surfaceBand + 1;
             if (!bands.BandExists(sky)) { Skip("no level above the surface"); yield break; }
             // A pacifist would take the attack order and silently drop it.
-            Pawn? gunner = SurfaceColonist(map, bands, p => !p.WorkTagIsDisabled(WorkTags.Violent)
-                    && p.equipment?.Primary?.def.IsRangedWeapon == true)
-                ?? SurfaceColonist(map, bands, p => !p.WorkTagIsDisabled(WorkTags.Violent));
+            Pawn? gunner = SurfaceColonist(map, bands, p => CanShoot(p) && p.equipment?.Primary?.def.IsRangedWeapon == true)
+                ?? SurfaceColonist(map, bands, CanShoot);
             if (gunner == null) { Skip("no free colonist on the surface"); yield break; }
             shooter = gunner;
             if (room == null)
@@ -403,10 +417,11 @@ namespace AsAboveSoBelow
             IntVec3 perch = bands.Translate(new IntVec3(r.CenterCell.x, 0, r.minZ + 1), sky);
             if (!perch.Standable(map)) { Skip("the rooftop is not standable yet"); yield break; }
             IntVec3 wolfCell = new IntVec3(r.CenterCell.x, 0, r.minZ - 6);
-            if (!Clear(map, wolfCell))
+            if (!Clear(map, wolfCell) || !OpenAbove(map, bands, wolfCell))
             {
                 wolfCell = GenRadial.RadialCellsAround(wolfCell, 4f, true)
-                    .Where(c => Clear(map, c) && !r.Contains(c) && bands.BandOf(c) == bands.surfaceBand)
+                    .Where(c => Clear(map, c) && !r.Contains(c) && bands.BandOf(c) == bands.surfaceBand
+                        && OpenAbove(map, bands, c))
                     .DefaultIfEmpty(IntVec3.Invalid).First();
             }
             PawnKindDef? kind = DefDatabase<PawnKindDef>.GetNamedSilentFail("Wolf_Timber");
