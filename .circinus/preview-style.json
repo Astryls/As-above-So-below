@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "frame": "none",
+  "mark": {
+    "mark": "v1-7",
+    "corner": "top-right",
+    "pair": "iris"
+  },
+  "template": "classic"
+}

@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "1.7 perf pass 2: a specialised live-cell evaluator for the path cost grid, then the per-path clears, air cells in background effects, and pollution counting. Circinus median share 1.113% across 284 measured runs.",
+      "cause": "Build 0104: path grid air skip removed (warm vanilla JIT beat it, measured), pollution count cached (4.8 ms to 0.001 ms), open air unpollutable on 1.7. Below-level selection brackets fixed on 1.7, verified run #6."
+    },
+    {
       "symptom": "Porting to RimWorld 1.7 (Waylith, .NET 10): recompile, then a perf survey incl. the per-cell cost of air tiles. Circinus median share 1.113% across 284 measured runs.",
       "cause": "1.7 port done (net10, 1.6 dll frozen at 0086, curtain moved to Waylith material state) and path grid air skip in: identical output, 3.20 to 2.96 ms per grid job. Runs #1-#2 clean. Circinus median share 1.113% across 284 measured runs."
     },
@@ -43,11 +47,6 @@
     {
       "symptom": "Vanilla combat parity across levels: shooting up through openings and cover (vanilla CoverUtility) resolving across levels; CE compat follows after",
       "cause": "Combat parity built (0060-0064): cover across levels, no point-blank discount from below, vanilla leaning, band-local cast positions, acquisition parity (#334), Large Pawns bridge. #849/#334 in Testing, not run in game yet."
-    },
-    {
-      "symptom": "Sky-level mountain top: rock tile on every ledge cell (option 3), rock fill under rim tiles so rounded corners show the drop, plateau fade drawn above the tile.",
-      "cause": "#830 verified in run #12 (build 0054): south filler stretch removes the rock corner squares, stone border kept before plateaus, no plateau over built ruins. Unreleased.",
-      "version": "1.5.5"
     }
   ]
 }
