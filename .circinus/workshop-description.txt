@@ -2,6 +2,15 @@
 As above, So below II stacks up to seven playable levels into one colony: up to three in the sky, the surface, and up to three of solid rock underground. Every level is a band of the same real map, joined through the game's own region system, so colonists haul, build, cook, sleep and fight up and down the stack as ordinary work, with no extra orders from you. You choose how many levels each colony gets when you start it, and every level shares one cell budget.
 
 [h1]» WHAT IT COVERS[/h1]
+[img]https://circinus.sh/api/v1/img/76c06bf6b0979c43b8e5.gif[/img]
+[i]Stairs placed beside a colonist; she walks up and arrives on the level above.[/i]
+
+[img]https://circinus.sh/api/v1/img/75f5a6f34388ac0fedbf.gif[/img]
+[i]A roofed room, then its rooftop seen from the level above.[/i]
+
+[img]https://circinus.sh/api/v1/img/8800bb49564f58137b28.gif[/img]
+[i]Shooting down from a rooftop at a wolf on the ground.[/i]
+
 [list]
 [*][b]Getting between levels.[/b] Ladders (1 cell, cheap, traffic queues), staircases (1x2), grand staircases (3x3, wide enough that pawns going up and down stop waiting for each other) and elevators (2x2, one shaft serves every level it reaches). Placement shows the cells pawns enter from and refuses spots that would jam.
 [*][b]Sky levels.[/b] Summit terrain generates above mountains: plateaus, meadows, bare stone and ore. Roof a room and its rooftop becomes floor you can walk and build on, one level up.

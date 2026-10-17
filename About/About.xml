@@ -158,5 +158,5 @@ Every one of these is optional. Nothing loads unless you already own the mod.
     <li>ZLevels1.1</li>
     <li>AzraelGodKing.Strata</li>
   </incompatibleWith>
-  <modVersion>1.5.5</modVersion>
+  <modVersion>1.5.6</modVersion>
 </ModMetaData>

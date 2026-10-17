@@ -2,51 +2,63 @@
   "entries": [
     {
       "symptom": "Showcase recording kit for the Workshop page: staged, captioned scenes of levels, stairs crossings, see-below and cross-level combat.",
-      "cause": "Showcase kit in (build 0109): six staged scenes (levels tour, see-below, stairs crossing, basement, rooftop, cross-level combat) behind the palette action AsAboveSoBelowII showcase: play all scenes. Not yet recorded."
+      "cause": "Showcase kit in (build 0109): six staged scenes (levels tour, see-below, stairs crossing, basement, rooftop, cross-level combat) behind the palette action AsAboveSoBelowII showcase: play all scenes. Not yet recorded.",
+      "version": "1.5.6"
     },
     {
       "symptom": "1.7 perf pass 2: a specialised live-cell evaluator for the path cost grid, then the per-path clears, air cells in background effects, and pollution counting. Circinus median share 1.113% across 284 measured runs.",
-      "cause": "Build 0104: path grid air skip removed (warm vanilla JIT beat it, measured), pollution count cached (4.8 ms to 0.001 ms), open air unpollutable on 1.7. Below-level selection brackets fixed on 1.7, verified run #6."
+      "cause": "Build 0104: path grid air skip removed (warm vanilla JIT beat it, measured), pollution count cached (4.8 ms to 0.001 ms), open air unpollutable on 1.7. Below-level selection brackets fixed on 1.7, verified run #6.",
+      "version": "1.5.6"
     },
     {
       "symptom": "Porting to RimWorld 1.7 (Waylith, .NET 10): recompile, then a perf survey incl. the per-cell cost of air tiles. Circinus median share 1.113% across 284 measured runs.",
-      "cause": "1.7 port done (net10, 1.6 dll frozen at 0086, curtain moved to Waylith material state) and path grid air skip in: identical output, 3.20 to 2.96 ms per grid job. Runs #1-#2 clean. Circinus median share 1.113% across 284 measured runs."
+      "cause": "1.7 port done (net10, 1.6 dll frozen at 0086, curtain moved to Waylith material state) and path grid air skip in: identical output, 3.20 to 2.96 ms per grid job. Runs #1-#2 clean. Circinus median share 1.113% across 284 measured runs.",
+      "version": "1.5.6"
     },
     {
       "symptom": "In-game run of build 0084: first launch without force after the Map.Center rewrite, watching the bridge for anything attributed to us and reading AB2: combat report for the unrun combat transpilers' arm flags.",
-      "cause": "Run #3 on build 0084: launched without force, 4-band desert map, only the expected generation profile warning. Screenshots show two sky-level faults over an ancient danger (ledge overlap, plateau over the vault): next work."
+      "cause": "Run #3 on build 0084: launched without force, 4-band desert map, only the expected generation profile warning. Screenshots show two sky-level faults over an ancient danger (ledge overlap, plateau over the vault): next work.",
+      "version": "1.5.6"
     },
     {
       "symptom": "Rewriting Patch_Map_ABSurfaceCenter's \"get_Center\" string target as nameof(Map.Center) + MethodType.Getter so verify_patches resolves it and launches no longer need force.",
-      "cause": "Build 0084: Patch_Map_ABSurfaceCenter now targets nameof(Map.Center) with MethodType.Getter. Same MethodInfo, verify_patches resolves it (202 of 311, 0 unresolved), so run_test_cycle no longer needs force. Review 84 clean."
+      "cause": "Build 0084: Patch_Map_ABSurfaceCenter now targets nameof(Map.Center) with MethodType.Getter. Same MethodInfo, verify_patches resolves it (202 of 311, 0 unresolved), so run_test_cycle no longer needs force. Review 84 clean.",
+      "version": "1.5.6"
     },
     {
       "symptom": "Full Roslyn-backed code review of the whole mod: compiler and analyzer findings across four passes, flagging anything that would break a feature with a comment at the site and a report.",
-      "cause": "Roslyn review done: 4 passes over 166 files, 209 Harmony targets and 343 reflection lookups verified, 96 foreign targets checked against shipped DLLs. No feature-breaking defect. Report and reusable checker in .circinus/review."
+      "cause": "Roslyn review done: 4 passes over 166 files, 209 Harmony targets and 343 reflection lookups verified, 96 foreign targets checked against shipped DLLs. No feature-breaking defect. Report and reusable checker in .circinus/review.",
+      "version": "1.5.6"
     },
     {
       "symptom": "Investigating two stuck-raider probe dumps the operator captured in game: raiders that stop moving on a banded map.",
-      "cause": "Build 0083, not run in game: shamblers no longer stand on Wait forever when their target is on another level; they walk to the stairs, bash toward them, or wander. Stuck probe gains an AI section; the Wait_Wander raider needs a re-probe."
+      "cause": "Build 0083, not run in game: shamblers no longer stand on Wait forever when their target is on another level; they walk to the stairs, bash toward them, or wander. Stuck probe gains an AI section; the Wait_Wander raider needs a re-probe.",
+      "version": "1.5.6"
     },
     {
       "symptom": "Investigating a reported CE bug: pawns stuck in a hunt job loop (report handed over from another agent's session).",
-      "cause": "CE hunt crash fixed in build 0080, not run in game: CE's hunt range check now measures on the hunter's level, the fallback cast search honours range, and a loop guard stops any driver re-asking forever."
+      "cause": "CE hunt crash fixed in build 0080, not run in game: CE's hunt range check now measures on the hunter's level, the fallback cast search honours range, and a loop guard stops any driver re-asking forever.",
+      "version": "1.5.6"
     },
     {
       "symptom": "CE cross-level targeting: turrets firing down launch on their own band (#702/#121), and bring the CE shoot-line and cover seams up to the vanilla parity pass (#849).",
-      "cause": "CE cross-level pass built (0071): bursting shells remapped, rounds exit the opening, instant weapons, target-level cover, leaning. Fixes #702/#121 downward fire. Not run in game."
+      "cause": "CE cross-level pass built (0071): bursting shells remapped, rounds exit the opening, instant weapons, target-level cover, leaning. Fixes #702/#121 downward fire. Not run in game.",
+      "version": "1.5.6"
     },
     {
       "symptom": "In-game test of build 0069: god-mode ladder links (#864) and cross-level combat parity (#849, #334).",
-      "cause": "Run #10 on build 0069, confirmed by the operator: god-mode ladders connect, and cross-level combat parity works in game. The rock-ledge look is unchanged: no rendering code differs from v1.5.5."
+      "cause": "Run #10 on build 0069, confirmed by the operator: god-mode ladders connect, and cross-level combat parity works in game. The rock-ledge look is unchanged: no rendering code differs from v1.5.5.",
+      "version": "1.5.6"
     },
     {
       "symptom": "Fixing god-mode placed ladders (and other links) not connecting to the level above or below.",
-      "cause": "God-mode links fixed (build 0069): far end owned before spawn, link ends and carriers exempt from spawn relocation. Also review follow-ups on combat. Not run in game yet."
+      "cause": "God-mode links fixed (build 0069): far end owned before spawn, link ends and carriers exempt from spawn relocation. Also review follow-ups on combat. Not run in game yet.",
+      "version": "1.5.6"
     },
     {
       "symptom": "In-game test of the combat parity pass (builds 0060-0064): cover, leaning and cast positions across levels.",
-      "cause": "Test run #5 paused: map generated clean, combat not exercised yet. Operator hit god-mode ladders not linking; fixing that first."
+      "cause": "Test run #5 paused: map generated clean, combat not exercised yet. Operator hit god-mode ladders not linking; fixing that first.",
+      "version": "1.5.6"
     }
   ]
 }
