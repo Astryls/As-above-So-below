@@ -304,13 +304,29 @@ namespace AsAboveSoBelow
         public static bool TryRandomSurfaceEdgeCell(Map map, Rot4? dir,
             Predicate<IntVec3> validator, out IntVec3 result)
         {
-            result = IntVec3.Invalid;
             ABBandMap bands = ABBands.CompOf(map);
             if (bands == null || !bands.Banded)
             {
+                result = IntVec3.Invalid;
                 return false;
             }
-            CellRect r = bands.RectOfBand(bands.surfaceBand);
+            return TryRandomBandEdgeCell(map, bands.surfaceBand, dir, validator, out result);
+        }
+
+        /// <summary>The same search on any band's perimeter. Callers that mean a particular
+        /// level (off-surface arrivals, redirected exits) use this directly: the vanilla edge
+        /// finders are patched to the surface band, so a validator that asks for another band
+        /// through them can never pass.</summary>
+        public static bool TryRandomBandEdgeCell(Map map, int band, Rot4? dir,
+            Predicate<IntVec3> validator, out IntVec3 result)
+        {
+            result = IntVec3.Invalid;
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands == null || !bands.BandExists(band))
+            {
+                return false;
+            }
+            CellRect r = bands.RectOfBand(band);
             for (int attempt = 0; attempt < 200; attempt++)
             {
                 IntVec3 c = EdgeOf(r, dir);

@@ -144,11 +144,11 @@ namespace AsAboveSoBelow
 
         private const int CapacityTtlTicks = 2500;
 
-        /// <summary>Standable, unfogged edge cells per band. The x edges run the full stack,
-        /// so each band contributes its own rows; the z edges exist only for the bottom band
-        /// (z = 0) and the top one (z = max). ~1,300 cells scanned per refresh at most once
-        /// per <see cref="CapacityTtlTicks"/> - arrival decisions are rare, terrain at map
-        /// edges changes rarely, and a slightly stale weight only skews flavor.</summary>
+        /// <summary>Standable, unfogged cells on each band's four sides, seams included, since
+        /// each level's sides are its edges (see ABBandExitRing). One band's perimeter per
+        /// band scanned per refresh, at most once per <see cref="CapacityTtlTicks"/> -
+        /// arrival decisions are rare, terrain at map edges changes rarely, and a slightly
+        /// stale weight only skews flavor.</summary>
         internal static int[] EdgeCellsPerBand(Map map, ABBandMap bands)
         {
             EdgeCapacity cap = capacity.GetValue(map, _ => new EdgeCapacity());
@@ -159,28 +159,13 @@ namespace AsAboveSoBelow
                 return cap.standableEdgeCells;
             }
             int[] counts = new int[bands.bandCount];
-            int xMax = map.Size.x - 1;
             FogGrid fog = map.fogGrid;
             for (int b = 0; b < bands.bandCount; b++)
             {
-                int z0 = b * bands.Slot;
-                int z1 = z0 + bands.bandHeight;
                 int n = 0;
-                for (int z = z0; z < z1; z++)
+                foreach (IntVec3 c in bands.RectOfBand(b).EdgeCells)
                 {
-                    IntVec3 w = new IntVec3(0, 0, z);
-                    IntVec3 e = new IntVec3(xMax, 0, z);
-                    if (w.Standable(map) && !fog.IsFogged(w)) n++;
-                    if (e.Standable(map) && !fog.IsFogged(e)) n++;
-                }
-                int zRow = b == 0 ? 0 : (b == bands.bandCount - 1 ? map.Size.z - 1 : -1);
-                if (zRow >= 0)
-                {
-                    for (int x = 0; x <= xMax; x++)
-                    {
-                        IntVec3 c = new IntVec3(x, 0, zRow);
-                        if (c.Standable(map) && !fog.IsFogged(c)) n++;
-                    }
+                    if (c.InBounds(map) && c.Standable(map) && !fog.IsFogged(c)) n++;
                 }
                 counts[b] = n;
             }
@@ -284,14 +269,13 @@ namespace AsAboveSoBelow
                 // Vanilla's own validator, restricted to the chosen band. CanReachColony is
                 // the load-bearing clause: an unconnected level can never host an arrival,
                 // whatever the toggles say.
-                bool ok = CellFinder.TryFindRandomEdgeCellWith(
-                    (IntVec3 c) => bands.BandOf(c) == chosen && !bands.InGutter(c)
-                        && c.Standable(map)
+                bool ok = ABBandSafety.TryRandomBandEdgeCell(map, chosen, null,
+                    (IntVec3 c) => c.Standable(map)
                         && (allowFogged || !c.Fogged(map))
                         && (map.TileInfo.AllowRoofedEdgeWalkIn || !map.roofGrid.Roofed(c))
                         && map.reachability.CanReachColony(c)
                         && (extraValidator == null || extraValidator(c)),
-                    map, roadChance, out IntVec3 found);
+                    out IntVec3 found);
                 if (!ok)
                 {
                     // No standable, colony-connected edge on that band right now. Fall back
@@ -394,12 +378,12 @@ namespace AsAboveSoBelow
                 for (int i = 0; i < scratch.Count; i++)
                 {
                     int b = scratch[i];
-                    if (CellFinder.TryFindRandomEdgeCellWith(
-                        (IntVec3 c) => bands.BandOf(c) == b && !bands.InGutter(c)
+                    if (ABBandSafety.TryRandomBandEdgeCell(map, b, null,
+                        (IntVec3 c) => ABBandExitRing.OnUsableSide(map, bands, c)
                             && c.Standable(map) && !c.Fogged(map)
                             && pawn.CanReach(c, Verse.AI.PathEndMode.OnCell, Danger.Deadly,
                                 canBash, canBashFences: false, mode),
-                        map, 0f, out IntVec3 found))
+                        out IntVec3 found))
                     {
                         spot = found;
                         ABBandArrivals.exitsRedirected++;
