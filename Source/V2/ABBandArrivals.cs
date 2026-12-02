@@ -19,10 +19,12 @@ namespace AsAboveSoBelow
     ///     CanReachColony edge cells - sky-band edges are open air and the basement edge is
     ///     solid rock, so the surface always won. Carve a tunnel to the map edge, though, and
     ///     nothing in vanilla would ever USE it.
-    ///   * DEPARTURES already leaked across levels. TryFindBestExitSpot projects the pawn's
-    ///     position to the nearest edge IN RAW STACK COORDINATES and validates with
-    ///     CanReach - so a visitor who wandered upstairs already left via the sky band's
-    ///     edge, uncontrolled and unconfigurable.
+    ///   * DEPARTURES aimed at the stack, not the surface. TryFindBestExitSpot samples
+    ///     cells up to 116 cells from the pawn, projects each to the nearest edge IN RAW
+    ///     STACK COORDINATES and validates with CanReach. For a visitor upstairs that is
+    ///     usually the sky band's own edge, which open air leaves unreachable, so unless a
+    ///     sample reached the surface band the search failed and the visitor never left.
+    ///     ABBandExitSpots now falls back to the surface band's sides.
     ///
     /// THE SHAPE: one entry chokepoint, two exit chokepoints, and a [ThreadStatic] category
     /// latch around the call sites that know WHO is arriving (the finder itself does not).
@@ -144,11 +146,11 @@ namespace AsAboveSoBelow
 
         private const int CapacityTtlTicks = 2500;
 
-        /// <summary>Standable, unfogged edge cells per band. The x edges run the full stack,
-        /// so each band contributes its own rows; the z edges exist only for the bottom band
-        /// (z = 0) and the top one (z = max). ~1,300 cells scanned per refresh at most once
-        /// per <see cref="CapacityTtlTicks"/> - arrival decisions are rare, terrain at map
-        /// edges changes rarely, and a slightly stale weight only skews flavor.</summary>
+        /// <summary>Standable, unfogged cells on each band's four sides, seams included, since
+        /// each level's sides are its edges (see ABBandExitRing). One band's perimeter per
+        /// band scanned per refresh, at most once per <see cref="CapacityTtlTicks"/> -
+        /// arrival decisions are rare, terrain at map edges changes rarely, and a slightly
+        /// stale weight only skews flavor.</summary>
         internal static int[] EdgeCellsPerBand(Map map, ABBandMap bands)
         {
             EdgeCapacity cap = capacity.GetValue(map, _ => new EdgeCapacity());
@@ -159,28 +161,13 @@ namespace AsAboveSoBelow
                 return cap.standableEdgeCells;
             }
             int[] counts = new int[bands.bandCount];
-            int xMax = map.Size.x - 1;
             FogGrid fog = map.fogGrid;
             for (int b = 0; b < bands.bandCount; b++)
             {
-                int z0 = b * bands.Slot;
-                int z1 = z0 + bands.bandHeight;
                 int n = 0;
-                for (int z = z0; z < z1; z++)
+                foreach (IntVec3 c in bands.RectOfBand(b).EdgeCells)
                 {
-                    IntVec3 w = new IntVec3(0, 0, z);
-                    IntVec3 e = new IntVec3(xMax, 0, z);
-                    if (w.Standable(map) && !fog.IsFogged(w)) n++;
-                    if (e.Standable(map) && !fog.IsFogged(e)) n++;
-                }
-                int zRow = b == 0 ? 0 : (b == bands.bandCount - 1 ? map.Size.z - 1 : -1);
-                if (zRow >= 0)
-                {
-                    for (int x = 0; x <= xMax; x++)
-                    {
-                        IntVec3 c = new IntVec3(x, 0, zRow);
-                        if (c.Standable(map) && !fog.IsFogged(c)) n++;
-                    }
+                    if (c.InBounds(map) && c.Standable(map) && !fog.IsFogged(c)) n++;
                 }
                 counts[b] = n;
             }
@@ -284,14 +271,13 @@ namespace AsAboveSoBelow
                 // Vanilla's own validator, restricted to the chosen band. CanReachColony is
                 // the load-bearing clause: an unconnected level can never host an arrival,
                 // whatever the toggles say.
-                bool ok = CellFinder.TryFindRandomEdgeCellWith(
-                    (IntVec3 c) => bands.BandOf(c) == chosen && !bands.InGutter(c)
-                        && c.Standable(map)
+                bool ok = ABBandSafety.TryRandomBandEdgeCell(map, chosen, null,
+                    (IntVec3 c) => c.Standable(map)
                         && (allowFogged || !c.Fogged(map))
                         && (map.TileInfo.AllowRoofedEdgeWalkIn || !map.roofGrid.Roofed(c))
                         && map.reachability.CanReachColony(c)
                         && (extraValidator == null || extraValidator(c)),
-                    map, roadChance, out IntVec3 found);
+                    out IntVec3 found);
                 if (!ok)
                 {
                     // No standable, colony-connected edge on that band right now. Fall back
@@ -324,9 +310,17 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(RCellFinder), nameof(RCellFinder.TryFindBestExitSpot))]
     public static class Patch_RCellFinder_ABBandExitBest
     {
+        private static bool Prefix(Pawn pawn, ref IntVec3 spot, TraverseMode mode,
+            bool canBash, ref bool __result)
+        {
+            return !ABBandExitSpots.TryBestBandSide(pawn, mode, canBash, ref spot,
+                ref __result);
+        }
+
         private static void Postfix(Pawn pawn, ref IntVec3 spot, TraverseMode mode,
             bool canBash, ref bool __result)
         {
+            ABBandExitSpots.FallBackToSurface(pawn, mode, canBash, ref spot, ref __result);
             ABBandExits.Redirect(pawn, ref spot, mode, canBash, ref __result);
         }
     }
@@ -336,10 +330,310 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(RCellFinder), nameof(RCellFinder.TryFindRandomExitSpot))]
     public static class Patch_RCellFinder_ABBandExitRandom
     {
+        private static bool Prefix(Pawn pawn, ref IntVec3 spot, TraverseMode mode,
+            ref bool __result)
+        {
+            return !ABBandExitSpots.TryRandomBandSide(pawn, mode, ref spot, ref __result);
+        }
+
         private static void Postfix(Pawn pawn, ref IntVec3 spot, TraverseMode mode,
             ref bool __result)
         {
             ABBandExits.Redirect(pawn, ref spot, mode, canBash: false, ref __result);
+        }
+    }
+
+    /// <summary>
+    /// Exit spots on each band's own four sides.
+    ///
+    /// Vanilla's two exit finders aim at the edges of the whole stack. TryFindBestExitSpot
+    /// projects a cell near the pawn onto the nearest edge of CellRect.WholeMap, and
+    /// TryFindRandomExitSpot moves a random cell onto a random side of it. A band's seam
+    /// sides are not edges of the stack, so neither search ever lands on one, even for a
+    /// pawn standing next to it.
+    ///
+    /// The prefixes below run the same searches against the pawn's own band's rect. Like
+    /// the exit ring, they act only where the exit grid is in use: exit jobs leave at a seam
+    /// only through ExitMapGrid.IsExitCell, so without the grid a pawn sent to a seam would
+    /// stand there forever. Every path falls back to vanilla's search.
+    ///
+    /// The postfix helper covers a pawn on another band whose best exit search failed. From
+    /// a sky band, vanilla projects onto the stack's edges, which open air usually makes
+    /// unreachable, so the search fails and the pawn never leaves. It first looks for a side
+    /// of its own band the pawn can reach without leaving the band, which a random search
+    /// can miss on any one call and almost never finds when it is the farther side. Failing
+    /// that, it aims at the surface side nearest the pawn's position translated to the
+    /// surface band, reached by stairs.
+    /// </summary>
+    internal static class ABBandExitSpots
+    {
+        private static readonly Func<IntVec3, Pawn, bool, bool> IsGoodDestinationFor =
+            AccessTools.MethodDelegate<Func<IntVec3, Pawn, bool, bool>>(
+                AccessTools.Method(typeof(RCellFinder), "IsGoodDestinationFor"));
+
+        /// <summary>The dig and bash modes, whose vanilla branch already uses pawn entry
+        /// cells, which ABBandEdges keeps on the surface perimeter.</summary>
+        private static bool Destroying(TraverseMode mode)
+        {
+            return mode == TraverseMode.PassAllDestroyableThings
+                || mode == TraverseMode.PassAllDestroyableThingsNotWater
+                || mode == TraverseMode.PassAllDestroyablePlayerOwnedThings;
+        }
+
+        private static bool Banded(Pawn pawn, out ABBandMap bands, out CellRect own)
+        {
+            bands = null;
+            own = default;
+            if (pawn == null || !pawn.Spawned || !ABGuard.On(ABGuard.Movement))
+            {
+                return false;
+            }
+            bands = ABBands.CompOf(pawn.Map);
+            if (bands == null || !bands.Banded || bands.InGutter(pawn.Position))
+            {
+                return false;
+            }
+            own = bands.RectOfBand(bands.BandOf(pawn.Position));
+            return true;
+        }
+
+        /// <summary>The cell on <paramref name="r"/>'s outer row nearest to
+        /// <paramref name="c"/>; with <paramref name="seams"/> false, on its west or east
+        /// side only.</summary>
+        internal static IntVec3 NearestSide(CellRect r, IntVec3 c, bool seams)
+        {
+            c = r.ClosestCellTo(c);
+            int best = c.x - r.minX;
+            IntVec3 result = new IntVec3(r.minX, 0, c.z);
+            if (seams && r.maxZ - c.z < best)
+            {
+                best = r.maxZ - c.z;
+                result = new IntVec3(c.x, 0, r.maxZ);
+            }
+            if (r.maxX - c.x < best)
+            {
+                best = r.maxX - c.x;
+                result = new IntVec3(r.maxX, 0, c.z);
+            }
+            if (seams && c.z - r.minZ < best)
+            {
+                result = new IntVec3(c.x, 0, r.minZ);
+            }
+            return result;
+        }
+
+        private static readonly List<IntVec3> edgeCells = new List<IntVec3>();
+
+        /// <summary>A usable side cell of the pawn's band (ABBandExitRing.OnUsableSide) in
+        /// the nearest region, by region traversal, that reaches a side, without leaving the
+        /// band. Reachability.CanReachMapEdge would cross the stair links (ABWormhole) and
+        /// find the surface band's edges.</summary>
+        private static bool TryEdgeInBand(Pawn pawn, ABBandMap bands, CellRect band,
+            TraverseMode mode, bool canBash, out IntVec3 result)
+        {
+            result = IntVec3.Invalid;
+            Map map = pawn.Map;
+            Region region = pawn.Position.GetRegion(map);
+            if (region == null)
+            {
+                return false;
+            }
+            TraverseParms traverseParms = TraverseParms.For(pawn, Danger.Deadly, mode, canBash);
+            edgeCells.Clear();
+            try
+            {
+                RegionTraverser.BreadthFirstTraverse(region,
+                    (Region from, Region r) => r.Allows(traverseParms, isDestination: false)
+                        && band.Contains(r.extentsClose.Min) && band.Contains(r.extentsClose.Max),
+                    delegate (Region r)
+                    {
+                        CellRect e = r.extentsClose;
+                        if (e.minX != band.minX && e.maxX != band.maxX
+                            && e.minZ != band.minZ && e.maxZ != band.maxZ)
+                        {
+                            return false;
+                        }
+                        foreach (IntVec3 c in r.Cells)
+                        {
+                            if (ABBandExitRing.OnUsableSide(map, bands, c) && c.Standable(map)
+                                && IsGoodDestinationFor(c, pawn, true))
+                            {
+                                edgeCells.Add(c);
+                            }
+                        }
+                        return edgeCells.Count > 0;
+                    });
+                for (int i = 0; i < 10 && edgeCells.Count > 0; i++)
+                {
+                    IntVec3 c = edgeCells.RandomElement();
+                    if (pawn.CanReach(c, Verse.AI.PathEndMode.OnCell, Danger.Deadly, canBash,
+                        canBashFences: false, mode))
+                    {
+                        result = c;
+                        return true;
+                    }
+                }
+                return false;
+            }
+            finally
+            {
+                edgeCells.Clear();
+            }
+        }
+
+        /// <summary>Vanilla's best exit search on a band's rect: a random cell near
+        /// <paramref name="from"/>, in a radius growing by 4 per try, projected onto the
+        /// band's nearest side.</summary>
+        private static bool TryBestSide(Pawn pawn, CellRect r, IntVec3 from, bool seams,
+            TraverseMode mode, bool canBash, out IntVec3 spot)
+        {
+            Map map = pawn.Map;
+            int radius = 0;
+            for (int i = 0; i < 30; i++)
+            {
+                bool found = CellFinder.TryFindRandomCellNear(from, map, radius,
+                    (IntVec3 x) => r.Contains(x), out IntVec3 near);
+                radius += 4;
+                if (!found)
+                {
+                    continue;
+                }
+                IntVec3 c = NearestSide(r, near, seams);
+                if (IsGoodDestinationFor(c, pawn, true) && pawn.CanReach(c,
+                    Verse.AI.PathEndMode.OnCell, Danger.Deadly, canBash, canBashFences: false,
+                    mode))
+                {
+                    spot = c;
+                    return true;
+                }
+            }
+            spot = IntVec3.Invalid;
+            return false;
+        }
+
+        /// <summary>The best exit search on the pawn's own band, with the exit grid in use.
+        /// True when it decided the result.</summary>
+        internal static bool TryBestBandSide(Pawn pawn, TraverseMode mode, bool canBash,
+            ref IntVec3 spot, ref bool __result)
+        {
+            if (Destroying(mode))
+            {
+                return false;
+            }
+            try
+            {
+                if (!Banded(pawn, out _, out CellRect own)
+                    || !pawn.Map.exitMapGrid.MapUsesExitGrid)
+                {
+                    return false;
+                }
+                if (TryBestSide(pawn, own, pawn.Position, true, mode, canBash, out IntVec3 c))
+                {
+                    spot = c;
+                    __result = true;
+                    return true;
+                }
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Movement, e, "V2 band best exit", pawn);
+            }
+            return false;
+        }
+
+        /// <summary>For a pawn off the surface band whose best exit search failed: a side of
+        /// its own band if it can reach one, else the same search around its position
+        /// translated to the surface band.</summary>
+        internal static void FallBackToSurface(Pawn pawn, TraverseMode mode, bool canBash,
+            ref IntVec3 spot, ref bool __result)
+        {
+            if (__result || Destroying(mode))
+            {
+                return;
+            }
+            try
+            {
+                if (!Banded(pawn, out ABBandMap bands, out CellRect own)
+                    || bands.BandOf(pawn.Position) == bands.surfaceBand)
+                {
+                    return;
+                }
+                if (TryEdgeInBand(pawn, bands, own, mode, canBash, out IntVec3 edge))
+                {
+                    spot = edge;
+                    __result = true;
+                    return;
+                }
+                CellRect surface = bands.RectOfBand(bands.surfaceBand);
+                IntVec3 from = surface.ClosestCellTo(bands.Translate(pawn.Position,
+                    bands.surfaceBand));
+                if (TryBestSide(pawn, surface, from, pawn.Map.exitMapGrid.MapUsesExitGrid,
+                    mode, canBash, out IntVec3 c))
+                {
+                    spot = c;
+                    __result = true;
+                }
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Movement, e, "V2 surface exit fallback", pawn);
+            }
+        }
+
+        /// <summary>Vanilla's random exit search on a band's rect: a random cell moved onto
+        /// a random side, Danger.Some for 15 tries, then Danger.Deadly.</summary>
+        private static bool TryRandomSide(Pawn pawn, CellRect r, TraverseMode mode,
+            out IntVec3 spot)
+        {
+            for (int i = 1; i <= 40; i++)
+            {
+                IntVec3 c = r.RandomCell;
+                switch (Rand.RangeInclusive(0, 3))
+                {
+                    case 0: c.x = r.minX; break;
+                    case 1: c.x = r.maxX; break;
+                    case 2: c.z = r.minZ; break;
+                    default: c.z = r.maxZ; break;
+                }
+                if (IsGoodDestinationFor(c, pawn, true) && pawn.CanReach(c,
+                    Verse.AI.PathEndMode.OnCell, i > 15 ? Danger.Deadly : Danger.Some,
+                    canBashDoors: false, canBashFences: false, mode))
+                {
+                    spot = c;
+                    return true;
+                }
+            }
+            spot = IntVec3.Invalid;
+            return false;
+        }
+
+        /// <summary>The random exit search on the pawn's own band, then, off the surface
+        /// band, on the surface band, with the exit grid in use. True when it decided the
+        /// result.</summary>
+        internal static bool TryRandomBandSide(Pawn pawn, TraverseMode mode, ref IntVec3 spot,
+            ref bool __result)
+        {
+            try
+            {
+                if (!Banded(pawn, out ABBandMap bands, out CellRect own)
+                    || !pawn.Map.exitMapGrid.MapUsesExitGrid)
+                {
+                    return false;
+                }
+                if (TryRandomSide(pawn, own, mode, out IntVec3 c)
+                    || (bands.BandOf(pawn.Position) != bands.surfaceBand
+                        && TryRandomSide(pawn, bands.RectOfBand(bands.surfaceBand), mode, out c)))
+                {
+                    spot = c;
+                    __result = true;
+                    return true;
+                }
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Movement, e, "V2 band random exit", pawn);
+            }
+            return false;
         }
     }
 
@@ -394,12 +688,12 @@ namespace AsAboveSoBelow
                 for (int i = 0; i < scratch.Count; i++)
                 {
                     int b = scratch[i];
-                    if (CellFinder.TryFindRandomEdgeCellWith(
-                        (IntVec3 c) => bands.BandOf(c) == b && !bands.InGutter(c)
+                    if (ABBandSafety.TryRandomBandEdgeCell(map, b, null,
+                        (IntVec3 c) => ABBandExitRing.OnUsableSide(map, bands, c)
                             && c.Standable(map) && !c.Fogged(map)
                             && pawn.CanReach(c, Verse.AI.PathEndMode.OnCell, Danger.Deadly,
                                 canBash, canBashFences: false, mode),
-                        map, 0f, out IntVec3 found))
+                        out IntVec3 found))
                     {
                         spot = found;
                         ABBandArrivals.exitsRedirected++;

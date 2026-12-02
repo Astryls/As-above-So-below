@@ -406,4 +406,72 @@ namespace AsAboveSoBelow
             return false;
         }
     }
+
+    /// <summary>
+    /// A formed caravan's exit spot.
+    ///
+    /// Dialog_FormCaravan picks it with RCellFinder.TryFindClosestEdgeCellTo: the nearest
+    /// region, by region traversal from the pawns' average position, with touchesMapEdge
+    /// set, then a random edge cell in it. On a banded map a band's seam sides never set
+    /// touchesMapEdge, so a caravan formed next to a seam is sent to the far west or east
+    /// side. On banded maps this runs the same traversal, accepting any region with a
+    /// standable cell on its band's outer row that exit jobs can leave from
+    /// (ABBandExitRing.OnUsableSide: a seam only while the exit grid is in use).
+    /// </summary>
+    [HarmonyPatch(typeof(RCellFinder), nameof(RCellFinder.TryFindClosestEdgeCellTo))]
+    public static class Patch_RCellFinder_ABClosestEdgeCellTo
+    {
+        private static readonly List<IntVec3> candidates = new List<IntVec3>();
+
+        private static bool Prefix(IntVec3 root, Map map, ref IntVec3 result, ref bool __result)
+        {
+            if (!ABBandEdges.NeedsRedirect(map) || !ABGuard.On(ABGuard.Movement))
+            {
+                return true;
+            }
+            try
+            {
+                __result = TryFind(root, map, ABBands.CompOf(map), out result);
+                return false;
+            }
+            catch (Exception e)
+            {
+                candidates.Clear();
+                ABGuard.Disable(ABGuard.Movement, e, "V2 caravan exit spot");
+                return true;
+            }
+        }
+
+        private static bool TryFind(IntVec3 root, Map map, ABBandMap bands, out IntVec3 result)
+        {
+            result = IntVec3.Invalid;
+            Region region = root.GetRegion(map);
+            if (region == null)
+            {
+                return false;
+            }
+            TraverseParms traverseParms = TraverseParms.For(TraverseMode.PassDoors);
+            candidates.Clear();
+            RegionTraverser.BreadthFirstTraverse(region,
+                (Region from, Region r) => r.Allows(traverseParms, isDestination: false),
+                delegate (Region r)
+                {
+                    foreach (IntVec3 c in r.Cells)
+                    {
+                        if (ABBandExitRing.OnUsableSide(map, bands, c) && c.Standable(map))
+                        {
+                            candidates.Add(c);
+                        }
+                    }
+                    return candidates.Count > 0;
+                });
+            if (candidates.Count == 0)
+            {
+                return false;
+            }
+            result = candidates.RandomElement();
+            candidates.Clear();
+            return true;
+        }
+    }
 }

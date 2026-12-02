@@ -9,14 +9,16 @@ using Verse.AI;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// THE RING: "the edge of the world", as a banded map means it - the SURFACE band's own
+    /// THE RING: "the edge of the world", as a banded map means it - each band's own
     /// perimeter, all four sides, not the outer ring of the whole stack.
     ///
     /// Vanilla's ExitMapGrid marks a two-cell ring around CellRect.WholeMap, which on a
-    /// banded map lands on the deepest basement's floor rows, the sky band's top rows and
-    /// the x-edges of every level - while the surface band's north and south boundaries
-    /// (the seams) get nothing. ABBandEdges already redirects vanilla's edge-CELL pickers
-    /// to the surface perimeter; this is the matching geometry for the exit GRID.
+    /// banded map lands on the deepest basement's floor rows, the gutter above the sky band
+    /// and the x-edges of every level - while every seam side (the surface band's north and
+    /// south, the basement's north, the sky band's south and its north under the top gutter)
+    /// gets nothing. Each level is its own map to the player, so each band's four sides are
+    /// its edges, real or seam alike. Which level a leaver may use is the Arrivals settings'
+    /// call (ABBandExits.Redirect), not the ring's.
     ///
     /// One definition, three consumers: the IsExitCell verdict, the green overlay, and the
     /// leaver sweep below. They MUST agree - a ring the player can see but not use, or use
@@ -24,18 +26,34 @@ namespace AsAboveSoBelow
     /// </summary>
     internal static class ABBandExitRing
     {
-        /// <summary>Within the two-cell ring of the surface band's rect - vanilla's own
-        /// ring width, applied to the level instead of the stack.</summary>
-        internal static bool OnSurfaceRing(Map map, ABBandMap bands, IntVec3 c)
+        /// <summary>Within the two-cell ring of its band's rect - vanilla's own ring width,
+        /// applied to the level instead of the stack.</summary>
+        internal static bool OnBandRing(Map map, ABBandMap bands, IntVec3 c)
         {
-            if (map == null || bands == null || !c.InBounds(map) || bands.InGutter(c)
-                || bands.BandOf(c) != bands.surfaceBand)
+            if (map == null || bands == null || !c.InBounds(map) || bands.InGutter(c))
             {
                 return false;
             }
-            CellRect r = bands.RectOfBand(bands.surfaceBand);
+            CellRect r = bands.RectOfBand(bands.BandOf(c));
             return c.x - r.minX <= 1 || r.maxX - c.x <= 1
                 || c.z - r.minZ <= 1 || r.maxZ - c.z <= 1;
+        }
+
+        /// <summary>On its band's outer row, on a side exit jobs can leave from: a real map
+        /// edge always (vanilla's OnEdge check), a seam side only while the exit grid is in
+        /// use (through IsExitCell, see below). Exit spot finders aim only at these.</summary>
+        internal static bool OnUsableSide(Map map, ABBandMap bands, IntVec3 c)
+        {
+            if (map == null || bands == null || !c.InBounds(map) || bands.InGutter(c))
+            {
+                return false;
+            }
+            CellRect r = bands.RectOfBand(bands.BandOf(c));
+            if (c.x != r.minX && c.x != r.maxX && c.z != r.minZ && c.z != r.maxZ)
+            {
+                return false;
+            }
+            return c.OnEdge(map) || map.exitMapGrid.MapUsesExitGrid;
         }
 
         /// <summary>The exit direction a pawn leaving from <paramref name="c"/> departs in.
@@ -43,16 +61,16 @@ namespace AsAboveSoBelow
         /// ⚠ NOT `CellRect.WholeMap(map).GetClosestEdge(c)`, which is what every vanilla
         /// exit call site uses: on a banded map the closest edge of the STACK to a surface
         /// cell can be south through three basements, and that Rot4 is what picks the world
-        /// tile the caravan or raider group walks to. The surface band's own rect gives the
+        /// tile the caravan or raider group walks to. The pawn's own band's rect gives the
         /// compass direction the player actually saw them leave by.</summary>
-        internal static Rot4 SurfaceExitDir(ABBandMap bands, IntVec3 c)
+        internal static Rot4 ExitDir(ABBandMap bands, IntVec3 c)
         {
-            return bands.RectOfBand(bands.surfaceBand).GetClosestEdge(c);
+            return bands.RectOfBand(bands.BandOf(c)).GetClosestEdge(c);
         }
     }
 
     /// <summary>
-    /// Narrow vanilla's exit ring to the surface band's perimeter - and NOTHING MORE.
+    /// Move vanilla's exit ring to each band's perimeter - and NOTHING MORE.
     ///
     /// ⚠⚠ THE `MapUsesExitGrid` GUARD IS THE WHOLE PATCH, NOT A FORMALITY. `ShouldBand`
     /// bands only the player's own colony Settlement maps, and `MapUsesExitGridNow` opens
@@ -75,9 +93,8 @@ namespace AsAboveSoBelow
     /// and exit semantics are exactly vanilla's. It comes alive only where another mod turns
     /// the grid on for a colony map - Walk The World does precisely that (§46), which is the
     /// case this was written for - and there it fixes the reported "works in some places,
-    /// silent in others": with the ring corrected the surface band's whole perimeter answers
-    /// true, and the underground/sky rings answer false, because walking to a basement's
-    /// x-edge is not standing at the edge of the world.
+    /// silent in others": with the ring corrected every band's whole perimeter answers true,
+    /// seam sides included, so each level's four sides work alike.
     ///
     /// The despawn side of §46 does NOT ride on this any more; it is served pawn-side by
     /// ABBandLeaverExit below, which can tell a committed leaver from a colonist the player
@@ -119,10 +136,10 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                bool onRing = ABBandExitRing.OnSurfaceRing(map, bands, c);
+                bool onRing = ABBandExitRing.OnBandRing(map, bands, c);
                 if (__result)
                 {
-                    // Vanilla marked it (a stack-edge cell): keep only the surface band's.
+                    // Vanilla marked it (a stack-edge cell): drop the gutter's.
                     if (!onRing)
                     {
                         __result = false;
@@ -150,8 +167,8 @@ namespace AsAboveSoBelow
     /// `ExitMapGrid` is its own `ICellBoolGiver`: the drawer asks `GetCellBool`, which reads
     /// the raw `Grid` bitmap and never goes near `IsExitCell`. Correcting only the verdict
     /// therefore left the overlay lying in BOTH directions on a banded map - painted green
-    /// over basement floor rows and sky rooftops that are not exits, and silent along the
-    /// surface seams that are. This postfix mirrors the verdict patch cell for cell.
+    /// over the gutter above the sky band, which is not an exit, and silent along the seams,
+    /// which are. This postfix mirrors the verdict patch cell for cell.
     ///
     /// No dirty-tracking is added: our added cells depend on `Walkable`, and vanilla already
     /// re-runs the drawer on `Notify_LOSBlockerSpawned/Despawned`, which is the same
@@ -176,7 +193,7 @@ namespace AsAboveSoBelow
                     return;
                 }
                 IntVec3 c = map.cellIndices.IndexToCell(index);
-                bool onRing = ABBandExitRing.OnSurfaceRing(map, bands, c);
+                bool onRing = ABBandExitRing.OnBandRing(map, bands, c);
                 if (__result)
                 {
                     if (!onRing)
@@ -201,7 +218,7 @@ namespace AsAboveSoBelow
 
     /// <summary>
     /// PAWN-SIDE DESPAWN: let a pawn that has already decided to leave actually leave when
-    /// it is standing on the surface band's perimeter.
+    /// it is standing on its band's perimeter.
     ///
     /// ⚠⚠ WHY THIS IS NOT DONE BY WIDENING `IsExitCell` (this is §53's rule 9, one level up).
     /// `IsExitCell` answers a question about a CELL, but "may this pawn leave here" is a
@@ -215,11 +232,9 @@ namespace AsAboveSoBelow
     /// WHAT IT IS FOR. Vanilla's despawn test on a home map reduces to
     /// `pawn.Position.OnEdge(map)`, i.e. the outer rows of the whole STACK. Both vanilla
     /// exit finders always return such a cell, so they are fine unaided. But
-    /// `ABBandExits.Redirect` re-picks through `CellFinder.TryFindRandomEdgeCellWith`, which
-    /// `Patch_CellFinder_ABTryFindRandomEdgeCellWith` answers with a uniform pick among the
-    /// surface band rect's four sides - and two of those four are SEAM rows, which are not
-    /// `OnEdge`. Left alone, roughly half of every redirected exit hands a leaver a cell it
-    /// can arrive at and never despawn on. It does not freeze: the goto ends, the think tree
+    /// `ABBandExitSpots` and `ABBandExits.Redirect` pick among a band's four sides, and the
+    /// seam sides are not `OnEdge`. Left alone, a leaver sent to a seam arrives at a cell it
+    /// can never despawn on. It does not freeze: the goto ends, the think tree
     /// re-issues, and the pawn loops around the ring forever. That is the "destChanges high"
     /// shape `ABStuckWatchdog` reports.
     ///
@@ -310,7 +325,7 @@ namespace AsAboveSoBelow
             {
                 return; // vanilla's own check can see this one; do not race it
             }
-            if (!ABBandExitRing.OnSurfaceRing(map, bands, pos))
+            if (!ABBandExitRing.OnBandRing(map, bands, pos))
             {
                 return;
             }
@@ -334,9 +349,9 @@ namespace AsAboveSoBelow
                 return;
             }
             leaversExited++;
-            ABLog.Dev("Leaver exit: " + p.LabelShortCap + " left from the surface ring at "
-                + pos + " (seam side; not an engine map edge).");
-            p.ExitMap(true, ABBandExitRing.SurfaceExitDir(bands, pos));
+            ABLog.Dev("Leaver exit: " + p.LabelShortCap + " left from the ring of band "
+                + bands.BandOf(pos) + " at " + pos + " (seam side; not an engine map edge).");
+            p.ExitMap(true, ABBandExitRing.ExitDir(bands, pos));
         }
     }
 }
