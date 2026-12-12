@@ -460,13 +460,11 @@ namespace AsAboveSoBelow
             {
                 // Placement tools' link lines (GenDraw's meta overlay line).
                 ABStackedWaylith.ViewOnly(ABFloorNoBuildMats.Line);
-                ABStackedCull.BeginFrame(map, bands, lowest, viewBand);
+                ABStackedCull.BeginFrame(map, bands, lowest, viewBand, view);
                 for (int b = lowest; b < viewBand; b++)
                 {
                     int dz = (b - viewBand) * slot;
                     Image img = ImageFor(b);
-                    CellRect r = new CellRect(view.minX, view.minZ + dz, view.Width, view.Height);
-                    r.ClipInsideRect(bands.RectOfBand(b));
                     // The reached cells and one more, for edge fades. Things are drawn from
                     // further out, so large sprites don't pop at the crop's edge.
                     CellRect reach = ABStackedReach.Rect[b].ExpandedBy(1);
@@ -474,9 +472,7 @@ namespace AsAboveSoBelow
                     float u1 = Mathf.Clamp01((reach.maxX + 1 - (camPos.x - halfW)) / (2f * halfW));
                     float v0 = Mathf.Clamp01((reach.minZ - (camPos.z + dz - halfH)) / (2f * halfH));
                     float v1 = Mathf.Clamp01((reach.maxZ + 1 - (camPos.z + dz - halfH)) / (2f * halfH));
-                    CellRect wide = reach.ExpandedBy(4);
-                    wide.ClipInsideRect(r);
-                    r = wide;
+                    CellRect r = reach.ExpandedBy(4).ClipInsideRect(ABStackedCull.CameraRect(b));
                     CellRect drawn = PlanSections(map, bands, b, r);
                     DrawFloor(map, b, r, drawn);
                     MarkUsed(img);
@@ -524,6 +520,9 @@ namespace AsAboveSoBelow
                 long t2 = Stopwatch.GetTimestamp();
                 SectionTicks += t2 - t1;
                 ABStackedWaylith.BeginDynamic(band);
+                // Vanilla rechecks the nominal bounds. An offset sprite can reach the
+                // opening even when its root lies outside the section crop.
+                PassRect = ABStackedCull.CameraRect(band);
                 ABStackedCull.DrawThings(map, band);
                 DynamicTicks += Stopwatch.GetTimestamp() - t2;
             }

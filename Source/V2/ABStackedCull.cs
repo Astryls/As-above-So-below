@@ -12,8 +12,8 @@ namespace AsAboveSoBelow
     /// only through the cells <see cref="ABStackedReach"/> reaches, so:
     /// a section is drawn whole when what it prints reaches a reached cell, only its dynamic
     /// layers (sun and edge shadows) when its shadows can, and not at all otherwise;
-    /// a dynamic thing is handed to its floor's DrawDynamicThings call only when what it draws
-    /// reaches a reached cell. Each floor's call sees its own list in place of the map's.
+    /// each floor's DrawDynamicThings call gets its own list of potential contributors.
+    /// Vanilla still applies its own culling to this list.
     /// </summary>
     public static class ABStackedCull
     {
@@ -24,6 +24,7 @@ namespace AsAboveSoBelow
             AccessTools.FieldRefAccess<DynamicDrawManager, List<Thing>>("drawThings");
 
         private static readonly List<Thing>[] floorThings = new List<Thing>[32];
+        private static readonly (CellRect view, CellRect padded)[] camera = new (CellRect, CellRect)[32];
         private static int firstFloor, endFloor;
 
         /// <summary>The map's list while a floor's list stands in for it.</summary>
@@ -80,9 +81,9 @@ namespace AsAboveSoBelow
 
         /// <summary>Once a frame, before the floors: sorts the map's dynamic things into the
         /// lower floors' lists, by the floor they stand on, keeping those whose drawing reaches
-        /// a reached cell. Things drawn off screen go to every floor, as vanilla's cull lets them
-        /// through every pass. Vanilla's own cull still runs on each floor's list.</summary>
-        internal static void BeginFrame(Map map, ABBandMap bands, int lowest, int viewBand)
+        /// a reached cell or whose linked position is resolved during drawing. Offscreen
+        /// drawables still go to every floor.</summary>
+        internal static void BeginFrame(Map map, ABBandMap bands, int lowest, int viewBand, CellRect view)
         {
             Vector2 v = GenCelestial.GetLightSourceInfo(map, GenCelestial.LightType.Shadow).vector;
             shadowMinX = v.x < 0f ? Mathf.FloorToInt(v.x) : 0;
@@ -92,6 +93,8 @@ namespace AsAboveSoBelow
             for (int b = lowest; b < viewBand; b++)
             {
                 (floorThings[b] ??= new List<Thing>(64)).Clear();
+                CellRect floorView = view.MovedBy(0, (b - viewBand) * bands.Slot).ClipInsideRect(bands.RectOfBand(b));
+                camera[b] = (floorView, floorView.ExpandedBy(1).ClipInsideMap(map));
             }
             firstFloor = lowest;
             endFloor = viewBand;
@@ -108,14 +111,16 @@ namespace AsAboveSoBelow
                     }
                     continue;
                 }
-                // The cell vanilla's cull judges the thing by.
+                // Use vanilla's fog and depth cell for the floor. OccupiedDrawRect
+                // uses Position and the rotated nominal DrawSize, even for pawns.
                 IntVec3 cell = t is Pawn ? t.DrawPos.ToIntVec3() : t.Position;
                 int band = cell.z / slot;
                 if (band < lowest || band >= viewBand)
                 {
                     continue;
                 }
-                if (!ABStackedReach.AnyReached(band, DrawExtent(t)))
+                // Reject camera misses before measuring the art against the openings.
+                if (!camera[band].padded.Overlaps(t.OccupiedDrawRect()) || !ReachesOpening(t, band))
                 {
                     CulledThings++;
                     continue;
@@ -126,6 +131,20 @@ namespace AsAboveSoBelow
             nextFloor = lowest;
             FrameManager = map.dynamicDrawManager;
         }
+
+        private static bool ReachesOpening(Thing t, int band)
+        {
+            // A linked MoteDualAttached keeps its spawn Position. DrawAt resolves
+            // its midpoint and may scale it to the link length. Until then only
+            // the camera test is reliable, even for links behind solid floor.
+            if (t is MoteDualAttached linked && linked.link1.Linked)
+            {
+                return true;
+            }
+            return ABStackedReach.AnyReached(band, DrawExtent(t));
+        }
+
+        internal static CellRect CameraRect(int band) => camera[band].view;
 
         /// <summary>After the floors: lets go of this frame's things.</summary>
         internal static void EndFrame()
@@ -286,10 +305,11 @@ namespace AsAboveSoBelow
 
         /// <summary>The cells a thing's drawing can cover: its graphic's size about where it is
         /// drawn (draw offsets included), as a square wide enough for any rotation, and for
-        /// plants, pawns and turret tops the sizes their own drawing uses.</summary>
+        /// plants, pawns, motes and turret tops the sizes their own drawing uses.</summary>
         public static CellRect DrawExtent(Thing t)
         {
-            Vector3 c = t.DrawPos;
+            Vector3 drawPos = t.DrawPos;
+            Vector3 c = drawPos;
             float size = Mathf.Max(t.def.size.x, t.def.size.z);
             GraphicData data = t.def.graphicData;
             if (t is Pawn pawn)
@@ -323,17 +343,30 @@ namespace AsAboveSoBelow
                     size = Mathf.Max(size, b.turretTopDrawSize + 2f * b.turretTopOffset.magnitude);
                 }
             }
-            // Half the diagonal: the graphic may be drawn turned.
-            float half = size * 0.7072f;
-            CellRect r = CellRect.FromLimits(Mathf.FloorToInt(c.x - half), Mathf.FloorToInt(c.z - half), Mathf.FloorToInt(c.x + half), Mathf.FloorToInt(c.z + half));
-            if (t is Pawn)
+            CellRect r = RotatedExtent(c, size);
+            if (t is Mote mote && data != null)
+            {
+                // Graphic_Mote scales at DrawPos. Keep the nominal offset extent
+                // too, since a mote can use an ordinary graphic such as Graphic_Single.
+                Vector3 scale = mote.ExactScale;
+                float scaled = Mathf.Max(Mathf.Abs(data.drawSize.x * scale.x), Mathf.Abs(data.drawSize.y * scale.z));
+                r = r.Encapsulate(RotatedExtent(drawPos, scaled));
+            }
+            else if (t is Pawn)
             {
                 // A pawn's drawn position only catches up with its cell when it is drawn (its
                 // tween), so a pawn that moved while not drawn is also judged by its cell.
-                Vector3 p = t.Position.ToVector3Shifted();
-                r = r.Encapsulate(CellRect.FromLimits(Mathf.FloorToInt(p.x - half), Mathf.FloorToInt(p.z - half), Mathf.FloorToInt(p.x + half), Mathf.FloorToInt(p.z + half)));
+                r = r.Encapsulate(RotatedExtent(t.Position.ToVector3Shifted(), size));
             }
             return r;
+        }
+
+        private static CellRect RotatedExtent(Vector3 centre, float size)
+        {
+            // Half the diagonal covers any rotation.
+            float half = size * 0.7072f;
+            return CellRect.FromLimits(Mathf.FloorToInt(centre.x - half), Mathf.FloorToInt(centre.z - half),
+                Mathf.FloorToInt(centre.x + half), Mathf.FloorToInt(centre.z + half));
         }
     }
 
