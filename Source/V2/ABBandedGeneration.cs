@@ -346,8 +346,7 @@ namespace AsAboveSoBelow
         /// assignment site in Carve.
         ///
         /// A map reference also identifies the colony to generation-time cell pickers.
-        /// Like <c>ABSkySync.Suspended</c>: the carve runs on whichever
-        /// single thread is inside the generation window, and both flags share one lifetime.
+        /// The carve and its sky-sync suspension run on the generation thread.
         /// </summary>
         internal static Map CarvingMap { get; private set; }
 
@@ -679,8 +678,9 @@ namespace AsAboveSoBelow
             }
             List<Perlin> noises = ABRockGen.MakeNoises(rocks.Count);
 
-            // Per-op sky sync is pure waste during a bulk carve - ABSkyBandGen derives the
-            // sky terrain from final state right after. See ABSkySync.Suspended.
+            // Each sky pass reads the band just generated below it. Only dressing can
+            // change those supports after the fact, while the carve is still suspended.
+            bool wasSuspended = ABSkySync.Suspended;
             ABSkySync.Suspended = true;
             // ⚠⚠ §57: AND THE SPAWN GUARDS MUST STAND DOWN TOO.
             //
@@ -695,20 +695,21 @@ namespace AsAboveSoBelow
             //
             // The carve is the authority on where band content goes. Nothing may second-
             // guess it while it runs.
+            Map previousMap = CarvingMap;
             CarvingMap = map;
             try
             {
-                CarveInner(map, bands, rocks, noises, carveBasements);
+                CarveInner(map, bands, rocks, noises, carveBasements, syncDressing: !wasSuspended);
             }
             finally
             {
-                CarvingMap = null;
-                ABSkySync.Suspended = false;
+                CarvingMap = previousMap;
+                ABSkySync.Suspended = wasSuspended;
             }
         }
 
         private static void CarveInner(Map map, ABBandMap bands, List<ThingDef> rocks,
-            List<Perlin> noises, bool carveBasements)
+            List<Perlin> noises, bool carveBasements, bool syncDressing)
         {
             // §56.11 PROBE: the surface band must be untouched by every phase below. Sampled
             // after each one so a violation names its own culprit instead of being inferred
@@ -829,7 +830,16 @@ namespace AsAboveSoBelow
             //     exactly as it walked 18,075 basement rocks upstairs at run #46 (§57).
             // And still AHEAD of the basement refog below, so cave dressing is hidden until
             // it is mined out, like any vanilla mountain content.
-            ABBandDressing.Dress(map, bands);
+            // Dressing skips the surface. Only an intermediate sky band can change
+            // support for another sky band, so the usual one-up map needs no queue.
+            if (syncDressing && bands.BandExists(bands.surfaceBand + 2) && ABGuard.On(ABGuard.RoofSync))
+            {
+                ABSkySync.DressWithDeferredSync(map, bands);
+            }
+            else
+            {
+                ABBandDressing.Dress(map, bands);
+            }
             ABGenProfile.Phase("BandDressing", tail.Elapsed.TotalMilliseconds);
             GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch, "BandDressing");
             tail.Restart();

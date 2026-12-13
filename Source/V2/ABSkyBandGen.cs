@@ -37,14 +37,8 @@ namespace AsAboveSoBelow
     ///     writes over AB_MountainTop and rooftops (#88);
     ///   - in play, mining, laid floors and ABSkySync can still change rim cells.
     ///
-    /// Terrain then follows V1 exactly: ledge = mountain-top lip, wall = mineable rock
-    /// under thick roof (deep interior fogged like an unexplored vanilla mountain),
-    /// plateau = stone/gravel/soil by noise. Outside the mass: constructed roof below ->
-    /// rooftop, natural roof below -> mountain cap, nothing below -> open air (which is
-    /// what the level below shows through).
-    ///
-    /// NOT PORTED from V1: outcrop mounts and hidden-valley breaching. Both are additive
-    /// polish on top of this classification and can be layered in later.
+    /// Outside the mass, the roof below takes precedence. Unroofed cells use
+    /// the same edifice and projection rules as live sky sync.
     /// </summary>
     internal static class ABSkyBandGen
     {
@@ -251,7 +245,7 @@ namespace AsAboveSoBelow
                     }
                     else
                     {
-                        terrainGrid.SetTerrain(intVec3, aB_OpenAir);
+                        terrainGrid.SetTerrain(intVec3, ABSkySync.UnroofedTerrain(map, intVec4));
                     }
                 }
             }
