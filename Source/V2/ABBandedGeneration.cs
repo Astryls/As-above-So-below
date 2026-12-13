@@ -327,11 +327,15 @@ namespace AsAboveSoBelow
                 {
                     Log.Error("[As above, So below] V2: band carve failed: " + ex);
                 }
-                finally
-                {
-                    carved = false;
-                    carveMs = 0.0;
-                }
+            }
+
+            // The post-init fallback can still replay the steps after an in-window fault.
+            private static void Finalizer()
+            {
+                pending = null;
+                carved = false;
+                carveMs = 0.0;
+                ABBandDressing.ClearGeneration();
             }
         }
 
@@ -386,7 +390,8 @@ namespace AsAboveSoBelow
         {
             private static void Prefix(IEnumerable<GenStepWithParams> genStepDefs)
             {
-                ABBandDressing.CaptureSteps(genStepDefs);
+                if (pending != null)
+                    ABBandDressing.CaptureSteps(genStepDefs);
             }
 
             private static void Postfix(Map map)

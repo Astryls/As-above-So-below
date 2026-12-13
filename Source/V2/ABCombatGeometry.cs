@@ -83,39 +83,31 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(PawnRenderUtility), nameof(PawnRenderUtility.DrawEquipmentAndApparelExtras))]
     public static class Patch_PawnRenderUtility_ABAimAngle
     {
-        private static Stance_Busy patched;
-
-        private static LocalTargetInfo saved;
+        [ThreadStatic]
+        private static List<(Stance_Busy stance, LocalTargetInfo focus)> draws;
 
         internal static LocalTargetInfo GameplayFocus(Stance_Busy stance)
-            => patched == stance ? saved : stance.focusTarg;
-
-        // The previous draw stays live during a nested draw. Harmony keeps this
-        // value on the call stack and runs the finalizer even on an exception.
-        private struct DrawState
         {
-            public Stance_Busy stance;
-            public Stance_Busy previous;
-            public LocalTargetInfo previousFocus;
+            // A nested draw can query either pawn while both targets are localized.
+            for (int i = (draws?.Count ?? 0) - 1; i >= 0; i--)
+                if (draws[i].stance == stance)
+                    return draws[i].focus;
+
+            return stance.focusTarg;
         }
 
-        private static void Prefix(Pawn pawn, out DrawState __state)
+        private static void Prefix(Pawn pawn, out bool __state)
         {
-            __state = default;
+            __state = false;
             try
             {
-                Stance_Busy stance = pawn?.stances?.curStance as Stance_Busy;
-                if (stance == null || !stance.focusTarg.IsValid)
-                {
+                if (!(pawn?.stances?.curStance is Stance_Busy stance) || !stance.focusTarg.IsValid
+                    || !ABCombatGeometry.TryLocalize(pawn, stance.focusTarg.Cell, out IntVec3 local))
                     return;
-                }
-                if (!ABCombatGeometry.TryLocalize(pawn, stance.focusTarg.Cell, out IntVec3 local))
-                {
-                    return;
-                }
-                __state = new DrawState { stance = stance, previous = patched, previousFocus = saved };
-                patched = stance;
-                saved = stance.focusTarg;
+
+                draws ??= new List<(Stance_Busy, LocalTargetInfo)>();
+                draws.Add((stance, stance.focusTarg));
+                __state = true;
                 stance.focusTarg = new LocalTargetInfo(local);
             }
             catch
@@ -124,34 +116,20 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void Restore(ref DrawState state)
+        private static void Restore(ref bool swapped)
         {
-            if (state.stance == null)
+            if (!swapped)
                 return;
 
-            state.stance.focusTarg = saved;
-            patched = state.previous;
-            saved = state.previousFocus;
-            state = default;
+            swapped = false;
+            int last = draws.Count - 1;
+            var draw = draws[last];
+            draw.stance.focusTarg = draw.focus;
+            draws.RemoveAt(last);
         }
 
-        /// <summary>
-        /// ⚠ A FINALIZER, NOT A POSTFIX, AND THE DIFFERENCE IS NOT COSMETIC.
-        ///
-        /// Harmony does not run postfixes when the original method THROWS - it runs
-        /// finalizers. This prefix mutates <c>stance.focusTarg</c>, which is LIVE COMBAT
-        /// STATE and not render state, so a single exception anywhere inside
-        /// DrawEquipmentAndApparelExtras (a bad graphic, another mod's postfix, a null
-        /// apparel) used to leave that pawn permanently aiming at a band-translated cell -
-        /// silently, with no error attributable to us, and surviving until the stance ended.
-        ///
-        /// The general rule this is an instance of: if a patch takes a lock on game state in
-        /// a prefix, the release belongs in a finalizer. A postfix is a happy-path hook.
-        /// </summary>
-        private static void Finalizer(ref DrawState __state)
-        {
-            Restore(ref __state);
-        }
+        // An exception in the draw or another postfix must also restore the live target.
+        private static void Finalizer(ref bool __state) => Restore(ref __state);
     }
 
     /// <summary>

@@ -554,6 +554,7 @@ namespace AsAboveSoBelow
             ABAirSpawnGuard.ForgetWindow(map);
             ABBandedGeneration.ForgetDiagnostic(map);
             ABDesignatorClamp.ForgetMap(map);
+            ProgressRendererCompat.ForgetMap(map);
             ABRangeOverlay.ForgetMap(map);
             ABWormholePather.ForgetMap(map);
         }
