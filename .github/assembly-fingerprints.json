@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "bef90e3fd86a4d3f1fc971380c62b41262d42145050530c6dc84bffae04e69bb",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "a61801bfd227468dad5d06801bbd17402467d9f1018e467c584f205339da0518",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -183,8 +183,8 @@
     "Source/V2/ABSkySync.cs": "841050be448542a351ead2338053ac549d456b5c61264204afe494df39b94046",
     "Source/V2/ABSkyfallerRelay.cs": "37ffd29587f8d5de000d92e53f3a04758de013f2571ff1fe57ec2e814542f78e",
     "Source/V2/ABSpaceBackdrop.cs": "0899ac3ac96fdecd531a6fbf2303feb5e00c881f3f6df0943b6a3845f70d53a1",
-    "Source/V2/ABStacked.cs": "d0995ac00afe97ef9d73d904bfe743eaf7e019ad89d1b47829ca330cd8c094eb",
-    "Source/V2/ABStackedCull.cs": "93b5e27aa99654de38783b4047d96d738eb8993dc5295e40522e612f97bf3feb",
+    "Source/V2/ABStacked.cs": "36cb660c54cf4fe7ba13c1e38927a8f25d48bba84114ccc53b9de0ea469ebdd5",
+    "Source/V2/ABStackedCull.cs": "718794657e7fdbd36748923880ffcdf5b19c2f08d579a568c12c240374663d49",
     "Source/V2/ABStackedKeep.cs": "fb34b73cfe9e0d11d29c02766353275068c2adf28815c393ebed4ff71ef13965",
     "Source/V2/ABStackedReach.cs": "650c870b10831fe43b695db4815044e80acebaf5a552794d4372a751cdfd7ed3",
     "Source/V2/ABStackedRimSignal.cs": "59357c30f7e8d9915221bbfdcbce569f1e3e65f16fcad0d693084af2fda2fe0a",

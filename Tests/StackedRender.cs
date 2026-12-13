@@ -24,6 +24,9 @@ using Verse.AI.Group;
 //
 // One scenario, aasb.stacked-render; parameter "set" picks the parts (comma separated).
 //
+//   camera    Run alone with Tests/TestDefs, width 126, upper 3 and a 16:10 window. Compare
+//             direct and lower dynamic draws at the camera edge and inside a 7x7 opening.
+//             Use keep=0 to force live sections, also supported for cull, atomic, scope and uilayers.
 //   scope     Run alone at 1280x800 with Tests/TestDefs. Nested lower walks and real despawns,
 //             planning recursion, capture ownership, partial setup, cleanup and next-frame recovery.
 //   persist   Run separately for failure=sections, dynamic (postfix), init, nested, format or restore.
@@ -554,6 +557,7 @@ public sealed class StackedRender : Rwtf.Scenario
     double shotAskedAt;
     int shotAskedFrame;
     long tickAbs;
+    bool? previousKeep;
 
     IntVec3 Up(IntVec3 p, int k) => p + step * k;
     void Check(string label, bool pass, object data = null) { checks.Add((label, pass, data)); c.Event("stacked-check", new { label, pass, data }); }
@@ -824,6 +828,120 @@ public sealed class StackedRender : Rwtf.Scenario
         }
         Vector3 p = cam.transform.position;
         c.Event("cull-open", new { id, minX = vr.minX, minZ = vr.minZ, camX = p.x, camZ = p.z, halfH = cam.orthographicSize, w = Screen.width, h = Screen.height, rows });
+    }
+
+    void AddCamera()
+    {
+        int z = b.RectOfBand(s0 + 2).CenterCell.z;
+        CellRect target = new CellRect(55, z - 3, 7, 7);
+        Add(new StackedStep
+        {
+            name = "camera-build", band = s0 + 2, centre = target.CenterCell, size = 12f, settle = 60, shot = false,
+            pre = () =>
+            {
+                StackedTiming.Install(c);
+                StackedTiming.speed = TimeSpeed.Paused;
+                StackedDraws.Install();
+                foreach (IntVec3 q in new CellRect(29, z - 17, 69, 35))
+                for (int k = 0; k <= 1; k++)
+                {
+                    IntVec3 p = Up(q, k);
+                    m.roofGrid.SetRoof(p, null);
+                    foreach (Thing t in p.GetThingList(m).ToList())
+                        if (!(t is Pawn) && !t.Destroyed && t.def.destroyable) t.Destroy(DestroyMode.Vanish);
+                    TerrainDef floor = k == 1 && target.Contains(q) ? ABDefOf.AB_OpenAir : TerrainDefOf.WoodPlankFloor;
+                    if (p.GetTerrain(m) != floor) m.terrainGrid.SetTerrain(p, floor);
+                    m.fogGrid.Unfog(p);
+                    m.snowGrid.SetDepth(p, 0);
+                }
+                m.mapDrawer.RegenerateEverythingNow();
+            },
+        });
+
+        void Pair(string name, string def, int x, int cameraX, bool visible, float scale = 1f, bool east = false)
+        {
+            IntVec3 root = new IntVec3(x, 0, z);
+            // Spawn afresh for each view. The direct draw would otherwise update a linked
+            // mote's midpoint before the lower renderer gets to decide whether to draw it.
+            foreach (int k in new[] { 0, 1 })
+            {
+                string id = "camera-" + name + (k == 0 ? "-direct" : "-lower");
+                Thing subject = null;
+                StackedPixels.Image before = null;
+                int passes = 0, admitted = 0;
+                StackedStep ShotAt(string part) => new StackedStep
+                {
+                    name = id + "-" + part, band = s0 + 2 + k, centre = Up(new IntVec3(cameraX, 0, z), k), size = 12f,
+                };
+                int Changed(StackedPixels.Image img)
+                {
+                    int diff = StackedPixels.Diff(before, img, StackedPixels.Cells(Shift(target, k), 0f), 8, out int total, out _);
+                    return total > 0 ? diff : -1;
+                }
+                var empty = ShotAt("before");
+                empty.check = img => before = img;
+                Add(empty);
+                var on = ShotAt("on");
+                on.pre = () =>
+                {
+                    ThingDef d = ThingDef.Named(def);
+                    if (def == "Mote_Clean")
+                        subject = MoteMaker.MakeInteractionOverlay(d, new TargetInfo(root, m), new TargetInfo(new IntVec3(67, 0, z), m));
+                    else
+                    {
+                        subject = ThingMaker.MakeThing(d);
+                        if (subject is Mote mote) { mote.exactPosition = root.ToVector3Shifted(); mote.Scale = scale; }
+                        GenSpawn.Spawn(subject, root, m, east ? Rot4.East : Rot4.North);
+                    }
+                    if (subject is Mote effect)
+                    {
+                        effect.ForceSpawnTick(Find.TickManager.TicksGame - (effect is MoteDualAttached ? 15 : 7));
+                        effect.Maintain();
+                    }
+                    StackedDraws.inDynamic = () =>
+                    {
+                        if (ABStacked.InPassNow != (k == 1)) return;
+                        passes++;
+                        if (m.dynamicDrawManager.DrawThings.Contains(subject)) admitted++;
+                    };
+                };
+                on.check = img =>
+                {
+                    int changed = Changed(img);
+                    CellRect padded = Shift(Find.CameraDriver.CurrentViewRect, -k).ExpandedBy(1);
+                    bool inCamera = subject.def.drawOffscreen || padded.Overlaps(subject.OccupiedDrawRect());
+                    Check(id + " setup", subject.Spawned && subject.Position == root && !root.Fogged(m) && inCamera == (visible || name == "tiny")
+                        && Mathf.Abs(Find.Camera.transform.position.x - cameraX - 0.5f) < 0.01f
+                        && (k == 0 || (ABStacked.On && ABStacked.LastFloors == 1 && (SW.KeptUsed > 0) == SW.Keep)),
+                        new { SW.KeptUsed, ABStacked.LastFloors });
+                    // The direct list holds every drawable. The lower list should already
+                    // have rejected camera misses and the unit flash outside the opening.
+                    Check(id + " admission", passes > 0 && admitted == (k == 0 || visible ? passes : 0),
+                        new { passes, admitted, inCamera, padded = padded.ToString() });
+                    Check(id + " pixels", visible ? changed >= 20 : changed == 0, new { changed, visible });
+                };
+                Add(on);
+                var after = ShotAt("after");
+                after.pre = () => { StackedDraws.inDynamic = null; subject.DeSpawn(); };
+                after.check = img => Check(id + " restored", Changed(img) == 0);
+                Add(after);
+            }
+        }
+
+        // At x=72.5 the padded view starts at 51. One cell east it starts at 52.
+        Pair("flash", "FlashShieldBreak", 51, 58, true, 14);
+        Pair("padding", "FlashShieldBreak", 51, 72, true, 14);
+        Pair("edge", "FlashShieldBreak", 51, 73, false, 14);
+        Pair("tiny", "FlashShieldBreak", 51, 58, false);
+        Pair("long", "StackedCameraLong", 47, 58, true);
+        Pair("long-edge", "StackedCameraLong", 47, 73, false);
+        Pair("always", "StackedCameraAlways", 47, 73, true);
+        Pair("wide", "StackedCameraWide", 50, 73, true);
+        Pair("rotated", "StackedCameraWide", 50, 73, false, east: true);
+        Pair("mote-offset", "StackedCameraMote", 50, 58, true);
+        Pair("mote-offset-edge", "StackedCameraMote", 50, 73, false);
+        Pair("link", "Mote_Clean", 49, 58, true);
+        Pair("link-edge", "Mote_Clean", 49, 73, false);
     }
 
     // cull: what the lower floors show with culling (#171). Paused from the start, so two runs of
@@ -2491,9 +2609,11 @@ public sealed class StackedRender : Rwtf.Scenario
                     Check("atomic first healthy capture " + id, i > 0 && rows[i].composites == 1 && rows[i - 1].injections == 1 &&
                         rows[i - 1].frame + 1 == rows[i].frame);
                 }
+                bool expectKept = c.Parameter("keep", "1") != "0";
                 Check("atomic retirement", rows.All(r => r.retired == 1 && r.empty && r.viewRetired == (r.view ? 1 : 0))
-                    && Atomic.images.Count >= 4 && Atomic.images.All(im => im.refs == 0) && Atomic.sets.Count > 0 && Atomic.Held == 0 && SW.KeptSetsAlive == 0,
-                    new { images = Atomic.images.Count, sets = Atomic.sets.Count, Atomic.Held, SW.KeptSetsAlive });
+                    && Atomic.images.Count >= 4 && Atomic.images.All(im => im.refs == 0)
+                    && (Atomic.sets.Count > 0) == expectKept && Atomic.Held == 0 && SW.KeptSetsAlive == 0,
+                    new { images = Atomic.images.Count, sets = Atomic.sets.Count, expectKept, Atomic.Held, SW.KeptSetsAlive });
                 int errors = rows.Count(r => r.fault == "throw" || r.fault == "kept");
                 if (throwing)
                 {
@@ -2515,6 +2635,7 @@ public sealed class StackedRender : Rwtf.Scenario
         // uiseam on its own runs on a small band, where the other sets' sites need not fit.
         if (set == "uiseam") Bands(); else FindSites();
         Rendering(true);
+        if (c.Parameter("keep", "1") == "0") { previousKeep = SW.Keep; SW.Keep = false; }
         if (c.Parameter("shade", "1") == "0") ABStacked.DropShadow = false;
         if (c.Parameter("nosunpatch", "0") == "1")
         {
@@ -2526,6 +2647,7 @@ public sealed class StackedRender : Rwtf.Scenario
         if (set == "scope" || set == "persist") AddScope(set == "persist");
         if (set == "refusals") AddRefusals();
         if (set == "atomic") AddAtomic();
+        if (set == "camera") AddCamera();
         if (set.Contains("check")) AddCheck();
         if (set.Contains("hidden")) AddHidden();
         if (set.Contains("bugs")) AddBugs();
@@ -2677,6 +2799,8 @@ public sealed class StackedRender : Rwtf.Scenario
     {
         string set = c.Parameter("set", "");
         if (set == "scope" || set == "persist") ScopeProbe.Stop();
+        if (set == "camera") StackedDraws.inDynamic = null;
+        if (previousKeep.HasValue) SW.Keep = previousKeep.Value;
         if (set == "atomic" || set == "refusals") Atomic.Stop();
         ((UIRoot_Play)Find.UIRoot).screenshotMode.Active = false;
     }

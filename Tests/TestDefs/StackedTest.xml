@@ -45,4 +45,42 @@
     <drawerType>MapMeshOnly</drawerType>
     <graphicData><drawOffset>(-24,0,0)</drawOffset></graphicData>
   </ThingDef>
+  <!-- Dynamic camera controls. The root can be outside the view even when the art is visible. -->
+  <ThingDef Name="StackedCameraBase" ParentName="StackedBigBase" Abstract="True">
+    <drawerType>RealtimeOnly</drawerType>
+    <rotatable>true</rotatable>
+    <graphicData>
+      <texPath>Things/Item/Artifact/PsychicSoothePulser</texPath>
+      <drawSize>(1,1)</drawSize>
+    </graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedCameraBase">
+    <defName>StackedCameraWide</defName>
+    <label>wide camera test sprite</label>
+    <graphicData><drawSize>(17,3)</drawSize></graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedCameraBase">
+    <defName>StackedCameraLong</defName>
+    <label>offset camera test sprite</label>
+    <graphicData><drawOffset>(11,0,0)</drawOffset></graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedCameraBase">
+    <defName>StackedCameraAlways</defName>
+    <label>offscreen camera test sprite</label>
+    <drawOffscreen>true</drawOffscreen>
+    <graphicData><drawOffset>(11,0,0)</drawOffset></graphicData>
+  </ThingDef>
+  <ThingDef ParentName="MoteBase">
+    <defName>StackedCameraMote</defName>
+    <thingClass>MoteThrown</thingClass>
+    <altitudeLayer>MoteOverhead</altitudeLayer>
+    <mote><fadeInTime>0</fadeInTime><solidTime>600</solidTime><fadeOutTime>1</fadeOutTime></mote>
+    <graphicData>
+      <texPath>Things/Item/Artifact/PsychicSoothePulser</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+      <shaderType>Transparent</shaderType>
+      <drawSize>(1,1)</drawSize>
+      <drawOffset>(8,0,0)</drawOffset>
+    </graphicData>
+  </ThingDef>
 </Defs>
