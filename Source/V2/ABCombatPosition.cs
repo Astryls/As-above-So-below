@@ -134,23 +134,25 @@ namespace AsAboveSoBelow
         {
             if (caster == null || dest != caster.Position)
             {
-                loopPawn = null;
-                loopTarget = null;
+                loopCount = 0;
                 return false;
             }
 
             int frameCount = Time.frameCount;
-            int num = ((Find.TickManager != null) ? Find.TickManager.TicksGame : 0);
-            if (caster == loopPawn && target == loopTarget && frameCount == loopFrame && num == loopTick)
+            int tick = Find.TickManager?.TicksGame ?? 0;
+            // A pair is only compared within one frame and tick. IDs avoid retaining the things.
+            int targetId = target?.thingIDNumber ?? -1;
+            if (caster.thingIDNumber == loopPawnId && targetId == loopTargetId
+                && frameCount == loopFrame && tick == loopTick)
             {
                 loopCount++;
             }
             else
             {
-                loopPawn = caster;
-                loopTarget = target;
+                loopPawnId = caster.thingIDNumber;
+                loopTargetId = targetId;
                 loopFrame = frameCount;
-                loopTick = num;
+                loopTick = tick;
                 loopCount = 1;
             }
 
@@ -249,9 +251,9 @@ namespace AsAboveSoBelow
 
         private static int loopFrame = -1;
 
-        private static Thing loopTarget;
+        private static int loopTargetId;
 
-        private static Pawn loopPawn;
+        private static int loopPawnId;
 
         private const int StandStillLoopLimit = 4;
 

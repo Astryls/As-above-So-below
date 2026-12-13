@@ -844,7 +844,7 @@ namespace AsAboveSoBelow
                     seedIndex = nextTowardSeed[seedIndex];
                 }
 
-                lastPlanSeedAnchor = anchors[seedIndex];
+                lastPlanSeedCell = anchors[seedIndex].Position;
                 lastPlanSeedLeg = seedDistance[seedIndex];
                 if (!exact)
                 {
@@ -951,11 +951,8 @@ namespace AsAboveSoBelow
                 return false;
             }
 
-            if (lastPlanSeedAnchor != null && lastPlanSeedAnchor.Spawned)
-            {
-                lastAnchor = lastPlanSeedAnchor.Position;
-                chainCost = Math.Max(0f, length - lastPlanSeedLeg);
-            }
+            lastAnchor = lastPlanSeedCell;
+            chainCost = Math.Max(0f, length - lastPlanSeedLeg);
 
             return true;
         }
@@ -1040,7 +1037,7 @@ namespace AsAboveSoBelow
 
         private static float lastPlanSeedLeg;
 
-        private static Building_Door lastPlanSeedAnchor;
+        private static IntVec3 lastPlanSeedCell;
 
         private static string lastAnchorCompsText;
 

@@ -72,6 +72,8 @@ namespace AsAboveSoBelow
                 && ABBandedGeneration.TryPendingSurfaceRect(map, out _, out _);
         }
 
+        internal static void ClearFloraFallbacks() => floraFallbacks.Clear();
+
         internal static void RegisterFloraFallback(int band, Action fallback)
         {
             if (fallback != null)

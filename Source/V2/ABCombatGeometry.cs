@@ -90,23 +90,18 @@ namespace AsAboveSoBelow
         internal static LocalTargetInfo GameplayFocus(Stance_Busy stance)
             => patched == stance ? saved : stance.focusTarg;
 
-        /// <summary>Put the stance back. Idempotent, and safe to call when the swap never
-        /// happened: writing the saved value over itself is a no-op.</summary>
-        private static void Restore()
+        // The previous draw stays live during a nested draw. Harmony keeps this
+        // value on the call stack and runs the finalizer even on an exception.
+        private struct DrawState
         {
-            if (patched != null)
-            {
-                patched.focusTarg = saved;
-                patched = null;
-            }
+            public Stance_Busy stance;
+            public Stance_Busy previous;
+            public LocalTargetInfo previousFocus;
         }
 
-        private static void Prefix(Pawn pawn)
+        private static void Prefix(Pawn pawn, out DrawState __state)
         {
-            // Restore, do NOT just null the field. The old code opened with `patched = null`,
-            // which DISCARDS a pending restore rather than deferring it - so if the previous
-            // pawn's draw never got its restore, its focusTarg stayed permanently rewritten.
-            Restore();
+            __state = default;
             try
             {
                 Stance_Busy stance = pawn?.stances?.curStance as Stance_Busy;
@@ -118,16 +113,26 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                // Swap for the duration of the draw only, and restore in the postfix - the
-                // stance is live game state, not render state.
+                __state = new DrawState { stance = stance, previous = patched, previousFocus = saved };
                 patched = stance;
                 saved = stance.focusTarg;
                 stance.focusTarg = new LocalTargetInfo(local);
             }
             catch
             {
-                Restore();
+                Restore(ref __state);
             }
+        }
+
+        private static void Restore(ref DrawState state)
+        {
+            if (state.stance == null)
+                return;
+
+            state.stance.focusTarg = saved;
+            patched = state.previous;
+            saved = state.previousFocus;
+            state = default;
         }
 
         /// <summary>
@@ -143,9 +148,9 @@ namespace AsAboveSoBelow
         /// The general rule this is an instance of: if a patch takes a lock on game state in
         /// a prefix, the release belongs in a finalizer. A postfix is a happy-path hook.
         /// </summary>
-        private static void Finalizer()
+        private static void Finalizer(ref DrawState __state)
         {
-            Restore();
+            Restore(ref __state);
         }
     }
 

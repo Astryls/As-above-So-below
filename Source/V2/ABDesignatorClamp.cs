@@ -130,6 +130,16 @@ namespace AsAboveSoBelow
 
         private static int cachedViewBand;
 
+        internal static void ForgetMap(Map map)
+        {
+            if (map == null || cachedMap == map)
+            {
+                cachedFrame = -1;
+                cachedMap = null;
+                cachedBands = null;
+            }
+        }
+
         private static void ClampPostfix(Designator __instance, IntVec3 __0,
             ref AcceptanceReport __result)
         {

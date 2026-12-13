@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using RimWorld;
 using UnityEngine;
 using Verse;
+using Verse.Profile;
 
 namespace AsAboveSoBelow
 {
@@ -538,13 +540,22 @@ namespace AsAboveSoBelow
             ABNativePortals.Invalidate(map);
         }
 
-        /// <summary>Drop the per-band biome memo so an abandoned map is not pinned alive by
-        /// it (and can never be answered from a stale component).</summary>
         public override void MapRemoved()
         {
             base.MapRemoved();
-            Patch_MixedBiome_ABBandBiomeAt.Forget();
-            ABBands.ForgetMemo();
+            ForgetMap(map);
+        }
+
+        // A null map means the whole game is being discarded.
+        internal static void ForgetMap(Map map)
+        {
+            ABBands.ForgetMap(map);
+            Patch_MixedBiome_ABBandBiomeAt.ForgetMap(map);
+            ABAirSpawnGuard.ForgetWindow(map);
+            ABBandedGeneration.ForgetDiagnostic(map);
+            ABDesignatorClamp.ForgetMap(map);
+            ABRangeOverlay.ForgetMap(map);
+            ABWormholePather.ForgetMap(map);
         }
 
         public override void ExposeData()
@@ -580,5 +591,12 @@ namespace AsAboveSoBelow
                 openedBands = new List<int>();
             }
         }
+    }
+
+    // Menu and load clear all maps without calling MapRemoved.
+    [HarmonyPatch(typeof(MemoryUtility), nameof(MemoryUtility.ClearAllMapsAndWorld))]
+    internal static class Patch_MemoryUtility_ABForgetMaps
+    {
+        private static void Prefix() => ABBandMap.ForgetMap(null);
     }
 }

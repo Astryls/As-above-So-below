@@ -343,30 +343,17 @@ namespace AsAboveSoBelow
                 return null;
             }
 
-            if (tmpPotential == null)
-            {
-                tmpPotential = new List<IAttackTarget>();
-            }
-
-            List<IAttackTarget> list = tmpPotential;
-            list.Clear();
-            list.AddRange(potentialTargetsFor);
+            using var scan = TargetScan.Rent();
+            scan.Potential.AddRange(potentialTargetsFor);
             scans++;
             float num2 = Mathf.Max(minDistance, currentEffectiveVerb.verbProps.minRange);
             float num3 = Mathf.Min(maxDistance, currentEffectiveVerb.EffectiveRange);
             Lord lord = ((pawn != null) ? pawn.GetLord() : null);
             bool onlyTargetMachines = currentEffectiveVerb.IsEMP();
-            if (tmpCandidates == null)
-            {
-                tmpCandidates = new List<Candidate>();
-            }
-
-            List<Candidate> list2 = tmpCandidates;
-            list2.Clear();
             float num4 = float.MinValue;
-            for (int i = 0; i < list.Count; i++)
+            for (int i = 0; i < scan.Potential.Count; i++)
             {
-                IAttackTarget attackTarget = list[i];
+                IAttackTarget attackTarget = scan.Potential[i];
                 Thing thing2 = attackTarget?.Thing;
                 if (thing2 == null || !thing2.Spawned || thing2.Map != map || thing2 == thing || attackTarget == searcher || aBBandMap.BandOf(thing2.Position) == num || !thing.HostileTo(thing2))
                 {
@@ -415,16 +402,14 @@ namespace AsAboveSoBelow
                 }
 
                 float num7 = ShootingScore(attackTarget, thing2, searcher, thing, currentEffectiveVerb, aBBandMap, position);
-                list2.Add(new Candidate { target = attackTarget, score = num7 });
+                scan.Candidates.Add(new Candidate { target = attackTarget, score = num7 });
                 if (num7 > num4)
                 {
                     num4 = num7;
                 }
             }
 
-            IAttackTarget attackTarget2 = PickByScore(list2, num4);
-            list2.Clear();
-            list.Clear();
+            IAttackTarget attackTarget2 = PickByScore(scan.Candidates, num4);
             if (attackTarget2 != null)
             {
                 found++;
@@ -447,11 +432,29 @@ namespace AsAboveSoBelow
             }
         }
 
-        [ThreadStatic]
-        private static List<IAttackTarget> tmpPotential;
+        // A validator can re-enter the search or throw. Reuse one pair of lists per
+        // active scan depth and release their targets before returning to the caller.
+        private sealed class TargetScan : IDisposable
+        {
+            [ThreadStatic]
+            private static Stack<TargetScan> free;
 
-        [ThreadStatic]
-        private static List<Candidate> tmpCandidates;
+            internal readonly List<IAttackTarget> Potential = new();
+            internal readonly List<Candidate> Candidates = new();
+
+            internal static TargetScan Rent()
+            {
+                free ??= new Stack<TargetScan>();
+                return free.TryPop(out var scan) ? scan : new TargetScan();
+            }
+
+            public void Dispose()
+            {
+                Candidates.Clear();
+                Potential.Clear();
+                free.Push(this);
+            }
+        }
 
         private static readonly Func<IAttackTarget, IAttackTargetSearcher, Verb, float> BlastRadiusOffset = MakeBlastRadiusOffset();
 
