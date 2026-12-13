@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MOD = "1.7/Assemblies/AsAboveSoBelow.dll"
 PACKAGES = ["ludeon.rimworld", "local.rwtf.bridge", "brrainz.harmony", "astryl.asabovesobelow2"]
 MODES = ("kept", "view", "live")
+CONTROLS = ("a", "aa", "dose")
 PAIRS = (("kept", "view"), ("live", "view"), ("live", "kept"))
 PACKET = "redirect composite recordSkips recorded scene retired disposed disposedView floorDraws reused overlap cleared packetOk".split()
 PARTS = "map frame issue pass sect dyn lower mapList viewed snapshot".split()
@@ -50,19 +51,21 @@ def check_config(params):
     if params["set"] == "reference":
         mode = params.get("proof", "0")
         scene = params.get("scene", "busy")
-        require(scene in ("busy", "court", "sealed") and upper >= 3 and mode in ("0", "1", "dynamic")
-                and (mode != "dynamic" or scene == "busy"), "reference scene, proof or upper")
+        require(scene in ("busy", "court", "sealed") and upper >= 3 and mode in ("0", "1", "kept", "dynamic")
+                and (mode in ("0", "1") or scene == "busy"), "reference scene, proof or upper")
         allowed = common | {"proof"}
         if mode == "0":
-            allowed.update(("cycles", "perfFrames"))
-            require(number("cycles", 3, 3, 12) % 3 == 0, "cycles")
+            allowed.update(("cycles", "perfFrames", "rotation", "calibrate"))
+            number("cycles", 6, 6, 6)
+            number("rotation", 0, 0, 2)
+            require(not number("calibrate", 0, 0, 1) or scene == "busy", "calibrate requires busy")
             number("perfFrames", 60, 30, 240)
     else:
         require(params["set"] == "perf" and params.get("scene", "court") in ("busy", "court")
                 and params.get("speed", "normal") in ("normal", "ultrafast"), "perf set, scene or speed")
         allowed = common | set("busy cfgs views cycles perfFrames speed perfGrabs uncap".split())
         for spec in (("busy", 170, 0, 10000), ("cycles", 3, 1, 1000), ("perfFrames", 90, 1, 100000),
-                     ("perfGrabs", 0, 0, 9), ("uncap", 1, 0, 1)):
+                     ("perfGrabs", 0, 0, 9), ("uncap", 0, 0, 1)):
             number(*spec)
         labels = params.get("cfgs", "kept,live").split(",")
         require(len(set(labels)) == len(labels) and set(labels) <= set("kept live off refresh norefresh fast".split()), "cfgs")
@@ -88,6 +91,46 @@ def validate_result(result, power, cleanup, log):
     for point in (power["start"], power["end"]):
         require(point["source"] == "AC Power" and point["lowPowerMode"] == 0
                 and point["knownThrottling"] is False, "power or throttling")
+
+
+def cpu_model(power):
+    values = []
+    for point in (power["start"], power["end"]):
+        cpu = point["observations"]["cpu"]
+        require(cpu["available"] is True and cpu["exit"] == 0 and cpu["stdout"].strip(), "unknown CPU model")
+        values.append(cpu["stdout"].strip())
+    require(values[0] == values[1], "CPU model changed")
+    return values[0]
+
+
+def fixture(events, params, floors):
+    world, = events["world-tile"]
+    generated, = [m for m in events["map-generated"] if "worldSeed" in m]
+    sites, = events["sites"]
+    court = params.get("scene") == "court"
+    built, = events["court-built" if court else "busy-built"]
+    tile = int(params.get("tile", -1))
+    width = int(params.get("width", 126))
+    require(world["activeMods"] == PACKAGES and world["worldSeed"] == generated["worldSeed"]
+            and world["tile"] == generated["tile"] and (tile < 0 or tile == world["tile"])
+            and world["biome"] == params.get("biome", "TemperateForest")
+            and world["hilliness"] == params.get("hilliness", "Mountainous")
+            and generated["seed"] == params.get("seed", "71001")
+            and generated["size"] == [width, sites["slot"] * sites["bands"]]
+            and sites["surface"] == int(params.get("lower", 1))
+            and sites["bands"] == sites["surface"] + 1 + int(params.get("upper", 3)), "world or map mismatch")
+    if court:
+        require(built["at"] == sites["at"], "court site")
+    else:
+        require(all(built["counts"][k] > 0 for k in ("item", "plant", "building", "colonist", "animal")), "empty colony")
+    views = []
+    for floor, lock in zip(floors, events["reference-lock"]):
+        require(built["at"] == f"({lock['x']}, 0, {lock['z'] - floor * sites['slot']})"
+                and lock["size"] == 24 and lock["pawns"] == built["pawns"]
+                and lock["width"] == int(params.get("screenW", 1920))
+                and lock["height"] == int(params.get("screenH", 1200)), "fixture camera or pawns")
+        views.append({k: lock[k] for k in ("band", "x", "z", "size", "width", "height", "tick", "abs", "pawns")})
+    return dict(world=world, generated=generated, built=built, views=views)
 
 
 def identities(manifest, loaded):
@@ -159,9 +202,10 @@ def audit(path):
     params = m["parameters"]
     check_config(params)
     scene, proof = params.get("scene", "busy"), params.get("proof", "0")
-    require(scene in ("busy", "court", "sealed") and proof in ("0", "1", "dynamic")
-            and install["scene"] == scene and install["proof"] == proof
-            and install["proofHooks"] == {"0": 0, "1": 7, "dynamic": 8}[proof] and install["guard"] is True
+    calibration = params.get("calibrate", "0") == "1"
+    require(install["scene"] == scene and install["proof"] == proof
+            and install["calibrate"] is calibration and install["rotation"] == int(params.get("rotation", 0))
+            and install["proofHooks"] == {"0": 0, "1": 7, "kept": 7, "dynamic": 8}[proof] and install["guard"] is True
             and install["frequency"] > 0 and install["presentation"] in ("FifoKHR", "MailboxKHR", "ImmediateKHR"),
             "instrumentation or scene mismatch")
     require(bool(events["shot"]) == (proof != "0") and not events["perf"], "mixed proof and timing")
@@ -170,7 +214,7 @@ def audit(path):
     for key in ("reference hook isolation", "reference restored", "unpatched default draws"):
         require(labels[key] == 1, "missing " + key)
     locks = events["reference-lock"]
-    floors = [3] if scene == "sealed" or proof != "0" else [1, 2, 3]
+    floors = [3] if scene == "sealed" or proof != "0" or calibration else [1, 2, 3]
     require(install["floors"] == floors and len(locks) == len(floors), "incomplete views")
     sites, = events["sites"]
     for floor, lock in zip(floors, locks):
@@ -196,33 +240,38 @@ def audit(path):
                 and stats["skips"] == stats["KeptSetsAlive"] == 0, "render totals")
     process = result["processIdentity"]
     identity = dict(engine=engine, inputs=m["inputs"], machine=m["machine"], binaries=m["gameBinaries"],
-                    params=params, install=install, width=locks[0]["width"], height=locks[0]["height"],
+                    params=params, install=install, cpu=cpu_model(power), fixture=fixture(events, params, floors),
                     seed=m["seed"], recipe=m["initialWorldRecipe"], host=m["hostSourceHashes"])
     return events, rows, identity, (process["pid"], process["startedUTC"]), hashes["events.jsonl"]
 
 
-def schedule(floor, cycles):
-    require(3 <= cycles <= 12 and cycles % 3 == 0, "unbalanced cycles")
+def schedule(floor, cycles, rotation=0, calibration=False):
+    require(cycles == 6 and rotation in range(3), "unbalanced schedule")
+    modes = CONTROLS if calibration else MODES
     for c in range(cycles):
         positions = range(3) if c // 3 % 2 == 0 else (2, 1, 0)
         for position, i in enumerate(positions):
-            mode = MODES[(c + i) % 3]
+            mode = modes[(rotation + c + i) % 3]
             yield f"up{floor}-{3*c + position + 1}-{mode}", c + 1, mode
 
 
 def join(r, prev, lock, install):
     require(r["same"] is True and r["threadId"] == install["thread"]
             and r["unity"] == r["callback"] == r["issueAt"] == r["end"]
-            and r["cap"] == r["hostId"] == r["viewId"] == r["packet"] == r["hostPacket"]
+            and r["mapPacket"] == r["cap"] == r["hostId"] == r["viewId"] == r["packet"] == r["hostPacket"]
             and r["lowerId"] == r["cap"] - int(r["reason"] == "identity" and r["fault"] == "shift")
             and all(r[k] == 1 for k in ("maps", "issues", "frames", "lowers", "hosts", "views")), "frame identity")
+    require(0 < r["entered"] < r["nextEntry"] and all(0 <= r[f"gc{i}"] <= r[f"nextGc{i}"] for i in range(3)),
+            "invalid monotonic interval or collection count")
     if prev is not None:
+        require(prev["nextEntry"] == r["entered"] and all(prev[f"nextGc{i}"] == r[f"gc{i}"] for i in range(3)),
+                "missing interval boundary")
         require(prev["unity"] == r["unity"] - 1 == r["preceding"] and prev["packet"] + 1 == r["packet"], "frame gap")
     else:
         require(r["preceding"] == -1, "unexpected previous frame")
     require(r["game"] == lock["tick"] and r["absolute"] == lock["abs"] and r["mapId"] == lock["map"]
             and r["bandId"] == lock["band"] and r["pawnCount"] == lock["pawns"]
-            and all(abs(r[k] - lock[k] - .5) < .01 for k in ("x", "z")) and abs(r["size"] - 24) < .01
+            and all(abs(r[k] - lock[k] - .5) < .01 for k in ("x", "z")) and abs(r["size"] - lock["size"]) < .01
             and all(r[k] is True for k in ("camera", "clean", "on", "hostPayload", "marker")), "scene changed")
     require(all(type(r[k]) is int and r[k] >= 0 for k in PARTS + ALLOC)
             and r["sect"] + r["dyn"] <= r["pass"] <= r["issue"] <= r["map"]
@@ -238,6 +287,8 @@ def join(r, prev, lock, install):
 def workload(r, expected, mode):
     control = mode == "view"
     positive = not control and expected > 0
+    require(0 <= r["refreshes"] <= r["records"] and min(r["sections"], r["kept"], r["entries"]) >= 0,
+            "invalid cache counts")
     require(r["run"] is (not control) and r["reach"] == int(not control) and r["keep"] is (mode != "live")
             and r["requests"] == r["passes"] == r["floors"] == (expected if positive else 0)
             and r["requestAt"] == r["compositeAt"] == (r["unity"] if positive else -1)
@@ -256,6 +307,9 @@ def workload(r, expected, mode):
 def metrics(r, frequency):
     ms = 1000 / frequency
     return {
+        "intervalMs": (r["nextEntry"] - r["entered"]) * ms,
+        "doseMs": r["doseTicks"] * ms,
+        **{f"collections{i}": r[f"nextGc{i}"] - r[f"gc{i}"] for i in range(3)},
         "main": (r["map"] + r["frame"]) * ms,
         "captureSide": (r["issue"] + r["lower"] + r["mapList"] + r["viewed"]) * ms,
         "nonIssueMap": (r["map"] - r["issue"]) * ms,
@@ -265,7 +319,7 @@ def metrics(r, frequency):
         "mainBytes": r["mapB"] + r["frameB"],
         "captureSideBytes": r["issueB"] + r["lowerB"] + r["hostB"] + r["viewB"],
         **{k + "Ms": r[k] * ms for k in PARTS},
-        **{k: r[k] for k in ALLOC + ["sections", "kept", "drawn", "culled", "records", "refreshes"]},
+        **{k: r[k] for k in ALLOC + ["sections", "kept", "entries", "drawn", "culled", "records", "refreshes"]},
     }
 
 
@@ -279,18 +333,29 @@ def summarize(samples):
     return out
 
 
+def pacing(inbound, values):
+    # Intervals run from one map entry to the next. Include both edges of the window.
+    intervals = [inbound, *values]
+    return dict(stalls=sum(v["intervalMs"] >= 50 for v in intervals),
+                longestMs=max(v["intervalMs"] for v in intervals),
+                **{f"gc{i}": sum(v[f"collections{i}"] for v in intervals) for i in range(3)},
+                totalRecords=sum(v["records"] for v in values),
+                totalRefreshes=sum(v["refreshes"] for v in values))
+
+
 def timing(tag, events, rows, identity):
     cfg, params = identity["install"], identity["params"]
     warm, take, cycles = cfg["warm"], cfg["take"], cfg["cycles"]
     require(cfg["proof"] == "0" and warm == 45 and 30 <= take <= 240
-            and take == int(params.get("perfFrames", 60)) and cycles == int(params.get("cycles", 3)), "timing config")
+            and take == int(params.get("perfFrames", 60)) and cycles == 6, "timing config")
     require(len(rows) == len(cfg["floors"]) * cycles * 3 * (warm + take), "incomplete schedule")
     blocks, raw = [], []
     it = iter(rows)
     for floor, lock in zip(cfg["floors"], events["reference-lock"]):
         prev = None
         expected = 0 if cfg["scene"] == "sealed" else floor
-        for name, cycle, mode in schedule(floor, cycles):
+        start = len(raw)
+        for name, cycle, mode in schedule(floor, cycles, cfg["rotation"], cfg["calibrate"]):
             values = []
             for n in range(1, warm + take + 1):
                 r = next(it)
@@ -299,13 +364,21 @@ def timing(tag, events, rows, identity):
                         and not any(r[k] for k in PACKET), "wrong timing row " + name)
                 join(r, prev, lock, cfg)
                 workload(r, expected, mode)
+                require(0 <= r["doseTicks"] <= r["issue"] and
+                        (r["doseTicks"] >= cfg["frequency"] // 2000 if mode == "dose" else r["doseTicks"] == 0),
+                        "missing or misplaced calibration")
                 prev = r
                 data = metrics(r, cfg["frequency"])
                 raw.append(dict(tag=tag, floor=floor, **{k: v for k, v in r.items() if k not in PACKET}) | data)
+                if n == warm:
+                    inbound = data
                 if n > warm:
                     values.append(data)
-            blocks.append(dict(tag=tag, floor=floor, cycle=cycle, mode=mode, name=name,
-                               excluded=warm, accepted=take, **summarize(values)))
+            blocks.append(dict(tag=tag, floor=floor, cycle=cycle, mode=mode, name=name, rotation=cfg["rotation"],
+                               excluded=warm, accepted=take, **summarize(values), **pacing(inbound, values)))
+        typical = median(r["intervalMs"] for r in raw[start:] if r["Window"])
+        for b in blocks[-cycles * 3:]:
+            b["expectedRecords"] = round(b["entries"] * take * typical / (1000 * cfg["refresh"])) if cfg["refresh"] else 0
     return raw, blocks
 
 
@@ -315,9 +388,19 @@ def proof(path, events, rows, identity):
     dynamic = cfg["proof"] == "dynamic"
     sealed = cfg["scene"] == "sealed"
     require(cfg["proof"] != "0" and cfg["cycles"] == 0 and cfg["warm"] == 10 and cfg["take"] == 8, "proof config")
-    labels = {v["label"] for v in events["stacked-check"]}
-    require("retired packets and released references" in labels and
-            ("isolated dynamic opening predicate" if dynamic else "mid-block abort restored") in labels, "proof recovery")
+    checks = {v["label"]: v["data"] for v in events["stacked-check"]}
+    released = checks["retired packets and released references"]
+    require(released["pending"] == released["held"] == released["KeptSetsAlive"] == 0 and
+            (sealed or min(released["sets"], released["images"]) > 0), "retirement")
+    if dynamic:
+        require("isolated dynamic opening predicate" in checks, "missing predicate")
+    else:
+        abort, end = checks["abort workload"], checks["abort retirement"]
+        kept = cfg["proof"] == "kept"
+        counts = [abort[k] for k in ("sections", "reused", "held", "KeptEntries", "KeptSetsAlive")]
+        require("mid-block abort restored" in checks and end["remaining"] == 0 and abort["packet"] > rows[-1]["packet"]
+                and abort["mode"] == ("kept" if kept else "live")
+                and (min(counts) > 0 and end["drops"] > 0 if kept else not any(counts)), "abort recovery")
     expected = Counter() if dynamic else Counter(identity=1, missing=18) if sealed else Counter(identity=1, gate=2, skip=1, reuse=2)
     require(Counter(r["reason"] for r in rows if r["reason"]) == expected, "wrong negative controls")
     prev = None
@@ -327,7 +410,9 @@ def proof(path, events, rows, identity):
         require(r["packetOk"] is True and r["recorded"] == r["scene"] == r["retired"] == 1
                 and r["disposed"] == int(r["lowerPayload"]) and r["disposedView"] == int(r["viewPayload"])
                 and r["redirect"] == r["composite"] == int(r["viewPayload"])
-                and r["floorDraws"] == r["passes"] and r["recordSkips"] == 0, "packet lifecycle")
+                and r["floorDraws"] == r["passes"] and r["recordSkips"] == r["doseTicks"] == 0
+                and r["cleared"] is r["lowerPayload"]
+                and r["reused"] == (r["entries"] if r["passes"] and r["keep"] else 0), "packet lifecycle")
         if not r["reason"]:
             workload(r, 0 if sealed else 3, r["mode"])
         if r["overlap"]:
@@ -342,7 +427,15 @@ def proof(path, events, rows, identity):
         held, = [i for i, r in enumerate(rows) if r["overlap"]]
         require(rows[held + 1]["mode"] == "view" and not rows[held + 1]["redirect"], "no held/control overlap")
     shots = [s["name"] for s in events["shot"]]
-    require(shots[-1] == "restored" and len(shots) == (4 if dynamic else 6), "proof screenshots")
+    if dynamic:
+        names = ["up3-1-kept", "up3-2-dynamic", "up3-3-kept"]
+    elif sealed:
+        names = ["up3-1-kept", "up3-2-view", "up3-3-live", "up3-4-kept", "up3-7-kept"]
+    else:
+        names = ["up3-1-kept", "up3-3-view", "up3-4-live", "up3-5-kept", "up3-11-kept"]
+    require(shots == names + ["restored"] and set(names) <= {r["name"] for r in rows}
+            and all(s["band"] == lock["band"] and s["size"] == lock["size"] and s["stacked"] is True
+                    and s["centre"] == f"({lock['x']}, 0, {lock['z']})" for s in events["shot"]), "proof screenshots")
     return {s: digest(path / (s + ".png")) for s in shots}
 
 
@@ -353,55 +446,95 @@ def groups(rows, *keys):
     return result
 
 
-def compare(blocks):
-    """Pair block medians within each cycle. Never pool frames or subtract across launches."""
-    pairs, launches, verdicts = [], [], []
-    for (floor,), view in groups(blocks, "floor").items():
-        sentinels = ("nonIssueMap", "otherCapture")
-        baseline = {s: median(b[s] for b in view) for s in sentinels}
-        for (tag,), run in groups(view, "tag").items():
-            local = {s: median(b[s] for b in run) for s in sentinels}
-            for b in run:
+def mark_blocks(view):
+    sentinels = ("nonIssueMap", "otherCapture")
+    baseline = {s: median(b[s] for b in view) for s in sentinels}
+    for run in groups(view, "tag").values():
+        local = {s: median(b[s] for b in run) for s in sentinels}
+        for arm in groups(run, "mode").values():
+            snapshot = median(b["snapshotMs"] for b in arm)
+            for b in arm:
                 b["drift"] = ",".join(s for s in sentinels if any(
                     abs(b[s] - ref) > max(.010, .20 * ref) for ref in (baseline[s], local[s])))
-            observer = max(b["featurePlusIssue"] for b in run if b["mode"] == "view")
-            for left, right in PAIRS:
-                for metric in ("main", "captureSide"):
-                    spread = {}
-                    for mode in (left, right):
-                        values = [b[metric] for b in run if b["mode"] == mode]
-                        spread[mode] = max(values) - min(values)
-                    common = dict(tag=tag, floor=floor, contrast=left + "-" + right, metric=metric)
-                    deltas = []
+                b["snapshotDrift"] = abs(b["snapshotMs"] - snapshot) > max(.010, .20 * snapshot)
+
+
+def pair_flags(left, right, metric):
+    flags = set()
+    for b in (left, right):
+        if b["stalls"]:
+            flags.add("stall")
+        if any(b[f"gc{i}"] for i in range(3)):
+            flags.add("gc")
+        if not b["totalRecords"] == b["totalRefreshes"] == b["expectedRecords"]:
+            flags.add("refresh")
+        if b["snapshotDrift"]:
+            flags.add("snapshot")
+        if metric == "main" and b["drift"]:
+            flags.update(b["drift"].split(","))
+    if left["mode"] in CONTROLS and left["totalRecords"] != right["totalRecords"]:
+        flags.add("refresh")
+    return ",".join(sorted(flags))
+
+
+def compare(blocks, scene, calibration=False):
+    """All contrasts include affected pairs. The subset is a sensitivity diagnostic."""
+    pairs, launches, summaries = [], [], []
+    contrasts = (("aa", "a"), ("dose", "a")) if calibration else PAIRS
+    for (floor,), view in groups(blocks, "floor").items():
+        mark_blocks(view)
+        for left, right in contrasts:
+            for metric in ("main", "captureSide"):
+                key = dict(floor=floor, contrast=left + "-" + right, metric=metric)
+                series = []
+                for (tag,), run in groups(view, "tag").items():
+                    deltas, clean, affected = [], [], []
                     for (cycle,), trio in groups(run, "cycle").items():
                         by = {b["mode"]: b for b in trio}
                         d = by[left][metric] - by[right][metric]
+                        flags = pair_flags(by[left], by[right], metric)
                         deltas.append(d)
-                        pairs.append(dict(**common, cycle=cycle, order="/".join(by), delta=d,
-                                          drift=any(b["drift"] for b in trio)))
-                    launches.append(dict(**common, median=median(deltas), low=min(deltas), high=max(deltas),
-                                         leftSpread=spread[left], rightSpread=spread[right], observerBound=observer,
-                                         drift=any(b["drift"] for b in run)))
-        for (contrast, metric), subset in groups([r for r in launches if r["floor"] == floor], "contrast", "metric").items():
-            values = [r["median"] for r in subset]
-            lo, hi = min(r["low"] for r in subset), max(r["high"] for r in subset)
-            by_mode = [[b[metric] for b in view if b["mode"] == mode] for mode in contrast.split("-")]
-            spread = max(max(vals) - min(vals) for vals in by_mode)
-            bound = max(spread, max(r["observerBound"] for r in subset))
-            problems = []
-            if len(subset) < 3:
-                problems.append("replication")
-            if any(r["drift"] for r in subset):
-                problems.append("sentinel")
-            if lo <= 0 <= hi:
-                problems.append("sign")
-            if min(abs(lo), abs(hi)) <= bound:
-                problems.append("spread")
-            verdicts.append(dict(floor=floor, contrast=contrast, metric=metric, launches=len(values),
-                                 median=median(values), low=min(values), high=max(values), cycleLow=lo, cycleHigh=hi,
-                                 sameModeSpread=spread, bound=bound, verdict="inconclusive" if problems else "consistent direction",
-                                 flags=",".join(problems)))
-    return pairs, launches, verdicts
+                        (affected if flags else clean).append(d)
+                        pairs.append(dict(**key, tag=tag, cycle=cycle, order="/".join(by), delta=d, flags=flags))
+                    def spread(mode):
+                        v = [b[metric] for b in run if b["mode"] == mode]
+                        return max(v) - min(v)
+                    series.append(dict(**key, tag=tag, rotation=run[0]["rotation"],
+                                       median=median(deltas), low=min(deltas), high=max(deltas),
+                                       matched=len(clean), matchedMedian=median(clean) if clean else None,
+                                       affected=len(affected), affectedMedian=median(affected) if affected else None,
+                                       leftSpread=spread(left), rightSpread=spread(right),
+                                       emptyProxy=max((b["featurePlusIssue"] for b in run if b["mode"] == "view"), default=None)))
+                launches.extend(series)
+                values = [r["median"] for r in series]
+                lo, hi = min(r["low"] for r in series), max(r["high"] for r in series)
+                adequate = sorted(r["rotation"] for r in series) == [0, 1, 2] and all(r["matched"] >= 4 for r in series)
+                direction = "positive" if lo > 0 else "negative" if hi < 0 else "range includes zero"
+                budget = ""
+                if (scene, floor, left, right, metric) == ("busy", 3, "kept", "view", "captureSide"):
+                    budget = "below" if hi < .5 else "above" if lo > .5 else "touches or crosses"
+                check = ""
+                if calibration:
+                    target = .5 if left == "dose" else 0
+                    within = (all(abs(v - target) <= .050 for v in values)
+                              and max(abs(lo - target), abs(hi - target)) <= .150
+                              and all(.500 <= b["doseMs"] <= .505 for b in view if b["mode"] == "dose"))
+                    check = "within tolerance" if within and adequate else "unresolved"
+                summaries.append(dict(**key, launches=len(values), median=median(values), low=min(values), high=max(values),
+                                      cycleLow=lo, cycleHigh=hi, observed=direction, matched=sum(r["matched"] for r in series),
+                                      adequate=adequate, cycleRangeVsHalfMs=budget, control=check))
+    if calibration:
+        for controls in groups(summaries, "metric").values():
+            passed = all(row["control"] == "within tolerance" for row in controls)
+            for row in controls:
+                row["calibration"] = "within tolerance" if passed else "unresolved"
+    return pairs, launches, summaries
+
+
+def matched_identity(identity):
+    # Rotation varies by design. A thread ID belongs to its process.
+    return {**identity, "params": {k: v for k, v in identity["params"].items() if k != "rotation"},
+            "install": {k: v for k, v in identity["install"].items() if k not in ("rotation", "thread")}}
 
 
 def write(path, rows):
@@ -422,8 +555,8 @@ def analyze(paths, out, diagnostic):
         processes.add(process)
         evidence.add(event_hash)
         if reference is None:
-            reference = identity
-        require(identity == reference, "incompatible scene, engine, host, settings or build")
+            reference = matched_identity(identity)
+        require(matched_identity(identity) == reference, "incompatible scene, engine, host, settings or build")
         shots = {}
         if diagnostic:
             shots = proof(path, events, rows, identity)
@@ -433,16 +566,19 @@ def analyze(paths, out, diagnostic):
             raw.extend(samples)
             blocks.extend(table)
         audit_rows.append(dict(path=str(path), process=process, events=event_hash, install=identity["install"],
-                               locks=events["reference-lock"], checks=events["stacked-check"], shots=shots))
+                               cpu=identity["cpu"], fixture=identity["fixture"], locks=events["reference-lock"], checks=events["stacked-check"], shots=shots))
     out.mkdir(parents=True, exist_ok=False)
     (out / "audit.json").write_text(json.dumps(audit_rows, indent=2) + "\n")
     write(out / ("proof.csv" if diagnostic else "raw.csv"), raw)
     if not diagnostic:
-        pairs, launches, verdicts = compare(blocks)
-        for key, data in (("blocks", blocks), ("cycles", pairs), ("launches", launches), ("summary", verdicts)):
+        cfg = reference["install"]
+        pairs, launches, summaries = compare(blocks, cfg["scene"], cfg["calibrate"])
+        for key, data in (("blocks", blocks), ("cycles", pairs), ("launches", launches), ("summary", summaries)):
             write(out / (key + ".csv"), data)
-        for v in verdicts:
-            print(f"+{v['floor']} {v['contrast']} {v['metric']} {v['median']:.4f} ms  {v['verdict']} {v['flags']}")
+        for v in summaries:
+            print(f"+{v['floor']} {v['contrast']} {v['metric']} {v['median']:.3f} ms "
+                  f"cycles [{v['cycleLow']:.3f}, {v['cycleHigh']:.3f}] {v['matched']}/{6*v['launches']} matched "
+                  f"{v.get('calibration', 'descriptive only')}")
 
 
 if __name__ == "__main__":

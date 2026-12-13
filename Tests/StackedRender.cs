@@ -2726,9 +2726,9 @@ public sealed class StackedRender : Rwtf.Scenario
         try { Reference.Callback(); }
         catch (Reference.Abort)
         {
-            bool live = !SW.Keep && SW.KeptEntries == 0 && SW.KeptSetsAlive == 0;
+            verifyAbort = Reference.BeforeAbort(this);
             Teardown(c);
-            Check("mid-block abort restored", live && Reference.Clean && SW.Keep && SW.KeptEntries == 0 && SW.KeptSetsAlive == 0);
+            Check("mid-block abort restored", Reference.Clean && SW.Keep && Reference.SpeedRestored);
             index++; phase = 0;
             return false;
         }
@@ -6853,6 +6853,8 @@ public sealed class StackedRender : Rwtf.Scenario
         return n;
     }
 
+    Action verifyAbort;
+
     // AdvanceNative runs after MapUpdate but before capture. Queue changes for the next
     // target MapUpdate and retain the old owner until its packet has been captured.
     void AddReference()
@@ -6860,16 +6862,18 @@ public sealed class StackedRender : Rwtf.Scenario
         string scene = c.Parameter("scene", "busy"), proof = c.Parameter("proof", "0");
         bool diagnostic = proof != "0", dynamicOnly = proof == "dynamic", sealedView = scene == "sealed";
         if (diagnostic) Options("proof");
-        else Options("proof", "cycles", "perfFrames");
-        int cycles = diagnostic ? 0 : Number("cycles", 3, 3, 12);
+        else Options("proof", "cycles", "perfFrames", "rotation", "calibrate");
+        int cycles = diagnostic ? 0 : Number("cycles", 6, 6, 6);
+        int rotation = diagnostic ? 0 : Number("rotation", 0, 0, 2);
+        bool calibrate = !diagnostic && Number("calibrate", 0, 0, 1) == 1;
         int take = diagnostic ? 8 : Number("perfFrames", 60, 30, 240);
         int warm = diagnostic ? 10 : 45;
         if (!ABStacked.On || !SW.Keep || !ABMod.Settings.cacheLowerFloors || ups < 3 ||
-            !(scene is "busy" or "court" or "sealed") || !(proof is "0" or "1" or "dynamic") ||
-            (dynamicOnly && scene != "busy") || cycles % 3 != 0)
+            !(scene is "busy" or "court" or "sealed") || !(proof is "0" or "1" or "kept" or "dynamic") ||
+            ((dynamicOnly || calibrate || proof == "kept") && scene != "busy"))
             throw new ArgumentException("Unsupported reference scene, proof, cycles, bands or cache state");
         if (scene != "court") at = b.RectOfBand(s0).CenterCell;
-        int[] floors = diagnostic || sealedView ? new[] { 3 } : new[] { 1, 2, 3 };
+        int[] floors = diagnostic || sealedView || calibrate ? new[] { 3 } : new[] { 1, 2, 3 };
         Add(new StackedStep { name = "reference-build", band = s0 + floors[0], centre = Up(at, floors[0]), size = 24,
             settle = 150, shot = false, pre = () =>
             {
@@ -6882,7 +6886,7 @@ public sealed class StackedRender : Rwtf.Scenario
                     Check("sealed fixture", filled == 196, new { filled });
                 }
                 Hour(12);
-                Reference.Install(this, proof, scene, floors, cycles, warm, take);
+                Reference.Install(this, proof, scene, floors, cycles, warm, take, rotation, calibrate);
             } });
         foreach (int floor in floors)
         {
@@ -6918,19 +6922,18 @@ public sealed class StackedRender : Rwtf.Scenario
             }
             else
             {
-                // Every mode occupies each position once per three cycles. Mirror the next square.
-                string[] modes = { "kept", "view", "live" };
+                // Rotate the labels across launches and reverse the second square.
+                string[] modes = calibrate ? new[] { "a", "aa", "dose" } : new[] { "kept", "view", "live" };
                 for (int cycle = 0; cycle < cycles; cycle++)
                     for (int i = 0; i < modes.Length; i++)
-                        Block(modes[(cycle + (cycle / 3 % 2 == 0 ? i : 2 - i)) % 3], cycle + 1);
+                        Block(modes[(rotation + cycle + (cycle < 3 ? i : 2 - i)) % 3], cycle + 1);
             }
             Step("drain-" + floor, 20, () => Reference.Next(null), () => Reference.Report(this));
         }
-        if (proof == "1")
+        if (proof is "1" or "kept")
         {
-            // Throw halfway through a live block. Exercise the real teardown while the last
-            // MapUpdate still has a capture pending. The next step requires normal draws.
-            var abort = new Reference.Block("abort", "live", 0, warm, take, sealedView ? 0 : 3, "abort", false);
+            // Teardown runs with the current map's capture still pending.
+            var abort = new Reference.Block("abort", proof == "kept" ? "kept" : "live", 0, warm, take, sealedView ? 0 : 3, "abort", false);
             Add(new StackedStep { name = "abort", band = s0 + 3, centre = Up(at, 3), size = 24, settle = warm + take,
                 shot = false, pre = () => Reference.Next(abort), post = () => Check("abort was injected", false) });
         }
@@ -6940,8 +6943,13 @@ public sealed class StackedRender : Rwtf.Scenario
                 Reference.Stop();
                 Check("reference restored", Reference.Clean && SW.Keep && ABStacked.On && ABMod.Settings.cacheLowerFloors);
             },
-            post = () => Check("unpatched default draws", ABStacked.On && SW.PassCount == (sealedView ? 0 : 3)
-                && (sealedView || KeptNow() > 0), new { SW.PassCount, SW.KeptUsed, SW.KeptSections }) });
+            post = () =>
+            {
+                verifyAbort?.Invoke();
+                verifyAbort = null;
+                Check("unpatched default draws", ABStacked.On && SW.PassCount == (sealedView ? 0 : 3)
+                    && (sealedView || KeptNow() > 0), new { SW.PassCount, SW.KeptUsed, SW.KeptSections });
+            } });
     }
 
     static class Reference
@@ -6971,6 +6979,8 @@ public sealed class StackedRender : Rwtf.Scenario
         sealed class Row
         {
             public Block b;
+            public int mapPacket, gc0, gc1, gc2, nextGc0, nextGc1, nextGc2;
+            public long entered, nextEntry, doseTicks;
             public int n, unity, callback, preceding, end, issueAt, cap, lowerId, hostId, viewId, packet, hostPacket, threadId;
             public int maps, issues, frames, lowers, hosts, views, requests, requestAt, compositeAt, passes, floors, failed, skipped, viewSkip, reach, drawn, culled, sections, kept, entries, live;
             public int pawnCount, game, absolute, mapId, bandId;
@@ -6987,6 +6997,7 @@ public sealed class StackedRender : Rwtf.Scenario
             public bool Inject(string which) => b.Fault == which && n == b.Warm + 1;
             public void Stamp() => same &= Time.frameCount == unity && Environment.CurrentManagedThreadId == thread;
             public object Data => new {
+                mapPacket, entered, nextEntry, gc0, gc1, gc2, nextGc0, nextGc1, nextGc2, doseTicks,
                 name = b.Name, mode = b.Mode, cycle = b.Cycle, snapshots, snapshot, snapshotB, snapshotInLower, bypassed, expected = b.Expected, fault = b.Fault, n, Window, unity, callback, preceding, end, issueAt, cap, lowerId, hostId, viewId, packet, hostPacket, threadId,
                 maps, issues, frames, lowers, hosts, views, requests, requestAt, compositeAt, passes, floors, failed, skipped, viewSkip, reach, drawn, culled, sections, kept, entries, live,
                 pawnCount, game, absolute, mapId, bandId, x, z, size, map, frame, issue, pass, sect, dyn, lower, mapList, viewed, mapB, frameB, issueB, lowerB, hostB, viewB, records, refreshes,
@@ -7002,7 +7013,7 @@ public sealed class StackedRender : Rwtf.Scenario
         }
         static string Pawns() => string.Join("|", test.m.mapPawns.AllPawnsSpawned.OrderBy(p => p.thingIDNumber)
             .Select(p => p.thingIDNumber + "@" + p.Position + "/" + p.Rotation.AsInt + "/" + p.CurJobDef?.defName));
-        public static void Install(StackedRender t, string proof, string scene, int[] floors, int cycles, int warm, int take)
+        public static void Install(StackedRender t, string proof, string scene, int[] floors, int cycles, int warm, int take, int rotation, bool calibrate)
         {
             test = t;
             diagnostic = proof != "0";
@@ -7025,11 +7036,32 @@ public sealed class StackedRender : Rwtf.Scenario
             t.Check("reference hook isolation", h.GetPatchedMethods().Count() == 8 &&
                 proofHooks == (diagnostic ? (proof == "dynamic" ? 8 : 7) : 0));
             t.c.Event("reference-install", new {
-                proof, proofHooks, scene, floors, cycles, warm, take, thread,
+                proof, proofHooks, scene, floors, cycles, warm, take, thread, rotation, calibrate,
                 frequency = Stopwatch.Frequency, refresh, presentation = StackedTiming.PresentMode(), guard = ABStacked.On
             });
         }
         public static bool Clean => test == null && active == null && desired == null && current == null && !h.GetPatchedMethods().Any() && !proofHarmony.GetPatchedMethods().Any();
+        public static bool SpeedRestored => Find.TickManager.CurTimeSpeed == savedSpeed;
+        public static Action BeforeAbort(StackedRender t)
+        {
+            var prior = rows[rows.Count - 2];
+            var mode = current.b.Mode;
+            int Refs(object s) => (int)Get(s, "refs");
+            var held = sets.Where(s => Refs(s) > 0).ToArray();
+            long drops = SW.KeptDrops;
+            t.Check("abort workload", prior.b == current.b && prior.Window && prior.packetOk && prior.passes == current.b.Expected &&
+                (mode == "kept" ? SW.Keep && prior.sections > 0 && prior.reused > 0 && held.Length > 0 && SW.KeptEntries > 0 && SW.KeptSetsAlive > 0
+                    : !SW.Keep && prior.reused == 0 && held.Length == 0 && SW.KeptEntries == 0 && SW.KeptSetsAlive == 0),
+                new { mode, prior.packet, prior.sections, prior.reused, held = held.Length, SW.KeptEntries, SW.KeptSetsAlive });
+            // DropKept is deferred. Check these exact sets after normal rendering resumes.
+            return () =>
+            {
+                int remaining = held.Count(s => Refs(s) != 0);
+                t.Check("abort retirement", remaining == 0 && (mode != "kept" || SW.KeptDrops > drops) &&
+                    SW.Keep && SW.Requests.Count == prior.passes && !SW.OuterCaptureOpen && Reference.Clean,
+                    new { remaining, drops = SW.KeptDrops - drops });
+            };
+        }
         public static void Stop()
         {
             if (test == null) return;
@@ -7063,7 +7095,7 @@ public sealed class StackedRender : Rwtf.Scenario
                 fingerprint ??= Pawns();
                 redirects = SW.RedirectedFrames; composites = SW.SlotComposites.Sum(); recordSkips = SW.RecordSkips;
                 test.Check("preflight map and gate installed", idleMaps >= 20 && ABStacked.On && SW.PassCount == 0, new { idleMaps, redirects, composites, recordSkips });
-                test.c.Event("reference-lock", new { tick, abs, width, height, fingerprint, map = test.m.uniqueID, x = center.x, z = center.z, band, pawns = test.m.mapPawns.AllPawnsSpawned.Count });
+                test.c.Event("reference-lock", new { tick, abs, width, height, fingerprint, map = test.m.uniqueID, x = center.x, z = center.z, size = 24, band, pawns = test.m.mapPawns.AllPawnsSpawned.Count });
             }
             if (b != null) blocks.Add(b);
             desired = b; draining = b == null;
@@ -7078,6 +7110,15 @@ public sealed class StackedRender : Rwtf.Scenario
         static void Open(Map __instance)
         {
             if (__instance != test.m) return;
+            long entered = Clock.Time;
+            int gc0 = GC.CollectionCount(0), gc1 = GC.CollectionCount(1), gc2 = GC.CollectionCount(2);
+            // Close the last interval even when the next map belongs to the drain.
+            if (rows.Count > 0 && rows[rows.Count - 1].nextEntry == 0)
+            {
+                var last = rows[rows.Count - 1];
+                last.nextEntry = entered;
+                last.nextGc0 = gc0; last.nextGc1 = gc1; last.nextGc2 = gc2;
+            }
             if (current != null) { current.maps++; orphan++; }
             if (active != desired)
             {
@@ -7087,6 +7128,7 @@ public sealed class StackedRender : Rwtf.Scenario
             if (active == null) { if (draining) idleMaps++; return; }
             var cam = Find.Camera;
             var r = current = new Row {
+                mapPacket = Waylith.Time.FrameCount, entered = entered, gc0 = gc0, gc1 = gc1, gc2 = gc2,
                 b = active, n = ++ordinal, unity = Time.frameCount, maps = 1, threadId = Environment.CurrentManagedThreadId,
                 game = Find.TickManager.TicksGame, absolute = Find.TickManager.TicksAbs, pawnCount = __instance.mapPawns.AllPawnsSpawned.Count,
                 mapId = __instance.uniqueID, bandId = ABBandView.RenderBand(__instance), x = cam.transform.position.x, z = cam.transform.position.z, size = cam.orthographicSize,
@@ -7120,6 +7162,12 @@ public sealed class StackedRender : Rwtf.Scenario
             r.Stamp(); r.issueAt = Time.frameCount; r.issues++;
             r.run = (r.b.Mode != "view" && !r.Inject("silent")) || r.Inject("stale");
             r.issueB = -Clock.Bytes; r.issue = -Clock.Time;
+            if (r.b.Mode == "dose")
+            {
+                long start = Clock.Time, target = Stopwatch.Frequency / 2000;
+                while (Clock.Time - start < target) { }
+                r.doseTicks = Clock.Time - start;
+            }
             return r.run;
         }
         static void Issued()
@@ -7283,7 +7331,8 @@ public sealed class StackedRender : Rwtf.Scenario
         static string Reject(Row r, Row prev)
         {
             if (!r.same || r.threadId != thread || r.unity != r.callback || r.unity != r.issueAt || r.unity != r.end ||
-                r.packet != r.cap || r.lowerId != r.cap || r.viewId != r.cap || r.hostId != r.cap || r.hostPacket != r.cap ||
+                r.mapPacket != r.cap || r.packet != r.cap || r.lowerId != r.cap || r.viewId != r.cap || r.hostId != r.cap || r.hostPacket != r.cap ||
+                r.nextEntry <= r.entered || r.nextGc0 < r.gc0 || r.nextGc1 < r.gc1 || r.nextGc2 < r.gc2 ||
                 r.maps != 1 || r.issues != 1 || r.frames != 1 || r.lowers != 1 || r.hosts != 1 || r.views != 1 ||
                 (prev != null && (prev.unity + 1 != r.unity || prev.packet + 1 != r.packet || r.preceding != prev.end))) return "identity";
             if (!r.on || !r.clean || !r.hostPayload || !r.camera || r.game != tick || r.absolute != abs || r.mapId != test.m.uniqueID ||
@@ -7377,7 +7426,7 @@ public sealed class StackedRender : Rwtf.Scenario
             throw new ArgumentException("Unsupported perf scene or speed");
         int perfGrabs = Number("perfGrabs", 0, 0, 9);
         Number("busy", 170, 0, 10000);
-        bool uncap = Number("uncap", 1, 0, 1) == 1;
+        bool uncap = Number("uncap", 0, 0, 1) == 1;
         if (c.Parameter("scene", "") == "busy")
         {
             // The busy scene is centred in the surface band (BuildBusy); the views are set up from it.
