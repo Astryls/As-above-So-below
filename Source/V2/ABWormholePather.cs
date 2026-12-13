@@ -21,8 +21,7 @@ namespace AsAboveSoBelow
         [ABGameReset(0)]
         public static void ResetForNewGame()
         {
-            holding.Clear();
-            crossingsToTick.Clear();
+            ClearCrossings();
             List<Map> list = Current.Game?.Maps;
             for (int num = restoreQueue.Count - 1; num >= 0; num--)
             {
@@ -580,6 +579,39 @@ namespace AsAboveSoBelow
             }
         }
 
+        private static void ClearCrossings()
+        {
+            holding.Clear();
+            crossingsToTick.Clear();
+        }
+
+        internal static void ForgetMap(Map map)
+        {
+            // Individual removal already despawns the departing pawns (NotifyDespawned).
+            // Whole-game teardown skips that path, even with a hold in progress.
+            if (map == null)
+            {
+                ClearCrossings();
+                ABStairAnim.ResetForNewGame();
+                reconcileQueue.Clear();
+                restoreQueue.Clear();
+                return;
+            }
+            reconcileQueue.Remove(map);
+            RemoveRestore(map);
+        }
+
+        private static void RemoveRestore(Map map)
+        {
+            for (int i = restoreQueue.Count - 1; i >= 0; i--)
+            {
+                if (restoreQueue[i].Key == map)
+                {
+                    restoreQueue.RemoveAt(i);
+                }
+            }
+        }
+
         public static void QueueRestore(Map map, List<TransitRecord> records)
         {
             if (map == null)
@@ -587,14 +619,7 @@ namespace AsAboveSoBelow
                 return;
             }
 
-            for (int num = restoreQueue.Count - 1; num >= 0; num--)
-            {
-                if (restoreQueue[num].Key == map)
-                {
-                    restoreQueue.RemoveAt(num);
-                }
-            }
-
+            RemoveRestore(map);
             if (records != null && records.Count > 0)
             {
                 restoreQueue.Add(new KeyValuePair<Map, List<TransitRecord>>(map, records));

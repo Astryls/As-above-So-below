@@ -77,7 +77,14 @@ namespace AsAboveSoBelow
 
         private static CompMemo memo;
 
-        /// <summary>Drop the front cache so a removed map is not pinned alive by it.</summary>
+        internal static void ForgetMap(Map map)
+        {
+            if (map == null || memo?.map == map)
+            {
+                ForgetMemo();
+            }
+        }
+
         public static void ForgetMemo()
         {
             memo = null;

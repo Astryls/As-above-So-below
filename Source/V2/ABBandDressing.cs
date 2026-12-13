@@ -19,12 +19,8 @@ namespace AsAboveSoBelow
     /// <summary>Replays supported decoration on rebuilt floors before basement refog.</summary>
     internal static class ABBandDressing
     {
-        /// <summary>Exactly the gensteps that RAN for this map, captured from
-        /// <c>GenerateContentsIntoMap</c>'s own argument. Deliberately not reconstructed from
-        /// <c>MapGeneratorDef.genSteps</c>: that list misses everything tile mutators and
-        /// mods inject at runtime, and reconstructing it would be a second, worse answer to a
-        /// question the engine already answered (rule 12: a foreign snapshot is an input).
-        /// </summary>
+        // Inputs include steps supplied by tile mutators and mods. Vanilla can
+        // still filter these before running them.
         private static readonly List<GenStepWithParams> ranSteps = new List<GenStepWithParams>();
 
         /// <summary>Registered by a band generator that stood down in favour of the vanilla
@@ -46,10 +42,15 @@ namespace AsAboveSoBelow
 
         internal static string lastSummary = "no banded map dressed yet";
 
-        internal static void CaptureSteps(IEnumerable<GenStepWithParams> steps)
+        internal static void ClearGeneration()
         {
             ranSteps.Clear();
             floraFallbacks.Clear();
+        }
+
+        internal static void CaptureSteps(IEnumerable<GenStepWithParams> steps)
+        {
+            ClearGeneration();
             if (steps == null)
             {
                 return;
@@ -71,6 +72,8 @@ namespace AsAboveSoBelow
             return FloraParityEnabled
                 && ABBandedGeneration.TryPendingSurfaceRect(map, out _, out _);
         }
+
+        internal static void ClearFloraFallbacks() => floraFallbacks.Clear();
 
         internal static void RegisterFloraFallback(int band, Action fallback)
         {

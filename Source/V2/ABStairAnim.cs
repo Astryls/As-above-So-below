@@ -193,10 +193,8 @@ namespace AsAboveSoBelow
             public int facing;           // -1 = leave vanilla facing alone
         }
 
-        /// <summary>pawn id -> live clip. Empty almost always. Written ONLY from the main
-        /// thread (begin / carry / sweep / clear); read from Unity job worker threads via
-        /// TryGetPose, which is safe because ticks and draws do not overlap and the count
-        /// guard below keeps the common case off the bucket chain entirely.</summary>
+        // Ticks update clips on the main thread. The loader can clear them
+        // between games while tick and draw workers are idle.
         private static readonly Dictionary<int, Clip> clips = new Dictionary<int, Clip>();
 
         private static readonly List<int> tmpExpired = new List<int>();

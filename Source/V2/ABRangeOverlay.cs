@@ -117,9 +117,19 @@ namespace AsAboveSoBelow
                 + cellsTested + " belowCells=" + belowCells + " truncated=" + truncated;
         }
 
+        internal static void ForgetMap(Map map)
+        {
+            if (map == null || cachedMap == map)
+            {
+                Invalidate();
+            }
+        }
+
         public static void Invalidate()
         {
             cachedMap = null;
+            cachedVerb = null;
+            cachedJumper = null;
             cachedTick = int.MinValue;
             cachedFrame = int.MinValue;
         }

@@ -331,7 +331,7 @@ namespace AsAboveSoBelow
         }
 
         [ThreadStatic]
-        private static HashSet<Thing> drawnThisPass;
+        private static Stack<HashSet<Thing>> freeDrawSets;
 
         /// <summary>
         /// ⚠ COMBAT EXTENDED ROUNDS ABOVE THE VIEWED BAND ARE FOUND, NOT REMEMBERED. Any CE
@@ -341,7 +341,7 @@ namespace AsAboveSoBelow
         /// only), so they are picked up here each frame from the map's projectile list and
         /// drawn through the same open-column rule as registered rounds.
         /// </summary>
-        private static void DrawUnregisteredAbove(Map map, ABBandMap bands, int viewBand)
+        private static void DrawUnregisteredAbove(Map map, ABBandMap bands, int viewBand, HashSet<Thing> drawnThisPass)
         {
             Type ce = ABCECompat.ProjectileCE;
             if (ce == null || viewBand >= bands.bandCount - 1)
@@ -399,12 +399,32 @@ namespace AsAboveSoBelow
 
         private static void DrawProjectiles(Map map, ABBandMap bands, int viewBand)
         {
-            (drawnThisPass ?? (drawnThisPass = new HashSet<Thing>())).Clear();
             if (!live.TryGetValue(map, out List<Live> list) || list.Count == 0)
             {
-                DrawUnregisteredAbove(map, bands, viewBand);
+                DrawUnregisteredAbove(map, bands, viewBand, null);
                 return;
             }
+
+            // A nested draw needs its own set. Keep ours through the second pass, then
+            // drop the projectiles here, on the drawing thread, even if a draw throws.
+            var pool = freeDrawSets ??= new Stack<HashSet<Thing>>();
+            if (!pool.TryPop(out var drawn))
+                drawn = new HashSet<Thing>();
+            try
+            {
+                DrawRegistered(map, bands, viewBand, list, drawn);
+                DrawUnregisteredAbove(map, bands, viewBand, drawn);
+            }
+            finally
+            {
+                drawn.Clear();
+                pool.Push(drawn);
+            }
+        }
+
+        private static void DrawRegistered(Map map, ABBandMap bands, int viewBand,
+            List<Live> list, HashSet<Thing> drawnThisPass)
+        {
             int slot = bands.Slot;
             for (int i = list.Count - 1; i >= 0; i--)
             {
@@ -467,7 +487,6 @@ namespace AsAboveSoBelow
                     list.RemoveAt(i);
                 }
             }
-            DrawUnregisteredAbove(map, bands, viewBand);
         }
 
         /// <summary>All three phases: a thing culled from the camera's view rect never gets

@@ -98,13 +98,8 @@ namespace AsAboveSoBelow
         // of levels is describing the ONE map it thinks it is decorating, and that map is the
         // one the player starts on.
         //
-        // ⚠ THE WINDOW IS DEFINED BY THE TICK CLOCK, NOT BY A FLAG SOMEONE HAS TO CLEAR.
-        // `LongEventHandler.ExecuteWhenFinished` callbacks - VEF's `DoMapSpawns` and every
-        // other decorator riding that pattern - all run after generation and before the map
-        // has ticked once. Arming with the current tick and treating the window as open only
-        // while `TicksGame` still equals it makes the window close BY ITSELF the moment the
-        // map comes alive. There is no disarm call to forget, no MapComponentTick to pay for
-        // every tick of every game, and a load (which never arms) can never reopen it.
+        // Deferred decorators run after generation. Keep the window open for that
+        // map and tick, even through game finalization. Release it on teardown.
         //
         // ⚠ AND IT IS GATED ON FACTION AS WELL AS ON TIME. A brand new colony sits paused at
         // tick 0, so the window can stay open for as long as the player looks around before
@@ -126,13 +121,18 @@ namespace AsAboveSoBelow
         // `IsLooseDecoration` says yes to every single block. Measured at run #46: 18,075
         // basement rocks relocated onto the surface band, which was left with 512 open cells
         // out of 36,100 and no standable start cell at all.
-        //
-        // The map reference is the fix: a tick number identifies WHEN, and we also need
-        // WHICH. Held as a plain reference, replaced on every arm and never read after the
-        // window closes, so it cannot pin a dead map alive for any meaningful time.
         private static int decorWindowTick = int.MinValue;
 
         private static Map decorWindowMap;
+
+        internal static void ForgetWindow(Map map)
+        {
+            if (map == null || ReferenceEquals(map, decorWindowMap))
+            {
+                decorWindowMap = null;
+                decorWindowTick = int.MinValue;
+            }
+        }
 
         internal static void ArmDecorationWindow(Map map)
         {

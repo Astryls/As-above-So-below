@@ -127,6 +127,12 @@ public static class ProgressRendererCompat
         }
     }
 
+    internal static void ForgetMap(Map map)
+    {
+        if (pinnedMap != null && (map == null || pinnedMap == map))
+            Release();
+    }
+
     private static void Release()
     {
         pinnedMap = null;

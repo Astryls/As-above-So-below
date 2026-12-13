@@ -120,14 +120,16 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        /// <summary>Recover the band layout from a map's dimensions alone - see the preview
-        /// note in TryPendingSurfaceRect. Requires the current level plan to be the one the
-        /// size was built from, which for a preview is true by construction.</summary>
-        /// <summary>⚠ TEMPORARY DIAGNOSTIC (w18): the inference is what a MAP PREVIEW relies
-        /// on, and it is silent about WHY it declined. Logged once per map (reference
-        /// compare, no allocation) so a preview generation reports the size it actually
-        /// received exactly once instead of once per genstep patch.</summary>
+        // Suppress repeated layout diagnostics for the same map.
         private static Map inferLoggedFor;
+
+        internal static void ForgetDiagnostic(Map map)
+        {
+            if (map == null || inferLoggedFor == map)
+            {
+                inferLoggedFor = null;
+            }
+        }
 
         internal static bool TryInferredSurfaceRect(Map map, out CellRect surface, out int slot)
         {
@@ -325,11 +327,15 @@ namespace AsAboveSoBelow
                 {
                     Log.Error("[As above, So below] V2: band carve failed: " + ex);
                 }
-                finally
-                {
-                    carved = false;
-                    carveMs = 0.0;
-                }
+            }
+
+            // The post-init fallback can still replay the steps after an in-window fault.
+            private static void Finalizer()
+            {
+                pending = null;
+                carved = false;
+                carveMs = 0.0;
+                ABBandDressing.ClearGeneration();
             }
         }
 
@@ -384,7 +390,8 @@ namespace AsAboveSoBelow
         {
             private static void Prefix(IEnumerable<GenStepWithParams> genStepDefs)
             {
-                ABBandDressing.CaptureSteps(genStepDefs);
+                if (pending != null)
+                    ABBandDressing.CaptureSteps(genStepDefs);
             }
 
             private static void Postfix(Map map)
@@ -703,6 +710,8 @@ namespace AsAboveSoBelow
             }
             finally
             {
+                // The sky generators can register callbacks before dressing is reached.
+                ABBandDressing.ClearFloraFallbacks();
                 CarvingMap = previousMap;
                 ABSkySync.Suspended = wasSuspended;
             }
