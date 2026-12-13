@@ -8,116 +8,20 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// Keeps the band ABOVE in step with what the player builds below.
-    ///
-    /// THE REGRESSION THIS FIXES. The sky band's terrain was computed exactly once, during
-    /// map generation (ABSkyBandGen), and never again. `AB_RoofSurface` was written in only
-    /// two places in the whole codebase - that generator and Building_ABStairs2.CarveLanding
-    /// - so anything the player built afterwards was invisible to the level above:
-    ///   * roof a room after generation and it never appeared from the sky (BUG2);
-    ///   * build a wall and there was still only open air above it, so a wall could not be
-    ///     stacked on a wall (BUG3).
-    /// V1 had this system and it was not carried into V2; this file is its V2 rebuild.
-    /// (ABGuard's `RoofSync` switch, originally a V1 orphan, is now THIS FILE's kill
-    /// switch - all of its consumers are below. An earlier version of this sentence
-    /// called the switch "unused", which became false the moment this file adopted it:
-    /// left uncorrected, a cleanup pass trusting the comment would have deleted a LIVE
-    /// guard. False comments outlive their truth window; date them or delete them.)
-    ///
-    /// THE RULE, in precedence order, applied to the cell one Slot above `below`:
-    ///   1. constructed or thin rock roof below -> a rooftop (buildable AND walkable):
-    ///      a thin rock rooftop over thin rock, AB_RoofSurface over a built roof (#68)
-    ///   2. natural roof below        -> a mountain top (mountain mass)
-    ///   Thin rock rooftops and mountain tops are per-rock (ABRockTops): the rock is picked
-    ///   from the column below when the cell is written and never changes after.
-    ///   3. roof-holding edifice below -> AB_WallTop    (buildable, NOT walkable): walls,
-    ///      doors, columns, natural rock - things a structure can stand on
-    ///   4. otherwise                 -> AB_OpenAir
-    ///
-    /// ⚠ ROOF BEATS EDIFICE - BOTH KINDS OF ROOF. Getting that only half right is the
-    /// whole of §21, the "fog and rocks come back on reload" bug. Testing the edifice first
-    /// gave every wall a non-walkable ledge even when the building it belonged to was fully
-    /// roofed - so a finished, roofed structure had walkable rooftop over its interior and
-    /// impassable strips along all four walls, which is not a roof anyone can use. That was
-    /// fixed for CONSTRUCTED roofs and the identical argument was never carried to NATURAL
-    /// ones: undug rock is an impassable edifice under a natural roof, so the edifice rule
-    /// shadowed the natural-roof rule and EVERY cell above unmined surface rock resolved to
-    /// AB_WallTop instead of AB_MountainTop.
-    ///
-    /// ⚠ THAT ONE SWAP HAS THREE VISIBLE CONSEQUENCES, because AB_WallTop is dontRender,
-    /// ShowsBelow-true and Impassable while AB_MountainTop is opaque, solid and Standable:
-    ///   * the sky band's mountain mass turns SEE-THROUGH and shows the surface's fog through
-    ///     it - a mountain-shaped fog blob over open sky ground;
-    ///   * that same mass silently stops being walkable;
-    ///   * §24b's mass rendering has nothing left to draw.
-    /// A roof is a continuous surface INCLUDING the walls it rests on, and a mountain is the
-    /// roof of its own rock. AB_WallTop is only for roof-holding things with NO roof over
-    /// them: a free-standing wall, or the outer ring of an unroofed compound.
-    ///
-    /// ⚠ ONLY DERIVED CELLS ARE TOUCHED. The sky band also holds generated mountain and
-    /// plateau terrain and any floor the player has laid up there, none of which is a
-    /// function of the level below. Writing those would erase a player's work and dissolve
-    /// the generated summit, so a cell is only ever rewritten when it currently holds one
-    /// of the terrains this system owns.
-    ///
-    /// ⚠ AB_MountainTop IS NOT ONE OF THEM ANY MORE. The sky band's OWN mass is
-    /// AB_MountainTop terrain (ABSkyBandGen KindLedge / KindWall) - the band's own mountain,
-    /// not a mirror of anything beneath it, and a KindLedge cell carries no edifice and no
-    /// roof to identify it by. While it was writable, mining a surface rock deleted the
-    /// summit standing above it. The rule is now one-way: this system may CREATE
-    /// AB_MountainTop over a cell that gains a natural roof, and may never overwrite one.
-    ///
-    /// ⚠ AND IT NEVER DISSOLVES GROUND OUT FROM UNDER SOMETHING STANDING ON IT. A stair
-    /// landing is a platform Building_ABStairs2.CarveLanding carves into the sky band. It is
-    /// AB_RoofSurface, so it is writable, but it is NOT derived from the cell below - and
-    /// the cell below it is an unroofed door, which resolves to AB_OpenAir. So the landing
-    /// survived exactly until the next sync on that column and then became open air with the
-    /// link still standing in it, which is what put the LEVEL BELOW'S stairwell on screen on
-    /// top of the sky one: two stairwell sprites in one cell, and because up-art and
-    /// down-art are vertical mirrors of each other, the report was "stair textures invert
-    /// and start doubly".
-    ///
-    /// EVENT-DRIVEN, NOT SCANNED. A banded map is 3x the cells and this codebase has been
-    /// bitten repeatedly by per-frame sweeps, so nothing here polls: the two hooks fire on
-    /// the exact events that can change the answer (a roof written, an edifice registered or
-    /// removed) and each one touches a handful of cells.
-    ///
-    /// ⚠ BUT ONE OF THOSE EVENTS FIRES FOR THE WHOLE MAP, ON EVERY LOAD, AND THAT IS WHY
-    /// BOTH BUGS ABOVE WERE RELOAD-ONLY. Building.SpawnSetup calls edificeGrid.Register
-    /// unconditionally - `respawningAfterLoad` is not consulted - so Map.FinalizeLoading
-    /// re-registers every building on the map, including every compressed Mineable, and this
-    /// system re-derives the entire sky band from scratch. Anything the generator or
-    /// CarveLanding wrote that this resolver would not reproduce is silently overwritten at
-    /// that moment and then saved. An event hook that looks incremental is a FULL SWEEP on
-    /// the load path; assume it and make the resolver agree with the generator. (That sweep
-    /// is now replayed once at Map.FinalizeInit, after everything has respawned - see
-    /// deferringMap.)
+    /// Roof and edifice changes update derived terrain one band above. Roofs take
+    /// priority over unroofed supports. Generated mountain terrain stays independent.
+    /// Load replays the requested cells once the saved buildings have respawned.
     /// </summary>
     public static class ABSkySync
     {
-        /// <summary>
-        /// Suspended during the band carve, and the generation profiler is why.
-        ///
-        /// The carve performs ~36k rock spawns, ~47k destroys and tens of thousands of
-        /// SetRoof calls in one burst - and every one of them fired these postfixes. Each
-        /// sync resolves the band component, does band math and reads grids, which is
-        /// nothing per call and seconds in aggregate (the phase profile showed FillRock at
-        /// 9,038 ms for work vanilla's RocksFromGrid does in ~300 ms - per-op patch
-        /// overhead, not engine cost). Every one of those syncs is REDUNDANT during the
-        /// carve: ABSkyBandGen derives the sky band's terrain itself, from final post-carve
-        /// state, immediately afterwards.
-        ///
-        /// Set/cleared in a try/finally by ABBandedGeneration.Carve only. Normal play never
-        /// suspends - event-driven sync is exactly right at play-time rates.
-        /// </summary>
+        // Skip per-cell sync during structure relocation and the bottom-up band carve.
         internal static bool Suspended;
 
         /// <summary>Terrains this system may OVERWRITE. Anything else in a sky cell was put
         /// there by the generator or the player and is left strictly alone.
         ///
         /// AB_MountainTop is deliberately absent even though Resolve can still return it:
-        /// see the one-way rule in the class comment. It is the band's own mass, and there
-        /// is no way to tell a generated ledge apart from a derived one by terrain.</summary>
+        /// a generated ledge is indistinguishable from a derived one by terrain.</summary>
         private static bool IsDerived(TerrainDef t)
         {
             return t != null
@@ -142,9 +46,7 @@ namespace AsAboveSoBelow
         /// terrain with no top layer to strip. The player was left with a rooftop floating
         /// over a room with no roof and no way to delete it.
         ///
-        /// Reading the UNDER layer when there is one restores the rule the class comment
-        /// always claimed: a sky cell is derived from the cell below, and laying a floor on
-        /// it is decoration on top of that, not a change of ownership.
+        /// The underlying support remains derived when the player lays a floor on it.
         /// </summary>
         internal static TerrainDef DerivedLayerAt(TerrainGrid grid, IntVec3 c)
         {
@@ -186,11 +88,8 @@ namespace AsAboveSoBelow
         /// <summary>True when the sky cell carries structure of its OWN, so re-deriving it
         /// from the level below would pull the ground out from under something.
         ///
-        /// Covers three cases with one test each: the band's own KindWall mass (a real rock
-        /// edifice under a natural roof), anything the player has built or roofed up here,
-        /// and a link's own footprint (Building_ABStairs2 is a Building_Door, hence an
-        /// edifice). The landing APRON around a link has neither, so it gets its own test in
-        /// SyncAbove - kept separate because that one costs a small scan.</summary>
+        /// A roof or edifice protects the cell, including a stair footprint.
+        /// SyncAbove still permits a walkable rooftop to change kind under a structure.</summary>
         private static bool CarriesOwnStructure(Map map, IntVec3 target)
         {
             return map.roofGrid.RoofAt(target) != null || target.GetEdifice(map) != null;
@@ -228,8 +127,8 @@ namespace AsAboveSoBelow
         /// and the cells whose sync was asked for meanwhile.
         ///
         /// ⚠ WHY LOAD MUST WAIT (issue #21, "stacked wall stands on open air after reload").
-        /// FinalizeLoading respawns buildings one at a time, and every EdificeGrid.Register
-        /// syncs the 3x3 around the building (SyncRectFor). So the first wall of a run to
+        /// FinalizeLoading respawns buildings one at a time. Registering a wall requests
+        /// sync for its footprint and neighbours (SyncRectFor). So the first wall of a run to
         /// come back re-derives the cells above its NEIGHBOURS while their walls are still
         /// unspawned: each resolves to AB_OpenAir and is written, stripping any floor laid
         /// there. When the neighbour's own wall registers a moment later the cell above is
@@ -275,10 +174,65 @@ namespace AsAboveSoBelow
             }
         }
 
+        // Keep dressing separate from the load queue. During the carve even a
+        // transient replacement must wait until the last dressing scope has closed.
+        private static Action<Map, IntVec3> recordDressingChange;
+
+        internal static void DressWithDeferredSync(Map map, ABBandMap bands)
+        {
+            var cells = new SortedSet<int>();
+            void Record(Map source, IntVec3 cell)
+            {
+                if (source != map || !cell.InBounds(map) || !ABGuard.On(ABGuard.RoofSync))
+                {
+                    return;
+                }
+                int band = bands.BandOf(cell);
+                if (band > bands.surfaceBand && bands.BandExists(band + 1) && !bands.InGutter(cell))
+                {
+                    cells.Add(map.cellIndices.CellToIndex(cell));
+                }
+            }
+
+            var previous = recordDressingChange;
+            try
+            {
+                recordDressingChange = Record;
+                ABBandDressing.Dress(map, bands);
+            }
+            finally
+            {
+                recordDressingChange = previous;
+                // Keep the carve suspended even during replay. Only the recorded
+                // indices may bypass suspension, and an active load still owns its queue.
+                try
+                {
+                    foreach (int index in cells)
+                    {
+                        SyncOrDefer(map, map.cellIndices.IndexToCell(index));
+                    }
+                }
+                catch (Exception e)
+                {
+                    ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky sync after band dressing");
+                }
+            }
+        }
+
         /// <summary>Recompute the cell directly above <paramref name="below"/>.</summary>
         public static void SyncAbove(Map map, IntVec3 below)
         {
-            if (Suspended || map == null || !ABGuard.On(ABGuard.RoofSync))
+            if (Suspended)
+            {
+                recordDressingChange?.Invoke(map, below);
+                return;
+            }
+            SyncOrDefer(map, below);
+        }
+
+        private static void SyncOrDefer(Map map, IntVec3 below)
+        {
+            if (map == null || !ABGuard.On(ABGuard.RoofSync))
             {
                 return;
             }
@@ -352,8 +306,8 @@ namespace AsAboveSoBelow
         /// not edifices (conduits, furniture - edifices were already caught by
         /// CarriesOwnStructure). Items do not block: a stack on open air is odd but
         /// haulable, and blocking on items would let one forgotten chunk pin a platform
-        /// forever. Runs only on the solid -> open-air transition, never on the load
-        /// sweep's common path.</summary>
+        /// forever. Runs only on the solid -> open-air transition, never on the common
+        /// load path.</summary>
         internal static Thing RooftopOccupant(Map map, IntVec3 target)
         {
             System.Collections.Generic.List<Thing> things =
@@ -379,10 +333,9 @@ namespace AsAboveSoBelow
         private static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current)
         {
             RoofDef roofDef = map.roofGrid.RoofAt(below);
-            bool flag = ABOrbitRules.ProjectsUpperLevel(map, below);
             if (IsRooftopRoof(roofDef))
             {
-                if (!flag)
+                if (!ABOrbitRules.ProjectsUpperLevel(map, below))
                 {
                     return ABDefOf.AB_OpenAir;
                 }
@@ -401,7 +354,7 @@ namespace AsAboveSoBelow
 
             if (roofDef != null)
             {
-                if (flag && ABSkyBandGen.PregenRoofOver(map, below))
+                if (ABOrbitRules.ProjectsUpperLevel(map, below) && ABSkyBandGen.PregenRoofOver(map, below))
                 {
                     return ABDefOf.AB_RoofSurface;
                 }
@@ -409,18 +362,16 @@ namespace AsAboveSoBelow
                 return ABRockTops.MountainTopOf(LiveRock(map, below));
             }
 
-            // ⚠ ROOF-HOLDING ONLY, NOT EVERY IMPASSABLE BUILDING (#21 follow-up). Any
-            // impassable edifice used to qualify, so the top of a nutrient paste dispenser,
-            // a geothermal generator or a ship part became a wall top and a wall could be
-            // built on it. A wall top is the top of a roof-holding edifice,
-            // such as an unroofed wall, door, column or natural rock.
-            Building edifice = below.GetEdifice(map);
-            if (flag && edifice != null && edifice.def != null && edifice.def.holdsRoof)
-            {
-                return ABDefOf.AB_WallTop;
-            }
+            return UnroofedTerrain(map, below);
+        }
 
-            return ABDefOf.AB_OpenAir;
+        // Only roof holders support a stacked wall (#21). Impassability alone would
+        // also admit buildings such as nutrient paste dispensers.
+        internal static TerrainDef UnroofedTerrain(Map map, IntVec3 below)
+        {
+            return below.GetEdificeSafe(map)?.def?.holdsRoof == true && ABOrbitRules.ProjectsUpperLevel(map, below)
+                ? ABDefOf.AB_WallTop
+                : ABDefOf.AB_OpenAir;
         }
 
         /// <summary>The rock of a top written in play: the rock in the column below, else the
@@ -528,7 +479,8 @@ namespace AsAboveSoBelow
         internal static CellRect SyncRectFor(Building ed)
         {
             CellRect result = ed.OccupiedRect();
-            if (ed.def == null || ed.def.mineable || (ed.def.building != null && ed.def.building.isNaturalRock))
+            // Dressing records only the cells whose edifice actually changed.
+            if (Suspended || ed.def == null || ed.def.mineable || (ed.def.building != null && ed.def.building.isNaturalRock))
             {
                 return result;
             }
@@ -560,10 +512,7 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>Walls and other impassable edifices appearing. Registering with the edifice
-    /// grid is what actually makes a cell impassable, so it is a truer trigger than
-    /// SpawnSetup - it fires for every path a building can arrive by, including replacement
-    /// and load.</summary>
+    /// <summary>Recheck the footprint after registration, including when respawning on load.</summary>
     [HarmonyPatch(typeof(EdificeGrid), nameof(EdificeGrid.Register))]
     public static class Patch_EdificeGrid_ABRegister
     {
@@ -586,9 +535,6 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>...and going away again. Runs as a POSTFIX so the grid has already been
-    /// cleared - a prefix would still see the wall and re-derive AB_WallTop, leaving a
-    /// phantom ledge above a wall that no longer exists.</summary>
     /// <summary>Defers sky sync while a loaded map respawns its things; see
     /// ABSkySync.deferringMap. The finalizer flushes even if loading threw, so a failed
     /// load can never leave sync switched off for the rest of the session.</summary>
@@ -632,6 +578,7 @@ namespace AsAboveSoBelow
         }
     }
 
+    // Run after the grid has cleared the old footprint so a removed support is gone.
     [HarmonyPatch(typeof(EdificeGrid), nameof(EdificeGrid.DeRegister))]
     public static class Patch_EdificeGrid_ABDeRegister
     {

@@ -39,7 +39,7 @@ using Verse.AI.Group;
 // in the "rim-census" event), so an unfixed build reaches the reload and takes its screenshots. "shots" lists
 // upper-floor camera positions as "x:z:size" separated by ";"; without it the scenario frames the first rim cell it
 // found painted over. Screenshots go to the run's output folder.
-public sealed class MountainRimFixture : FixtureProvider
+public class MountainRimFixture : FixtureProvider
 {
     public override FixtureContract Contract => new FixtureContract
     {
@@ -63,6 +63,12 @@ public sealed class MountainRimFixture : FixtureProvider
 
     static int Width(Context c) => int.Parse(c.Parameter("width", "126"));
 
+    protected virtual void ConfigureLevels(Context c)
+    {
+        ABMod.Settings.upperLevels = 1;
+        ABMod.Settings.lowerLevels = 1;
+    }
+
     public override void Setup(Context c)
     {
         var settings = ABMod.Settings;
@@ -77,8 +83,7 @@ public sealed class MountainRimFixture : FixtureProvider
             settings.multiLevel = old;
         }
         Map placeholder = c.Map;
-        settings.upperLevels = 1;
-        settings.lowerLevels = 1;
+        ConfigureLevels(c);
 
         var biome = c.Def<BiomeDef>(c.Parameter("biome", "TemperateForest"));
         var wanted = (Hilliness)Enum.Parse(typeof(Hilliness), c.Parameter("hilliness", "Mountainous"));

@@ -202,8 +202,8 @@ namespace AsAboveSoBelow
             }
             GroupContiguous(candidates);
 
-            // Per-op sky sync is waste here for the same reason it is during the carve:
-            // ABSkyBandGen rebuilds every sky band from final state immediately after.
+            // The sky passes will read the relocated structures during the carve.
+            bool wasSuspended = ABSkySync.Suspended;
             ABSkySync.Suspended = true;
             try
             {
@@ -211,7 +211,7 @@ namespace AsAboveSoBelow
             }
             finally
             {
-                ABSkySync.Suspended = false;
+                ABSkySync.Suspended = wasSuspended;
             }
         }
 
