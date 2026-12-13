@@ -151,7 +151,8 @@ using Verse.AI.Group;
 //             was captured with, while panning and while switching between landings with different lowest
 //             floors, with and without the render thread held while the next frame is captured.
 //   media     Screenshots for review (no checks).
-//   perf      Main-thread cost per frame at normal and full zoom-out from +1/+2/+3, for each config in "cfgs":
+//   reference Frozen viewed-only, kept and live comparison. See Tests/StackedReference.md.
+//   perf      Historical moving diagnostic. Callback windows mix frames and maps. Configs in "cfgs":
 //             "kept"/"live" (ABStackedWaylith.Keep), "off" (cache setting off), "norefresh", "refresh" (1 s)
 //             and "fast" (0.25 s). Each view starts with an unmeasured step and the configs take turns going
 //             first. speed=ultrafast measures ticks per second. perfGrabs=N draws N scene grab effects.
@@ -406,7 +407,14 @@ public static class StackedTiming
     }
     public static string presentMode = "", notes = "";
 
-    public static void Install(Context c)
+    public static void Stop()
+    {
+        new Harmony("aasb.stacked-render.timing").UnpatchAll("aasb.stacked-render.timing");
+        installed = false;
+        notes = "";
+    }
+
+    public static void Install(Context c, bool uncap = true)
     {
         if (installed) return;
         installed = true;
@@ -430,7 +438,8 @@ public static class StackedTiming
             }
             TimeFeature("Feature", nameof(PostLower));
             TimeFeature("ViewFeature", nameof(PostView));
-            // Uncapped and without vsync, so frame time is the work and not the display.
+            // Legacy diagnostic only. The platform can still impose FIFO presentation.
+            if (!uncap) { c.Event("timing-installed", new { notes, uncap }); return; }
             Type win = AccessTools.TypeByName("Waylith.EngineWindow");
             Type vs = AccessTools.TypeByName("Waylith.Graphics.VSyncMode");
             AccessTools.Method(win, "SetVSyncMode").Invoke(null, new object[] { Enum.ToObject(vs, 0) });
@@ -494,6 +503,13 @@ public static class StackedDraws
         h.Patch(AccessTools.Method(typeof(DynamicDrawManager), nameof(DynamicDrawManager.DrawDynamicThings)),
             postfix: new HarmonyMethod(typeof(StackedDraws), nameof(Dynamic)));
         h.Patch(AccessTools.Method(typeof(Map), nameof(Map.MapUpdate)), postfix: new HarmonyMethod(typeof(StackedDraws), nameof(AfterMap)));
+    }
+
+    public static void Stop()
+    {
+        inDynamic = null;
+        new Harmony("aasb.stacked-render.draws").UnpatchAll("aasb.stacked-render.draws");
+        installed = false;
     }
 
     static void Dynamic() => inDynamic?.Invoke();
@@ -2634,7 +2650,10 @@ public sealed class StackedRender : Rwtf.Scenario
         string set = c.Parameter("set", "check");
         // uiseam on its own runs on a small band, where the other sets' sites need not fit.
         if (set == "uiseam") Bands(); else FindSites();
-        Rendering(true);
+        if (set == "reference") AddReference();
+        else if (set == "perf") AddPerf();
+        else if (set.Contains("reference") || set.Contains("perf")) throw new ArgumentException("Run reference or perf alone");
+        else Rendering(true);
         if (c.Parameter("keep", "1") == "0") { previousKeep = SW.Keep; SW.Keep = false; }
         if (c.Parameter("shade", "1") == "0") ABStacked.DropShadow = false;
         if (c.Parameter("nosunpatch", "0") == "1")
@@ -2690,7 +2709,6 @@ public sealed class StackedRender : Rwtf.Scenario
         if (set.Contains("away")) AddAway();
         if (set.Contains("order")) AddOrder();
         if (set.Contains("cache")) AddCache();
-        if (set.Contains("perf")) AddPerf();
         if (set.Contains("cull")) AddCull();
         c.Event("steps", steps.Select(s => s.name).ToArray());
         Screen.SetResolution(int.Parse(c.Parameter("screenW", "1920")), int.Parse(c.Parameter("screenH", "1200")), FullScreenMode.Windowed);
@@ -2705,6 +2723,15 @@ public sealed class StackedRender : Rwtf.Scenario
 
     public override bool AdvanceNative(Context c)
     {
+        try { Reference.Callback(); }
+        catch (Reference.Abort)
+        {
+            bool live = !SW.Keep && SW.KeptEntries == 0 && SW.KeptSetsAlive == 0;
+            Teardown(c);
+            Check("mid-block abort restored", live && Reference.Clean && SW.Keep && SW.KeptEntries == 0 && SW.KeptSetsAlive == 0);
+            index++; phase = 0;
+            return false;
+        }
         // Keep the time of day still: lighting and sun shadows must not move between screenshots.
         if (tickAbs != 0) Find.TickManager.gameStartAbsTick += (int)(tickAbs - Find.TickManager.TicksAbs);
         if (index >= steps.Count) return true;
@@ -2798,6 +2825,8 @@ public sealed class StackedRender : Rwtf.Scenario
     public override void Teardown(Context c)
     {
         string set = c.Parameter("set", "");
+        if (set == "reference") Reference.Stop();
+        restorePerf?.Invoke();
         if (set == "scope" || set == "persist") ScopeProbe.Stop();
         if (set == "camera") StackedDraws.inDynamic = null;
         if (previousKeep.HasValue) SW.Keep = previousKeep.Value;
@@ -6804,16 +6833,559 @@ public sealed class StackedRender : Rwtf.Scenario
 
     // ---- perf --------------------------------------------------------------------------------------------
 
+    // Both measurements run alone. Context.Parameter reads RWTF_PARAMETER_* directly.
+    // A misspelling or a switch belonging to another experiment must not label a run.
+    void Options(params string[] extra)
+    {
+        const string prefix = "RWTF_PARAMETER_";
+        var allowed = new HashSet<string>("set scene screenW screenH seed biome hilliness tile width lower upper".Split(' '));
+        allowed.UnionWith(extra);
+        foreach (string key in Environment.GetEnvironmentVariables().Keys)
+            if (key.StartsWith(prefix, StringComparison.Ordinal) && !allowed.Contains(key.Substring(prefix.Length)))
+                throw new ArgumentException("Unused parameter for " + c.Parameter("set") + ": " + key.Substring(prefix.Length));
+    }
+
+    int Number(string key, int fallback, int min, int max)
+    {
+        string value = c.Parameter(key, fallback.ToString());
+        if (!int.TryParse(value, out int n) || value != n.ToString() || n < min || n > max)
+            throw new ArgumentException("Invalid " + key + "=" + value);
+        return n;
+    }
+
+    // AdvanceNative runs after MapUpdate but before capture. Queue changes for the next
+    // target MapUpdate and retain the old owner until its packet has been captured.
+    void AddReference()
+    {
+        string scene = c.Parameter("scene", "busy"), proof = c.Parameter("proof", "0");
+        bool diagnostic = proof != "0", dynamicOnly = proof == "dynamic", sealedView = scene == "sealed";
+        if (diagnostic) Options("proof");
+        else Options("proof", "cycles", "perfFrames");
+        int cycles = diagnostic ? 0 : Number("cycles", 3, 3, 12);
+        int take = diagnostic ? 8 : Number("perfFrames", 60, 30, 240);
+        int warm = diagnostic ? 10 : 45;
+        if (!ABStacked.On || !SW.Keep || !ABMod.Settings.cacheLowerFloors || ups < 3 ||
+            !(scene is "busy" or "court" or "sealed") || !(proof is "0" or "1" or "dynamic") ||
+            (dynamicOnly && scene != "busy") || cycles % 3 != 0)
+            throw new ArgumentException("Unsupported reference scene, proof, cycles, bands or cache state");
+        if (scene != "court") at = b.RectOfBand(s0).CenterCell;
+        int[] floors = diagnostic || sealedView ? new[] { 3 } : new[] { 1, 2, 3 };
+        Add(new StackedStep { name = "reference-build", band = s0 + floors[0], centre = Up(at, floors[0]), size = 24,
+            settle = 150, shot = false, pre = () =>
+            {
+                if (scene == "court") BuildCourt(); else BuildBusy();
+                if (sealedView)
+                {
+                    int filled = 0;
+                    foreach (var p in CellRect.CenteredOn(Up(at, 3), 92, 60))
+                        if (ABBands.ShowsBelow(p.GetTerrain(m))) { m.terrainGrid.SetTerrain(p, TerrainDefOf.WoodPlankFloor); filled++; }
+                    Check("sealed fixture", filled == 196, new { filled });
+                }
+                Hour(12);
+                Reference.Install(this, proof, scene, floors, cycles, warm, take);
+            } });
+        foreach (int floor in floors)
+        {
+            int expected = sealedView ? 0 : floor;
+            void Step(string name, int frames, Action pre, Action post = null, bool shot = false) =>
+                Add(new StackedStep { name = name, band = s0 + floor, centre = Up(at, floor), size = 24,
+                    settle = frames - 1, shot = shot, pre = pre, post = post });
+            Step("idle-" + floor, 30, () => Reference.Idle(Up(at, floor), s0 + floor),
+                () => Check("idle preflight", ABStacked.On && SW.PassCount == 0 && SW.Requests.Count == 0 &&
+                    SW.KeptEntries == 0 && SW.KeptSetsAlive == 0 &&
+                    (!sealedView || !Find.CameraDriver.CurrentViewRect.Cells.Any(p => ABBands.ShowsBelow(p.GetTerrain(m))))));
+            int order = 0;
+            void Block(string mode, int cycle = 0, string fault = "", bool shot = false, bool hold = false)
+            {
+                string name = $"up{floor}-{++order}-{mode}" + (fault == "" ? "" : "-" + fault);
+                var block = new Reference.Block(name, mode, cycle, warm, take, fault == "positive" ? floor : expected, fault, hold);
+                Step(name, warm + take, () => Reference.Next(block), shot: shot);
+            }
+            if (dynamicOnly)
+            {
+                foreach (string mode in new[] { "kept", "dynamic", "kept" }) Block(mode, shot: true);
+            }
+            else if (diagnostic)
+            {
+                foreach (string mode in new[] { "kept", "view", "live", "kept" })
+                {
+                    if (mode == "view" && !sealedView) Block("kept", hold: true);
+                    Block(mode, shot: true);
+                }
+                foreach (string fault in sealedView ? new[] { "shift", "positive" } : new[] { "shift", "silent", "camera", "reuse", "stale" })
+                    Block(fault == "stale" ? "view" : "kept", fault: fault);
+                Block("kept", shot: true);
+            }
+            else
+            {
+                // Every mode occupies each position once per three cycles. Mirror the next square.
+                string[] modes = { "kept", "view", "live" };
+                for (int cycle = 0; cycle < cycles; cycle++)
+                    for (int i = 0; i < modes.Length; i++)
+                        Block(modes[(cycle + (cycle / 3 % 2 == 0 ? i : 2 - i)) % 3], cycle + 1);
+            }
+            Step("drain-" + floor, 20, () => Reference.Next(null), () => Reference.Report(this));
+        }
+        if (proof == "1")
+        {
+            // Throw halfway through a live block. Exercise the real teardown while the last
+            // MapUpdate still has a capture pending. The next step requires normal draws.
+            var abort = new Reference.Block("abort", "live", 0, warm, take, sealedView ? 0 : 3, "abort", false);
+            Add(new StackedStep { name = "abort", band = s0 + 3, centre = Up(at, 3), size = 24, settle = warm + take,
+                shot = false, pre = () => Reference.Next(abort), post = () => Check("abort was injected", false) });
+        }
+        Add(new StackedStep { name = "restored", band = s0 + 3, centre = Up(at, 3), size = 24, settle = 25,
+            shot = diagnostic, pre = () =>
+            {
+                Reference.Stop();
+                Check("reference restored", Reference.Clean && SW.Keep && ABStacked.On && ABMod.Settings.cacheLowerFloors);
+            },
+            post = () => Check("unpatched default draws", ABStacked.On && SW.PassCount == (sealedView ? 0 : 3)
+                && (sealedView || KeptNow() > 0), new { SW.PassCount, SW.KeptUsed, SW.KeptSections }) });
+    }
+
+    static class Reference
+    {
+        public sealed class Abort : Exception { }
+        public sealed record Block(string Name, string Mode, int Cycle, int Warm, int Take, int Expected, string Fault, bool Hold);
+        static readonly Harmony h = new Harmony("test.stacked.reference");
+        static readonly Type feature = AccessTools.Inner(typeof(SW), "Feature"), view = AccessTools.Inner(typeof(SW), "ViewFeature");
+        static readonly Type host = typeof(RimWorldWaylith.Rendering.MapRenderFeature);
+        static readonly Type state = AccessTools.Inner(typeof(SW), "State");
+        static readonly List<Block> blocks = new();
+        static readonly List<Row> rows = new();
+        static StackedRender test;
+        static Block desired, active;
+        static int thread, ordinal, band, tick, abs, width, height, previous = -1, orphan, redirects, composites, recordSkips, idleMaps;
+        static bool diagnostic, savedKeep, draining;
+        static TimeSpeed savedSpeed;
+        static float refresh;
+        static IntVec3 center;
+        static string fingerprint;
+        static Row current;
+        static class Clock
+        {
+            public static long Time => Stopwatch.GetTimestamp();
+            public static long Bytes => GC.GetAllocatedBytesForCurrentThread();
+        }
+        sealed class Row
+        {
+            public Block b;
+            public int n, unity, callback, preceding, end, issueAt, cap, lowerId, hostId, viewId, packet, hostPacket, threadId;
+            public int maps, issues, frames, lowers, hosts, views, requests, requestAt, compositeAt, passes, floors, failed, skipped, viewSkip, reach, drawn, culled, sections, kept, entries, live;
+            public int pawnCount, game, absolute, mapId, bandId;
+            public float x, z, size;
+            public int snapshots, bypassed;
+            public long snapshot, snapshotB;
+            public bool snapshotInLower;
+            public long map, frame, issue, pass, sect, dyn, lower, mapList, viewed, mapB, frameB, issueB, lowerB, hostB, viewB, records, refreshes;
+            public bool same = true, run, lowerPayload, viewPayload, hostPayload, clean, keep, on, camera, marker;
+            public string reason;
+            public int redirect, composite, recordSkips, recorded, scene, retired, disposed, disposedView, floorDraws, reused;
+            public bool overlap, cleared, packetOk;
+            public bool Window => n > b.Warm && n <= b.Warm + b.Take;
+            public bool Inject(string which) => b.Fault == which && n == b.Warm + 1;
+            public void Stamp() => same &= Time.frameCount == unity && Environment.CurrentManagedThreadId == thread;
+            public object Data => new {
+                name = b.Name, mode = b.Mode, cycle = b.Cycle, snapshots, snapshot, snapshotB, snapshotInLower, bypassed, expected = b.Expected, fault = b.Fault, n, Window, unity, callback, preceding, end, issueAt, cap, lowerId, hostId, viewId, packet, hostPacket, threadId,
+                maps, issues, frames, lowers, hosts, views, requests, requestAt, compositeAt, passes, floors, failed, skipped, viewSkip, reach, drawn, culled, sections, kept, entries, live,
+                pawnCount, game, absolute, mapId, bandId, x, z, size, map, frame, issue, pass, sect, dyn, lower, mapList, viewed, mapB, frameB, issueB, lowerB, hostB, viewB, records, refreshes,
+                same, run, lowerPayload, viewPayload, hostPayload, clean, keep, on, camera, marker, reason,
+                redirect, composite, recordSkips, recorded, scene, retired, disposed, disposedView, floorDraws, reused, overlap, cleared, packetOk
+            };
+        }
+
+        static void Hook(Type type, string method, string pre, string post = null, bool proof = false)
+        {
+            HarmonyMethod M(string s) => s == null ? null : new HarmonyMethod(typeof(Reference), s);
+            (proof ? proofHarmony : h).Patch(AccessTools.DeclaredMethod(type, method) ?? throw new MissingMethodException(type.Name, method), M(pre), M(post));
+        }
+        static string Pawns() => string.Join("|", test.m.mapPawns.AllPawnsSpawned.OrderBy(p => p.thingIDNumber)
+            .Select(p => p.thingIDNumber + "@" + p.Position + "/" + p.Rotation.AsInt + "/" + p.CurJobDef?.defName));
+        public static void Install(StackedRender t, string proof, string scene, int[] floors, int cycles, int warm, int take)
+        {
+            test = t;
+            diagnostic = proof != "0";
+            draining = false;
+            fingerprint = null;
+            savedSpeed = Find.TickManager.CurTimeSpeed;
+            savedKeep = SW.Keep;
+            refresh = ABMod.Settings.lowerFloorRefreshSeconds;
+            thread = Environment.CurrentManagedThreadId;
+            Hook(typeof(TickManager), "TickManagerUpdate", nameof(Pause));
+            Hook(typeof(Map), "MapUpdate", nameof(Open), nameof(MapDone));
+            Hook(typeof(ABStacked), "IssueFloors", nameof(Gate), nameof(Issued));
+            Hook(typeof(W.FrameRenderer), "CaptureFrame", nameof(Begin), nameof(Finish));
+            Hook(feature, "CaptureFrame", nameof(Start), nameof(Lower));
+            Hook(host, "CaptureFrame", nameof(Start), nameof(Host));
+            Hook(view, "CaptureFrame", nameof(Start), nameof(View));
+            Hook(typeof(W.MeshDrawSubmission), "CaptureSnapshot", nameof(Start), nameof(Snapshot));
+            if (diagnostic) InstallProof(proof == "dynamic");
+            int proofHooks = proofHarmony.GetPatchedMethods().Count();
+            t.Check("reference hook isolation", h.GetPatchedMethods().Count() == 8 &&
+                proofHooks == (diagnostic ? (proof == "dynamic" ? 8 : 7) : 0));
+            t.c.Event("reference-install", new {
+                proof, proofHooks, scene, floors, cycles, warm, take, thread,
+                frequency = Stopwatch.Frequency, refresh, presentation = StackedTiming.PresentMode(), guard = ABStacked.On
+            });
+        }
+        public static bool Clean => test == null && active == null && desired == null && current == null && !h.GetPatchedMethods().Any() && !proofHarmony.GetPatchedMethods().Any();
+        public static void Stop()
+        {
+            if (test == null) return;
+            desired = active = null; current = null; SW.Keep = savedKeep;
+            Find.TickManager.CurTimeSpeed = savedSpeed;
+            SW.DropKept("reference done");
+            try { proofHarmony.UnpatchAll(proofHarmony.Id); }
+            finally { h.UnpatchAll(h.Id); }
+            test = null;
+            rows.Clear(); blocks.Clear(); packets.Clear(); tracked.Clear(); images.Clear(); sets.Clear();
+        }
+        static void Pause(TickManager __instance) { __instance.CurTimeSpeed = TimeSpeed.Paused; }
+        public static void Idle(IntVec3 target, int targetBand)
+        {
+            center = target;
+            band = targetBand;
+            previous = latestView = -1;
+            orphan = idleMaps = 0;
+            blocks.Clear();
+            rows.Clear();
+            Next(null);
+        }
+        public static void Next(Block b)
+        {
+            if (fingerprint != null)
+                test.Check("frozen at " + (b?.Name ?? "idle"), fingerprint == Pawns() &&
+                    tick == Find.TickManager.TicksGame && abs == Find.TickManager.TicksAbs);
+            if (b != null && blocks.Count == 0)
+            {
+                tick = Find.TickManager.TicksGame; abs = Find.TickManager.TicksAbs; width = Screen.width; height = Screen.height;
+                fingerprint ??= Pawns();
+                redirects = SW.RedirectedFrames; composites = SW.SlotComposites.Sum(); recordSkips = SW.RecordSkips;
+                test.Check("preflight map and gate installed", idleMaps >= 20 && ABStacked.On && SW.PassCount == 0, new { idleMaps, redirects, composites, recordSkips });
+                test.c.Event("reference-lock", new { tick, abs, width, height, fingerprint, map = test.m.uniqueID, x = center.x, z = center.z, band, pawns = test.m.mapPawns.AllPawnsSpawned.Count });
+            }
+            if (b != null) blocks.Add(b);
+            desired = b; draining = b == null;
+            if (draining) SW.DropKept("reference idle");
+        }
+        public static void Callback()
+        {
+            if (current == null) return;
+            if (current.b.Fault == "abort" && current.n == current.b.Warm + current.b.Take / 2) throw new Abort();
+            current.callback = Time.frameCount; current.preceding = previous; current.Stamp();
+        }
+        static void Open(Map __instance)
+        {
+            if (__instance != test.m) return;
+            if (current != null) { current.maps++; orphan++; }
+            if (active != desired)
+            {
+                active = desired; ordinal = 0; SW.Keep = active?.Mode != "live";
+                SW.DropKept("reference change");
+            }
+            if (active == null) { if (draining) idleMaps++; return; }
+            var cam = Find.Camera;
+            var r = current = new Row {
+                b = active, n = ++ordinal, unity = Time.frameCount, maps = 1, threadId = Environment.CurrentManagedThreadId,
+                game = Find.TickManager.TicksGame, absolute = Find.TickManager.TicksAbs, pawnCount = __instance.mapPawns.AllPawnsSpawned.Count,
+                mapId = __instance.uniqueID, bandId = ABBandView.RenderBand(__instance), x = cam.transform.position.x, z = cam.transform.position.z, size = cam.orthographicSize,
+                pass = -ABStacked.TotalPassTicks, sect = -ABStacked.SectionTicks, dyn = -ABStacked.DynamicTicks, failed = -ABStacked.PassFailures,
+                skipped = -SW.Skipped, viewSkip = -SW.ViewSkips, reach = -ABStackedReach.Calls, drawn = -ABStackedCull.DrawnThings,
+                culled = -ABStackedCull.CulledThings, records = -SW.KeptRecords, refreshes = -SW.KeptRefreshes
+            };
+            rows.Add(r);
+            if (r.b.Fault == "stale" && r.n == r.b.Warm + 2) SW.DropKept("after negative");
+            if (r.Inject("reuse")) SW.Keep = false;
+            else SW.Keep = active.Mode != "live";
+            r.keep = SW.Keep;
+            r.camera = Find.CurrentMap == test.m && r.bandId == band && Screen.width == width && Screen.height == height
+                && Mathf.Abs(r.x - center.x - 0.5f) < 0.01f && Mathf.Abs(r.z - center.z - 0.5f) < 0.01f && Mathf.Abs(r.size - 24) < 0.01f;
+            r.mapB = -Clock.Bytes; r.map = -Clock.Time;
+        }
+        static void MapDone(Map __instance)
+        {
+            var r = current;
+            if (__instance != test.m || r == null) return;
+            r.map += Clock.Time; r.mapB += Clock.Bytes; r.Stamp();
+            r.pass += ABStacked.TotalPassTicks; r.sect += ABStacked.SectionTicks; r.dyn += ABStacked.DynamicTicks;
+            r.reach += ABStackedReach.Calls; r.drawn += ABStackedCull.DrawnThings; r.culled += ABStackedCull.CulledThings;
+            r.requests = SW.Requests.Count; r.floors = ABStacked.LastFloors; r.requestAt = SW.RequestFrame; r.compositeAt = ABStacked.CompositeFrame;
+            r.marker = SW.Requests.All(q => q.u1 > q.u0 && q.v1 > q.v0 && q.image.lastUsed == r.unity);
+        }
+        static bool Gate(Map map)
+        {
+            var r = current;
+            if (r == null || map != test.m) return !draining || map != test.m;
+            r.Stamp(); r.issueAt = Time.frameCount; r.issues++;
+            r.run = (r.b.Mode != "view" && !r.Inject("silent")) || r.Inject("stale");
+            r.issueB = -Clock.Bytes; r.issue = -Clock.Time;
+            return r.run;
+        }
+        static void Issued()
+        {
+            var r = current;
+            if (r == null) return;
+            r.issue += Clock.Time; r.issueB += Clock.Bytes; r.Stamp();
+        }
+        static void Begin(in W.FrameTiming timing)
+        {
+            var r = current;
+            if (r == null) return;
+            r.frames++; r.Stamp(); r.cap = timing.FrameNumber;
+            r.frameB = -Clock.Bytes; r.frame = -Clock.Time;
+        }
+        static void Start(out (long t, long a) __state) => __state = (Clock.Time, Clock.Bytes);
+        // The first submission snapshot/sort belongs to the lower feature when present and otherwise
+        // to the host. Time it once and retain both inclusive feature spans.
+        static void Snapshot((long t, long a) __state)
+        {
+            var r = current;
+            if (r == null) return;
+            if (++r.snapshots == 1)
+            {
+                r.snapshot = Clock.Time - __state.t;
+                r.snapshotB = Clock.Bytes - __state.a;
+                r.snapshotInLower = r.lowers == 0;
+            }
+            r.Stamp();
+            // One call from the host, plus a call per active stacked feature.
+            r.same &= r.frames == 1 && r.views == 0 && r.snapshots == r.hosts + 1 + (r.lowers > 0 && r.requests > 0 ? 1 : 0);
+        }
+        static void Lower(in W.FrameTiming timing, object __result, (long t, long a) __state)
+        {
+            var r = current;
+            if (r == null) return;
+            r.lower = Clock.Time - __state.t; r.lowerB = Clock.Bytes - __state.a; r.lowers++; r.lowerId = timing.FrameNumber; r.Stamp();
+            r.lowerPayload = __result != null; r.passes = SW.PassCount; r.kept = SW.KeptUsed; r.sections = SW.KeptSections; r.entries = SW.KeptEntries; r.live = SW.LiveSections;
+        }
+        static void Host(in W.FrameTiming timing, object __result, (long t, long a) __state)
+        {
+            var r = current;
+            if (r == null) return;
+            r.mapList = Clock.Time - __state.t; r.hostB = Clock.Bytes - __state.a; r.hosts++; r.hostId = timing.FrameNumber; r.Stamp();
+            r.hostPayload = __result is W.MeshDrawFrame; r.hostPacket = (__result as W.MeshDrawFrame)?.FrameNumber ?? -1;
+        }
+        static void View(in W.FrameTiming timing, object __result, (long t, long a) __state)
+        {
+            var r = current;
+            if (r == null) return;
+            r.viewed = Clock.Time - __state.t; r.viewB = Clock.Bytes - __state.a; r.views++; r.viewId = timing.FrameNumber; r.Stamp();
+            r.viewPayload = __result != null;
+        }
+        static void Finish(W.RenderFrame __result)
+        {
+            var r = current;
+            if (r == null) return;
+            r.frame += Clock.Time; r.frameB += Clock.Bytes;
+            r.Stamp(); r.end = previous = Time.frameCount; r.packet = __result.Timing.FrameNumber;
+            r.failed += ABStacked.PassFailures; r.skipped += SW.Skipped; r.viewSkip += SW.ViewSkips; r.records += SW.KeptRecords; r.refreshes += SW.KeptRefreshes;
+            r.clean = SW.Requests.Count == 0 && !ABStacked.InPassNow && !SW.OuterCaptureOpen;
+            r.on = ABStacked.On && ABMod.Settings.cacheLowerFloors && ABMod.Settings.lowerFloorRefreshSeconds == refresh;
+            if (r.Inject("shift")) r.lowerId--;
+            if (diagnostic) Track(__result, r);
+            current = null;
+        }
+
+        // Separate proof run. Render-thread counters belong to the actual packet, including
+        // viewed-only frames with no lower payload. Never poll or synchronize the GPU.
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<int, Row> packets = new();
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Row> tracked = new();
+        static readonly HashSet<ABStacked.Image> images = new();
+        static readonly HashSet<object> sets = new();
+        static volatile int latestView = -1;
+        static readonly Harmony proofHarmony = new Harmony("test.stacked.reference.proof");
+        static int lowerIndex, hostIndex, viewIndex;
+        static object Get(object o, string name) => AccessTools.Field(o.GetType(), name).GetValue(o);
+        static System.Collections.IList ListOf(object o, string name) => (System.Collections.IList)Get(o, name);
+        static bool Bypass(ref bool __result)
+        {
+            if (current?.b.Mode != "dynamic") return true;
+            current.bypassed++;
+            __result = true;
+            return false;
+        }
+        static void InstallProof(bool dynamicOnly)
+        {
+            var fr = Waylith.EngineApplication.Instance.FrameRenderer;
+            int Index(Type type) => Enumerable.Range(0, fr.GetFeatureCount()).Single(i => fr.GetFeatureAt(i).GetType() == type);
+            lowerIndex = Index(feature);
+            hostIndex = Index(host);
+            viewIndex = Index(view);
+            if (lowerIndex >= hostIndex || hostIndex >= viewIndex) throw new InvalidOperationException("Unexpected feature order");
+            if (dynamicOnly) Hook(typeof(ABStackedCull), "ReachesOpening", nameof(Bypass), proof: true);
+            Hook(feature, "Build", nameof(Deny), proof: true);
+            Hook(feature, "RecordFloors", null, nameof(Held), proof: true);
+            Hook(typeof(W.FrameRenderer), "RecordFrame", nameof(Record), nameof(Recorded), proof: true);
+            Hook(AccessTools.Inner(host, "MapMainPass"), "RecordScene", nameof(Scene), proof: true);
+            Hook(typeof(W.RenderFrame), "Dispose", nameof(Disposing), nameof(Retired), proof: true);
+            Hook(AccessTools.Inner(typeof(SW), "Payload"), "Dispose", null, nameof(Released), proof: true);
+            Hook(AccessTools.Inner(typeof(SW), "ViewPayload"), "Dispose", null, nameof(ReleasedView), proof: true);
+        }
+        static void Deny()
+        {
+            if (current?.Inject("camera") == true) AccessTools.Field(state, "haveSnapView").SetValue(null, false);
+        }
+        static void Track(W.RenderFrame f, Row r)
+        {
+            object lo = f.GetFeaturePayload(lowerIndex), hi = f.GetFeaturePayload(viewIndex);
+            r.packetOk = f.GetFeaturePayload(hostIndex) is W.MeshDrawFrame m && m.FrameNumber == r.packet && f.GetFeatureActive(hostIndex)
+                && (lo != null) == r.lowerPayload && (hi != null) == r.viewPayload && f.GetFeatureActive(lowerIndex) == (r.passes > 0)
+                && f.GetFeatureActive(viewIndex) == r.viewPayload && ListPending() == 0
+                && AccessTools.Field(state, "prepared").GetValue(null) == null && AccessTools.Field(state, "mapFrame").GetValue(null) == null;
+            if (lo != null)
+            {
+                tracked.Add(lo, r);
+                foreach (ABStacked.Image im in ListOf(lo, "images")) images.Add(im);
+                foreach (object set in ListOf(lo, "kept")) sets.Add(set);
+                r.reused = ListOf(lo, "kept").Count;
+                r.packetOk &= (int)Get(lo, "captureNumber") == r.packet;
+            }
+            if (hi != null) { tracked.Add(hi, r); r.packetOk &= ReferenceEquals(Get(hi, "lower"), lo); }
+            if (!packets.TryAdd(r.packet, r)) orphan++;
+            if (r.b.Mode == "view") latestView = r.packet;
+        }
+        static int ListPending() => ((System.Collections.IList)AccessTools.Field(state, "compositeCmds").GetValue(null)).Count;
+        [ThreadStatic] static Row recording;
+        static void Record(W.RenderFrame frame)
+        {
+            if (!packets.TryGetValue(frame.Timing.FrameNumber, out recording)) return;
+            var r = recording;
+            r.recorded++; r.redirect = -SW.RedirectedFrames; r.composite = -SW.SlotComposites.Sum(); r.recordSkips = -SW.RecordSkips;
+        }
+        static void Scene() { if (recording != null) recording.scene++; }
+        static void Held(object p)
+        {
+            if (!tracked.TryGetValue(p, out var r)) return;
+            r.floorDraws = (int)Get(p, "recorded");
+            if (!r.b.Hold || r.n != r.b.Warm + r.b.Take) return;
+            r.overlap = System.Threading.SpinWait.SpinUntil(() => latestView > r.packet, 250);
+        }
+        static void Recorded()
+        {
+            var r = recording; recording = null;
+            if (r == null) return;
+            r.redirect += SW.RedirectedFrames; r.composite += SW.SlotComposites.Sum(); r.recordSkips += SW.RecordSkips;
+        }
+        static void Released(object __instance)
+        {
+            if (!tracked.TryGetValue(__instance, out var r)) return;
+            r.cleared = ListOf(__instance, "images").Count + ListOf(__instance, "floors").Count + ListOf(__instance, "kept").Count == 0;
+            r.disposed++;
+        }
+        static void ReleasedView(object __instance)
+        {
+            if (tracked.TryGetValue(__instance, out var r)) r.disposedView++;
+        }
+        static void Disposing(W.RenderFrame __instance, out Row __state) => packets.TryRemove(__instance.Timing.FrameNumber, out __state);
+        static void Retired(Row __state) { if (__state != null) System.Threading.Interlocked.Increment(ref __state.retired); }
+
+        static string Reject(Row r, Row prev)
+        {
+            if (!r.same || r.threadId != thread || r.unity != r.callback || r.unity != r.issueAt || r.unity != r.end ||
+                r.packet != r.cap || r.lowerId != r.cap || r.viewId != r.cap || r.hostId != r.cap || r.hostPacket != r.cap ||
+                r.maps != 1 || r.issues != 1 || r.frames != 1 || r.lowers != 1 || r.hosts != 1 || r.views != 1 ||
+                (prev != null && (prev.unity + 1 != r.unity || prev.packet + 1 != r.packet || r.preceding != prev.end))) return "identity";
+            if (!r.on || !r.clean || !r.hostPayload || !r.camera || r.game != tick || r.absolute != abs || r.mapId != test.m.uniqueID ||
+                r.pawnCount != test.m.mapPawns.AllPawnsSpawned.Count || r.map <= 0 || r.frame <= 0 || r.issue < 0 || (r.run && r.issue == 0) || r.lower <= 0 ||
+                r.mapList <= 0 || r.viewed < 0 || (r.viewPayload && r.viewed == 0) || r.sect + r.dyn > r.pass || r.pass > r.issue || r.issue > r.map ||
+                r.lower + r.mapList + r.viewed > r.frame || r.mapB < r.issueB || r.frameB < r.lowerB + r.hostB + r.viewB) return "scope";
+            if (r.snapshots != (r.requests > 0 ? 2 : 1) + (r.viewPayload ? 1 : 0) || r.snapshotInLower != (r.requests > 0) ||
+                r.snapshot <= 0 || r.snapshot > (r.snapshotInLower ? r.lower : r.mapList) ||
+                r.snapshotB < 0 || r.snapshotB > (r.snapshotInLower ? r.lowerB : r.hostB)) return "snapshot";
+            if (r.failed != 0 || r.skipped != 0 || r.viewSkip != 0 || r.recordSkips != 0) return "skip";
+            bool control = r.b.Mode == "view", positive = !control && r.b.Expected > 0;
+            if (control == r.run || r.reach != (control ? 0 : 1)) return "gate";
+            if (r.keep != (r.b.Mode != "live")) return "reuse";
+            if (positive)
+            {
+                if (r.floors != r.b.Expected || r.requests != r.floors || r.passes != r.floors || r.requestAt != r.unity ||
+                    r.compositeAt != r.unity || !r.marker || !r.lowerPayload || !r.viewPayload || r.pass <= 0 || r.sect <= 0 || r.dyn <= 0) return "missing";
+                if (r.keep && r.Window && (r.sections <= 0 || r.kept <= 0 || r.entries <= 0 || diagnostic && r.reused <= 0)) return "reuse";
+                if (!r.keep && (r.sections != 0 || r.kept != 0 || r.entries != 0 || r.records != 0 || r.reused != 0)) return "live";
+            }
+            else if (r.requests != 0 || r.passes != 0 || r.floors != 0 || r.requestAt != -1 || r.compositeAt != -1 || r.lowerPayload || r.viewPayload ||
+                r.sections != 0 || r.kept != 0 || r.entries != 0 || r.records != 0 || r.sect != 0 || r.dyn != 0 || r.drawn != 0 || r.culled != 0 ||
+                (control && r.pass != 0)) return "residue";
+            int wanted = positive ? 1 : 0;
+            if (diagnostic && (!r.packetOk || r.recorded != 1 || r.scene != 1 || r.retired != 1 || r.redirect != wanted || r.composite != wanted ||
+                r.disposed != wanted || r.disposedView != wanted || r.floorDraws != r.passes || (positive && !r.cleared))) return "packet";
+            return "";
+        }
+        public static void Report(StackedRender t)
+        {
+            var c = t.c;
+            t.Check("frozen and complete", fingerprint == Pawns() && orphan == 0 && current == null && active == null && tick == Find.TickManager.TicksGame &&
+                abs == Find.TickManager.TicksAbs && width == Screen.width && height == Screen.height, new { orphan, tick, abs, width, height, total = rows.Count });
+            int wanted = rows.Count(r => r.viewPayload);
+            t.Check("render totals between idle intervals", SW.RedirectedFrames - redirects == wanted && SW.SlotComposites.Sum() - composites == wanted &&
+                SW.RecordSkips == recordSkips && SW.PassCount == 0 && SW.KeptEntries == 0 && SW.Requests.Count == 0 && SW.KeptSetsAlive == 0, new {
+                    wanted, redirects = SW.RedirectedFrames - redirects,
+                    composites = SW.SlotComposites.Sum() - composites, skips = SW.RecordSkips - recordSkips, SW.KeptSetsAlive
+                });
+            if (blocks.Any(b => b.Mode == "dynamic"))
+            {
+                var normal = rows.First(r => r.Window);
+                t.Check("isolated dynamic opening predicate", rows.All(r =>
+                    r.drawn + r.culled == normal.drawn + normal.culled &&
+                    (r.b.Mode == "dynamic" ? r.bypassed > 0 && r.drawn > normal.drawn : r.bypassed == 0 && r.drawn == normal.drawn)),
+                    new { original = normal.drawn, trial = rows.Max(r => r.drawn), bypassed = rows.Sum(r => r.bypassed) });
+            }
+            Row prev = null;
+            foreach (var r in rows) { r.reason = Reject(r, prev); prev = r; }
+            for (int j = 0; j < rows.Count; j += 24) c.Event("reference-rows", rows.Skip(j).Take(24).Select(r => r.Data).ToArray());
+            foreach (var b in blocks)
+            {
+                var all = rows.Where(r => r.b == b).ToArray();
+                var selected = all.Where(r => r.Window).ToArray();
+                string expected = b.Fault switch { "shift" => "identity", "silent" or "stale" => "gate", "positive" => "missing", "camera" => "skip", "reuse" => "reuse", _ => "" };
+                bool Accept(Row r)
+                {
+                    // The first frame after forced live must repopulate the cache before reuse.
+                    if (b.Fault == "reuse" && r.n == b.Warm + 2)
+                        return r.reason == "reuse" && r.keep && r.records > 0 && r.sections == 0 && r.kept > 0;
+                    return r.reason == (b.Fault == "positive" || r.n == b.Warm + 1 ? expected : "");
+                }
+                var bad = all.Where(r => !Accept(r)).ToArray();
+                t.Check("reference " + b.Name, selected.Length == b.Take && bad.Length == 0 && (all.Length == b.Warm + b.Take || diagnostic && all.Length > b.Warm + b.Take)
+                    && (!b.Hold || all.Any(r => r.overlap)), new {
+                        expected, count = all.Length, took = selected.Length, rejected = all.Count(r => r.reason != ""),
+                        bad = bad.Length, first = bad.FirstOrDefault()?.Data, overlap = all.Count(r => r.overlap)
+                    });
+            }
+            if (diagnostic)
+            {
+                int held = sets.Count(s => (int)Get(s, "refs") != 0);
+                t.Check("retired packets and released references", packets.IsEmpty && held == 0 && SW.KeptSetsAlive == 0 &&
+                    images.All(im => im.refs == 0) && ListPending() == 0 && (blocks[0].Expected == 0 || images.Count > 0 && sets.Count > 0),
+                    new { pending = packets.Count, held, images = images.Count, sets = sets.Count, SW.KeptSetsAlive });
+            }
+        }
+    }
+
+    Action restorePerf;
+    static void RequireConfig(string cfg)
+    {
+        if (!(cfg is "kept" or "live" or "off" or "refresh" or "norefresh" or "fast"))
+            throw new ArgumentException("Unknown or obsolete perf config '" + cfg + "'");
+    }
+
     void AddPerf()
     {
+        Options("busy", "cfgs", "views", "cycles", "perfFrames", "speed", "perfGrabs", "uncap");
+        if (!(c.Parameter("scene", "court") is "busy" or "court") || !(c.Parameter("speed", "normal") is "normal" or "ultrafast"))
+            throw new ArgumentException("Unsupported perf scene or speed");
+        int perfGrabs = Number("perfGrabs", 0, 0, 9);
+        Number("busy", 170, 0, 10000);
+        bool uncap = Number("uncap", 1, 0, 1) == 1;
         if (c.Parameter("scene", "") == "busy")
         {
             // The busy scene is centred in the surface band (BuildBusy); the views are set up from it.
             CellRect sb = b.RectOfBand(s0);
             at = new IntVec3(sb.CenterCell.x, 0, sb.CenterCell.z);
         }
-        int frames = int.Parse(c.Parameter("perfFrames", "90"));
-        int cycles = int.Parse(c.Parameter("cycles", "3"));
+        int frames = Number("perfFrames", 90, 1, 100000);
+        int cycles = Number("cycles", 3, 1, 1000);
         string[] cfgs = c.Parameter("cfgs", "kept,live").Split(',');
         string[] views = c.Parameter("views", "s24-up1,s24-up2,s24-up3,s60-up1,s60-up2,s60-up3").Split(',');
         // speed=ultrafast measures ticks per second under load; normal measures main-thread time.
@@ -6828,27 +7400,45 @@ public sealed class StackedRender : Rwtf.Scenario
         int culled0 = 0, shadowOnly0 = 0, drawn0 = 0, thingsCulled0 = 0;
         // Counters a build may not have read as zero.
         long Counter(Type t, string name) => AccessTools.Field(t, name)?.GetValue(null) is long v ? v : 0;
-        // The configuration, by reflection so the same set runs on builds with and without each switch:
-        // "copies"/"stacked" (the stackedRender setting, before 1b), "kept"/"live" (ABStackedWaylith.Keep, 1b),
-        // "off" (the cacheLowerFloors setting off), "norefresh", "refresh" and "fast" (cache on, refresh 0, 1
-        // and 0.25 s). "kept" leaves the cache settings as they are.
-        FieldInfo cacheField = AccessTools.Field(typeof(ABSettings), "cacheLowerFloors");
-        FieldInfo refreshField = AccessTools.Field(typeof(ABSettings), "lowerFloorRefreshSeconds");
+        foreach (string cfg in cfgs) RequireConfig(cfg);
+        if (cfgs.Distinct().Count() != cfgs.Length || views.Distinct().Count() != views.Length || !ABStacked.On || ups < 1)
+            throw new ArgumentException("Duplicate config/view, no upper floor or disabled renderer");
+        foreach (string v in views)
+            if (!System.Text.RegularExpressions.Regex.IsMatch(v, @"\As[1-9][0-9]*(?:\.[0-9]+)?-up(?:0|[1-9][0-9]*)(?:-seam)?\z"))
+                throw new ArgumentException("Malformed perf view " + v);
+        var settings = ABMod.Settings;
+        bool savedCache = settings.cacheLowerFloors, savedKeep = SW.Keep;
+        float savedRefresh = settings.lowerFloorRefreshSeconds;
+        var speedBefore = StackedTiming.speed;
+        int frameRate = Application.targetFrameRate;
+        var frameOverride = Waylith.EngineWindow.TargetFrameRateOverride;
+        var presentation = StackedTiming.PresentMode();
+        if (uncap && !(presentation is "FifoKHR" or "MailboxKHR" or "ImmediateKHR"))
+            throw new InvalidOperationException("Cannot restore " + presentation);
+        restorePerf = () =>
+        {
+            restorePerf = null;
+            settings.cacheLowerFloors = savedCache;
+            settings.lowerFloorRefreshSeconds = savedRefresh;
+            SW.Keep = savedKeep;
+            StackedTiming.speed = speedBefore;
+            SW.DropKept("perf complete");
+            if (uncap)
+            {
+                Waylith.EngineWindow.SetVSyncMode(presentation == "FifoKHR" ? Waylith.Graphics.VSyncMode.VSync :
+                    presentation == "MailboxKHR" ? Waylith.Graphics.VSyncMode.TripleBuffer : Waylith.Graphics.VSyncMode.Off);
+                Application.targetFrameRate = frameRate;
+                Waylith.EngineWindow.TargetFrameRateOverride = frameOverride;
+            }
+            if (perfGrabs > 0) StackedDraws.Stop();
+            StackedTiming.Stop();
+        };
         void Apply(string cf)
         {
-            FieldInfo keep = AccessTools.Field(typeof(ABStackedWaylith), "Keep");
-            keep?.SetValue(null, cf != "live");
-            if (cacheField != null && cf != "kept" && cf != "live")
-            {
-                cacheField.SetValue(ABMod.Settings, cf != "off");
-                refreshField.SetValue(ABMod.Settings, cf == "fast" ? 0.25f : cf == "norefresh" ? 0f : 1f);
-            }
-            MethodInfo set = AccessTools.Method(typeof(ABSettings), "SetStackedRender");
-            if (set != null && (cf == "copies" || cf == "stacked"))
-            {
-                set.Invoke(ABMod.Settings, new object[] { cf != "copies" });
-                LoadedModManager.GetMod<ABMod>().WriteSettings();
-            }
+            SW.Keep = cf != "live";
+            settings.cacheLowerFloors = cf != "off";
+            settings.lowerFloorRefreshSeconds = cf == "fast" ? 0.25f : cf == "norefresh" ? 0f :
+                cf == "kept" || cf == "live" ? savedRefresh : 1f;
         }
         Action<string> start = key =>
         {
@@ -6909,12 +7499,13 @@ public sealed class StackedRender : Rwtf.Scenario
         Add(new StackedStep { name = "perf-build", band = s0, centre = at, size = 13f, settle = 3, shot = false, pre = () =>
         {
             BuildPerfScene();
-            StackedTiming.Install(c);
+            StackedTiming.Install(c, uncap);
+            if (StackedTiming.notes.Length != 0) throw new InvalidOperationException(StackedTiming.notes);
             // perfGrabs=N: N distinct scene grab effects (Tests/TestDefs) drawn around the camera every frame.
-            int perfGrabs = int.Parse(c.Parameter("perfGrabs", "0"));
             if (perfGrabs > 0)
             {
                 var gm = Enumerable.Range(1, perfGrabs).Select(i => DefDatabase<ShaderDef>.GetNamedSilentFail("StackedGrab" + i)).Where(e => e != null).Select(e => new Material(e.Shader)).ToArray();
+                if (gm.Length != perfGrabs) throw new ArgumentException("Missing perfGrabs test shaders");
                 StackedDraws.Install();
                 StackedDraws.inDynamic = () =>
                 {
@@ -6924,11 +7515,10 @@ public sealed class StackedRender : Rwtf.Scenario
                 };
                 c.Event("perf-grabs", new { asked = perfGrabs, made = gm.Length });
             }
-            // uncap=1: no frame rate cap, so the frame time shows the whole frame's cost.
-            if (c.Parameter("uncap", "0") == "1") Application.targetFrameRate = 0;
+            if (uncap) Application.targetFrameRate = 0;
         } });
         if (c.Parameter("scene", "") == "busy")
-            for (int lk = 3; lk >= 0; lk--)
+            for (int lk = Math.Min(3, ups); lk >= 0; lk--)
             {
                 int kk = lk;
                 Add(new StackedStep { name = "perf-look-up" + kk, band = s0 + kk, centre = Up(at, kk), size = 24f, settle = 60, each = () => Walk() });
@@ -6953,6 +7543,7 @@ public sealed class StackedRender : Rwtf.Scenario
                 }
                 if (open > 0 && solid > bestScore) { bestScore = solid; best = new IntVec3(x, 0, band.maxZ - 6); }
             }
+            if (bestScore < 0) throw new ArgumentException("Unavailable seam view " + v);
             c.Event("perf-seam-view", new { view = v, centre = best.ToString(), solidOnTopRow = bestScore });
             return best;
         }
@@ -6960,9 +7551,9 @@ public sealed class StackedRender : Rwtf.Scenario
             foreach (string v in views)
             {
                 string vn = v.EndsWith("-seam") ? v.Substring(0, v.Length - 5) : v;
-                float vsize = float.Parse(vn.Substring(1, vn.IndexOf('-') - 1));
+                float vsize = float.Parse(vn.Substring(1, vn.IndexOf('-') - 1), System.Globalization.CultureInfo.InvariantCulture);
                 int vk = int.Parse(vn.Substring(vn.IndexOf("up") + 2));
-                if (vk > ups) continue;
+                if (vk < 0 || vk > ups || vsize < 1 || vsize > 60) throw new ArgumentException("Unavailable perf view " + v);
                 IntVec3 vc = Centre(v, vk);
                 string first = cfgs[(cy + Array.IndexOf(views, v)) % cfgs.Length];
                 Add(new StackedStep
@@ -6982,7 +7573,13 @@ public sealed class StackedRender : Rwtf.Scenario
                         name = "perf-" + v + "-" + cf + "-" + cy, band = s0 + k, centre = vc, size = size, settle = 30, sample = frames, shot = false,
                         pre = () => { Hour(12); Apply(cc); StackedTiming.speed = speed; },
                         each = () => { if (phase == 1 && frame == 30) start(key); else if (phase == 1 && frame > 30) sample(key); Walk(); },
-                        post = () => StackedTiming.speed = TimeSpeed.Normal,
+                        post = () =>
+                        {
+                            Check("historical perf " + key, ABStacked.On && Find.CurrentMap == m && ABBandView.RenderBand(m) == s0 + k &&
+                                Mathf.Abs(Find.Camera.orthographicSize - size) < 0.01f && SW.Keep == (cc != "live") &&
+                                settings.cacheLowerFloors == (cc != "off"));
+                            StackedTiming.speed = TimeSpeed.Normal;
+                        },
                     });
                 }
             }
@@ -6994,8 +7591,10 @@ public sealed class StackedRender : Rwtf.Scenario
                 double Med(List<double> l) { var s = l.OrderBy(x => x).ToList(); return s.Count == 0 ? 0 : s[s.Count / 2]; }
                 double P95(List<double> l) { var s = l.OrderBy(x => x).ToList(); return s.Count == 0 ? 0 : s[Math.Min(s.Count - 1, (int)(s.Count * 0.95))]; }
                 double P99(List<double> l) { var s = l.OrderBy(x => x).ToList(); return s.Count == 0 ? 0 : s[Math.Min(s.Count - 1, (int)(s.Count * 0.99))]; }
+                Check("historical perf complete", acc.Count == views.Length * cfgs.Length &&
+                    acc.Values.All(samples => samples["frame"].Count == cycles * frames));
                 foreach (var kv in acc)
-                    c.Event("perf", new { view = kv.Key.Split('|')[0], cfg = kv.Key.Split('|')[1], frames = kv.Value["frame"].Count, speed = speed.ToString(),
+                    c.Event("perf", new { scope = "historical moving callback windows", view = kv.Key.Split('|')[0], cfg = kv.Key.Split('|')[1], frames = kv.Value["frame"].Count, speed = speed.ToString(),
                         tps = Math.Round(kv.Value["ticks"].Sum() / (kv.Value["frame"].Sum() / 1000.0), 1),
                         fps = Math.Round(kv.Value["frame"].Count / (kv.Value["frame"].Sum() / 1000.0), 1),
                         median = kv.Value.ToDictionary(x => x.Key, x => Math.Round(Med(x.Value), 3)),
@@ -7006,7 +7605,10 @@ public sealed class StackedRender : Rwtf.Scenario
                         presentMode = StackedTiming.PresentMode(), screen = Screen.width + "x" + Screen.height, pawns = m.mapPawns.AllPawnsSpawned.Count });
                 c.Event("perf-memory", Memory());
                 c.Event("perf-live-layers", AccessTools.Field(typeof(ABStackedWaylith), "LiveLayerDraws")?.GetValue(null));
-                Apply(cfgs.Contains("live") ? "kept" : cfgs.Contains("off") ? "refresh" : "stacked");
+                restorePerf();
+                Check("historical perf restored", settings.cacheLowerFloors == savedCache && SW.Keep == savedKeep &&
+                    settings.lowerFloorRefreshSeconds == savedRefresh && StackedTiming.speed == speedBefore &&
+                    Application.targetFrameRate == frameRate && Waylith.EngineWindow.TargetFrameRateOverride == frameOverride);
             },
         });
     }
