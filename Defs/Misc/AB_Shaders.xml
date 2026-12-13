@@ -78,4 +78,23 @@
       <cullMode>None</cullMode>
     </shaderProgram>
   </ShaderDef>
+
+  <!-- Matches the SunShadow pipeline. Each caster carries its playable-floor limits. -->
+  <ShaderDef>
+    <defName>AB_BandSunShadow</defName>
+    <shaderProgram>
+      <vertexShaderFileName>AB_BandSunShadow.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>AB_BandSunShadow.frag.glsl</fragmentShaderFileName>
+      <useTexture>false</useTexture>
+      <blendMode>MultiplyDestination</blendMode>
+      <depthWrite>false</depthWrite>
+      <stencilEnabled>true</stencilEnabled>
+      <stencilCompare>Greater</stencilCompare>
+      <stencilPassOp>Replace</stencilPassOp>
+      <stencilRef>12</stencilRef>
+      <stencilReadMask>4</stencilReadMask>
+      <stencilWriteMask>12</stencilWriteMask>
+      <renderQueue>3170</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
 </Defs>

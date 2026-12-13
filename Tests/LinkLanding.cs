@@ -4774,6 +4774,30 @@ public sealed class RoutingPortalDelay : LandingCase
         return (Building_ABStairs2)GenSpawn.Spawn(thing, at, Map, Rot4.North);
     }
 
+    private static void CheckTransitPose(Context c, Pawn pawn, string label, MethodInfo drawParms,
+        ABStairAnim.ClipPose pose)
+    {
+        var root = pawn.Position.ToVector3Shifted();
+        var facing = pawn.Rotation;
+        PawnDrawParms Sample(PawnRenderFlags flags) => (PawnDrawParms)drawParms.Invoke(pawn.Drawer.renderer,
+            new object[] { root, 13f, facing, RotDrawMode.Fresh, flags });
+        bool Same(Matrix4x4 a, Matrix4x4 b) => Enumerable.Range(0, 4)
+            .All(i => (a.GetColumn(i) - b.GetColumn(i)).sqrMagnitude < 0.000001f);
+        var neutral = Matrix4x4.TRS(root + pawn.ageTracker.CurLifeStage.bodyDrawOffset,
+            Quaternion.AngleAxis(13f, Vector3.up), Vector3.one);
+        var expected = neutral * Matrix4x4.TRS(new Vector3(pose.offX, 0, pose.offZ),
+            Quaternion.Euler(0, pose.rot, 0), new Vector3(pose.sx, 1, pose.sz));
+        var live = Sample(PawnRenderFlags.None);
+        var portrait = Sample(PawnRenderFlags.Portrait);
+        var cache = Sample(PawnRenderFlags.Cache);
+        c.Check(label + " live draw uses the clip pose and facing",
+            !Same(neutral, expected) && Same(live.matrix, expected)
+            && live.facing == (pose.facing == ABStairAnim.FaceNone ? facing : new Rot4(pose.facing)));
+        c.Check(label + " portrait and cache-bake parameters are neutral",
+            Same(portrait.matrix, neutral) && portrait.facing == facing
+            && Same(cache.matrix, neutral) && cache.facing == facing);
+    }
+
     protected override void Arrange(Context c)
     {
         var map = c.Map;
@@ -4818,11 +4842,14 @@ public sealed class RoutingPortalDelay : LandingCase
         _h.Patch(AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABStairAnim"), "NotifyCarried"),
             prefix: new HarmonyMethod(typeof(RoutingPortalDelay), nameof(ObserveArrival)));
 
+        bool verifyPose = c.Parameter("transitDraw", "0") == "1";
+        MethodInfo drawParms = verifyPose ? AccessTools.DeclaredMethod(typeof(PawnRenderer), "GetDrawParms") : null;
         foreach (var (name, link, expected) in cases)
         {
             var near = link;
             var far = Far(near);
             int t0 = 0;
+            bool sampledEntry = false, sampledEmerge = false;
             IntVec3 start = near.Position + new IntVec3(-3, 0, 3);
             IntVec3 goal = far.Position + new IntVec3(3, 0, -3);
             Do(() =>
@@ -4835,13 +4862,33 @@ public sealed class RoutingPortalDelay : LandingCase
                 _pawn.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, goal));
                 Speed(TimeSpeed.Normal);
             });
-            Until("cross " + name, () => _pawn.Position == goal || Find.TickManager.TicksGame - t0 > 2500, 6000);
+            Until("cross " + name, () =>
+            {
+                if (verifyPose && ABStairAnim.TryGetPose(_pawn, out var pose)
+                    && (Mathf.Abs(pose.offX) + Mathf.Abs(pose.offZ) + Mathf.Abs(pose.rot)
+                        + Mathf.Abs(pose.sx - 1) + Mathf.Abs(pose.sz - 1) > 0.02f))
+                {
+                    if (!sampledEntry && _begun >= 0 && _carried < 0)
+                    {
+                        sampledEntry = true;
+                        CheckTransitPose(c, _pawn, name + " entry", drawParms, pose);
+                    }
+                    if (!sampledEmerge && _carried >= 0)
+                    {
+                        sampledEmerge = true;
+                        CheckTransitPose(c, _pawn, name + " emerge", drawParms, pose);
+                    }
+                }
+                return _pawn.Position == goal || Find.TickManager.TicksGame - t0 > 2500;
+            }, 6000);
             Do(() =>
             {
                 Speed(TimeSpeed.Paused);
                 int held = _begun >= 0 && _carried >= 0 ? _carried - _begun : -1;
                 c.Event("portal-delay", new { link = name, priced = PricedDelay(near), held, begun = _begun, carried = _carried });
                 c.Check(name + ": the colonist crossed and arrived", _pawn.Position == goal, new { at = _pawn.Position.ToString(), goal = goal.ToString() });
+                if (verifyPose)
+                    c.Check(name + " sampled both real crossing phases", sampledEntry && sampledEmerge);
                 int edge = EdgeDelay(map, near, far);
                 c.Check(name + ": the elapsed hold equals the delay on the near -> far edge (" + expected + " ticks)",
                     edge == expected && held >= edge && held <= edge + 1, new { held, edge, priced = PricedDelay(near), expected });

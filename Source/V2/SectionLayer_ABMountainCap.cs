@@ -345,6 +345,7 @@ namespace AsAboveSoBelow
                 bool emitted = false;
                 FillDrops(map);
                 var drops = new CachedDrops(this, map);
+                bool clearCorners = ABStackedWaylith.Check();
                 foreach (IntVec3 cell in section.CellRect)
                 {
                     CapCell kind = Classify(map, bands, cell, drops, out RimSurface surface, out int mask, out ThingDef rock, out Material atlas);
@@ -372,7 +373,8 @@ namespace AsAboveSoBelow
                     // An atlas rim cell: cleared, then the atlas edge tile for this cell's open
                     // sides, its flat interior the rim colour, whatever the cell's surface.
                     bool n = (mask & 1) != 0, e = (mask & 2) != 0, s = (mask & 4) != 0, w = (mask & 8) != 0;
-                    AddQuad(GetSubMesh(ClearMat), cell.x, cell.z, cell.x + 1, cell.z + 1, y);
+                    if (clearCorners)
+                        AddQuad(GetSubMesh(ClearMat), cell.x, cell.z, cell.x + 1, cell.z + 1, y);
                     emitted = true;
                     Material tile = QueueClone(MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask));
                     if (tile == null)

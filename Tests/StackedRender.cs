@@ -59,6 +59,8 @@ using Verse.AI.Group;
 //             the band curtain or an image quad.
 //   shadows   Sun shadows on a lower floor seen through an opening match its direct view at 07, 12 and 17 h,
 //             with walls just outside the opening as casters.
+//   sunseam   Run alone at width 192 and 1280x800 with unclamp=1. Compare both caster bands
+//             across the seam at local 07 and 12 h. Run with keep=0 and wideGutter=1 as controls.
 //   switch    (Odyssey) Torrential rain, then a settings save: the lower floor still shows.
 //   life      Images are released with no opening in view, in planet view, on another map and when the
 //             rendering kill switch is tripped; a resize replaces them. Kept section items are dropped on
@@ -146,6 +148,7 @@ using Verse.AI.Group;
 //   grabs     0 to 9 scene grab points in one frame read the layered picture over an opening and solid ground.
 //   overlap   A portrait bake while the render thread is held in the coverage scope keeps its blend and pixels.
 //   resize    Each frame slot has its own viewed image at every window size, and every slot is composited.
+//   lowergrabs Royalty. Prime red and blue, then check the same invisible pawn directly and through an opening. Run with keep=0 and keep=1.
 //   invis     Real psychic invisibility at a ledge and on solid ground, at 23 h with a lamp on each floor.
 //   frames    A captured lower-floor draw reaches the render thread with the texture, rectangle and tint it
 //             was captured with, while panning and while switching between landings with different lowest
@@ -508,6 +511,7 @@ public static class StackedDraws
     public static void Stop()
     {
         inDynamic = null;
+        afterMap = null;
         new Harmony("aasb.stacked-render.draws").UnpatchAll("aasb.stacked-render.draws");
         installed = false;
     }
@@ -1376,13 +1380,13 @@ public sealed class StackedRender : Rwtf.Scenario
         public sealed class Row
         {
             public string stage, fault, reason;
-            public int frame, unity, refs, targets, partial, abortedItems, passes, draws, injections, recorded, scene, redirects, composites, grabs;
+            public int frame, unity, refs, targets, partial, abortedItems, passes, draws, slices, injections, recorded, scene, redirects, composites, grabs;
             public int retired, viewRetired, slot, recordSkips, skipped, viewSkips, width;
             public bool view, original, restored, empty, overlap, backdrop, targetMatched;
             public System.Numerics.Vector4 background;
             public object Data => new
             {
-                stage, fault, frame, unity, refs, slot, width, targets, targetMatched, partial, abortedItems, passes, draws, injections,
+                stage, fault, frame, unity, refs, slot, width, targets, targetMatched, partial, abortedItems, passes, draws, slices, injections,
                 recorded, scene, redirects, composites, grabs, view, backdrop, original, restored, retired, viewRetired,
                 empty, overlap, skipped, viewSkips, recordSkips, reason
             };
@@ -1407,6 +1411,7 @@ public sealed class StackedRender : Rwtf.Scenario
         [ThreadStatic] static bool makingView;
         [ThreadStatic] static Row record;
         [ThreadStatic] static bool inFloors;
+        [ThreadStatic] static W.MeshDrawFrame lastFloorFrame;
 
         static object Field(object o, string name) => AccessTools.Field(o.GetType(), name).GetValue(o);
         static System.Collections.IList List(object o, string name) => (System.Collections.IList)Field(o, name);
@@ -1582,6 +1587,7 @@ public sealed class StackedRender : Rwtf.Scenario
             __state = null;
             if (record == null) return;
             inFloors = true;
+            lastFloorFrame = null;
             if (record.fault != "renderer" && record.fault != "area") return;
             object second = List(p, "floors")[1];
             FieldInfo field = AccessTools.Field(second.GetType(), record.fault);
@@ -1595,6 +1601,7 @@ public sealed class StackedRender : Rwtf.Scenario
         {
             __state?.Invoke();
             inFloors = false;
+            lastFloorFrame = null;
             if (record?.stage == "held")
             {
                 // Wait between the lower and map passes, outside an open GPU pass.
@@ -1602,7 +1609,15 @@ public sealed class StackedRender : Rwtf.Scenario
                 record.overlap = latest > record.frame;
             }
         }
-        static void Mesh() { if (inFloors) record.draws++; }
+        static void Mesh(W.MeshDrawFrame meshFrame)
+        {
+            if (!inFloors) return;
+            record.slices++;
+            // Scene readers split one floor frame across queue ranges.
+            if (ReferenceEquals(lastFloorFrame, meshFrame)) return;
+            lastFloorFrame = meshFrame;
+            record.draws++;
+        }
         static bool Original(W.MeshDrawFrame map) => map.BackgroundColor == record.background && map.PreserveSceneColor == record.backdrop;
 
         static void Scene(W.MeshDrawFrame meshFrame)
@@ -1690,6 +1705,7 @@ public sealed class StackedRender : Rwtf.Scenario
             public string shutdown;
             public bool done, gatesOk, cameraOk, targetOk, arenaOk, listOk, flagOk, on, cleared, lower, composite, during = true, planLive = true, recursiveSafe, outerSafe;
             public int frame, fired, plans, floors, restores, requests, failures, before, after, captured, seen, warningCount;
+            public int commandsBeforeSecond, marksBeforeSecond, commandsAfterFailure, marksAfterFailure;
             public IReadOnlyList<Thing> floor;
             public int recoveredDraw, recoveredLater;
             public bool single, other, nestedPrefix, repeated, dual;
@@ -1707,7 +1723,8 @@ public sealed class StackedRender : Rwtf.Scenario
                 recursiveSafe, outerSafe, owned, nestedBegins, captured, seen, warningCount, dual, allocated,
                 single, other, nestedPrefix, repeated, before, after, inner, outer, laterDraws, recoveredDraw,
                 recoveredLater, nestedCalls, caught, dead, vetoes, later, registerReal, deregisterReal,
-                registered, vetoKept, absent, same, pinned, preContained, laterClean, queued, resumed
+                registered, vetoKept, absent, same, pinned, preContained, laterClean, queued, resumed,
+                commandsBeforeSecond, marksBeforeSecond, commandsAfterFailure, marksAfterFailure
             };
         }
         public static void Install(StackedRender t)
@@ -1784,6 +1801,8 @@ public sealed class StackedRender : Rwtf.Scenario
             }
             StartWalk(r);
         }
+        static int Pending(string name) => ((Array)Read(state, name)).Cast<System.Collections.IList>().Sum(list => list?.Count ?? 0);
+
         static bool Live() => !Hidden && DebugViewSettings.drawWorldOverlays && Find.PlaySettings.showZones &&
             ReferenceEquals(Find.DesignatorManager.SelectedDesignator, designator) && (int)zone.GetValue(null) == 12345 && (int)power.GetValue(null) == 54321;
         static Exception Leave(bool __state, Exception __exception)
@@ -1804,6 +1823,11 @@ public sealed class StackedRender : Rwtf.Scenario
                 r.flagOk = !(bool)drawing.GetValue(manager);
                 r.on = ABStacked.On; r.requests = SW.Requests.Count;
                 r.cleared = r.requests == 0 && SW.RequestFrame != Time.frameCount && ABStacked.CompositeFrame != Time.frameCount && ((System.Collections.IList)Read(state, "compositeCmds")).Count == 0;
+                if (r.mode == "second")
+                {
+                    r.commandsAfterFailure = Pending("lists");
+                    r.marksAfterFailure = Pending("marks");
+                }
                 if (r.mode == "foreign") r.outerSafe = ABStacked.OuterCaptureSkips == r.before + 1 && r.plans == 0 && r.floors == 0;
                 if (r.failures > 0)
                 {
@@ -1905,6 +1929,13 @@ public sealed class StackedRender : Rwtf.Scenario
             Fault("sections");
             if (r.floors == 2)
             {
+                if (r.mode == "second" && SW.Requests.Count == 1)
+                {
+                    int band = SW.Requests[0].band;
+                    int Count(string name) => ((System.Collections.IList)((Array)Read(state, name)).GetValue(band)).Count;
+                    r.commandsBeforeSecond = Count("lists");
+                    r.marksBeforeSecond = Count("marks");
+                }
                 Fault("second");
                 if (Removing(r) && r.fired == 0) RemoveQueued(r);
             }
@@ -2276,7 +2307,10 @@ public sealed class StackedRender : Rwtf.Scenario
                     new { start = baseline.count, bytes = baseline.bytes, live = live.count, deltaBytes = live.bytes - baseline.bytes, leaks });
                 var rows = ScopeProbe.rows;
                 Check("scope consecutive frames", rows.Count == seq && rows.Select((r, i) => r.frame == rows[0].frame + i).All(x => x));
-                Check("scope warning cooldown", rows.Sum(r => r.warningCount) == 1);
+                int warningsBeforeRearm = rows.Take(persistent ? 2 + hold : rows.Count).Sum(r => r.warningCount);
+                int warningsAfterRearm = persistent ? rows.Skip(2 + hold).Sum(r => r.warningCount) : 0;
+                Check("scope warning cooldown", warningsBeforeRearm == 1 && warningsAfterRearm == (persistent ? 1 : 0),
+                    new { warningsBeforeRearm, warningsAfterRearm });
                 for (int i = 0; i < rows.Count; i++)
                 {
                     var r = rows[i];
@@ -2302,6 +2336,8 @@ public sealed class StackedRender : Rwtf.Scenario
                             "alloc" => r.Complete && r.fired == 1 && r.allocated == 0,
                             "dual" => r.dual && r.fired == 2 && r.Failed,
                             "healthy" => r.Complete,
+                            "second" => r.fired == 1 && r.Failed && r.commandsBeforeSecond > 0
+                                && r.marksBeforeSecond > 0 && r.commandsAfterFailure == 0 && r.marksAfterFailure == 0,
                             "recovered" => r.Complete && (!(rows[i - 1].mode.StartsWith("walk-") || rows[i - 1].mode.StartsWith("remove-")
                                 || (persistent && fault == "nested" && i > 2)) || (r.recoveredDraw == 3 && r.recoveredLater == 3)),
                             "foreign" => r.outerSafe && !r.lower && !r.composite,
@@ -2549,7 +2585,7 @@ public sealed class StackedRender : Rwtf.Scenario
         Step("clip-back");
         if (throwing)
         {
-            Step("exception", "throw", true);
+            Step("exception", "throw", next: true, settle: 0);
             Step("exception-back", next: true);
             Step("refresh", next: true, settle: 0, pre: () => SW.DropKept("atomic-test-refresh"));
             Step("kept-throw", "kept", false, 0);
@@ -2643,17 +2679,64 @@ public sealed class StackedRender : Rwtf.Scenario
         });
     }
 
+    static readonly HashSet<string> StandaloneSets = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "reference", "perf", "scope", "persist", "refusals", "atomic", "camera", "sunseam"
+    };
+
+    static readonly HashSet<string> CombinedSets = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "check", "hidden", "bugs", "edits", "keep", "soak", "inst", "weather",
+        "shadows", "switch", "life", "interact", "glow", "paint", "colour", "settings",
+        "oldsettings", "rim", "outer", "shadowfar", "brackets", "uimarks", "uiseam", "uilayers",
+        "water", "corners", "media", "light", "review", "deep", "bake", "grabs",
+        "overlap", "frames", "resize", "lowergrabs", "invis", "postfx", "probe", "stale", "away",
+        "order", "cache", "cull",
+    };
+
+    static HashSet<string> ParseSets(string requested)
+    {
+        var selected = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string group in requested.Split(','))
+        {
+            if (!StandaloneSets.Contains(group) && !CombinedSets.Contains(group))
+                throw new ArgumentException("Unknown stacked-render set: '" + group + "'");
+            if (!selected.Add(group))
+                throw new ArgumentException("Duplicate stacked-render set: " + group);
+        }
+        if (selected.Count > 1)
+            foreach (string group in selected)
+                if (StandaloneSets.Contains(group))
+                    throw new ArgumentException("Run " + group + " alone");
+        return selected;
+    }
+
+    HashSet<string> selectedSets;
+    bool previousPauseOnLoad;
+
     public override void Setup(Context c)
     {
+        var selected = ParseSets(c.Parameter("set", "check"));
         this.c = c;
+        selectedSets = selected;
+        previousPauseOnLoad = Prefs.PauseOnLoad;
         Prefs.PauseOnLoad = false;
-        string set = c.Parameter("set", "check");
-        // uiseam on its own runs on a small band, where the other sets' sites need not fit.
-        if (set == "uiseam") Bands(); else FindSites();
-        if (set == "reference") AddReference();
-        else if (set == "perf") AddPerf();
-        else if (set.Contains("reference") || set.Contains("perf")) throw new ArgumentException("Run reference or perf alone");
-        else Rendering(true);
+        // Seam fixtures choose their own sites.
+        if (selected.Count == 1 && (selected.Contains("uiseam") || selected.Contains("sunseam"))) Bands(); else FindSites();
+        var manifest = new Dictionary<string, string[]>();
+        void AddGroup(string group, Action add)
+        {
+            if (!selected.Contains(group)) return;
+            int first = steps.Count;
+            add();
+            if (steps.Count == first)
+                throw new InvalidOperationException("No stacked-render steps for " + group);
+            manifest.Add(group, steps.Skip(first).Select(step => step.name).ToArray());
+        }
+
+        AddGroup("reference", AddReference);
+        AddGroup("perf", AddPerf);
+        if (!selected.Contains("reference") && !selected.Contains("perf")) Rendering(true);
         if (c.Parameter("keep", "1") == "0") { previousKeep = SW.Keep; SW.Keep = false; }
         if (c.Parameter("shade", "1") == "0") ABStacked.DropShadow = false;
         if (c.Parameter("nosunpatch", "0") == "1")
@@ -2663,57 +2746,64 @@ public sealed class StackedRender : Rwtf.Scenario
             new Harmony("aasb.stacked-render.nosunpatch").Unpatch(rect, HarmonyPatchType.Prefix, "astryl.asabovesobelow");
             c.Event("nosunpatch", new { left = Harmony.GetPatchInfo(rect)?.Prefixes.Select(x => x.owner).ToArray() });
         }
-        if (set == "scope" || set == "persist") AddScope(set == "persist");
-        if (set == "refusals") AddRefusals();
-        if (set == "atomic") AddAtomic();
-        if (set == "camera") AddCamera();
-        if (set.Contains("check")) AddCheck();
-        if (set.Contains("hidden")) AddHidden();
-        if (set.Contains("bugs")) AddBugs();
-        if (set.Contains("edits")) AddEdits();
-        if (set.Contains("keep")) AddKeep();
-        if (set.Contains("soak")) AddSoak();
-        if (set.Contains("inst")) AddInstanced();
-        if (set.Contains("weather")) AddWeather();
-        if (set.Contains("shadows")) AddShadows();
-        if (set.Contains("switch")) AddSwitch();
-        if (set.Contains("life")) AddLife();
-        if (set.Contains("interact")) AddInteract();
-        if (set.Contains("glow")) AddGlow();
-        if (set.Contains("paint")) AddPaint();
-        if (set.Contains("colour")) AddColour();
-        if (set.Contains("settings")) AddSettingsSave();
-        if (set.Contains("oldsettings")) AddOldSettings();
-        if (set.Contains("rim")) AddRim();
-        if (set.Contains("outer")) AddOuter();
-        if (set.Contains("shadowfar")) AddShadowFar();
-        if (set.Contains("brackets")) AddBrackets();
-        if (set.Contains("uimarks")) AddUiMarks();
-        if (set.Contains("uiseam")) AddUiSeam();
-        if (set.Contains("uilayers")) AddUiLayers();
-        if (set.Contains("water")) AddWater();
-        if (set.Contains("corners")) AddCorners();
-        if (set.Contains("media")) AddMedia();
-        if (set.Contains("light")) AddLight();
-        if (set.Contains("review")) AddReview();
-        if (set.Contains("deep")) AddDeepReview();
-        if (set.Contains("bake")) AddBake();
-        if (set.Contains("grabs")) AddGrabs();
-        if (set.Contains("overlap")) AddOverlap();
-        if (set.Contains("frames")) AddFrames();
-        if (set.Contains("resize")) AddResize();
-        if (set.Contains("invis")) AddRealInvisible();
-        if (set.Contains("postfx")) AddPostFx();
-        if (set.Contains("probe")) AddProbe();
-        if (set.Contains("stale")) AddStale();
-        if (set.Contains("away")) AddAway();
-        if (set.Contains("order")) AddOrder();
-        if (set.Contains("cache")) AddCache();
-        if (set.Contains("cull")) AddCull();
+
+        AddGroup("scope", () => AddScope(false));
+        AddGroup("persist", () => AddScope(true));
+        AddGroup("refusals", AddRefusals);
+        AddGroup("atomic", AddAtomic);
+        AddGroup("camera", AddCamera);
+        AddGroup("check", AddCheck);
+        AddGroup("hidden", AddHidden);
+        AddGroup("bugs", AddBugs);
+        AddGroup("edits", AddEdits);
+        AddGroup("keep", AddKeep);
+        AddGroup("soak", AddSoak);
+        AddGroup("inst", AddInstanced);
+        AddGroup("weather", AddWeather);
+        AddGroup("shadows", AddShadows);
+        AddGroup("switch", AddSwitch);
+        AddGroup("life", AddLife);
+        AddGroup("interact", AddInteract);
+        AddGroup("glow", AddGlow);
+        AddGroup("paint", AddPaint);
+        AddGroup("colour", AddColour);
+        AddGroup("settings", AddSettingsSave);
+        AddGroup("oldsettings", AddOldSettings);
+        AddGroup("rim", AddRim);
+        AddGroup("outer", AddOuter);
+        AddGroup("shadowfar", AddShadowFar);
+        AddGroup("sunseam", AddSunSeam);
+        AddGroup("brackets", AddBrackets);
+        AddGroup("uimarks", AddUiMarks);
+        AddGroup("uiseam", AddUiSeam);
+        AddGroup("uilayers", AddUiLayers);
+        AddGroup("water", AddWater);
+        AddGroup("corners", AddCorners);
+        AddGroup("media", AddMedia);
+        AddGroup("light", AddLight);
+        AddGroup("review", AddReview);
+        AddGroup("deep", AddDeepReview);
+        AddGroup("bake", AddBake);
+        AddGroup("grabs", AddGrabs);
+        AddGroup("overlap", AddOverlap);
+        AddGroup("frames", AddFrames);
+        AddGroup("resize", AddResize);
+        AddGroup("lowergrabs", AddLowerGrabs);
+        AddGroup("invis", AddRealInvisible);
+        AddGroup("postfx", AddPostFx);
+        AddGroup("probe", AddProbe);
+        AddGroup("stale", AddStale);
+        AddGroup("away", AddAway);
+        AddGroup("order", AddOrder);
+        AddGroup("cache", AddCache);
+        AddGroup("cull", AddCull);
+        if (manifest.Count != selected.Count)
+            throw new InvalidOperationException("Incomplete stacked-render step manifest");
+        c.Event("step-groups", manifest);
         c.Event("steps", steps.Select(s => s.name).ToArray());
         Screen.SetResolution(int.Parse(c.Parameter("screenW", "1920")), int.Parse(c.Parameter("screenH", "1200")), FullScreenMode.Windowed);
         Hour(12);
-        if (!set.Contains("weather") && !set.Contains("switch"))
+        if (!selected.Contains("weather") && !selected.Contains("switch"))
         {
             // Rain or fog would move between screenshots.
             m.weatherManager.curWeather = WeatherDefOf.Clear;
@@ -2794,7 +2884,7 @@ public sealed class StackedRender : Rwtf.Scenario
 
     public override void Assert(Context c)
     {
-        c.Check("all steps ran", index >= steps.Count, new { index, of = steps.Count });
+        c.Check("all steps ran", steps.Count > 0 && index >= steps.Count, new { index, of = steps.Count });
         c.Check("every screenshot was written", missingShots.Count == 0, new { missing = missingShots });
         foreach (var k in checks) c.Check(k.label, k.pass, k.data);
         resetsBefore = KeptResets();
@@ -2813,7 +2903,7 @@ public sealed class StackedRender : Rwtf.Scenario
     /// from wherever FinalizeInit ran and taken on the main thread.</summary>
     public override void AfterReload(Context c)
     {
-        if (c.Parameter("set", "") == "atomic")
+        if (selectedSets?.Contains("atomic") == true)
             c.Check("atomic payloads retired before reload", Atomic.rows.Count > 0 && Atomic.rows.All(x => x.retired == 1 && x.empty));
         if (!reloadAsked) return;
         c.Event("reload-reset", new { resets = KeptResets() - resetsBefore, ask = ResetAsk(), take = ResetTake(), main = mainThread });
@@ -2824,14 +2914,31 @@ public sealed class StackedRender : Rwtf.Scenario
 
     public override void Teardown(Context c)
     {
-        string set = c.Parameter("set", "");
-        if (set == "reference") Reference.Stop();
+        if (selectedSets == null) return;
+        if (selectedSets.Contains("reference")) Reference.Stop();
         restorePerf?.Invoke();
-        if (set == "scope" || set == "persist") ScopeProbe.Stop();
-        if (set == "camera") StackedDraws.inDynamic = null;
+        if (selectedSets.Contains("scope") || selectedSets.Contains("persist")) ScopeProbe.Stop();
+        if (selectedSets.Contains("uilayers"))
+        {
+            StackedUiGates.Uninstall();
+            StackedLayerDraws.Uninstall();
+        }
+        StackedDraws.Stop();
+        StackedTiming.Stop();
         if (previousKeep.HasValue) SW.Keep = previousKeep.Value;
-        if (set == "atomic" || set == "refusals") Atomic.Stop();
-        ((UIRoot_Play)Find.UIRoot).screenshotMode.Active = false;
+        if (selectedSets.Contains("atomic") || selectedSets.Contains("refusals")) Atomic.Stop();
+        Prefs.PauseOnLoad = previousPauseOnLoad;
+        if (Find.UIRoot is UIRoot_Play play) play.screenshotMode.Active = false;
+        var isolatedOwners = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "aasb.stacked-render.scope", "aasb.stacked-render.atomic", "aasb.stacked-render.draws",
+            "aasb.stacked-render.timing", StackedUiGates.HarmonyId, StackedLayerDraws.HarmonyId
+        };
+        var remaining = Harmony.GetAllPatchedMethods()
+            .SelectMany(method => Harmony.GetPatchInfo(method).Owners)
+            .Where(isolatedOwners.Contains).Distinct().OrderBy(owner => owner).ToArray();
+        c.Event("dispatch-teardown", new { remaining });
+        c.Check("dispatch capture and UI hooks removed", remaining.Length == 0);
     }
 
     // ---- check -------------------------------------------------------------------------------------------
@@ -4041,6 +4148,87 @@ public sealed class StackedRender : Rwtf.Scenario
         });
     }
 
+    void AddSunSeam()
+    {
+        bool wide = c.Parameter("wideGutter", "0") == "1";
+        int originalHeight = b.bandHeight;
+        int originalSurface = b.surfaceBand;
+        if (wide)
+            b.Setup(b.bandCount, originalHeight - 2, originalSurface);
+        CellRect surface = b.RectOfBand(s0);
+        IntVec3 seam = new IntVec3(surface.CenterCell.x, 0, surface.maxZ);
+        IntVec3 upper = Up(seam, 1);
+        IntVec3 caster = new IntVec3(seam.x, 0, b.RectOfBand(s0 + 1).minZ);
+        IntVec3 sameCaster = seam + IntVec3.East * 6;
+        Thing crossWall = null, sameWall = null;
+
+        foreach (int hour in new[] { 7, 12 })
+        foreach (bool stacked in new[] { false, true })
+        {
+            IntVec3 view = stacked ? upper : seam;
+            string key = hour + (stacked ? "-stacked" : "-direct");
+            StackedPixels.Image off = null, same = null;
+            foreach (string kind in new[] { "off", "cross", "same", "both" })
+                Add(new StackedStep
+                {
+                    name = "sunseam-" + key + "-" + kind, band = s0 + (stacked ? 1 : 0),
+                    centre = view, size = 11f, settle = 50,
+                    pre = () =>
+                    {
+                        if (hour == 7 && !stacked && kind == "off")
+                        {
+                            foreach (IntVec3 center in new[] { seam, upper, caster })
+                            foreach (IntVec3 cell in CellRect.CenteredOn(center, 8).ClipInsideMap(m))
+                            {
+                                if (ABBands.BandOf(m, cell) != ABBands.BandOf(m, center)) continue;
+                                foreach (Thing thing in cell.GetThingList(m).ToList())
+                                    if (thing.def.destroyable) thing.Destroy();
+                                m.roofGrid.SetRoof(cell, null);
+                                m.fogGrid.Unfog(cell);
+                                m.terrainGrid.SetTerrain(cell, center == upper ? ABDefOf.AB_OpenAir : TerrainDefOf.WoodPlankFloor);
+                            }
+                            DimOff(true);
+                        }
+
+                        crossWall?.Destroy();
+                        sameWall?.Destroy();
+                        crossWall = kind == "cross" || kind == "both" ? Spawn(m, "Wall", caster, ThingDefOf.Steel) : null;
+                        sameWall = kind == "same" || kind == "both" ? Spawn(m, "Wall", sameCaster, ThingDefOf.Steel) : null;
+                        Hour(hour);
+                        Find.TickManager.gameStartAbsTick += hour * GenDate.TicksPerHour - GenLocalDate.DayTick(m);
+                        tickAbs = Find.TickManager.TicksAbs;
+                        m.mapDrawer.RegenerateEverythingNow();
+                    },
+                    check = image =>
+                    {
+                        RectInt area = StackedPixels.ScreenRect(view.x - 5, view.z - 6, view.x + 6, view.z + .95f);
+                        if (kind == "off") off = image;
+                        if (kind == "same") same = image;
+                        int changed = StackedPixels.Diff(kind == "both" ? same : off, image, area, 5, out int total, out _);
+                        var shadow = GenCelestial.GetLightSourceInfo(m, GenCelestial.LightType.Shadow).vector;
+                        Check(key + " has its local sky and floor", GenLocalDate.HourOfDay(m) == hour &&
+                            (!stacked || ABStacked.LastFloors > 0));
+                        if (hour == 7 && !wide)
+                            Check(key + " exercises a shadow across the gutter", -shadow.y > b.GutterRows);
+                        Check(key + " " + kind, total > 0 && (kind == "same" ? changed > 100 : changed == 0),
+                            new { changed, total, gutter = b.GutterRows, shadow = shadow.ToString(), kept = SW.KeptUsed });
+                    },
+                    post = () =>
+                    {
+                        if (hour != 12 || !stacked || kind != "both") return;
+                        crossWall?.Destroy();
+                        sameWall?.Destroy();
+                        if (wide)
+                        {
+                            b.Setup(b.bandCount, originalHeight, originalSurface);
+                            m.mapDrawer.RegenerateEverythingNow();
+                        }
+                        DimOff(false);
+                    }
+                });
+        }
+    }
+
     // shadowfar: casters in a section that only the lower pass's own sun-shadow rect selects, and the rect
     // itself. Walls cast at most about 7.5 cells, so their shade only just reaches the opening; the rect
     // check is the one that fails without the fix.
@@ -4171,12 +4359,14 @@ public sealed class StackedRender : Rwtf.Scenario
     void AddBrackets()
     {
         IntVec3 g = Up(bug, -1), spot = g + new IntVec3(2, 0, 0);
+        // Keep the full comparison ring above the inspect pane at smaller window sizes.
+        IntVec3 centreCell = bug + IntVec3.South * 3;
         Thing item = null;
         StackedPixels.Image none = null;
         RectInt Near(float pad) { IntVec3 v = Up(spot, 1); return StackedPixels.ScreenRect(v.x - pad, v.z - pad, v.x + 1 + pad, v.z + 1 + pad); }
         Add(new StackedStep
         {
-            name = "bracket-none", band = s0 + 1, centre = bug, size = 11f, settle = 20, ui = true,
+            name = "bracket-none", band = s0 + 1, centre = centreCell, size = 11f, settle = 20, ui = true,
             pre = () =>
             {
                 Lay((o, lvl) => lvl == 0 ? TerrainDefOf.WoodPlankFloor : lvl == 1 ? (o.x <= 0 ? TerrainDefOf.WoodPlankFloor : ABDefOf.AB_OpenAir) : ABDefOf.AB_OpenAir);
@@ -4190,7 +4380,7 @@ public sealed class StackedRender : Rwtf.Scenario
             string w = what;
             Add(new StackedStep
             {
-                name = "bracket-" + w, band = s0 + 1, centre = bug, size = 11f, settle = 20, ui = true,
+                name = "bracket-" + w, band = s0 + 1, centre = centreCell, size = 11f, settle = 20, ui = true,
                 pre = () => { if (w == "selected") Find.Selector.Select(item, false, false); },
                 each = () =>
                 {
@@ -4668,7 +4858,7 @@ public sealed class StackedRender : Rwtf.Scenario
             name = "uilayers-end", band = s0 + 1, centre = bug, size = 11f, settle = 150, ui = true, shot = false,
             pre = () => { StackedUiGates.Uninstall(); StackedLayerDraws.Uninstall(); },
             check = _ => Check("uilayers-end: the set's hooks are gone and lower floors are kept again",
-                !Harmony.GetAllPatchedMethods().Any(mb => Harmony.GetPatchInfo(mb).Owners.Any(o => o.StartsWith("aasb.stacked-render.", StringComparison.Ordinal)))
+                !Harmony.GetAllPatchedMethods().Any(mb => Harmony.GetPatchInfo(mb).Owners.Any(o => o == StackedUiGates.HarmonyId || o == StackedLayerDraws.HarmonyId))
                 && ABStackedWaylith.KeepOff.Length == 0 && KeptNow() > 0,
                 new { ABStackedWaylith.KeepOff, kept = KeptNow() }),
         });
@@ -5451,6 +5641,124 @@ public sealed class StackedRender : Rwtf.Scenario
                 },
                 post = () => { if (last) { StackedDraws.inDynamic = null; DimOff(false); } },
             });
+        }
+    }
+
+    void AddLowerGrabs()
+    {
+        IntVec3 lower = Up(bug, -1);
+        Pawn reader = null, primer = null;
+        var images = new Dictionary<string, StackedPixels.Image>();
+        var colors = new[] { Color.red, Color.blue };
+        var materials = colors.Select(color => MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Cutout, color, 2400)).ToArray();
+        var white = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Cutout, Color.white, 2400);
+        var invis = DefDatabase<HediffDef>.GetNamed("PsychicInvisibility");
+        int prime = 0;
+        StackedDraws.Install();
+        Rendering(true);
+        bool priming = false;
+        Add(new StackedStep
+        {
+            name = "lower-grab-prepare", band = s0, centre = lower, settle = 35, shot = false,
+            pre = () =>
+            {
+                DimOff(true); Hour(12);
+                LayWide(8, (o, k) => k == 0 ? ((o.x + o.z) % 2 == 0 ? TerrainDefOf.WoodPlankFloor : TerrainDefOf.Concrete)
+                    : (k == 1 && o.x > 3 ? TerrainDefOf.Concrete : ABDefOf.AB_OpenAir));
+                m.mapDrawer.RegenerateEverythingNow();
+                StackedDraws.inDynamic = () =>
+                {
+                    int band = ABBandView.CurrentBand(m);
+                    void Quad(IntVec3 pos, Material mat, float scale) => Graphics.DrawMesh(MeshPool.plane10,
+                        Matrix4x4.TRS(pos.ToVector3ShiftedWithAltitude(AltitudeLayer.TerrainScatter), Quaternion.identity, Vector3.one * scale), mat, 0);
+                    // Fixed white stripe on the reader's floor, priming color on the viewed floor only.
+                    Quad(lower + IntVec3.East, white, 1.5f);
+                    if (priming)
+                        Quad((band == s0 + 1 ? bug : lower) + IntVec3.East * 7, materials[prime], 12f);
+                };
+            }
+        });
+        foreach (int layer in new[] { 0, 1 })
+        foreach (int hue in new[] { 0, 1 })
+        {
+            bool stacked = layer == 1;
+            var view = stacked ? bug : lower;
+            Add(new StackedStep
+            {
+                name = "lower-grab-prime-" + (stacked ? "stacked" : "direct") + "-" + hue,
+                band = s0 + layer, centre = view + IntVec3.East * 7, size = 7f, settle = 35,
+                pre = () =>
+                {
+                    priming = true;
+                    prime = hue;
+                    primer = Colonist(view + IntVec3.East * 7, true);
+                    primer.Rotation = Rot4.North;
+                    primer.health.AddHediff(invis).TryGetComp<HediffComp_Disappears>().ticksToDisappear = 60000;
+                },
+                check = img =>
+                {
+                    var centre = view + IntVec3.East * 7;
+                    var sample = StackedPixels.ScreenRect(centre.x - 3, centre.z - 3, centre.x - 1, centre.z - 1);
+                    int colored = StackedPixels.Count(img, sample, q => hue == 0 ? q.r > q.b + 40 : q.b > q.r + 40);
+                    c.Event("qualification-grab-prime", new { stacked, hue, colored, primer = primer.Position.ToString(),
+                        invisible = primer.IsPsychologicallyInvisible() });
+                    Check("contrasting background under a real invisible pawn", colored > 100 && primer.IsPsychologicallyInvisible(), new { stacked, hue, colored });
+                },
+                post = () => { priming = false; primer.Destroy(); primer = null; },
+            });
+            foreach (string state in new[] { "bare", "visible", "invisible", "recovered" })
+            {
+                string key = (stacked ? "stacked" : "direct") + "-" + hue + "-" + state;
+                Add(new StackedStep
+                {
+                    name = "lower-grab-" + key, band = s0 + layer, centre = view, size = 7f, settle = 38,
+                    pre = () =>
+                    {
+                        if (state == "visible")
+                        {
+                            if (reader == null)
+                            {
+                                Rand.PushState(62218);
+                                try { reader = Colonist(lower, true); }
+                                finally { Rand.PopState(); }
+                            }
+                            else GenSpawn.Spawn(reader, lower, m);
+                            reader.drafter.Drafted = true;
+                            reader.Rotation = Rot4.North;
+                        }
+                        if (state == "invisible")
+                            reader.health.AddHediff(invis).TryGetComp<HediffComp_Disappears>().ticksToDisappear = 60000;
+                        if (state == "recovered") reader.health.RemoveHediff(reader.health.hediffSet.GetFirstHediffOfDef(invis));
+                    },
+                    check = img =>
+                    {
+                        images[key] = img;
+                        var rect = StackedPixels.ScreenRect(view.x - .5f, view.z - .4f, view.x + 1.6f, view.z + 2f);
+                        int Compare(string other) => images.TryGetValue(other, out var reference) ? StackedPixels.Diff(reference, img, rect, 5, out _, out _) : -1;
+                        string prefix = (stacked ? "stacked" : "direct") + "-" + hue + "-";
+                        int red = StackedPixels.Count(img, rect, q => q.r > q.b + 40 && q.r > q.g + 40);
+                        int blue = StackedPixels.Count(img, rect, q => q.b > q.r + 40 && q.b > q.g + 40);
+                        c.Event("qualification-grab", new { key, reader = reader?.Position.ToString(), subject = reader?.thingIDNumber, invisible = reader?.IsPsychologicallyInvisible(),
+                            bare = Compare(prefix + "bare"), visible = Compare(prefix + "visible"), direct = Compare("direct-" + hue + "-" + state),
+                            priming = hue == 1 ? Compare(key.Replace("-1-", "-0-")) : -1,
+                            rgb = Rgb(img, rect), red, blue, grabCount = CounterInt("LayeredGrabCount"), floors = ABStacked.LastFloors, kept = SW.KeptUsed, keep = SW.Keep });
+                        if (state == "visible" || state == "recovered")
+                            Check(key + " pawn visible", !reader.IsPsychologicallyInvisible() && Compare(prefix + "bare") > 500);
+                        if (state == "invisible")
+                        {
+                            Check(key + " no previous scene color", red + blue < 50, new { red, blue });
+                            Check(key + " shimmer differs from bare and visible controls", Compare(prefix + "bare") > 500 && Compare(prefix + "visible") > 500);
+                            Check(key + " intended rendering path", stacked ? ABStacked.LastFloors > 0 && (SW.Keep ? SW.KeptUsed > 0 : SW.KeptUsed == 0) : ABStacked.LastFloors == 0);
+                            Check(key + " actual invisible pawn on its original floor", reader.IsPsychologicallyInvisible() && ABBands.BandOf(m, reader.Position) == s0);
+                        }
+                    },
+                    post = () =>
+                    {
+                        if (state == "recovered") reader.DeSpawn();
+                        if (layer == 1 && hue == 1 && state == "recovered") { reader.Destroy(); reader = null; StackedDraws.inDynamic = null; DimOff(false); }
+                    }
+                });
+            }
         }
     }
 
@@ -7691,7 +7999,7 @@ public static class StackedUiGates
     static string Now() => DebugViewSettings.drawWorldOverlays + "/" + Find.PlaySettings.showZones + "/" + powerStamp.GetValue(null) + "/" + zoneStamp.GetValue(null) + "/" + Id(selected.GetValue(Find.DesignatorManager));
     static string Id(object o) => o == null ? "none" : o.GetType().Name + "#" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
     public static object Report() => new { calls, changed, passes, openInPass, thrown, now = Now() };
-    const string HarmonyId = "aasb.stacked-render.uigates";
+    internal const string HarmonyId = "aasb.stacked-render.uigates";
     public static void Uninstall()
     {
         new Harmony(HarmonyId).UnpatchAll(HarmonyId);
@@ -7744,7 +8052,7 @@ public static class StackedLayerDraws
     public static void Reset() { counts.Clear(); frames = 0; open.Clear(); }
     public static int Frames => frames;
     public static Dictionary<string, double> PerFrame() => counts.ToDictionary(k => k.Key, k => (double)k.Value / Math.Max(1, frames));
-    const string HarmonyId = "aasb.stacked-render.layerdraws";
+    internal const string HarmonyId = "aasb.stacked-render.layerdraws";
     public static void Uninstall()
     {
         new Harmony(HarmonyId).UnpatchAll(HarmonyId);

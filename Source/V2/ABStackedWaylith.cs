@@ -358,11 +358,17 @@ namespace AsAboveSoBelow
             }
             if (target != null)
             {
+                NeedField(missing, target, "Color", typeof(GpuTextureAllocation), false, "CameraTextureBaker.TargetResources.Color");
                 NeedField(missing, target, "ClearRenderPass", typeof(VkRenderPass), false, "CameraTextureBaker.TargetResources.ClearRenderPass");
                 NeedField(missing, target, "Framebuffer", typeof(VkFramebuffer), false, "CameraTextureBaker.TargetResources.Framebuffer");
                 NeedField(missing, target, "Width", typeof(int), false, "CameraTextureBaker.TargetResources.Width");
                 NeedField(missing, target, "Height", typeof(int), false, "CameraTextureBaker.TargetResources.Height");
             }
+            if (typeof(SceneGrabPoint).GetConstructor(Any, null, new[] { typeof(string), typeof(int) }, null) == null)
+                missing.Add("SceneGrabPoint(string, int)");
+            NeedField(missing, typeof(FinalDrawItem), "overrideResources", typeof(MaterialTextureResourceSet<Texture>), false, "FinalDrawItem.overrideResources");
+            NeedField(missing, typeof(FinalDrawItem), "overrideUniforms", typeof(MaterialUniformBytes), false, "FinalDrawItem.overrideUniforms");
+            NeedField(missing, typeof(FinalDrawItem), "hasOverride", typeof(bool), false, "FinalDrawItem.hasOverride");
             Type offscreen = AccessTools.TypeByName("RimWorldWaylith.Rendering.OffscreenRenderContext");
             if (offscreen == null || !typeof(IRenderContext).IsAssignableFrom(offscreen)
                 || offscreen.GetConstructor(Any, null, new[] { typeof(IRenderContext), typeof(VkRenderPass), typeof(VkExtent2D) }, null) == null)
@@ -462,9 +468,16 @@ namespace AsAboveSoBelow
         internal static bool BeginIssuedComposite() => State.BeginComposite(CaptureOwner.Issue);
         internal static void EndIssuedCapture() => State.EndCapture(CaptureOwner.Issue);
 
+        internal static void ClearIssuedCommands()
+        {
+            State.ClearIssuedFloors();
+            State.ClearIssuedComposite();
+        }
+
         internal static bool AbortIssue()
         {
-            State.compositeCmds.Clear();
+            State.ClearIssuedFloors();
+            State.ClearIssuedComposite();
             State.haveSnapView = false;
             DropKept("interrupted lower draw");
             return State.owner == CaptureOwner.None;
@@ -502,6 +515,7 @@ namespace AsAboveSoBelow
         /// flight uses the image.</summary>
         public static void Forget(ABStacked.Image image)
         {
+            State.feature?.ForgetScene(image);
             image.target = null;
             image.offscreen = null;
         }
@@ -534,6 +548,23 @@ namespace AsAboveSoBelow
             private static List<MeshDrawCommand> outerTarget;
             private static DrawPropertyArena outerArena;
             public static CaptureOwner owner;
+            private static int issuedFloors;
+
+            public static bool HasIssuedFloor(int band) => (issuedFloors & (1 << band)) != 0;
+
+            public static void ClearIssuedFloors()
+            {
+                if (owner != CaptureOwner.None)
+                    return;
+
+                for (int pending = issuedFloors; pending != 0; pending &= pending - 1)
+                {
+                    int band = System.Numerics.BitOperations.TrailingZeroCount(pending);
+                    lists[band].Clear();
+                    marks[band].Clear();
+                }
+                issuedFloors = 0;
+            }
 
             public static void Install()
             {
@@ -589,6 +620,12 @@ namespace AsAboveSoBelow
                 CheckOwner(requested);
                 lists[band].Clear();
                 marks[band].Clear();
+                // A public capture can take over a slot after issue. Its contents
+                // cannot become part of an issue payload or its cleanup.
+                if (requested == CaptureOwner.Issue)
+                    issuedFloors |= 1 << band;
+                else
+                    issuedFloors &= ~(1 << band);
                 Mark(band, MarkKind.Pre, null, 0, 0, PreCap);
                 Capture(lists[band], requested);
             }
@@ -673,6 +710,22 @@ namespace AsAboveSoBelow
         private sealed class FloorPass
         {
             public List<FinalDrawItem> items, persistent;
+            public FloorScene scene;
+            public VkImage color;
+            public List<FinalDrawItem> readers;
+            public List<SceneGrabPoint> grabs;
+
+            public void Add(FinalDrawItem item)
+            {
+                items.Add(item);
+                SceneGrabPoint grab = item.Binding.Shader.SceneGrab;
+                if (grab == null || empty || (item.PassId != 0 && item.PassId != RenderPassIds.MapMain))
+                    return;
+                (readers ??= new()).Add(item);
+                grabs ??= new();
+                if (!grabs.Contains(grab)) grabs.Add(grab);
+            }
+
             public MeshDrawFrame frame;
             public VkRenderPass clearPass;
             public VkFramebuffer framebuffer;
@@ -781,6 +834,14 @@ namespace AsAboveSoBelow
             private static readonly Type offscreenType = AccessTools.TypeByName("RimWorldWaylith.Rendering.OffscreenRenderContext");
             private static readonly MethodInfo getTarget = AccessTools.Method(typeof(CameraTextureBaker), "GetOrCreateTarget");
             private static readonly Type targetType = AccessTools.Inner(typeof(CameraTextureBaker), "TargetResources");
+            private readonly Dictionary<ABStacked.Image, FloorScene> scenes = new();
+            private static readonly FieldInfo tColor = AccessTools.Field(targetType, "Color");
+
+            public void ForgetScene(ABStacked.Image image)
+            {
+                if (scenes.Remove(image, out var scene)) scene.Dispose();
+            }
+
             private static readonly FieldInfo tClearPass = AccessTools.Field(targetType, "ClearRenderPass");
             private static readonly FieldInfo tFramebuffer = AccessTools.Field(targetType, "Framebuffer");
             private static readonly FieldInfo tWidth = AccessTools.Field(targetType, "Width");
@@ -822,9 +883,12 @@ namespace AsAboveSoBelow
                 }
                 shutDown = true;
                 // The cache lets go of its sets now; a frame still in flight holds its own refs.
+                ClearIssuedCommands();
                 State.Forget("shutdown");
                 gd.WaitIdleAndRun(() =>
                 {
+                    foreach (var scene in scenes.Values) scene.Dispose();
+                    scenes.Clear();
                     for (int i = 0; i < renderers.Length; i++)
                     {
                         renderers[i]?.Dispose();
@@ -852,7 +916,8 @@ namespace AsAboveSoBelow
                     // Every image a quad or a pass used since the last frame stays alive until
                     // this frame retires, whether or not its pass is built below.
                     ABStacked.TakeRefs(p.images);
-                    if (Requests.Count == 0 || RequestFrame != UnityEngine.Time.frameCount)
+                    if (!ABStacked.On || State.owner != CaptureOwner.None
+                        || Requests.Count == 0 || RequestFrame != UnityEngine.Time.frameCount)
                     {
                         return Finish(p);
                     }
@@ -864,6 +929,8 @@ namespace AsAboveSoBelow
                         State.prepared = p;
                         PassCount = p.required;
                         active = p.required > 0;
+                        if (active)
+                            ABStacked.NoteCaptureSuccess(view: false);
                     }
                     else
                     {
@@ -881,13 +948,12 @@ namespace AsAboveSoBelow
                     p?.DisposeFloors();
                     LastSkip = "lower build exception";
                     Skipped++;
-                    LastError = e.ToString();
-                    Log.ErrorOnce(ABLog.Tag + " stacked rendering: building the lower floors' passes failed: " + e, 0x5ab57ac);
-                    ABStacked.NotePassFailure();
+                    ABStacked.NoteCaptureException(e, view: false);
                     return p;
                 }
                 finally
                 {
+                    targetArgs[0] = null;
                     ClearFrame();
                 }
             }
@@ -904,6 +970,7 @@ namespace AsAboveSoBelow
 
             private static void ClearFrame()
             {
+                State.ClearIssuedFloors();
                 State.haveSnapView = false;
                 State.viewOnlyMaterials.Clear();
                 State.viewOnlyMeshes.Clear();
@@ -989,6 +1056,8 @@ namespace AsAboveSoBelow
                 for (int i = 0; i < n; i++)
                 {
                     ABStackedRequest q = Requests[i];
+                    if (!State.HasIssuedFloor(q.band))
+                        return "lower capture ownership";
                     ABStacked.Image img = q.image;
                     if (img?.rt == null)
                     {
@@ -1089,12 +1158,13 @@ namespace AsAboveSoBelow
                             {
                                 instanced++;
                             }
-                            fp.items.Add(item);
+                            fp.Add(item);
                         }
                     }
 
-                    void AddKept(KeptSet set)
+                    void AddKept(Entry entry)
                     {
+                        KeptSet set = entry.set;
                         set.AddRef();
                         p.kept.Add(set);
                         FinalDrawItem[] its = set.items;
@@ -1102,6 +1172,19 @@ namespace AsAboveSoBelow
                         {
                             if (its[i] != null)
                             {
+                                // Readers need a frame-owned descriptor override. Never
+                                // mutate a kept item shared with other payloads.
+                                if (its[i].Binding.Shader.SceneGrab != null)
+                                {
+                                    MeshDrawCommand cmd = entry.cmds[i];
+                                    var reader = maker.TryMake(in cmd, arena, keywords, entry.orders[i], null, Rank(in cmd));
+                                    if (reader != null)
+                                    {
+                                        made++;
+                                        fp.Add(reader);
+                                    }
+                                    continue;
+                                }
                                 fp.persistent.Add(its[i]);
                                 kept++;
                             }
@@ -1202,7 +1285,7 @@ namespace AsAboveSoBelow
                                 }
                                 State.Remake(e, maker, arena, keywords);
                                 e.ready = true;
-                                AddKept(e.set);
+                                AddKept(e);
                                 mi = last;
                                 break;
                             }
@@ -1220,7 +1303,7 @@ namespace AsAboveSoBelow
                                         if (item != null)
                                         {
                                             made++;
-                                            fp.items.Add(item);
+                                            fp.Add(item);
                                         }
                                     }
                                 }
@@ -1232,7 +1315,7 @@ namespace AsAboveSoBelow
                                         State.Remake(e, maker, arena, keywords);
                                         KeptRemakes++;
                                     }
-                                    AddKept(e.set);
+                                    AddKept(e);
                                     KeepValidateTicks += Stopwatch.GetTimestamp() - tv;
                                 }
                                 int t = mi + 1;
@@ -1267,8 +1350,6 @@ namespace AsAboveSoBelow
                         }
                     }
                     order[k] = dyn;
-                    list.Clear();
-                    ms.Clear();
                 }
 
                 long tWalk = Stopwatch.GetTimestamp();
@@ -1314,7 +1395,7 @@ namespace AsAboveSoBelow
                             {
                                 instanced++;
                             }
-                            p.floors[k].items.Add(item);
+                            p.floors[k].Add(item);
                         }
                     }
                 }
@@ -1322,7 +1403,19 @@ namespace AsAboveSoBelow
                 int count2 = 0;
                 for (int k = 0; k < n; k++)
                 {
-                    count2 += p.floors[k].items.Count + p.floors[k].persistent.Count;
+                    FloorPass f = p.floors[k];
+                    count2 += f.items.Count + f.persistent.Count;
+                    if (f.readers == null) continue;
+                    var image = Requests[k].image;
+                    var color = (GpuTextureAllocation)tColor.GetValue(image.target);
+                    f.color = color.Image;
+                    if (!scenes.TryGetValue(image, out f.scene))
+                    {
+                        f.scene = new FloorScene(gd.Device, color.Format, f.width, f.height);
+                        scenes.Add(image, f.scene);
+                    }
+                    // A distorted sample can reach beyond the opening's scissor.
+                    f.area = new VkRect2D { Extent = new VkExtent2D { Width = f.width, Height = f.height } };
                 }
                 KeptUsed = kept;
                 Commands = total;
@@ -1468,46 +1561,80 @@ namespace AsAboveSoBelow
                     {
                         DepthStencil = new VkClearDepthStencilValue { Depth = 0f, Stencil = 0 },
                     };
-                    cb.BeginRenderPass(new VkRenderPassBeginInfo
-                    {
-                        RenderPass = f.clearPass,
-                        Framebuffer = f.framebuffer,
-                        RenderArea = f.area,
-                        ClearValueCount = 2,
-                        ClearValues = clear,
-                    }, VkSubpassContents.Inline);
-                    // The whole target as the viewport, so the image lines up with the view;
-                    // only the reached part is drawn.
-                    var viewport = new VkViewport
-                    {
-                        X = 0f,
-                        Y = 0f,
-                        Width = f.width,
-                        Height = f.height,
-                        MinDepth = 0f,
-                        MaxDepth = 1f,
-                    };
-                    VkRect2D scissor = f.area;
-                    cb.SetViewport(0, new ReadOnlySpan<VkViewport>(in viewport));
-                    cb.SetScissor(0, new ReadOnlySpan<VkRect2D>(in scissor));
                     // Kept items come in the order the floor drew them; the merge wants them sorted.
                     if (f.persistent.Count > 1)
                     {
                         f.persistent.Sort(DrawSortKeyComparer.Instance);
                     }
-                    // The floor's pipelines keep alpha as coverage (ABStackedView.cs).
-                    MeshPipelineCache outer = State.EnterScope(f.renderer);
-                    try
+                    if (f.scene == null)
                     {
-                        f.renderer.RecordPass(in fc, f.frame, RenderPassIds.MapMain, null, null, int.MinValue, int.MaxValue, -1, mergeBySortKey: true);
+                        RecordSlice(cb, f, in fc, clear, f.clearPass, int.MinValue, int.MaxValue);
                     }
-                    finally
+                    else
                     {
-                        State.ExitScope(outer);
+                        int slot = fc.SubmissionFrameIndex;
+                        f.scene.Bind(f, slot);
+                        int start = int.MinValue, index = 0;
+                        VkRenderPass pass = f.scene.first;
+                        while (index < f.grabs.Count)
+                        {
+                            int end = f.grabs[index].Queue;
+                            RecordSlice(cb, f, in fc, clear, pass, start, end);
+                            do { f.scene.Grab(cb, slot, f.grabs[index++], f.color); }
+                            while (index < f.grabs.Count && f.grabs[index].Queue == end);
+
+                            const VkPipelineStageFlags tests = VkPipelineStageFlags.EarlyFragmentTestsBit | VkPipelineStageFlags.LateFragmentTestsBit;
+                            var barrier = new VkMemoryBarrier
+                            {
+                                SrcAccessMask = VkAccessFlags.DepthStencilAttachmentWriteBit,
+                                DstAccessMask = VkAccessFlags.DepthStencilAttachmentReadBit | VkAccessFlags.DepthStencilAttachmentWriteBit,
+                            };
+                            cb.PipelineBarrier(tests, tests, VkDependencyFlags.None, new ReadOnlySpan<VkMemoryBarrier>(in barrier), default, default);
+                            pass = f.scene.resume;
+                            start = end;
+                        }
+                        RecordSlice(cb, f, in fc, clear, pass, start, int.MaxValue);
                     }
-                    cb.EndRenderPass();
                     p.recorded++;
                 }
+            }
+
+            private static unsafe void RecordSlice(CommandBuffer cb, FloorPass f, in FrameContext fc,
+                VkClearValue* clear, VkRenderPass pass, int start, int end)
+            {
+                cb.BeginRenderPass(new VkRenderPassBeginInfo
+                {
+                    RenderPass = pass,
+                    Framebuffer = f.framebuffer,
+                    RenderArea = f.area,
+                    ClearValueCount = 2,
+                    ClearValues = clear,
+                }, VkSubpassContents.Inline);
+                // The whole target as the viewport, so the image lines up with the view;
+                // only the reached part is drawn.
+                var viewport = new VkViewport
+                {
+                    X = 0f,
+                    Y = 0f,
+                    Width = f.width,
+                    Height = f.height,
+                    MinDepth = 0f,
+                    MaxDepth = 1f,
+                };
+                VkRect2D scissor = f.area;
+                cb.SetViewport(0, new ReadOnlySpan<VkViewport>(in viewport));
+                cb.SetScissor(0, new ReadOnlySpan<VkRect2D>(in scissor));
+                // The floor's pipelines keep alpha as coverage (ABStackedView.cs).
+                MeshPipelineCache outer = State.EnterScope(f.renderer);
+                try
+                {
+                    f.renderer.RecordPass(in fc, f.frame, RenderPassIds.MapMain, null, null, start, end, -1, mergeBySortKey: true);
+                }
+                finally
+                {
+                    State.ExitScope(outer);
+                }
+                cb.EndRenderPass();
             }
         }
     }

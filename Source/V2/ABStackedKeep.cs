@@ -449,8 +449,7 @@ namespace AsAboveSoBelow
                 }
             }
 
-            /// <summary>A frame that drew no lower floor: nothing this frame refers to an entry,
-            /// so drops happen now and the marks left from earlier frames are cleared.</summary>
+            /// <summary>A frame that drew no lower floor can drop unused kept entries now.</summary>
             public static void Idle(Map map)
             {
                 int frame = UnityEngine.Time.frameCount;
@@ -459,10 +458,6 @@ namespace AsAboveSoBelow
                     return;
                 }
                 Housekeep(map, frame);
-                for (int i = 0; i < marks.Length; i++)
-                {
-                    marks[i]?.Clear();
-                }
                 KeptSections = 0;
                 LiveSections = 0;
                 KeptUsed = 0;

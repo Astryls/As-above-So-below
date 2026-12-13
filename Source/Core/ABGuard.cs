@@ -180,6 +180,8 @@ namespace AsAboveSoBelow
                 subsystem.on = true;
                 subsystem.lastContext = null;
                 subsystem.lastCulprit = null;
+                if (subsystem == Rendering)
+                    ABStacked.RenderingRearmed();
                 ABLog.Dev("Kill switch '" + subsystem.name + "' re-armed from settings.");
             }
         }

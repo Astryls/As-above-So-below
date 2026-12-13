@@ -228,6 +228,48 @@ namespace AsAboveSoBelow
             PassFailures++;
         }
 
+        internal static void NoteCaptureException(Exception failure, bool view)
+        {
+            PassFailures++;
+            ref int streak = ref (view ? ref failedViewCaptures : ref failedLowerCaptures);
+            string context = view ? "building stacked view layers" : "building lower floor passes";
+            ABStackedWaylith.LastError = ABGuard.ExceptionText(failure);
+            if (++streak >= MaxFailedIssues)
+            {
+                ABGuard.Disable(ABGuard.Rendering, failure, context);
+                return;
+            }
+            Log.ErrorOnce(ABLog.Tag + " stacked rendering: " + context + " failed: "
+                + ABStackedWaylith.LastError, view ? 0x5ab57ad : 0x5ab57ac);
+        }
+
+        internal static void NoteCaptureSuccess(bool view)
+        {
+            if (view) failedViewCaptures = 0;
+            else failedLowerCaptures = 0;
+        }
+
+        [ABGameReset]
+        private static void ResetFailures()
+        {
+            failedIssues = failedLowerCaptures = failedViewCaptures = 0;
+            nextFailureLog = 0;
+            suppressedFailures = 0;
+        }
+
+        internal static void RenderingRearmed()
+        {
+            ResetFailures();
+            ABStackedWaylith.DropKept("rendering re-armed");
+            if (Find.Maps == null)
+                return;
+
+            // Dirties every section, including the shade apron across each section edge.
+            foreach (Map map in Find.Maps)
+                if (!map.Disposed && ABBands.CompOf(map)?.Banded == true)
+                    map.mapDrawer.WholeMapChanged((ulong)MapMeshFlagDefOf.Terrain);
+        }
+
         /// <summary>Main thread, once a frame before it is captured: retires images that are
         /// no longer drawn (planet view, nothing open in view, another map, rendering off) and
         /// releases retired ones once no frame in flight uses them.</summary>
@@ -314,7 +356,7 @@ namespace AsAboveSoBelow
         }
 
         internal static bool DrawingLower { get; private set; }
-        private static int failedIssues;
+        private static int failedIssues, failedLowerCaptures, failedViewCaptures;
         private const int MaxFailedIssues = 3;
         private static double nextFailureLog;
         private static int suppressedFailures;
@@ -368,6 +410,7 @@ namespace AsAboveSoBelow
             DrawingLower = true;
             try
             {
+                ABStackedWaylith.ClearIssuedCommands();
                 ResetIssue();
                 ABStackedCull.DynamicFaulted = false;
                 IssueFloors(map, bands, main, driver);

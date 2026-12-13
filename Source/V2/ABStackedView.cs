@@ -228,6 +228,16 @@ namespace AsAboveSoBelow
         {
             public static ViewFeature view;
             public static readonly List<MeshDrawCommand> compositeCmds = new List<MeshDrawCommand>(32);
+            public static bool IssuedComposite { get; private set; }
+
+            public static void ClearIssuedComposite()
+            {
+                if (owner == CaptureOwner.None && IssuedComposite)
+                {
+                    compositeCmds.Clear();
+                    IssuedComposite = false;
+                }
+            }
             /// <summary>The map feature's frame of the capture in progress.</summary>
             public static MeshDrawFrame mapFrame;
             // Main-thread handoff to ViewFeature. Waylith owns both payloads until retirement.
@@ -283,6 +293,7 @@ namespace AsAboveSoBelow
                     return false;
                 }
                 compositeCmds.Clear();
+                IssuedComposite = requested == CaptureOwner.Issue;
                 Capture(compositeCmds, requested);
                 return true;
             }
@@ -721,11 +732,26 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                VkRenderPass clear = Waylith.Rendering.PostFx.PostFxPassHelpers.CreateColorRenderPass(gd.Device, rc.ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Clear);
-                VkRenderPass load = Waylith.Rendering.PostFx.PostFxPassHelpers.CreateColorRenderPass(gd.Device, rc.ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Load);
+                VkRenderPass clear = default;
+                VkRenderPass load = default;
+                MeshBatchRenderer renderer;
+                try
+                {
+                    clear = Waylith.Rendering.PostFx.PostFxPassHelpers.CreateColorRenderPass(gd.Device, rc.ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Clear);
+                    load = Waylith.Rendering.PostFx.PostFxPassHelpers.CreateColorRenderPass(gd.Device, rc.ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Load);
+                    renderer = new MeshBatchRenderer(gd, rc, false);
+                }
+                catch
+                {
+                    if (!load.IsNull())
+                        gd.Device.DestroyRenderPass(load, gd.Device.VkAllocator);
+                    if (!clear.IsNull())
+                        gd.Device.DestroyRenderPass(clear, gd.Device.VkAllocator);
+                    throw;
+                }
                 grabClearPass = clear;
                 grabLoadPass = load;
-                Volatile.Write(ref compositor, new MeshBatchRenderer(gd, rc, false));
+                Volatile.Write(ref compositor, renderer);
                 CompositorsMade++;
             }
 
@@ -747,7 +773,7 @@ namespace AsAboveSoBelow
                 List<MeshDrawCommand> cmds = State.compositeCmds;
                 try
                 {
-                    if (cmds.Count == 0)
+                    if (!ABStacked.On || State.owner != CaptureOwner.None || !State.IssuedComposite || cmds.Count == 0)
                     {
                         return null;
                     }
@@ -797,20 +823,19 @@ namespace AsAboveSoBelow
                     State.redirect.AddOrUpdate(map, p);
                     pending = null;
                     active = true;
+                    ABStacked.NoteCaptureSuccess(view: true);
                     return p;
                 }
                 catch (Exception e)
                 {
                     active = false;
-                    LastError = e.ToString();
-                    Log.ErrorOnce(ABLog.Tag + " stacked rendering: building the layers failed: " + e, 0x5ab57ad);
-                    ABStacked.NotePassFailure();
+                    ABStacked.NoteCaptureException(e, view: true);
                     return SkipView("view build exception");
                 }
                 finally
                 {
                     pending?.Dispose();
-                    cmds.Clear();
+                    State.ClearIssuedComposite();
                 }
             }
 

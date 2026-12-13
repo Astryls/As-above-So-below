@@ -651,7 +651,7 @@ public sealed class RockTopsScenario : Rwtf.Scenario
 
         // The per-rock defs carry the generic def's settings as patched, except their look, which is their rock's
         // rough stone (owner decision 2026-12-09). With patchProbe=1 the mod under test also holds
-        // Tests/TestDefs/RockTopsPatch.xml in its Patches folder, which sets isPaintable and takeFootprints on both
+        // Tests/TestPatches/RockTopsPatch.xml in its Patches folder, which sets isPaintable and takeFootprints on both
         // generic defs (both false in our XML).
         bool probe = c.Parameter("patchProbe", "0") == "1";
         var mismatch = new List<string>();

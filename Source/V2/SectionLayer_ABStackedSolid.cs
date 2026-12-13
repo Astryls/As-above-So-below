@@ -32,7 +32,7 @@ namespace AsAboveSoBelow
         public override void Regenerate()
         {
             ClearSubMeshes(MeshParts.All);
-            if (!ABStacked.On)
+            if (!ABStacked.On || !ABStackedWaylith.Check())
             {
                 return;
             }

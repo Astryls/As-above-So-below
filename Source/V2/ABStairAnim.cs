@@ -39,10 +39,7 @@ namespace AsAboveSoBelow
     /// shader with a hard-coded cyan multiply. That is a cloak, not a fade. Scale remains
     /// the only vanish channel.
     ///
-    /// ⚠ FACING IS A REAL CHANNEL AND WE NEVER USED IT (rule 41). PawnDrawParms.facing is a
-    /// plain writable Rot4 on the struct our GetDrawParms postfix already takes by ref.
-    /// Nobody set it, so a pawn walking north into a stairwell kept whatever the pather left
-    /// it with - usually south, i.e. walking backwards down the stairs.
+    /// Body draw parameters use the clip facing when supplied.
     ///
     /// ⚠ FORWARD IS A PROPERTY OF THE LINK, NEVER OF THE ARRIVAL (rule 42). The art leads
     /// the way it faces and is entered from the opposite edge (measured: every *_south
@@ -584,7 +581,11 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            int age = Find.TickManager.TicksGame - c.phaseStart;
+            TickManager ticks = Find.TickManager;
+            if (ticks == null)
+                return false;
+
+            int age = ticks.TicksGame - c.phaseStart;
             if (age < 0)
             {
                 return false;
