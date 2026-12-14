@@ -863,7 +863,19 @@ internal sealed class ABProgressExport
             }
             catch (Unsupported e) { Fallback(e.Message); }
             catch (Exception e) { Fallback("Stacked tile preparation failed.", e.Message); }
-            finally { job.DropProducerState(); }
+            finally
+            {
+                if (__state == null)
+                {
+                    // A partial publication must disappear before the ordinary worker can start.
+                    step.Job = null;
+                    job.Release();
+                }
+                else
+                {
+                    job.DropProducerState();
+                }
+            }
         }
 
         // Read the real pending task even when another postfix throws.
