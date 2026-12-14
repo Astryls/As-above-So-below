@@ -5,6 +5,20 @@
   <ShaderDef><defName>StackedGrab1</defName><shaderProgram><fragmentShaderFileName>StackedGrab1.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3201</renderQueue><sceneGrab><name>StackedGrab1</name><queue>3201</queue></sceneGrab></shaderProgram></ShaderDef>
   <ShaderDef><defName>StackedGrab2</defName><shaderProgram><fragmentShaderFileName>StackedGrab2.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3202</renderQueue><sceneGrab><name>StackedGrab2</name><queue>3202</queue></sceneGrab></shaderProgram></ShaderDef>
   <ShaderDef><defName>StackedGrab3</defName><shaderProgram><fragmentShaderFileName>StackedGrab3.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3203</renderQueue><sceneGrab><name>StackedGrab3</name><queue>3203</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef>
+    <defName>StackedGrabTied</defName>
+    <shaderProgram>
+      <vertexShaderFileName>Transparent.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>StackedGrabTied.frag.glsl</fragmentShaderFileName>
+      <useTexture>false</useTexture>
+      <transparent>true</transparent>
+      <depthTest>false</depthTest>
+      <depthWrite>false</depthWrite>
+      <cullMode>None</cullMode>
+      <renderQueue>3201</renderQueue>
+      <sceneGrab><name>StackedGrabTied</name><queue>3201</queue></sceneGrab>
+    </shaderProgram>
+  </ShaderDef>
   <ShaderDef><defName>StackedGrab4</defName><shaderProgram><fragmentShaderFileName>StackedGrab4.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3204</renderQueue><sceneGrab><name>StackedGrab4</name><queue>3204</queue></sceneGrab></shaderProgram></ShaderDef>
   <ShaderDef><defName>StackedGrab5</defName><shaderProgram><fragmentShaderFileName>StackedGrab5.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3205</renderQueue><sceneGrab><name>StackedGrab5</name><queue>3205</queue></sceneGrab></shaderProgram></ShaderDef>
   <ShaderDef><defName>StackedGrab6</defName><shaderProgram><fragmentShaderFileName>StackedGrab6.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3206</renderQueue><sceneGrab><name>StackedGrab6</name><queue>3206</queue></sceneGrab></shaderProgram></ShaderDef>
