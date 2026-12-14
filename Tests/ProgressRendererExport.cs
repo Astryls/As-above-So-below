@@ -48,6 +48,9 @@ namespace ProgressRendererTests
             "background-concrete", "background-wood", "background-restored", "same-level",
             "manual-surface", "scheduled-surface", "mixed-home", "mixed-home-repeat", "retry"
         };
+        private static readonly string[] EdgeStages = { "edge-start", "edge-first", "edge-second", "edge-end" };
+        private static readonly int[] EdgeHeights = { 832, 842, 853, 864 };
+        private static readonly string[] RimStages = { "rim-cold", "rim-warm", "rim-drop-off", "rim-engine-off", "rim-restored" };
         private static readonly FieldInfo LastHour = AccessTools.Field(typeof(MapComponent_RenderManager), "lastRenderedHour");
         private static readonly FieldInfo Counter = AccessTools.Field(typeof(MapComponent_RenderManager), "lastRenderedCounter");
         private static readonly FieldInfo TargetStartZ = AccessTools.Field(typeof(MapComponent_RenderManager), "rsTargetStartZ");
@@ -68,6 +71,10 @@ namespace ProgressRendererTests
         private Vector3 camera;
         private CellRect view;
         private bool issued, zones, roof, configured, comparison, expectFresh;
+        private bool edge, rim, originalDropShadow, originalDrawShadows, warmedRim;
+        private float previousClearAlpha;
+        private int warmFrames, liveRedirects;
+        private StackedPixels.Image edgeConcrete, edgeWood, coldRim;
         private string startup;
         private WorkerFault fault;
         private static ScheduledExport observing;
@@ -109,12 +116,15 @@ namespace ProgressRendererTests
             string foreground = c.Parameter("foreground", "background");
             comparison = c.Parameter("mixedComparison", "0") == "1";
             expectFresh = foreground == "unbanded";
+            edge = c.Parameter("smoothedEdge", "0") == "1";
+            rim = c.Parameter("atlasRim", "0") == "1";
             startup = c.Parameter("startup", "");
             string faultMode = c.Parameter("workerFault", "");
             if (faultMode != "") fault = new WorkerFault(faultMode);
-            stages = startup != "" ? new[] { "startup-ordinary" } : fault != null ? new[] { "worker-fault", "worker-next" } :
-                comparison ? new[] { "mixed-home", "mixed-home-repeat" } : foreground == "owner"
-                ? new[] { "mixed-home", "mixed-home-repeat", "retry" }
+            stages = rim ? RimStages : edge ? EdgeStages : comparison ? new[] { "mixed-home", "mixed-home-repeat" } :
+                startup != "" ? new[] { "startup-ordinary" } : fault != null ? new[] { "worker-fault", "worker-next" } :
+                foreground == "owner"
+                ? new[] { "background-concrete", "reference-wood", "mixed-home", "mixed-home-repeat", "retry" }
                 : ScheduledStages;
             player = foreground == "owner" ? map : expectFresh ? StackedFixture.Other : Foreground(c, map);
             manager = map.GetComponent<MapComponent_RenderManager>();
@@ -125,6 +135,8 @@ namespace ProgressRendererTests
                 resident.GetComponent<MapComponent_RenderManager>().AutomaticRenderingEnabled = false;
             originalClock = Find.TickManager.gameStartAbsTick;
             originalLevel = ABMod.Settings.progressRendererLevel;
+            originalDropShadow = ABStacked.DropShadow;
+            originalDrawShadows = DebugViewSettings.drawShadows;
             configured = true;
             ABMod.Settings.progressRendererLevel = ProgressRendererCompat.LevelViewed;
             if (startup != "") CheckStartup(c, startup);
@@ -145,6 +157,13 @@ namespace ProgressRendererTests
             patch = interior.Cells.OrderBy(cell => (cell - interior.CenterCell).LengthHorizontalSquared)
                 .First(cell => CellRect.CenteredOn(cell, 6).Cells.All(q => q.GetEdifice(map) == null &&
                     !q.GetTerrain(map).IsWater && !q.Roofed(map) && (q + offset).GetTerrain(map) == ABDefOf.AB_OpenAir));
+            if (edge)
+            {
+                Require(map.Size.x == 126 && bands.RectOfBand(bands.surfaceBand + 1).Contains(new IntVec3(0, 0, 300)) &&
+                    bands.RectOfBand(bands.surfaceBand + 1).Contains(new IntVec3(125, 0, 326)),
+                    "The 126-cell edge test needs rows 300 through 326 on the same upper level.");
+                patch = new IntVec3(63, 0, 314 - offset.z);
+            }
             foreach (var cell in CellRect.CenteredOn(patch, 6))
             {
                 foreach (var position in new[] { cell, cell + offset })
@@ -156,9 +175,18 @@ namespace ProgressRendererTests
                     map.snowGrid.SetDepth(position, 0);
                 }
                 map.terrainGrid.SetTerrain(cell, TerrainDefOf.Concrete);
+                if (edge) map.terrainGrid.SetTerrain(cell + offset, ABDefOf.AB_OpenAir);
             }
             foreach (var cell in CellRect.CenteredOn(patch + offset + IntVec3.East * 4, 1))
                 map.terrainGrid.SetTerrain(cell, TerrainDefOf.Concrete);
+            if (rim)
+            {
+                Require(expectFresh, "The atlas rim test needs an unbanded foreground before the first capture.");
+                var cell = patch + offset;
+                map.terrainGrid.SetTerrain(cell, ABDefOf.AB_MountainTop);
+                var isAtlas = AccessTools.Method(typeof(SectionLayer_ABMountainCap), "IsAtlasRimCell");
+                Require((bool)isAtlas.Invoke(null, new object[] { map, bands, cell }), "Expected an actual atlas rim cell.");
+            }
 
             lower = CellRect.CenteredOn(patch, 6);
             upper = fault?.Second == true ?
@@ -192,8 +220,10 @@ namespace ProgressRendererTests
                 owner = map.uniqueID, foreground = player.uniqueID, foregroundBanded = ABBands.CompOf(player)?.Banded ?? false,
                 version = VersionControl.CurrentVersionStringWithRev, aasb = typeof(ABBandView).Module.ModuleVersionId.ToString(),
                 exporter = typeof(MapComponent_RenderManager).Module.ModuleVersionId.ToString(),
-                liveRendererInstalled = ABStackedWaylith.Installed, exportHooks = ExportHookCount()
+                liveRendererInstalled = ABStackedWaylith.Installed, exportHooks = ExportHookCount(),
+                coverage = CoverageHooks()
             });
+            if (expectFresh) Require(CoverageHooks() == default, "Idle exporter installed gameplay coverage.");
         }
 
         private void SetMarkers(params CellRect[] rects)
@@ -223,11 +253,13 @@ namespace ProgressRendererTests
         public override bool AdvanceNative(Context c)
         {
             if (stage == stages.Length) return true;
+            if (rim && stage == 1 && !warmedRim && !VisitBandedColony(c)) return false;
             if (frame++ == 0)
             {
                 deadline.Restart();
                 stackedSubmissions = 0;
                 if (Stage == "same-level") SetMarkers(lower, shifted);
+                if (edge) SetMarkers(CellRect.FromLimits(0, 300, 125, stage == 0 ? 325 : 326));
                 if (Mixed)
                 {
                     SetMarkers(lower, upper);
@@ -235,12 +267,18 @@ namespace ProgressRendererTests
                     map.areaManager.Home[new IntVec3(upper.maxX, 0, upper.maxZ)] = true;
                 }
                 PrModSettings.FrameHomeArea = Mixed;
-                PrModSettings.SmoothRenderAreaSteps = Mixed ? 0 : 1;
+                PrModSettings.SmoothRenderAreaSteps = edge ? 2 : Mixed ? 0 : 1;
                 PrModSettings.ExportPath = Path.Combine(c.Output, Stage);
                 PrModSettings.Encoding = Stage == "background-wood" ? EncodingType.UnityJPG : EncodingType.UnityPNG;
-                var terrain = Stage is "background-wood" or "mixed-home-repeat" or "retry" or "worker-next"
+                var terrain = Stage is "background-wood" or "reference-wood" or "mixed-home-repeat" or "retry" or "worker-next" or "edge-first" or "edge-end"
                     ? TerrainDefOf.WoodPlankFloor : TerrainDefOf.Concrete;
                 foreach (var cell in CellRect.CenteredOn(patch, 2)) map.terrainGrid.SetTerrain(cell, terrain);
+                if (rim)
+                {
+                    ABStacked.DropShadow = Stage != "rim-drop-off";
+                    DebugViewSettings.drawShadows = Stage != "rim-engine-off";
+                    previousClearAlpha = ClearAlpha();
+                }
                 int band = Stage is "manual-surface" or "scheduled-surface" ? bands.surfaceBand : bands.surfaceBand + 1;
                 ABBandView.SetBand(map, band, false);
                 previousCounter = (int)Counter.GetValue(manager);
@@ -259,7 +297,7 @@ namespace ProgressRendererTests
             {
                 camera = Find.Camera.transform.position;
                 view = Find.CameraDriver.CurrentViewRect;
-                if (expectFresh && stage < 3)
+                if (expectFresh && !warmedRim)
                     Require(!ABStackedWaylith.Installed, "The gameplay renderer installed before the first background edit.");
                 issued = true;
                 if (Manual) manager.DoManualRendering(false);
@@ -299,7 +337,12 @@ namespace ProgressRendererTests
             else if (saved.Count <= stage) return false;
             GameComponentProgressManager.Enabled = manager.AutomaticRenderingEnabled = false;
             var file = saved[^1];
-            CellRect crop = Stage switch
+            CellRect crop = edge ? stage switch
+            {
+                0 => CellRect.FromLimits(0, 300, 125, 325),
+                3 => CellRect.FromLimits(0, 300, 125, 326),
+                _ => CellRect.FromLimits(-1, 300, 126, 326)
+            } : Stage switch
             {
                 "same-level" => smoothed,
                 "manual-surface" or "scheduled-surface" => lower,
@@ -313,14 +356,35 @@ namespace ProgressRendererTests
             CheckView();
 
             var image = StackedPixels.Load(file.FilePath);
-            Require(image != null && image.w == crop.Width * density && image.h == crop.Height * density, $"Wrong image dimensions for {Stage}.");
+            Require(image != null && image.w == (edge ? 4032 : crop.Width * density) &&
+                image.h == (edge ? EdgeHeights[stage] : crop.Height * density), $"Wrong image dimensions for {Stage}.");
+            if (expectFresh && !warmedRim)
+                Require(CoverageHooks() == default, "A background export left gameplay coverage hooks installed.");
             var sample = new RectInt((patch.x - crop.minX - 1) * density,
                 (upper.CenterCell.z - crop.minZ - 1) * density, 3 * density, 3 * density);
             int projected = -1, nativeSurface = -1, lowerSolid = -1, upperSolid = -1;
             var solid = new RectInt(sample.x + 4 * density, sample.y, sample.width, sample.height);
             switch (Stage)
             {
-                case "background-concrete": concrete = image; break;
+                case "edge-start":
+                case "edge-first":
+                case "edge-second":
+                case "edge-end":
+                    CheckEdge(c, image);
+                    break;
+                case "rim-cold":
+                case "rim-warm":
+                case "rim-drop-off":
+                case "rim-engine-off":
+                case "rim-restored":
+                    CheckRim(c, image, sample);
+                    break;
+                case "background-concrete":
+                    Require(stackedSubmissions == 1 && SolidPixels(image, sample) >= sample.width * sample.height * 99 / 100,
+                        "Expected one stacked request with visible concrete below.");
+                    concrete = image;
+                    break;
+                case "reference-wood": wood = image; break;
                 case "background-wood":
                     wood = image;
                     Require(ChangedPixels(concrete, wood, sample, 12) == sample.width * sample.height,
@@ -330,7 +394,7 @@ namespace ProgressRendererTests
                     break;
                 case "background-restored": restored = image; break;
                 case "mixed-home":
-                    Require(comparison || stackedSubmissions == 0, "A mixed crop must use the ordinary worker route.");
+                    Require(stackedSubmissions == 0, "A mixed crop must use the ordinary worker route.");
                     ordinary = image;
                     break;
                 case "mixed-home-repeat":
@@ -338,10 +402,10 @@ namespace ProgressRendererTests
                     var native = new RectInt(sample.x, (patch.z - crop.minZ) * density, sample.width, sample.height);
                     nativeSurface = ChangedPixels(ordinary, image, native, 8);
                     lowerSolid = Math.Min(SolidPixels(ordinary, native), SolidPixels(image, native));
-                    upperSolid = SolidPixels(image, solid);
+                    upperSolid = Math.Min(SolidPixels(ordinary, solid), SolidPixels(image, solid));
+                    Require(stackedSubmissions == 0, "A mixed crop must use the ordinary worker route.");
                     if (!comparison)
                     {
-                        Require(stackedSubmissions == 0, "A mixed crop must use the ordinary worker route.");
                         Require(projected == 0, "The mixed crop projected a lower edit into the upper opening.");
                         int nativePixels = native.width * native.height;
                         Require(nativeSurface == nativePixels && lowerSolid >= nativePixels - nativePixels / 100,
@@ -351,14 +415,9 @@ namespace ProgressRendererTests
                     }
                     break;
                 case "retry":
-                    if (!comparison)
-                    {
-                        int changed = concrete != null ? ChangedPixels(concrete, image, sample, 8) :
-                            ChangedPixels(ordinary, image, new RectInt(sample.x,
-                                (upper.CenterCell.z - mixed.minZ - 1) * density, sample.width, sample.height), sample, 8);
-                        Require(changed == sample.width * sample.height, "The next unambiguous export should show the lower edit.");
-                        Require(stackedSubmissions == 1, "The next unambiguous export must submit a stacked job.");
-                    }
+                    Require(stackedSubmissions == 1 && ChangedPixels(wood, image, sample, 12) == 0 &&
+                        ChangedPixels(concrete, image, sample, 12) == sample.width * sample.height,
+                        "The next unambiguous stacked export must show current wood and reject stale concrete.");
                     break;
                 case "worker-fault":
                 case "worker-next":
@@ -377,7 +436,7 @@ namespace ProgressRendererTests
                 stage = Stage, manual = Manual, foreground = player.uniqueID, file.MapId, file.FilePath,
                 crop = new[] { crop.minX, crop.minZ, crop.maxX, crop.maxZ }, image.w, image.h,
                 projected, nativeSurface, lowerSolid, upperSolid, liveRendererInstalled = ABStackedWaylith.Installed,
-                exportHooks = ExportHookCount(), stackedSubmissions,
+                exportHooks = ExportHookCount(), stackedSubmissions, coverage = CoverageHooks(),
                 sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file.FilePath)))
             });
             stage++;
@@ -413,6 +472,8 @@ namespace ProgressRendererTests
             PrModSettings.FrameHomeArea = false;
             GameComponentProgressManager.Enabled = manager.AutomaticRenderingEnabled = false;
             ABMod.Settings.progressRendererLevel = originalLevel;
+            ABStacked.DropShadow = originalDropShadow;
+            DebugViewSettings.drawShadows = originalDrawShadows;
             Find.TickManager.gameStartAbsTick = originalClock;
         }
 
@@ -422,7 +483,7 @@ namespace ProgressRendererTests
             Require(Find.CurrentMap == player && Find.Camera.transform.position == camera && Find.CameraDriver.CurrentViewRect.Equals(view) &&
                 Find.PlaySettings.showZones == zones && Find.PlaySettings.showRoofOverlay == roof &&
                 AccessTools.Field(compat, "pinnedMap").GetValue(null) == null &&
-                AccessTools.Field(compat, "PhysicalExportMap")?.GetValue(null) == null &&
+                AccessTools.Field(compat, "PhysicalExportRows")?.GetValue(null) is not true &&
                 !ABStacked.InPassNow && ABStacked.PassFailures == 0, $"Gameplay state changed during {Stage}.");
         }
 
@@ -460,6 +521,90 @@ namespace ProgressRendererTests
 
         private static int ExportHookCount() => Harmony.GetAllPatchedMethods()
             .Count(method => Harmony.GetPatchInfo(method)?.Owners.Contains("astryl.asabovesobelow.export.rev893") == true);
+
+        private readonly record struct CoverageCount(int Prefixes, int Finalizers);
+
+        private static CoverageCount CoverageHooks()
+        {
+            const string owner = "astryl.asabovesobelow.stackedview";
+            var method = AccessTools.DeclaredMethod(typeof(Waylith.Rendering.MeshPipelineCache), "GetOrCreatePipeline");
+            var info = Harmony.GetPatchInfo(method);
+            return new CoverageCount(info?.Prefixes.Count(p => p.owner == owner) ?? 0,
+                info?.Finalizers.Count(p => p.owner == owner) ?? 0);
+        }
+
+        private void CheckEdge(Context c, StackedPixels.Image image)
+        {
+            // Metadata rounds outwards. The projection remains centred on the original
+            // crop, so sample inside the uniform test pads using the native pixel origin.
+            var sample = new RectInt(patch.x * density, 14 * density, density, density);
+            var control = new RectInt(sample.x + 4 * density, sample.y, density, density);
+            int count = density * density;
+            if (stage == 0) edgeConcrete = image;
+            if (stage == 1) edgeWood = image;
+            int edited = ChangedPixels(edgeConcrete, image, sample, 8);
+            int sameTerrain = ChangedPixels(stage % 2 == 0 ? edgeConcrete : edgeWood, image, sample, 8);
+            int upperChanged = ChangedPixels(edgeConcrete, image, control, 8);
+            c.Event("smoothed-edge", new { stage = Stage, stackedSubmissions, edited, sameTerrain, upperChanged });
+            Require(stackedSubmissions == 1 && SolidPixels(image, sample) >= count * 99 / 100 &&
+                SolidPixels(image, control) == count && sameTerrain <= count / 20 && upperChanged <= count / 20 &&
+                (stage % 2 == 0 || edited >= count * 95 / 100),
+                "Smoothed edge crop must retain the upper strip and show the current lower terrain.");
+        }
+
+        private static float ClearAlpha() =>
+            (AccessTools.Field(typeof(SectionLayer_ABMountainCap), "clearMat").GetValue(null) as Material)?.color.a ?? 0f;
+
+        private void CheckRim(Context c, StackedPixels.Image image, RectInt opening)
+        {
+            var sample = new RectInt(opening.x + density, opening.y + density, density, density);
+            var openNeighbor = new RectInt(opening.x - density, opening.y - density, density, density);
+            var solidNeighbor = new RectInt(sample.x + 3 * density, sample.y, density, density);
+            if (Stage == "rim-cold") coldRim = image;
+            int changed = ChangedPixels(coldRim, image, sample, 0);
+            int strongChange = ChangedPixels(coldRim, image, sample, 8);
+            int neighbor = ChangedPixels(coldRim, image, openNeighbor, 0);
+            int solid = ChangedPixels(coldRim, image, solidNeighbor, 0);
+            bool shadows = ABStacked.DropShadow && DebugViewSettings.drawShadows;
+            c.Event("atlas-rim", new { stage = Stage, changed, strongChange, neighbor, solid, shadows,
+                ABStacked.DropShadow, DebugViewSettings.drawShadows, previousClearAlpha, clearAlpha = ClearAlpha() });
+            Require(stackedSubmissions == 1 && solid == 0 &&
+                (shadows ? changed == 0 && neighbor == 0 : strongChange > 0) && ClearAlpha() == previousClearAlpha &&
+                previousClearAlpha == (warmedRim ? 0.3f : 0f),
+                "Atlas coverage must follow the job's flags and preserve the live material and neighboring cell.");
+        }
+
+        private bool VisitBandedColony(Context c)
+        {
+            if (warmFrames++ == 0)
+            {
+                Require(CoverageHooks() == default && !ABStackedWaylith.Installed,
+                    "Gameplay coverage must still be absent after the cold export retires.");
+                liveRedirects = ABStackedWaylith.RedirectedFrames;
+                c.ReleaseForNativeTransition();
+                Current.Game.CurrentMap = map;
+                c.AcquireNativeMap();
+                ABBandView.SetBand(map, bands.surfaceBand + 1, false);
+                Find.CameraDriver.SetRootPosAndSize(upper.CenterCell.ToVector3Shifted(), 8f);
+                deadline.Restart();
+                return false;
+            }
+            Require(warmFrames < 600 && deadline.Elapsed.TotalSeconds < 8, "Expected real redirected gameplay frames.");
+            if (!ABStackedWaylith.Installed || ABStackedWaylith.RedirectedFrames <= liveRedirects + 2) return false;
+            var coverage = CoverageHooks();
+            Require(coverage == new CoverageCount(1, 1) && ClearAlpha() == 0.3f && ABStacked.On,
+                "Viewing the banded colony must install exactly one gameplay coverage pair and warm the rim material.");
+            c.Event("live-coverage-installed", new { coverage, redirected = ABStackedWaylith.RedirectedFrames - liveRedirects });
+            c.ReleaseForNativeTransition();
+            Current.Game.CurrentMap = player;
+            c.AcquireNativeMap();
+            c.ConfigureEnvironment(new EnvironmentPolicy
+            {
+                Weather = "Clear", Storyteller = false, RandomDiseases = false,
+                RandomMentalStates = false, SuppressWildlife = true
+            });
+            return warmedRim = true;
+        }
 
         private static void CheckStartup(Context c, string mode)
         {
@@ -526,15 +671,20 @@ namespace ProgressRendererTests
             private readonly Harmony hooks = new("local.aasb.export.worker-fault");
             private object job;
             private Waylith.Rendering.Texture2D image;
+            private Waylith.Rendering.GpuTextureAllocation allocation;
+            private readonly string mode;
+            private int reachedFault;
             private bool checkedRetirement;
             public bool Second { get; }
             public int StackedTiles { get; private set; }
-            public bool Retired => job != null && (bool)Read(job, "released") && Read(null, "active") == null;
+            public bool Retired => job != null && (bool)Read(job, "released") && Read(null, "active") == null &&
+                (allocation == null || allocation.Image.IsNull() && allocation.ImageView.IsNull());
 
             internal WorkerFault(string mode)
             {
-                Require(mode is "first" or "second", "Set workerFault to first or second.");
-                Second = mode == "second";
+                Require(mode is "first" or "allocation" or "second" or "broken-second", "Unknown worker fault control.");
+                this.mode = mode;
+                Second = mode is "second" or "broken-second";
             }
 
             private static object Read(object instance, string field) => AccessTools.Field(Bridge, field).GetValue(instance);
@@ -544,7 +694,10 @@ namespace ProgressRendererTests
                 Require(ExportHookCount() == 6, "The worker fault test requires the supported bridge.");
                 probe = this;
                 hooks.Patch(AccessTools.DeclaredMethod(Bridge, "VerifyRenderer"),
-                    prefix: new HarmonyMethod(typeof(WorkerFault), nameof(BeforeAllocation)));
+                    postfix: new HarmonyMethod(typeof(WorkerFault), nameof(BeforeAllocation)));
+                if (mode == "allocation")
+                    hooks.Patch(AccessTools.DeclaredMethod(Bridge, "Allocate"),
+                        postfix: new HarmonyMethod(typeof(WorkerFault), nameof(AfterAllocation)));
                 hooks.Patch(AccessTools.DeclaredMethod(AccessTools.Inner(Bridge, "Record"), "RecordStackedTile"),
                     prefix: new HarmonyMethod(typeof(WorkerFault), nameof(BeforeStackedTile)));
             }
@@ -556,28 +709,46 @@ namespace ProgressRendererTests
                 probe.job = __instance;
                 probe.image = (Waylith.Rendering.Texture2D)Read(__instance, "scratch");
                 Require(probe.image.GpuResource == null, "The first worker check must precede private allocation.");
-                if (!probe.Second) throw new InvalidOperationException("Controlled worker refusal before allocation.");
+                if (probe.mode != "first") return;
+                System.Threading.Volatile.Write(ref probe.reachedFault, 1);
+                throw new InvalidOperationException("Controlled worker refusal before allocation.");
+            }
+
+            private static void AfterAllocation(Waylith.Rendering.Texture2D scratch)
+            {
+                Require(ReferenceEquals(scratch, probe.image) && scratch.GpuResource != null &&
+                    Read(probe.job, "originalLists") != null && (int)Read(probe.job, "framesRecorded") == 0,
+                    "Expected the reusable floor allocated while the original lists are intact.");
+                probe.allocation = scratch.GpuResource;
+                System.Threading.Volatile.Write(ref probe.reachedFault, 1);
+                throw new InvalidOperationException("Controlled worker refusal after first private allocation.");
             }
 
             private static void BeforeStackedTile()
             {
                 ++probe.StackedTiles;
                 if (!probe.Second || probe.StackedTiles != 2) return;
-                Require((int)Read(probe.job, "framesRecorded") == 1 && probe.image.GpuResource != null,
+                int expectedTiles = probe.mode == "broken-second" ? 2 : 1;
+                Require((int)Read(probe.job, "framesRecorded") == expectedTiles && probe.image.GpuResource != null &&
+                    Read(probe.job, "originalLists") == null,
                     "Expected the first tile recorded and a live private image before the second tile.");
+                probe.allocation = probe.image.GpuResource;
+                System.Threading.Volatile.Write(ref probe.reachedFault, 1);
                 throw new InvalidOperationException("Controlled worker interruption before second stacked tile submission.");
             }
 
             internal void CheckRetirement(Context c)
             {
                 if (checkedRetirement) return;
+                Require(System.Threading.Volatile.Read(ref reachedFault) == 1,
+                    "The controlled fault was never reached after its worker preconditions.");
                 var task = (System.Threading.Tasks.Task)Read(job, "pending");
                 Require(task.IsCompleted && task.IsFaulted == Second && image.GpuResource == null &&
                     ((System.Collections.IList)Read(job, "owned")).Count == 0 &&
                     ((System.Collections.IList)Read(job, "plans")).Count == 0 &&
                     (bool)Read(null, "stackingDisabled"), "The real worker must finish, release private state, and stop taking stacked jobs.");
-                c.Event("worker-fault-retired", new { Second, StackedTiles, task = task.Status.ToString(),
-                    privateImageDetached = image.GpuResource == null });
+                c.Event("worker-fault-retired", new { mode, Second, StackedTiles, reachedFault, task = task.Status.ToString(),
+                    privateImageDetached = image.GpuResource == null, checkedNativeHandles = allocation != null });
                 checkedRetirement = true;
             }
 

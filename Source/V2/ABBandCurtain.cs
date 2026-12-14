@@ -64,7 +64,7 @@ namespace AsAboveSoBelow
 
         public static void Draw(Map map)
         {
-            if (map == null || map == ProgressRendererCompat.PhysicalExportMap || !ABGuard.On(ABGuard.Curtain))
+            if (map == null || !ABGuard.On(ABGuard.Curtain))
             {
                 return;
             }
@@ -81,6 +81,12 @@ namespace AsAboveSoBelow
                 return;
             }
 
+            if (ProgressRendererCompat.TryPinnedBand(map, out int band))
+            {
+                if (ProgressRendererCompat.PhysicalExportRows) return;
+            }
+            else band = ABBandView.CurrentBand(map);
+
             Material material = (flag ? DepthCurtain : map.MapEdgeMaterial);
             if (!(material == null))
             {
@@ -90,7 +96,7 @@ namespace AsAboveSoBelow
                 {
                     ABStackedWaylith.ViewOnly(ZeroColourQuad);
                 }
-                CellRect cellRect = aBBandMap.RectOfBand(ABBandView.RenderBand(map));
+                CellRect cellRect = aBBandMap.RectOfBand(band);
                 float centreX = (float)map.Size.x * 0.5f;
                 float width = (float)map.Size.x + 2000f;
                 DrawQuad(material, centreX, width, -1000f, cellRect.minZ);

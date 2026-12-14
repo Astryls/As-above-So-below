@@ -14,6 +14,7 @@ using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 using UnityStubs.Rendering;
+using RimWorldWaylith.Rendering;
 using Verse;
 using Waylith;
 using Waylith.Rendering;
@@ -45,23 +46,43 @@ public static partial class ABStackedWaylith
         HasOverride(draw) = true;
     }
 
-    internal static void EnsureExportCoverage()
+    internal static void ApplyExportCoverage(List<FinalDrawItem> draws, float shade)
     {
-        if (!Check()) throw new InvalidOperationException("The stacked renderer prerequisites are unavailable.");
-        State.EnsureCoverageHooks();
-        var method = PipelineMethod();
-        ABProgressExport.RequirePatch(method, typeof(State), "PipelinePre", HarmonyPatchType.Prefix, State.CoverageOwner);
-        ABProgressExport.RequirePatch(method, typeof(State), "PipelineFinal", HarmonyPatchType.Finalizer, State.CoverageOwner);
+        // CollectTile already cloned these bindings for the export. Split the MapMain
+        // variants in case a conversion also uses the same binding in another pass.
+        Dictionary<MaterialBinding, MaterialBinding> covered = null;
+        foreach (var draw in draws)
+        {
+            var source = draw.Binding;
+            if (draw.PassId != RenderPassIds.MapMain ||
+                !TryCoverageBlend(source, source.PipelineState.Blend, out var blend)) continue;
+            covered ??= new();
+            if (!covered.TryGetValue(source, out var binding))
+            {
+                binding = new MaterialBinding(source.Id, source.MaterialId, source.MaterialVersion, source.DebugName,
+                    source.Shader, source.MaterialLayout, source.Uniforms, source.Resources, source.RenderQueue,
+                    source.ShaderVariant, source.PipelineState with { Blend = blend }, source.WrapModeOverride, source.UsesGlobals);
+                binding.UpdateStorageArrays(source.StorageArrays);
+                covered.Add(source, binding);
+            }
+            ExportBinding(draw) = binding;
+            if (binding.DebugName == ClearCornerMaterialName)
+            {
+                var color = binding.MaterialLayout.UniformSlots.Single(s => s.PropertyName == "_Color");
+                var uniforms = draw.Uniforms;
+                uniforms.Write(color.Offset, MaterialUniformValue.FromVector(MaterialUniformType.Vector4,
+                    new System.Numerics.Vector4(0, 0, 0, shade)));
+                Uniforms(draw) = uniforms;
+                Overrides(draw) = draw.Resources;
+                HasOverride(draw) = true;
+            }
+        }
     }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "binding")]
+    private static extern ref MaterialBinding ExportBinding(FinalDrawItem draw);
 
     internal static bool ExportBusy => State.OuterOpen() || State.HasArena;
-
-    internal static void CoveredBatch(in FrameContext fc, MeshBatchRenderer batch, List<FinalDrawItem> items, CameraView view, Sun? sun)
-    {
-        var outer = State.EnterScope(batch);
-        try { ABProgressExport.RecordDraws(in fc, batch, items, view, sun); }
-        finally { State.ExitScope(outer); }
-    }
 }
 
 public static partial class ABStacked
@@ -153,12 +174,13 @@ internal sealed class ABProgressExport
     private int slot, band;
     private object mapDraw;
     private CellRect bounds;
+    private float clearShade;
     private readonly List<(object Tile, Vector3 Position, float Height)> queued = new();
     private Camera camera;
     private MeshDrawSubmissionSnapshot selected;
     private bool exclude;
 
-    private static bool enabled, coverageChecked, stackingDisabled;
+    private static bool enabled, stackingDisabled;
     private sealed record CaptureBand(int Band);
     private static readonly ConditionalWeakTable<object, CaptureBand> markerBands = new();
     private static FieldInfo persistentLists, arenaSlot;
@@ -227,6 +249,7 @@ internal sealed class ABProgressExport
             storageAlignment = RequireField(encoderType, "storageBufferAlignment", typeof(int));
             RequireField(typeof(FinalDrawItem), "<Instancing>k__BackingField", typeof(InstancedDrawInfo));
             RequireField(typeof(FinalDrawItem), "<Storage>k__BackingField", typeof(InstanceStorageBinding[]));
+            RequireField(typeof(FinalDrawItem), "binding", typeof(MaterialBinding));
 
             var meshRetirementPatch = AccessTools.Inner(pass, "RetainMeshBuffers");
             var viewRectPatch = AccessTools.Inner(offscreen, "ViewRect");
@@ -363,9 +386,9 @@ internal sealed class ABProgressExport
         Safe(() => Messages.Message(message, RimWorld.MessageTypeDefOf.CautionInput, historical: false));
     }
 
-    private static bool Inside(CellRect band, CellRect bounds) =>
-        bounds.Width > 0 && bounds.Height > 0 && band.Contains(new IntVec3(bounds.minX, 0, bounds.minZ)) &&
-        band.Contains(new IntVec3(bounds.maxX, 0, bounds.maxZ));
+    private static bool WithinBand(CellRect band, CellRect bounds) =>
+        bounds.Width > 0 && bounds.Height > 0 && bounds.minX <= band.maxX && bounds.maxX >= band.minX &&
+        bounds.minZ >= band.minZ && bounds.maxZ <= band.maxZ;
 
     private static bool Loaded(Map map) => map != null && !map.Disposed && Find.Maps.Contains(map);
 
@@ -387,7 +410,7 @@ internal sealed class ABProgressExport
         if (!ReferenceEquals(DrawMap.GetValue(owner), manager.map)) return requested;
         var bounds = (CellRect)Bounds.GetValue(owner);
         int band = bands.BandOf(new IntVec3(bounds.minX, 0, bounds.minZ));
-        if (bands.BandExists(band) && Inside(bands.RectOfBand(band), bounds)) return band;
+        if (bands.BandExists(band) && WithinBand(bands.RectOfBand(band), bounds)) return band;
         return markerBands.TryGetValue(step.Iterator, out var choice) ? choice.Band : requested;
     }
 
@@ -409,7 +432,7 @@ internal sealed class ABProgressExport
 
     private static class Collect
     {
-        private readonly record struct ClipScope(bool Applied, Map PreviousPhysicalMap);
+        private readonly record struct ClipScope(bool Applied, bool PreviousPhysicalRows);
 
         static void Prefix(object __instance, out ClipScope __state)
         {
@@ -424,13 +447,13 @@ internal sealed class ABProgressExport
                 if (bands == null || !bands.BandExists(band)) return;
                 var crop = (CellRect)Bounds.GetValue(__instance);
                 var bandRect = bands.RectOfBand(band);
-                bool mixed = !Inside(bandRect, crop);
+                bool mixed = !WithinBand(bandRect, crop);
                 // ViewRect already supplies the prepared crop. Keep the gameplay clip from
                 // substituting a foreground band. A mixed crop also needs the band curtain
                 // out of the way so it can show every floor at its native coordinates.
                 Patch_CameraDriver_ABClipViewToBand.PinExport(mixed ? crop : bandRect);
-                __state = new ClipScope(true, ProgressRendererCompat.PhysicalExportMap);
-                if (mixed) ProgressRendererCompat.PhysicalExportMap = map;
+                __state = new ClipScope(true, ProgressRendererCompat.PhysicalExportRows);
+                ProgressRendererCompat.PhysicalExportRows = mixed;
             }
             catch (Exception e) { Fallback("The export camera clip could not be set.", e.Message); }
         }
@@ -438,7 +461,7 @@ internal sealed class ABProgressExport
         static void Finalizer(ClipScope __state)
         {
             if (!__state.Applied) return;
-            ProgressRendererCompat.PhysicalExportMap = __state.PreviousPhysicalMap;
+            ProgressRendererCompat.PhysicalExportRows = __state.PreviousPhysicalRows;
             Patch_CameraDriver_ABClipViewToBand.Invalidate();
         }
 
@@ -452,7 +475,8 @@ internal sealed class ABProgressExport
                 var bands = ABBands.CompOf(map);
                 if (bands == null || !bands.Banded || !bands.BandExists(band)) return;
                 var bounds = (CellRect)Bounds.GetValue(__instance);
-                if (!Inside(bands.RectOfBand(band), bounds))
+                var bandRect = bands.RectOfBand(band);
+                if (!WithinBand(bandRect, bounds))
                 {
                     Fallback("The requested area spans multiple levels. Each level is shown at its physical map rows.");
                     return;
@@ -474,17 +498,7 @@ internal sealed class ABProgressExport
                     Fallback("Another draw pass is active. Try the stacked export again.");
                     return;
                 }
-                if (!coverageChecked)
-                {
-                    try { ABStackedWaylith.EnsureExportCoverage(); }
-                    catch (Exception e)
-                    {
-                        stackingDisabled = true;
-                        Fallback("Stacked export coverage could not be installed for this session. Report this with your game log.", e.Message);
-                        return;
-                    }
-                    coverageChecked = true;
-                }
+                if (!ABStackedWaylith.Check()) return;
                 if (active != null)
                 {
                     Fallback("A stacked capture is still running. Try again after it completes.");
@@ -494,9 +508,10 @@ internal sealed class ABProgressExport
                 var job = new ABProgressExport
                 {
                     map = map, playerMap = Find.CurrentMap, mapDraw = __instance, bands = bands, band = band,
-                    bounds = bounds, slot = bands.Slot, selected = __result
+                    bounds = bounds, slot = bands.Slot, selected = __result,
+                    clearShade = ABStacked.ClearCornerShade
                 };
-                try { ABStacked.ExportFloors(map, bands, band, bounds, job); }
+                try { ABStacked.ExportFloors(map, bands, band, bounds.ClipInsideRect(bandRect), job); }
                 catch (Exception e)
                 {
                     if (ABStackedUiLayers.Hidden) Safe(ABStackedUiLayers.Restore);
@@ -659,6 +674,7 @@ internal sealed class ABProgressExport
                 camera.transform.position = pos + Vector3.forward * ((i - Floors.Count) * slot);
                 var view = CameraViewFactory.GetView(camera);
                 var draws = Convert(i == Floors.Count ? selected : Floors[i], view);
+                ABStackedWaylith.ApplyExportCoverage(draws, clearShade);
                 camera.transform.position = pos;
                 var quad = Capture(() => ABStacked.ExportQuad(i, camera, null, Mathf.Pow(ABStacked.TintPerLevel, Floors.Count - i)), 3);
                 // A RenderTexture property would call TryEnsureGpuReady on the producer.
@@ -767,7 +783,7 @@ internal sealed class ABProgressExport
     {
         if (queued.Count != source.Count || queued.Count == 0 || queued.Count > MaxTiles ||
             !Loaded(map) || playerMap != Find.CurrentMap || !ReferenceEquals(ABBands.CompOf(map), bands) ||
-            bands.Slot != slot || !bands.BandExists(band) || !Inside(bands.RectOfBand(band), bounds) ||
+            bands.Slot != slot || !bands.BandExists(band) || !WithinBand(bands.RectOfBand(band), bounds) ||
             !ReferenceEquals(CurrentMapDraw(), mapDraw) || !bounds.Equals(Bounds.GetValue(mapDraw)) ||
             camera == null || camera == Find.Camera || !camera.orthographic || camera.targetTexture != null ||
             ABStackedWaylith.ExportBusy || ABStacked.DrawingLower || active != null)
@@ -942,41 +958,51 @@ internal sealed class ABProgressExport
             ImageType = VkImageType._2D, Format = ColorFormat, Extent = new VkExtent3D(scratch.width, scratch.height, 1),
             MipLevels = 1, ArrayLayers = 1, Samples = VkSampleCountFlags._1Bit, Tiling = VkImageTiling.Optimal,
             Usage = VkImageUsageFlags.ColorAttachmentBit | VkImageUsageFlags.SampledBit, SharingMode = VkSharingMode.Exclusive });
-        VkImageView view = default;
+        VkImageView view;
         try
         {
             view = d.CreateImageView(new VkImageViewCreateInfo { Image = image.Image, ViewType = VkImageViewType._2D, Format = ColorFormat,
                 SubresourceRange = new VkImageSubresourceRange { AspectMask = VkImageAspectFlags.ColorBit, LevelCount = 1, LayerCount = 1 } }, d.VkAllocator);
-            var gpu = new GpuTextureAllocation(d, g.Allocator, image, view, 0, 1, ColorFormat, label, GpuMemoryCategory.RenderTarget);
+        }
+        catch
+        {
+            try { GpuMemoryTracker.Remove(GpuMemoryCategory.RenderTarget, in image); }
+            finally { g.Allocator.FreeAllocation(in image); }
+            throw;
+        }
+
+        // The finalizable constructor takes the handles before its fallible bookkeeping.
+        // Once construction starts, raw cleanup could release the same handles twice.
+        var gpu = new GpuTextureAllocation(d, g.Allocator, image, view, 0, 1, ColorFormat, label, GpuMemoryCategory.RenderTarget);
+        try
+        {
             gpu.PinInPlace();
             scratch.GpuResource = gpu;
         }
         catch
         {
-            try { if (!view.IsNull()) d.DestroyImageView(view, d.VkAllocator); }
-            finally
-            {
-                GpuMemoryTracker.Remove(GpuMemoryCategory.RenderTarget, in image);
-                g.Allocator.FreeAllocation(in image);
-            }
+            gpu.Dispose();
             throw;
         }
     }
 
     private static class Record
     {
-        static void Prefix(MeshBatchRenderer batchRenderer, object tile)
+        static void Prefix(in FrameContext context, MeshBatchRenderer batchRenderer, object tile)
         {
             if (!tiles.TryGetValue(tile, out var plan) || plan.Job.originalLists == null) return;
             var job = plan.Job;
             try
             {
                 job.VerifyRenderer(batchRenderer);
+                if (load.IsNull())
+                    load = PostFxPassHelpers.CreateColorRenderPass(context.Device, ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Load);
+                Allocate(context.GraphicsDevice, job.scratch, "AB export floor");
+                if (plan.SceneImage != null) Allocate(context.GraphicsDevice, plan.SceneImage, "AB export scene");
             }
             catch (Exception e)
             {
-                // No private allocation or command has run. Let the exporter record all
-                // tiles with its original lists, including any list shared across tiles.
+                // No stacked command has been recorded. The exporter still owns its original lists.
                 job.workerRefusal = e.Message;
             }
             if (job.workerRefusal == null)
@@ -1000,11 +1026,6 @@ internal sealed class ABProgressExport
             var target = p.Target;
             var scratch = p.Job.scratch;
             var d = p.Device = context.Device;
-            if (scratch.GpuResource == null)
-            {
-                if (load.IsNull()) load = PostFxPassHelpers.CreateColorRenderPass(d, ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Load);
-                Allocate(context.GraphicsDevice,scratch,"AB export floor");
-            }
             var size = new VkExtent2D(target.width, target.height);
             VkImageView* views = stackalloc VkImageView[2] { scratch.GpuResource.ImageView, (VkImageView)Depth.GetValue(tile) };
             var info = new VkFramebufferCreateInfo { RenderPass = renderPass, AttachmentCount = 2, Attachments = views,
@@ -1053,7 +1074,7 @@ internal sealed class ABProgressExport
                     cb.SetViewport(0, new ReadOnlySpan<VkViewport>(in vp));
                     cb.SetScissor(0, new ReadOnlySpan<VkRect2D>(in area));
                     batchRenderer.InvalidateCommandBufferBindings();
-                    if (floor) ABStackedWaylith.CoveredBatch(in frame, batchRenderer, draws, view, sun);
+                    if (floor) RecordDraws(in frame, batchRenderer, draws, view, sun);
                     else batchRenderer.RecordBatch(in frame, draws, view, sun);
                 }
                 finally { cb.EndRenderPass(); }
@@ -1065,18 +1086,30 @@ internal sealed class ABProgressExport
     {
         static void Prefix(object __instance)
         {
-            if (!tiles.TryGetValue(__instance, out var p)) return;
-            void Destroy(VkFramebuffer fb)
-            {
-                if (fb.IsNull()) return;
-                try { p.Device.DestroyFramebuffer(fb,p.Device.VkAllocator); }
-                catch (Exception e) { p.Job.cleanupError ??= e; }
-            }
-            Destroy(p.Output);
-            Destroy(p.Scene);
-            Destroy(p.Floor);
-            p.Output = p.Floor = p.Scene = default;
+            if (tiles.TryGetValue(__instance, out var p) && !p.Job.MayHaveSubmitted)
+                DestroyFramebuffers(p);
         }
+    }
+
+    // The pinned exporter records every tile inside one callback before queue submission.
+    // After the last tile, keep our attachments until the task confirms completion.
+    private bool MayHaveSubmitted => framesRecorded != 0 && framesRecorded == plans.Count;
+
+    private static void DestroyFramebuffers(TilePlan p)
+    {
+        void Destroy(ref VkFramebuffer fb)
+        {
+            if (fb.IsNull()) return;
+            try
+            {
+                p.Device.DestroyFramebuffer(fb, p.Device.VkAllocator);
+                fb = default;
+            }
+            catch (Exception e) { p.Job.cleanupError ??= e; }
+        }
+        Destroy(ref p.Output);
+        Destroy(ref p.Scene);
+        Destroy(ref p.Floor);
     }
 
     private Exception cleanupError;
@@ -1097,12 +1130,14 @@ internal sealed class ABProgressExport
         }
         // After all tiles were recorded, a fault may mean the queue wait failed. Keep this
         // job's GPU allocations rooted and decline future stacked jobs in this session.
-        if (pending?.IsFaulted == true && framesRecorded == plans.Count && framesRecorded != 0)
+        if (MayHaveSubmitted && pending?.IsCompletedSuccessfully != true)
         {
             stackingDisabled = true;
             Fallback("GPU completion could not be confirmed. Stacked exports are off for this session. Restart the game before trying stacked export again.");
             return;
         }
+        if (MayHaveSubmitted)
+            foreach (var plan in plans) DestroyFramebuffers(plan);
         if (cleanupError != null)
         {
             stackingDisabled = true;

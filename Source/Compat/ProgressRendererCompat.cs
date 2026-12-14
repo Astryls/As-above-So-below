@@ -21,7 +21,7 @@ public static class ProgressRendererCompat
     private static MethodInfo manualRenderMethod;
     private static bool broken;
     internal static Func<MapComponent, ABBandMap, int, int> ResolveCaptureBand;
-    [ThreadStatic] internal static Map PhysicalExportMap;
+    [ThreadStatic] internal static bool PhysicalExportRows;
     private static DesignationDef cornerMarker;
     private static bool cornerMarkerResolved;
     private static Map pinnedMap;
@@ -83,7 +83,8 @@ public static class ProgressRendererCompat
     private static void InstallWorker() => ABProgressExport.Install();
 
     internal static void WarnStackedExport(string reason) =>
-        Log.Warning("[AASB] Progress Renderer is using its ordinary export. " + reason);
+        Log.Warning("[AASB] Progress Renderer is using its ordinary export. " + reason +
+            " Background captures may omit terrain, especially when the crop spans levels. View the capture colony before exporting.");
 
     private static void Resolve()
     {

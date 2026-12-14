@@ -9,8 +9,9 @@ colonies, including a colony in the background. A queued capture uses its own
 prepared rectangle if the player changes levels. Scheduled crops still smooth
 within a level. A change of levels starts at the new crop. An eligible
 background colony can export from a fresh session while the player stays on
-an unbanded map. It initializes the shared coverage hooks on demand without
-installing the gameplay render features.
+an unbanded map. It uses private draw bindings for coverage and computes
+atlas rim shading from the current shadow options for each request. Live
+gameplay installs its own coverage hooks when the player views a stacked scene.
 
 The stacked extension is qualified on RimWorld 1.7.5028 rev893 on Mac with
 Progress Renderer module `8e525d62-71cc-456f-a28f-e52892d86ba3`. The bridge
@@ -19,14 +20,21 @@ before loading the optional worker. Both active mod orders are supported.
 A version, type-load or prerequisite refusal leaves ordinary export available
 and logs a warning. An incomplete installation removes its own export hooks.
 When the exporter is absent, the bridge installs no export hooks.
+If startup refuses the stacked extension, the exporter can still write a
+file, but the inherited ordinary route can omit terrain in a background
+capture. Mixed-level crops can lose even the upper floor under a different
+foreground map. For unsupported builds, view the capture colony and use
+single-level framing for ordinary exports.
 
 A crop that spans levels, for example when **Frame home area** includes cells
 on several floors, uses the ordinary export with the prepared bounds and each
 floor's terrain at its physical map rows. The stacked worker composes floors
-only for single-level requests. The camera clip and curtain overrides last
-only through collection. Ordinary export also handles streaming JPEG XL,
-unsupported draw storage, multiple
-scene reads per floor and requests that exceed the stacked bridge's budgets. The
+only for single-level requests. Rounding past a horizontal map edge during
+smoothing preserves the exporter’s rectangle and single-level route when the
+crop overlaps the map and its Z rows fit the level. The camera clip and curtain
+overrides last only through collection on supported builds. Ordinary export
+also handles streaming JPEG XL, unsupported draw storage, multiple scene
+reads per floor and requests that exceed the stacked bridge's budgets. The
 warning describes the ordinary export and appears once per reason per session.
 The exporter continues to choose its output location and encoding.
 
@@ -34,8 +42,9 @@ The exporter continues to choose its output location and encoding.
 
 The exporter still owns the tile targets, command submission, readback and
 encoding. The bridge prepares the whole request on the producer and leaves the
-original draw lists intact until the first worker check accepts the job. It uses one worker
-job, a reusable color attachment, the exporter's tile depth, and a separate
+original draw lists intact through the first worker check and acquisition of
+the private attachments needed by the first tile. It uses one worker job,
+a reusable color attachment, the exporter's tile depth, and a separate
 color attachment per tile extent when a scene reader needs one. The request is
 charged for all tiles and layers, including scene-prefix replay. These checks
 bound the draw and nominal attachment payload. They do not measure driver
@@ -49,9 +58,10 @@ can continue with the original draws. A later recording fault aborts the
 request before readback, so no partial image is saved. Either fault disables
 stacked export for the session and later scheduled requests use ordinary
 export. A fault after every tile was recorded can leave GPU completion
-uncertain. The bridge retains its private images in that case. The managed
-fault checks exercise these recording boundaries only. Device-loss recovery
-remains the responsibility of the engine and exporter.
+uncertain. The bridge retains its private framebuffers and images in that
+case and warns the player to restart the game. The exporter and engine own
+their own cleanup. Managed fault checks exercise recording and retirement
+without covering device loss or a failed GPU fence.
 
 ## Regression
 
@@ -70,8 +80,10 @@ fresh processes for the additional controls.
 | --- | --- |
 | `foreground=owner` | Capture mixed-home crops while viewing the capture colony. |
 | `foreground=unbanded` | Start with `multiLevel=false` in the disposable profile so the framework's initial map is unbanded. The fixture generates the banded home, returns to an unbanded foreground before rendering it, and checks the first background edit without the gameplay renderer installed. |
-| `mixedComparison=1` | Record the same two mixed crops and report the measured pixels for an older build. |
-| `workerFault=first` or `workerFault=second` | Inject a managed refusal before allocation or interrupt tile two before the one-shot command buffer is submitted. The latter deliberately emits the exporter's capture failure. Check the real task, private image detachment, no partial file and the next ordinary scheduled file. |
+| `mixedComparison=1` | Record two mixed crops and report native and upper pixels for an older build or startup refusal. |
+| `foreground=unbanded`, `smoothedEdge=1` | Exercise both intermediate 4,032-wide frames when the 126-cell map crop grows by one row. Check bounds, dimensions, the lower edit and upper strip. |
+| `foreground=unbanded`, `atlasRim=1` | Compare the first scheduled PNG with a repeat after actual gameplay installs coverage, then disable each shadow flag in turn. Check the rim pixels, an unaffected neighbor, live material alpha and coverage hook counts. |
+| `workerFault=first`, `allocation`, or `second` | Inject a managed refusal before allocation, after the first private allocation, or on tile two before queue submission. The tile-two control deliberately emits the exporter's capture failure. Check the real task, private image detachment, absence of a partial file and the next ordinary scheduled file. |
 | `foreground=owner` and `startup=missing` or `startup=rollback` | Remove and restore a real prerequisite or interrupt partial installation in a disposable session. Verify rollback, the legacy Harmony owner and an ordinary scheduled file. |
 
 The scenario forces scheduler eligibility and then waits for the real map

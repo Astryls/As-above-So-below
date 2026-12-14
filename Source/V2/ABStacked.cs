@@ -471,6 +471,9 @@ namespace AsAboveSoBelow
             ABStackedWaylith.RequestFrame = CompositeFrame = -1;
         }
 
+        internal static float ClearCornerShade =>
+            DropShadow && DebugViewSettings.drawShadows ? SectionLayer_ABStackedShade.ShadowStrength : 0f;
+
         private static void IssueFloors(Map map, ABBandMap bands, Camera main, CameraDriver driver)
         {
             int viewBand = ABBandView.RenderBand(map);
@@ -487,7 +490,7 @@ namespace AsAboveSoBelow
                 TotalPassTicks += LastPassTicks;
                 return;
             }
-            SectionLayer_ABMountainCap.SetClearShade(DropShadow && DebugViewSettings.drawShadows ? SectionLayer_ABStackedShade.ShadowStrength : 0f);
+            SectionLayer_ABMountainCap.SetClearShade(ClearCornerShade);
             int slot = bands.Slot;
             Vector3 camPos = main.transform.position;
             float halfH = main.orthographicSize;
