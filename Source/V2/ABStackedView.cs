@@ -595,6 +595,7 @@ namespace AsAboveSoBelow
             private readonly AccessTools.FieldRef<SceneColorTargets, Waylith.Rendering.RenderTexture[]> slotsOf =
                 AccessTools.FieldRefAccess<SceneColorTargets, Waylith.Rendering.RenderTexture[]>("targets");
             private volatile string stopped;
+            private volatile bool stopPending;
             private string extentFailure;
             public int SlotCount => slots;
             private readonly IRenderPass[] passes;
@@ -614,7 +615,7 @@ namespace AsAboveSoBelow
             private VkRenderPass compositorPass;
             private int width, height;
             private volatile bool imagesReady;
-            private bool active, shutDown;
+            private bool active, shutDown, settingUpImages;
 
             public ViewFeature(GraphicsDevice gd, IRenderContext rc, SceneColorTargets real, int slots)
             {
@@ -643,31 +644,39 @@ namespace AsAboveSoBelow
             // Main thread only. Rebuild callbacks leave value-only diagnostics.
             public bool CheckStatus()
             {
+                // Slow setup can call third-party hooks through allocation, cleanup and diagnostics.
+                if (settingUpImages) return false;
                 string reason = stopped;
-                if (reason != null) Stop("Viewed targets unavailable", reason);
+                if (reason != null && !stopPending) Stop("Viewed targets unavailable", stopped);
                 return reason == null && !shutDown;
             }
 
             public bool EnsureImages()
             {
-                if (shutDown || stopped != null) return false;
+                if (settingUpImages || shutDown || stopped != null) return false;
                 if (imagesReady) return true;
-                bool drain;
-                lock (sizeLock)
-                {
-                    if (extentFailure != null)
-                    {
-                        LastError = extentFailure;
-                        extentFailure = null;
-                        return false;
-                    }
-                    drain = mine != null && slotsOf(mine).Length != 0;
-                }
+                settingUpImages = true;
+                try { return SetUpImages(); }
+                finally { settingUpImages = false; }
+            }
 
-                // Never wait while holding the callback lock. A feature catch-up can
-                // run on the render thread with submitted work still outstanding.
+            private bool SetUpImages()
+            {
                 try
                 {
+                    bool drain;
+                    lock (sizeLock)
+                    {
+                        if (extentFailure != null)
+                        {
+                            LastError = extentFailure;
+                            extentFailure = null;
+                            return false;
+                        }
+                        drain = mine != null && slotsOf(mine).Length != 0;
+                    }
+
+                    // Never wait for render-thread catch-up while holding the callback lock.
                     var app = EngineApplication.Instance;
                     if (!ReferenceEquals(app.RenderContext, rc) || rc.FramesInFlight != slots)
                         throw new InvalidOperationException("render context or slot count changed");
@@ -692,10 +701,10 @@ namespace AsAboveSoBelow
                             if (e.Width == width && e.Height == height)
                                 return imagesReady = true;
                             Exception release = null;
-                            gd.WaitIdleAndRun(() => DiscardImages(ref release));
+                            Cleanup(ref release, () => gd.WaitIdleAndRun(() => DiscardImages(ref release)));
                             if (release != null)
                             {
-                                stopped = ABGuard.ExceptionText(release) ?? release.GetType().Name;
+                                if (LatchStop(release)) DescribeStop(release);
                                 return false;
                             }
                         }
@@ -718,12 +727,14 @@ namespace AsAboveSoBelow
                         }
                         catch (Exception ex)
                         {
-                            LastError = ABGuard.ExceptionText(ex);
                             // The engine can allocate native storage before publishing its wrapper.
-                            if (!provisioned) stopped = LastError;
+                            bool firstStop = !provisioned && LatchStop(ex);
                             Exception release = null;
-                            DiscardImages(ref release); // New slots have never been submitted.
-                            if (release != null) stopped = LastError + ". Cleanup failed: " + ABGuard.ExceptionText(release);
+                            // New slots have never been submitted.
+                            Cleanup(ref release, () => DiscardImages(ref release));
+                            if (provisioned && release != null) firstStop = LatchStop(ex);
+                            if (firstStop) DescribeStop(ex, release);
+                            else if (stopped == null) LastError = ABGuard.ExceptionText(ex);
                             return false;
                         }
                     }
@@ -731,9 +742,32 @@ namespace AsAboveSoBelow
                 catch (Exception ex)
                 {
                     // No safe retry after an idle, ownership or constructor failure.
-                    stopped ??= ABGuard.ExceptionText(ex);
+                    if (LatchStop(ex)) DescribeStop(ex);
                     return false;
                 }
+            }
+
+            private bool LatchStop(Exception cause)
+            {
+                lock (sizeLock)
+                {
+                    if (stopped != null) return false;
+                    stopPending = true;
+                    stopped = cause.GetType().FullName ?? "Viewed target failure";
+                    imagesReady = false;
+                    return true;
+                }
+            }
+
+            private void DescribeStop(Exception cause, Exception cleanup = null)
+            {
+                try
+                {
+                    string reason = ABGuard.ExceptionText(cause);
+                    if (cleanup != null) reason += ". Cleanup failed: " + ABGuard.ExceptionText(cleanup);
+                    stopped = reason;
+                }
+                finally { stopPending = false; }
             }
 
             // rev893 can publish a sparse array and can throw inside Resize before
@@ -807,8 +841,7 @@ namespace AsAboveSoBelow
                     }
                     catch (Exception ex)
                     {
-                        imagesReady = false;
-                        stopped = ABGuard.ExceptionText(ex) ?? ex.GetType().Name;
+                        if (LatchStop(ex)) DescribeStop(ex);
                     }
                 }
             }
@@ -855,14 +888,13 @@ namespace AsAboveSoBelow
                 }
                 catch (Exception cause)
                 {
+                    bool firstStop = LatchStop(cause);
                     Exception cleanup = null;
                     if (!load.IsNull())
                         Cleanup(ref cleanup, () => gd.Device.DestroyRenderPass(load, gd.Device.VkAllocator));
                     if (!clear.IsNull())
                         Cleanup(ref cleanup, () => gd.Device.DestroyRenderPass(clear, gd.Device.VkAllocator));
-                    imagesReady = false;
-                    stopped = ABGuard.ExceptionText(cause) ?? cause.GetType().Name;
-                    if (cleanup != null) stopped += ". Cleanup failed: " + ABGuard.ExceptionText(cleanup);
+                    if (firstStop) DescribeStop(cause, cleanup);
                     throw;
                 }
                 grabClearPass = clear;

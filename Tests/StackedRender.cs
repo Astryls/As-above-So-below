@@ -47,6 +47,8 @@ using Verse.AI.Group;
 //             the harness to report the one injected target creation error even on the fixed build.
 //   shade-stop Run alone at 1920x1200. Compare prebuilt shade before and after regeneration
 //             following a managed terminal stop, or use shadeStop=guard to exercise re-arm.
+//   view-setup-stop Run alone. Inject a managed depth provisioning fault. Run separately with
+//             viewFormatter=reenter, null or throw. Refuse setup during cleanup and formatting.
 //   check     Verify one lower and one viewed feature surround the host map feature.
 //             For expectCheck=fail, also pass expectReason=<invariant identifier>, for example
 //             AB_BandSunShadow. The missing list and one dialog must name it. If the harness
@@ -551,7 +553,7 @@ public sealed class StackedStep
     public int band = -1;
     public IntVec3 centre;
     public float size = 11f;
-    public Action pre, each, post;
+    public Action pre, each, beforeShot, post;
     /// <summary>Ends the settle early once true (settle is then the most frames it waits).</summary>
     public Func<bool> until;
     public Action<StackedPixels.Image> check;
@@ -2690,7 +2692,7 @@ public sealed class StackedRender : Rwtf.Scenario
 
     static readonly HashSet<string> StandaloneSets = new HashSet<string>(StringComparer.Ordinal)
     {
-        "reference", "perf", "scope", "persist", "refusals", "atomic", "camera", "sunseam", "scenestorage", "shade-stop"
+        "reference", "perf", "scope", "persist", "refusals", "atomic", "camera", "sunseam", "scenestorage", "shade-stop", "view-setup-stop"
     };
 
     static readonly HashSet<string> CombinedSets = new HashSet<string>(StringComparer.Ordinal)
@@ -2763,6 +2765,7 @@ public sealed class StackedRender : Rwtf.Scenario
         AddGroup("scenestorage", AddSceneStorage);
         AddGroup("camera", AddCamera);
         AddGroup("shade-stop", AddShadeStop);
+        AddGroup("view-setup-stop", AddViewSetupStop);
         AddGroup("check", AddCheck);
         AddGroup("hidden", AddHidden);
         AddGroup("bugs", AddBugs);
@@ -2853,6 +2856,7 @@ public sealed class StackedRender : Rwtf.Scenario
             if (s.sample > 0 && sampled < s.sample) { sampled++; return false; }
             if (s.shot)
             {
+                s.beforeShot?.Invoke();
                 writing = Shot(s.name);
                 if (File.Exists(writing)) File.Delete(writing);
                 ScreenCapture.CaptureScreenshot(writing);
@@ -2928,6 +2932,7 @@ public sealed class StackedRender : Rwtf.Scenario
         if (selectedSets == null) return;
         if (selectedSets.Contains("scenestorage")) SceneStorageProbe.Stop();
         if (selectedSets.Contains("shade-stop")) ShadeStopObserver.UnpatchAll(ShadeStopObserver.Id);
+        if (selectedSets.Contains("view-setup-stop")) ViewSetupFault.Hooks.UnpatchAll(ViewSetupFault.Hooks.Id);
         if (selectedSets.Contains("reference")) Reference.Stop();
         restorePerf?.Invoke();
         if (selectedSets.Contains("scope") || selectedSets.Contains("persist")) ScopeProbe.Stop();
@@ -3024,7 +3029,16 @@ public sealed class StackedRender : Rwtf.Scenario
         RectInt edge = default, far = default, solid = default;
         StackedPixels.Image healthy = null, fallback = null;
         int redirects = 0;
-        var noticeType = AccessTools.Inner(typeof(SW), "RendererNotice");
+        int noticeClosedAt = -3;
+        var noticeType = AccessTools.Inner(typeof(SW), "RendererNotice")
+            ?? throw new InvalidOperationException("RendererNotice type missing");
+        void CheckClear(string stage)
+        {
+            var blockers = Find.WindowStack.Windows.Where(w => w.GetType() == noticeType ||
+                w.layer == WindowLayer.Dialog || w.absorbInputAroundWindow).Select(w => w.GetType().Name).ToArray();
+            int clearFrames = Time.frameCount - noticeClosedAt;
+            Check("unobstructed shade " + stage, blockers.Length == 0 && clearFrames > 1, new { blockers, clearFrames });
+        }
         foreach (string phase in guard ? new[] { "healthy", "fallback", "rebuilt", "rearmed" }
                                        : new[] { "healthy", "fallback", "rebuilt" })
         {
@@ -3063,10 +3077,17 @@ public sealed class StackedRender : Rwtf.Scenario
                             break;
                     }
                 },
-                each = () => Find.WindowStack.Windows.OfType<Dialog_MessageBox>().FirstOrDefault(w =>
-                    w.GetType() == noticeType && w.text.ToString().Contains("Viewed targets unavailable", StringComparison.Ordinal))?.Close(),
+                each = () =>
+                {
+                    var notice = Find.WindowStack.Windows.FirstOrDefault(w => w.GetType() == noticeType);
+                    if (notice == null) return;
+                    notice.Close();
+                    noticeClosedAt = Time.frameCount;
+                },
+                beforeShot = () => CheckClear(phase + " capture"),
                 check = image =>
                 {
+                    CheckClear(phase + " comparison");
                     if (phase == "healthy")
                     {
                         healthy = image;
@@ -3089,6 +3110,10 @@ public sealed class StackedRender : Rwtf.Scenario
                     Check("ordinary drawing " + phase, ABStacked.On != guard && SW.Check() == guard &&
                         ABStacked.LastFloors == 0 && SW.RedirectedFrames <= redirects + 2,
                         new { ABStacked.On, ABStacked.LastFloors, SW.RedirectedFrames, redirects });
+                    double unshadedEdge = StackedPixels.LumaMean(image, edge), unshadedFar = StackedPixels.LumaMean(image, far);
+                    Check("ordinary edge is unshaded " + phase,
+                        unshadedEdge >= 0 && unshadedFar >= 0 && Math.Abs(unshadedEdge - unshadedFar) <= 2,
+                        new { unshadedEdge, unshadedFar });
                     if (phase == "fallback")
                     {
                         fallback = image;
@@ -3105,6 +3130,125 @@ public sealed class StackedRender : Rwtf.Scenario
                 },
             });
         }
+    }
+
+    sealed class ViewSetupFault : Exception
+    {
+        public static readonly Harmony Hooks = new("aasb.stacked-render.view-setup-stop");
+        const string Cause = "view setup test stopped before depth allocation";
+        public static string Formatter;
+        public static int Entries, Faults, Formats, Logs;
+        public static bool FormatRefused, CleanupRefused;
+        public static W.RenderTexture[] Targets;
+        public static readonly Dictionary<W.RenderTexture, int> Releases = new();
+
+        public override string ToString()
+        {
+            Formats++;
+            if (Formatter == "null") return null;
+            if (Formatter == "throw") throw new InvalidOperationException("view setup test formatter threw");
+            FormatRefused = Refused();
+            return Cause;
+        }
+
+        public static bool Refused()
+        {
+            if (!SW.BeginComposite()) return true;
+            SW.EndComposite();
+            return false;
+        }
+
+        public static void Provision(object __instance)
+        {
+            if (!Equals(AccessTools.Field(__instance.GetType(), "name").GetValue(__instance), "ABStackedViewed")) return;
+            if (++Entries > 1) throw new InvalidOperationException(Cause);
+        }
+
+        public static W.RenderTexture[] Slots()
+        {
+            object view = ViewState();
+            object group = AccessTools.Field(view.GetType(), "mine").GetValue(view);
+            return group == null ? Array.Empty<W.RenderTexture>() :
+                (W.RenderTexture[])AccessTools.Field(group.GetType(), "targets").GetValue(group);
+        }
+
+        public static void Allocate(W.RenderTexture __instance, string __0)
+        {
+            if (__0 != "ABStackedViewed0.Depth") return;
+            if (AccessTools.Field(typeof(W.RenderTexture), "color").GetValue(__instance) == null)
+                throw new InvalidOperationException("Expected the viewed color wrapper before the depth allocation");
+            Faults++;
+            Targets = Slots().Where(t => t != null).ToArray();
+            throw new ViewSetupFault();
+        }
+
+        public static void Dispose(W.RenderTexture __instance)
+        {
+            if (Targets == null || !Targets.Contains(__instance)) return;
+            Releases.TryGetValue(__instance, out int count);
+            Releases[__instance] = count + 1;
+            if (ReferenceEquals(Targets[0], __instance) && count == 0) CleanupRefused = Refused();
+        }
+
+        public static bool LogStop(string __0)
+        {
+            if (!__0.Contains(Cause, StringComparison.Ordinal) &&
+                !__0.Contains(typeof(ViewSetupFault).FullName, StringComparison.Ordinal)) return true;
+            Logs++;
+            Console.WriteLine(__0);
+            return false;
+        }
+
+        public static bool HasReason => SW.LastError?.Contains(Formatter == "reenter" ? Cause : typeof(ViewSetupFault).FullName,
+            StringComparison.Ordinal) == true;
+        public static int SetupCharges => (int)AccessTools.Field(typeof(ABStacked), "failedSetups").GetValue(null);
+    }
+
+    void AddViewSetupStop()
+    {
+        ViewSetupFault.Formatter = c.Parameter("viewFormatter", "reenter");
+        if (ViewSetupFault.Formatter is not ("reenter" or "null" or "throw"))
+            throw new ArgumentException("Unknown viewFormatter");
+        var probe = typeof(ViewSetupFault);
+        var hooks = ViewSetupFault.Hooks;
+        var noticeType = AccessTools.Inner(typeof(SW), "RendererNotice");
+        Add(new StackedStep
+        {
+            name = "view-setup-stop", shot = false,
+            pre = () =>
+            {
+                if (!SW.Ensure() || ViewSetupFault.Slots().Length != 0)
+                    throw new InvalidOperationException("Expected an installed viewed feature with unused slots");
+                hooks.Patch(AccessTools.DeclaredMethod(typeof(RimWorldWaylith.Rendering.SceneColorTargets), "EnsureSized"),
+                    prefix: new HarmonyMethod(probe, nameof(ViewSetupFault.Provision)));
+                hooks.Patch(AccessTools.Method(typeof(W.RenderTexture), "Allocate"),
+                    prefix: new HarmonyMethod(probe, nameof(ViewSetupFault.Allocate)));
+                hooks.Patch(AccessTools.Method(typeof(W.RenderTexture), nameof(W.RenderTexture.Dispose)),
+                    postfix: new HarmonyMethod(probe, nameof(ViewSetupFault.Dispose)));
+                hooks.Patch(AccessTools.DeclaredMethod(typeof(Log), nameof(Log.Error), new[] { typeof(string) }),
+                    prefix: new HarmonyMethod(probe, nameof(ViewSetupFault.LogStop)));
+                Check("view request failed closed before re-arm", ViewSetupFault.Refused() && !SW.Ensure() && ViewSetupFault.SetupCharges == 0);
+                AccessTools.Field(typeof(ABGuardSwitch), "on").SetValue(ABGuard.Rendering, false);
+                ABGuard.ReArm(ABGuard.Rendering);
+                Check("re-armed guard cannot reopen viewed setup", ABStacked.On && ViewSetupFault.Refused() && !SW.Ensure());
+            },
+            each = () => Find.WindowStack.Windows.FirstOrDefault(w => w.GetType() == noticeType)?.Close(),
+            check = _ =>
+            {
+                int charges = ViewSetupFault.SetupCharges;
+                Check("one provision and one diagnostic without charging retries",
+                    ViewSetupFault.Entries == 1 && ViewSetupFault.Faults == 1 && ViewSetupFault.Formats == 1 &&
+                    ViewSetupFault.Logs == 1 && ViewSetupFault.HasReason && charges == 0,
+                    new { ViewSetupFault.Entries, ViewSetupFault.Faults, ViewSetupFault.Formats, ViewSetupFault.Logs, SW.LastError, charges });
+                Check("cleanup and formatting cannot enter viewed setup",
+                    ViewSetupFault.CleanupRefused && (ViewSetupFault.Formatter != "reenter" || ViewSetupFault.FormatRefused),
+                    new { ViewSetupFault.CleanupRefused, ViewSetupFault.FormatRefused });
+                Check("each reachable viewed slot released once", ViewSetupFault.Slots().Length == 0 &&
+                    ViewSetupFault.Targets?.Length > 0 && ViewSetupFault.Targets.All(t =>
+                        ViewSetupFault.Releases.TryGetValue(t, out int calls) && calls == 1 &&
+                        (bool)AccessTools.Field(typeof(W.RenderTexture), "disposed").GetValue(t)));
+            },
+        });
     }
 
     // ---- hidden ------------------------------------------------------------------------------------------
