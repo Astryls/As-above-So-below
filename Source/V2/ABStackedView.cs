@@ -319,16 +319,36 @@ namespace AsAboveSoBelow
                 ViewSlots = slots;
                 app.BeforeGraphicsShutdown += _ => made.Shutdown();
 
-                var harmony = new Harmony("astryl.asabovesobelow.stackedview");
+                var harmony = new Harmony(CoverageOwner);
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(MapRenderFeature), "CaptureFrame"),
                     postfix: new HarmonyMethod(typeof(State), nameof(CapturePost)));
                 harmony.Patch(RecordMethod(pass),
                     prefix: new HarmonyMethod(typeof(State), nameof(RecordPre)),
                     finalizer: new HarmonyMethod(typeof(State), nameof(RecordFinal)));
                 harmony.Patch(GrabMethod(), prefix: new HarmonyMethod(typeof(State), nameof(GrabPre)));
-                harmony.Patch(PipelineMethod(),
-                    prefix: new HarmonyMethod(typeof(State), nameof(PipelinePre)),
-                    finalizer: new HarmonyMethod(typeof(State), nameof(PipelineFinal)));
+                EnsureCoverageHooks();
+            }
+
+            internal const string CoverageOwner = "astryl.asabovesobelow.stackedview";
+            private static bool coverageInstalled;
+
+            internal static void EnsureCoverageHooks()
+            {
+                if (coverageInstalled) return;
+                var harmony = new Harmony(CoverageOwner);
+                var pipeline = PipelineMethod();
+                try
+                {
+                    harmony.Patch(pipeline,
+                        prefix: new HarmonyMethod(typeof(State), nameof(PipelinePre)),
+                        finalizer: new HarmonyMethod(typeof(State), nameof(PipelineFinal)));
+                    coverageInstalled = true;
+                }
+                catch
+                {
+                    if (pipeline != null) harmony.Unpatch(pipeline, HarmonyPatchType.All, CoverageOwner);
+                    throw;
+                }
             }
 
             private static void CapturePost(object __result)

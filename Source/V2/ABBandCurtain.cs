@@ -64,7 +64,7 @@ namespace AsAboveSoBelow
 
         public static void Draw(Map map)
         {
-            if (map == null || !ABGuard.On(ABGuard.Curtain))
+            if (map == null || map == ProgressRendererCompat.PhysicalExportMap || !ABGuard.On(ABGuard.Curtain))
             {
                 return;
             }

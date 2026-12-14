@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Verse;
 
@@ -19,6 +21,7 @@ public static class ProgressRendererCompat
     private static MethodInfo manualRenderMethod;
     private static bool broken;
     internal static Func<MapComponent, ABBandMap, int, int> ResolveCaptureBand;
+    [ThreadStatic] internal static Map PhysicalExportMap;
     private static DesignationDef cornerMarker;
     private static bool cornerMarkerResolved;
     private static Map pinnedMap;
@@ -51,6 +54,36 @@ public static class ProgressRendererCompat
             return manualRenderMethod;
         }
     }
+
+    // Run after the exporter has had a chance to install its own startup patches.
+    // The guard and version check can run even if the worker's engine types cannot load.
+    internal static void InstallStackedExport()
+    {
+        try
+        {
+            if (!Present) return;
+            Guid? LoadedVersion(string name) => AppDomain.CurrentDomain.GetAssemblies()
+                .FirstOrDefault(assembly => assembly.GetName().Name == name)?.ManifestModule.ModuleVersionId;
+            if (renderManagerType.Module.ModuleVersionId != new Guid("8e525d62-71cc-456f-a28f-e52892d86ba3") ||
+                LoadedVersion("Waylith") != new Guid("9a1a08c3-f8cd-4ee1-a064-f604601e1372") ||
+                LoadedVersion("UnityStubs") != new Guid("dd094a29-ab38-441d-8978-a83e00d29067"))
+            {
+                WarnStackedExport("Use the supported Progress Renderer and RimWorld renderer builds.");
+                return;
+            }
+            InstallWorker();
+        }
+        catch (Exception e)
+        {
+            WarnStackedExport("The stacked worker could not load. Check the installed mod and game builds. " + e.GetBaseException().Message);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void InstallWorker() => ABProgressExport.Install();
+
+    internal static void WarnStackedExport(string reason) =>
+        Log.Warning("[AASB] Progress Renderer is using its ordinary export. " + reason);
 
     private static void Resolve()
     {
@@ -118,7 +151,7 @@ public static class ProgressRendererCompat
                     catch (Exception e)
                     {
                         ResolveCaptureBand = null;
-                        ABProgressExport.Disable(e.Message);
+                        WarnStackedExport("Stacked crop selection failed for this session. Report this with your game log. " + e.Message);
                     }
                 }
                 if (aBBandMap.BandExists(band))
@@ -127,9 +160,7 @@ public static class ProgressRendererCompat
                     pinnedMarkers = null;
                     pinnedAtMs = Environment.TickCount;
                     pinnedMap = map;
-                    if (ResolveCaptureBand != null && map != Find.CurrentMap)
-                        Patch_CameraDriver_ABClipViewToBand.PinExport(aBBandMap.RectOfBand(band));
-                    else Patch_CameraDriver_ABClipViewToBand.Invalidate();
+                    Patch_CameraDriver_ABClipViewToBand.Invalidate();
                     ABLog.Dev("Progress Renderer: capture pinned to band " + band + " of " + aBBandMap.bandCount + " on " + map?.ToString() + ".");
                 }
             }

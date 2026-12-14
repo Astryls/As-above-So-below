@@ -61,7 +61,7 @@ namespace AsAboveSoBelow
                     Log.Warning(ABLog.Tag + " Skipped patch class " + type.Name + ": " + e.Message);
                 }
             }
-            if (ProgressRendererCompat.Present) ABProgressExport.Install();
+            LongEventHandler.ExecuteWhenFinished(ProgressRendererCompat.InstallStackedExport);
         }
     }
 }

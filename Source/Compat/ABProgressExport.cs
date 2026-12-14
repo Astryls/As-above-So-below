@@ -45,15 +45,16 @@ public static partial class ABStackedWaylith
         HasOverride(draw) = true;
     }
 
-    internal static void VerifyExportCoverage()
+    internal static void EnsureExportCoverage()
     {
-        const string owner = "astryl.asabovesobelow.stackedview";
+        if (!Check()) throw new InvalidOperationException("The stacked renderer prerequisites are unavailable.");
+        State.EnsureCoverageHooks();
         var method = PipelineMethod();
-        ABProgressExport.RequirePatch(method, typeof(State), "PipelinePre", HarmonyPatchType.Prefix, owner);
-        ABProgressExport.RequirePatch(method, typeof(State), "PipelineFinal", HarmonyPatchType.Finalizer, owner);
+        ABProgressExport.RequirePatch(method, typeof(State), "PipelinePre", HarmonyPatchType.Prefix, State.CoverageOwner);
+        ABProgressExport.RequirePatch(method, typeof(State), "PipelineFinal", HarmonyPatchType.Finalizer, State.CoverageOwner);
     }
 
-    internal static bool ExportBusy => OuterCaptureOpen || State.HasArena;
+    internal static bool ExportBusy => State.OuterOpen() || State.HasArena;
 
     internal static void CoveredBatch(in FrameContext fc, MeshBatchRenderer batch, List<FinalDrawItem> items, CameraView view, Sun? sun)
     {
@@ -120,6 +121,9 @@ internal sealed class ABProgressExport
     internal readonly List<MeshDrawSubmissionSnapshot> Floors = new();
     private readonly List<TilePlan> plans = new();
     private readonly List<List<FinalDrawItem>> owned = new();
+    private HashSet<List<FinalDrawItem>> originalLists;
+    private List<FinalDrawItem> originalItems;
+    private string workerRefusal;
     private static readonly ConditionalWeakTable<object, TilePlan> tiles = new();
     private CoreImage scratch;
     private Task pending;
@@ -154,7 +158,7 @@ internal sealed class ABProgressExport
     private MeshDrawSubmissionSnapshot selected;
     private bool exclude;
 
-    private static bool enabled, coverageChecked;
+    private static bool enabled, coverageChecked, stackingDisabled;
     private sealed record CaptureBand(int Band);
     private static readonly ConditionalWeakTable<object, CaptureBand> markerBands = new();
     private static FieldInfo persistentLists, arenaSlot;
@@ -165,14 +169,8 @@ internal sealed class ABProgressExport
         Harmony harmony = null;
         try
         {
-            Type manager = ProgressRendererCompat.ManualRenderTarget?.DeclaringType;
-            if (manager?.Module.ModuleVersionId != new Guid("8e525d62-71cc-456f-a28f-e52892d86ba3") ||
-                typeof(MeshBatchRenderer).Module.ModuleVersionId != new Guid("9a1a08c3-f8cd-4ee1-a064-f604601e1372") ||
-                typeof(Camera).Module.ModuleVersionId != new Guid("dd094a29-ab38-441d-8978-a83e00d29067"))
-            {
-                Fallback("Stacked exports require a supported Progress Renderer and Waylith build.", showMessage: false);
-                return;
-            }
+            Type manager = ProgressRendererCompat.ManualRenderTarget?.DeclaringType ??
+                throw new MissingMethodException("Progress Renderer manual export");
             Type Progress(string name) => manager.Assembly.GetType("ProgressRenderer." + name, true);
             Type pass = Progress("CaptureRenderPass"), offscreen = Progress("OffscreenMapDraw"), capture = Progress("MapCapture");
             Type tile = AccessTools.Inner(pass, "Tile"), draws = AccessTools.Inner(capture, "TileDraws");
@@ -270,10 +268,10 @@ internal sealed class ABProgressExport
             }
 
             Apply(dispose, typeof(DisposeTile), prefix: "Prefix");
-            Apply(record, typeof(Record), postfix: "Postfix");
+            Apply(record, typeof(Record), prefix: "Prefix", postfix: "Postfix");
             Apply(submit, typeof(Submit), prefix: "Prefix", finalizer: "Finalizer");
             Apply(queue, typeof(QueueTile), postfix: "Postfix");
-            Apply(collect, typeof(Collect), postfix: "Postfix");
+            Apply(collect, typeof(Collect), prefix: "Prefix", postfix: "Postfix", finalizer: "Finalizer");
             Apply(moveNext, typeof(Schedule), prefix: "Prefix", finalizer: "Finalizer");
             ProgressRendererCompat.ResolveCaptureBand = ResolveCaptureBand;
             enabled = true;
@@ -284,7 +282,7 @@ internal sealed class ABProgressExport
             ProgressRendererCompat.ResolveCaptureBand = null;
             try { harmony?.UnpatchAll(Owner); }
             catch (Exception rollback) { e = new AggregateException(e,rollback); }
-            Fallback("The stacked export hooks could not be installed.", e.Message, showMessage: false);
+            ProgressRendererCompat.WarnStackedExport("The stacked export hooks could not be installed. Check the mod versions and report this with your game log. " + e.Message);
         }
     }
 
@@ -357,13 +355,12 @@ internal sealed class ABProgressExport
 
     private sealed class Unsupported(string reason) : Exception(reason) { }
     private static readonly HashSet<string> notices = new();
-    private static void Fallback(string reason, string detail = null, bool showMessage = true)
+    private static void Fallback(string reason, string detail = null)
     {
         if (!notices.Add(reason)) return;
         string message = "[AASB] Progress Renderer is using its ordinary export. " + reason;
         Safe(() => Log.Warning(detail == null ? message : $"{message} ({detail})"));
-        if (showMessage)
-            Safe(() => Messages.Message(message, RimWorld.MessageTypeDefOf.CautionInput, historical: false));
+        Safe(() => Messages.Message(message, RimWorld.MessageTypeDefOf.CautionInput, historical: false));
     }
 
     private static bool Inside(CellRect band, CellRect bounds) =>
@@ -410,18 +407,44 @@ internal sealed class ABProgressExport
         foreach (var edge in targetEdges) edge.SetValue(manager, -1f);
     }
 
-    internal static void Disable(string detail)
-    {
-        enabled = false;
-        Fallback("The stacked export bridge has been disabled for this session.", detail);
-    }
-
     private static class Collect
     {
-        static void Postfix(object __instance, MeshDrawSubmissionSnapshot __result)
+        private readonly record struct ClipScope(bool Applied, Map PreviousPhysicalMap);
+
+        static void Prefix(object __instance, out ClipScope __state)
         {
-            if (!enabled || !UnityData.IsInMainThread || !ABStacked.On || __result.PropertyArena == null ||
-                !ReferenceEquals(CurrentMapDraw(), __instance)) return;
+            __state = default;
+            if (!enabled || ProgressRendererCompat.ResolveCaptureBand == null || !UnityData.IsInMainThread) return;
+            try
+            {
+                if (!ReferenceEquals(CurrentMapDraw(), __instance)) return;
+                var map = (Map)DrawMap.GetValue(__instance);
+                if (!Loaded(map) || !ProgressRendererCompat.TryPinnedBand(map, out int band)) return;
+                var bands = ABBands.CompOf(map);
+                if (bands == null || !bands.BandExists(band)) return;
+                var crop = (CellRect)Bounds.GetValue(__instance);
+                var bandRect = bands.RectOfBand(band);
+                bool mixed = !Inside(bandRect, crop);
+                // ViewRect already supplies the prepared crop. Keep the gameplay clip from
+                // substituting a foreground band. A mixed crop also needs the band curtain
+                // out of the way so it can show every floor at its native coordinates.
+                Patch_CameraDriver_ABClipViewToBand.PinExport(mixed ? crop : bandRect);
+                __state = new ClipScope(true, ProgressRendererCompat.PhysicalExportMap);
+                if (mixed) ProgressRendererCompat.PhysicalExportMap = map;
+            }
+            catch (Exception e) { Fallback("The export camera clip could not be set.", e.Message); }
+        }
+
+        static void Finalizer(ClipScope __state)
+        {
+            if (!__state.Applied) return;
+            ProgressRendererCompat.PhysicalExportMap = __state.PreviousPhysicalMap;
+            Patch_CameraDriver_ABClipViewToBand.Invalidate();
+        }
+
+        static void Postfix(object __instance, MeshDrawSubmissionSnapshot __result, ClipScope __state)
+        {
+            if (!__state.Applied || __result.PropertyArena == null) return;
             try
             {
                 var map = (Map)DrawMap.GetValue(__instance);
@@ -431,36 +454,40 @@ internal sealed class ABProgressExport
                 var bounds = (CellRect)Bounds.GetValue(__instance);
                 if (!Inside(bands.RectOfBand(band), bounds))
                 {
-                    Fallback("The requested area spans multiple levels.");
+                    Fallback("The requested area spans multiple levels. Each level is shown at its physical map rows.");
                     return;
                 }
-                if (band == 0) return;
+                active?.Release();
+                if (band == 0 || stackingDisabled || !ABStacked.On) return;
                 if ((bool)iteratorStreaming.GetValue(step.Iterator))
                 {
                     Fallback("Streaming JPEG XL uses the ordinary capture.");
                     return;
                 }
-                if (band >= ABStackedWaylith.MaxFloors || !ABStackedWaylith.Installed ||
-                    ABStacked.DrawingLower || ABStacked.InPassNow || ABStackedUiLayers.Hidden || ABStackedWaylith.ExportBusy)
+                if (band >= ABStackedWaylith.MaxFloors)
                 {
-                    Fallback("Lower floors are unavailable for this capture.");
+                    Fallback("The selected level exceeds the stacked export limit. Choose a lower level.");
+                    return;
+                }
+                if (ABStacked.DrawingLower || ABStacked.InPassNow || ABStackedUiLayers.Hidden || ABStackedWaylith.ExportBusy)
+                {
+                    Fallback("Another draw pass is active. Try the stacked export again.");
                     return;
                 }
                 if (!coverageChecked)
                 {
-                    try { ABStackedWaylith.VerifyExportCoverage(); }
+                    try { ABStackedWaylith.EnsureExportCoverage(); }
                     catch (Exception e)
                     {
-                        ProgressRendererCompat.ResolveCaptureBand = null;
-                        Disable(e.Message);
+                        stackingDisabled = true;
+                        Fallback("Stacked export coverage could not be installed for this session. Report this with your game log.", e.Message);
                         return;
                     }
                     coverageChecked = true;
                 }
-                active?.Release();
                 if (active != null)
                 {
-                    Fallback("A stacked capture is still running.");
+                    Fallback("A stacked capture is still running. Try again after it completes.");
                     return;
                 }
 
@@ -823,11 +850,13 @@ internal sealed class ABProgressExport
                 throw new Unsupported("The selected floor changed during tile preparation.");
             originals.Add(original);
         }
-        // Publish only complete plans. Nothing below Clear can refuse a tile.
+        // Publish only complete plans. The ordinary lists stay with the exporter until
+        // the worker accepts the job before recording the first tile.
         var retired = originals.SelectMany(items => items).ToList();
+        owned.EnsureCapacity(owned.Count + 1);
         foreach (var plan in plans) tiles.Add(plan.Tile, plan);
-        owned.Add(retired);
-        foreach (var items in originals) items.Clear();
+        originalLists = originals;
+        originalItems = retired;
     }
 
     private static void Shutdown(EngineApplication app)
@@ -936,21 +965,49 @@ internal sealed class ABProgressExport
 
     private static class Record
     {
-        static unsafe void Postfix(in FrameContext context, MeshBatchRenderer batchRenderer, object tile, Sun? sun, VkRenderPass ___renderPass)
+        static void Prefix(MeshBatchRenderer batchRenderer, object tile)
         {
-            if (!tiles.TryGetValue(tile, out var p)) return;
+            if (!tiles.TryGetValue(tile, out var plan) || plan.Job.originalLists == null) return;
+            var job = plan.Job;
+            try
+            {
+                job.VerifyRenderer(batchRenderer);
+            }
+            catch (Exception e)
+            {
+                // No private allocation or command has run. Let the exporter record all
+                // tiles with its original lists, including any list shared across tiles.
+                job.workerRefusal = e.Message;
+            }
+            if (job.workerRefusal == null)
+            {
+                job.owned.Add(job.originalItems);
+                foreach (var items in job.originalLists) items.Clear();
+            }
+            job.originalLists = null;
+            job.originalItems = null;
+        }
+
+        static void Postfix(in FrameContext context, MeshBatchRenderer batchRenderer, object tile, Sun? sun, VkRenderPass ___renderPass)
+        {
+            if (tiles.TryGetValue(tile, out var plan) && plan.Job.workerRefusal == null)
+                RecordStackedTile(in context, batchRenderer, plan, sun, ___renderPass);
+        }
+
+        private static unsafe void RecordStackedTile(in FrameContext context, MeshBatchRenderer batchRenderer, TilePlan p, Sun? sun, VkRenderPass renderPass)
+        {
+            var tile = p.Tile;
             var target = p.Target;
             var scratch = p.Job.scratch;
             var d = p.Device = context.Device;
             if (scratch.GpuResource == null)
             {
-                p.Job.VerifyRenderer(batchRenderer);
                 if (load.IsNull()) load = PostFxPassHelpers.CreateColorRenderPass(d, ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Load);
                 Allocate(context.GraphicsDevice,scratch,"AB export floor");
             }
             var size = new VkExtent2D(target.width, target.height);
             VkImageView* views = stackalloc VkImageView[2] { scratch.GpuResource.ImageView, (VkImageView)Depth.GetValue(tile) };
-            var info = new VkFramebufferCreateInfo { RenderPass = ___renderPass, AttachmentCount = 2, Attachments = views,
+            var info = new VkFramebufferCreateInfo { RenderPass = renderPass, AttachmentCount = 2, Attachments = views,
                 Width = size.Width, Height = size.Height, Layers = 1 };
             p.Floor = d.CreateFramebuffer(in info, d.VkAllocator);
             if (p.SceneImage!=null)
@@ -968,11 +1025,11 @@ internal sealed class ABProgressExport
             {
                 if (layer.Grab!=null)
                 {
-                    Draw(___renderPass,p.Scene,layer.Prefix,layer.View,true);
+                    Draw(renderPass,p.Scene,layer.Prefix,layer.View,true);
                     layer.Grab.GpuResource.SetMipLayout(0,VkImageLayout.ShaderReadOnlyOptimal);
                     layer.Grab.GpuResource.MarkWritten();
                 }
-                Draw(___renderPass, p.Floor, layer.Draws, layer.View, true);
+                Draw(renderPass, p.Floor, layer.Draws, layer.View, true);
                 scratch.GpuResource.SetMipLayout(0, VkImageLayout.ShaderReadOnlyOptimal);
                 scratch.GpuResource.MarkWritten();
                 Draw(load, p.Output, layer.Quad, p.View, false);
@@ -1033,17 +1090,30 @@ internal sealed class ABProgressExport
     private void Release()
     {
         if (released || pending is { IsCompleted: false }) return;
+        if (workerRefusal != null)
+        {
+            stackingDisabled = true;
+            Fallback("The worker declined stacked recording. Stacked exports are off for this session. Report this with your game log.", workerRefusal);
+        }
         // After all tiles were recorded, a fault may mean the queue wait failed. Keep this
         // job's GPU allocations rooted and decline future stacked jobs in this session.
         if (pending?.IsFaulted == true && framesRecorded == plans.Count && framesRecorded != 0)
         {
-            Fallback("The stacked export fence could not be confirmed.");
+            stackingDisabled = true;
+            Fallback("GPU completion could not be confirmed. Stacked exports are off for this session. Restart the game before trying stacked export again.");
             return;
         }
         if (cleanupError != null)
         {
-            Disable(cleanupError.Message);
+            stackingDisabled = true;
+            Fallback("Stacked export resources could not be released. Restart the game before trying stacked export again.", cleanupError.Message);
             return; // A surviving framebuffer may still use these images.
+        }
+        if (pending is { IsCompletedSuccessfully: false } && workerRefusal == null)
+        {
+            stackingDisabled = true;
+            Fallback("The stacked image could not be recorded. Stacked exports are off for this session. Later requests use ordinary export.",
+                pending.Exception?.GetBaseException().Message);
         }
         released = true;
         foreach (var plan in plans)
@@ -1068,6 +1138,8 @@ internal sealed class ABProgressExport
         foreach (var image in grabs) Safe(()=>Detach(image));
         Safe(()=>Detach(scratch));
         owned.Clear();
+        originalLists = null;
+        originalItems = null;
         plans.Clear();
         Floors.Clear();
         DropProducerState();
