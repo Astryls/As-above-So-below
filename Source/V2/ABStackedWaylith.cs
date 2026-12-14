@@ -421,6 +421,12 @@ namespace AsAboveSoBelow
             NeedField(missing, typeof(MeshDrawSubmission), "captureArena", typeof(DrawPropertyArena), true, "MeshDrawSubmission.captureArena");
         }
 
+        // WindowStack can remove existing singleton windows of the incoming window's exact type.
+        private sealed class RendererNotice : Dialog_MessageBox
+        {
+            public RendererNotice(string text) : base(text) { }
+        }
+
         /// <summary>Tells the player, once per session, why the floors below are blank.</summary>
         public static void TellPlayer()
         {
@@ -428,7 +434,7 @@ namespace AsAboveSoBelow
                 return;
             telling = true;
             WindowStack windows = null;
-            Dialog_MessageBox notice = null;
+            RendererNotice notice = null;
             try
             {
                 // QuickStarter replaces the entry window stack when it loads Play.
@@ -437,7 +443,7 @@ namespace AsAboveSoBelow
                 if (windows == null) return;
                 string text = "AB_StackedCheckFailed".Translate(RimWorld.VersionControl.CurrentVersionStringWithRev, CheckedBuild,
                     Missing.Count, string.Join("\n", Missing.GetRange(0, Math.Min(6, Missing.Count))));
-                notice = new Dialog_MessageBox(text);
+                notice = new RendererNotice(text);
                 windows.Add(notice);
                 told = true;
             }

@@ -45,6 +45,8 @@ using Verse.AI.Group;
 //             partial preparation and recording, grabs, backdrop, overlap, resize and map changes.
 //             Optional atomicThrow=1 exercises the real ErrorOnce path. Run separately and expect
 //             the harness to report the one injected target creation error even on the fixed build.
+//   shade-stop Run alone at 1920x1200. Compare prebuilt shade before and after regeneration
+//             following a managed terminal stop, or use shadeStop=guard to exercise re-arm.
 //   check     Verify one lower and one viewed feature surround the host map feature.
 //             For expectCheck=fail, also pass expectReason=<invariant identifier>, for example
 //             AB_BandSunShadow. The missing list and one dialog must name it. If the harness
@@ -2688,7 +2690,7 @@ public sealed class StackedRender : Rwtf.Scenario
 
     static readonly HashSet<string> StandaloneSets = new HashSet<string>(StringComparer.Ordinal)
     {
-        "reference", "perf", "scope", "persist", "refusals", "atomic", "camera", "sunseam", "scenestorage"
+        "reference", "perf", "scope", "persist", "refusals", "atomic", "camera", "sunseam", "scenestorage", "shade-stop"
     };
 
     static readonly HashSet<string> CombinedSets = new HashSet<string>(StringComparer.Ordinal)
@@ -2760,6 +2762,7 @@ public sealed class StackedRender : Rwtf.Scenario
         AddGroup("atomic", AddAtomic);
         AddGroup("scenestorage", AddSceneStorage);
         AddGroup("camera", AddCamera);
+        AddGroup("shade-stop", AddShadeStop);
         AddGroup("check", AddCheck);
         AddGroup("hidden", AddHidden);
         AddGroup("bugs", AddBugs);
@@ -2924,6 +2927,7 @@ public sealed class StackedRender : Rwtf.Scenario
     {
         if (selectedSets == null) return;
         if (selectedSets.Contains("scenestorage")) SceneStorageProbe.Stop();
+        if (selectedSets.Contains("shade-stop")) ShadeStopObserver.UnpatchAll(ShadeStopObserver.Id);
         if (selectedSets.Contains("reference")) Reference.Stop();
         restorePerf?.Invoke();
         if (selectedSets.Contains("scope") || selectedSets.Contains("persist")) ScopeProbe.Stop();
@@ -2983,8 +2987,9 @@ public sealed class StackedRender : Rwtf.Scenario
                 {
                     Check("the renderer check fails on this build", !ok && ABStackedWaylith.Missing != null && ABStackedWaylith.Missing.Count > 0, ABStackedWaylith.Missing);
                     string reason = c.Parameter("expectReason");
+                    Type noticeType = AccessTools.Inner(typeof(SW), "RendererNotice");
                     var found = Find.WindowStack.Windows.OfType<Dialog_MessageBox>()
-                        .Where(w => !string.IsNullOrWhiteSpace(reason) &&
+                        .Where(w => w.GetType() == noticeType && !string.IsNullOrWhiteSpace(reason) &&
                             w.text.ToString().IndexOf(reason, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
                     if (found.Count == 1 && SW.Missing?.Any(x =>
                         x.IndexOf(reason, StringComparison.OrdinalIgnoreCase) >= 0) == true) notice = found[0];
@@ -2998,6 +3003,108 @@ public sealed class StackedRender : Rwtf.Scenario
             name = "check-closed", band = s0 + ups, centre = Up(at, ups), size = 13f, settle = 20,
             pre = () => notice?.Close(),
         });
+    }
+
+    const string ShadeStopCause = "stacked test stopped with prebuilt shade";
+    static readonly Harmony ShadeStopObserver = new("aasb.stacked-render.shade-stop");
+    static int shadeStopErrors;
+
+    static bool ObserveShadeStop(string __0)
+    {
+        if (!__0.Contains(ShadeStopCause, StringComparison.Ordinal)) return true;
+        shadeStopErrors++;
+        Console.WriteLine(__0);
+        return false; // The case checks this injected error explicitly.
+    }
+
+    void AddShadeStop()
+    {
+        bool guard = c.Parameter("shadeStop", "terminal") == "guard";
+        var focus = Up(Up(bug, -1), 1);
+        RectInt edge = default, far = default, solid = default;
+        StackedPixels.Image healthy = null, fallback = null;
+        int redirects = 0;
+        var noticeType = AccessTools.Inner(typeof(SW), "RendererNotice");
+        foreach (string phase in guard ? new[] { "healthy", "fallback", "rebuilt", "rearmed" }
+                                       : new[] { "healthy", "fallback", "rebuilt" })
+        {
+            Add(new StackedStep
+            {
+                name = "shade-stop-" + phase, band = s0 + 1, centre = focus, size = 11f, settle = 25,
+                pre = () =>
+                {
+                    switch (phase)
+                    {
+                        case "healthy":
+                            Hour(12);
+                            ABMod.Settings.depthFalloff = false;
+                            ABStacked.DropShadow = true;
+                            Lay((offset, level) => level == 0 || (level == 1 && offset.x < 0)
+                                ? TerrainDefOf.Concrete : ABDefOf.AB_OpenAir);
+                            m.mapDrawer.RegenerateEverythingNow();
+                            break;
+                        case "fallback":
+                            shadeStopErrors = 0;
+                            ShadeStopObserver.Patch(AccessTools.DeclaredMethod(typeof(Log), nameof(Log.Error), new[] { typeof(string) }),
+                                prefix: new HarmonyMethod(typeof(StackedRender), nameof(ObserveShadeStop)));
+                            if (guard)
+                                ABGuard.Disable(ABGuard.Rendering, new InvalidOperationException(ShadeStopCause), "shade test");
+                            else
+                            {
+                                var view = ViewState() ?? throw new InvalidOperationException("Expected a live viewed feature");
+                                AccessTools.Field(view.GetType(), "stopped").SetValue(view, ShadeStopCause);
+                            }
+                            break;
+                        case "rebuilt":
+                            m.mapDrawer.RegenerateEverythingNow();
+                            break;
+                        case "rearmed":
+                            ABGuard.ReArm(ABGuard.Rendering);
+                            break;
+                    }
+                },
+                each = () => Find.WindowStack.Windows.OfType<Dialog_MessageBox>().FirstOrDefault(w =>
+                    w.GetType() == noticeType && w.text.ToString().Contains("Viewed targets unavailable", StringComparison.Ordinal))?.Close(),
+                check = image =>
+                {
+                    if (phase == "healthy")
+                    {
+                        healthy = image;
+                        redirects = SW.RedirectedFrames;
+                        edge = StackedPixels.Cells(CellRect.SingleCell(focus), .28f);
+                        far = StackedPixels.Cells(CellRect.SingleCell(focus + new IntVec3(3, 0, 0)), .28f);
+                        solid = StackedPixels.Cells(CellRect.SingleCell(focus - new IntVec3(2, 0, 0)), .28f);
+                        double edgeLuma = StackedPixels.LumaMean(image, edge), farLuma = StackedPixels.LumaMean(image, far);
+                        Check("healthy view draws a shadow at the edge",
+                            redirects > 0 && ABStacked.LastFloors > 0 && edgeLuma + 5 < farLuma, new { redirects, edgeLuma, farLuma });
+                        return;
+                    }
+                    if (phase == "rearmed")
+                    {
+                        Check("re-arm restores lower floors and shade", ABStacked.On && ABStacked.LastFloors > 0 &&
+                            SW.RedirectedFrames > redirects + 2 && StackedPixels.Diff(healthy, image, edge, 0, out int count, out _) == 0 &&
+                            count > 0);
+                        return;
+                    }
+                    Check("ordinary drawing " + phase, ABStacked.On != guard && SW.Check() == guard &&
+                        ABStacked.LastFloors == 0 && SW.RedirectedFrames <= redirects + 2,
+                        new { ABStacked.On, ABStacked.LastFloors, SW.RedirectedFrames, redirects });
+                    if (phase == "fallback")
+                    {
+                        fallback = image;
+                        Check("one injected stop diagnostic", shadeStopErrors == 1, shadeStopErrors);
+                        return;
+                    }
+                    int dEdge = StackedPixels.Diff(fallback, image, edge, 0, out int nEdge, out _);
+                    int dFar = StackedPixels.Diff(fallback, image, far, 0, out int nFar, out _);
+                    int dSolid = StackedPixels.Diff(fallback, image, solid, 0, out int nSolid, out _);
+                    Check("ordinary shade is identical before and after regeneration",
+                        nEdge > 0 && nFar > 0 && nSolid > 0 && dEdge == 0 && dFar == 0 && dSolid == 0,
+                        new { dEdge, nEdge, dFar, nFar, dSolid, nSolid, beforeEdge = StackedPixels.LumaMean(fallback, edge),
+                            afterEdge = StackedPixels.LumaMean(image, edge) });
+                },
+            });
+        }
     }
 
     // ---- hidden ------------------------------------------------------------------------------------------

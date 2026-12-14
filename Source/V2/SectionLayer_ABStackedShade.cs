@@ -47,7 +47,8 @@ namespace AsAboveSoBelow
             relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)ABDefOf.AB_StackedShade;
         }
 
-        public override bool Visible => ABStacked.On && ABStacked.DropShadow && DebugViewSettings.drawShadows;
+        public override bool Visible => ABStacked.On && !ABStackedWaylith.RestartRequired &&
+            ABStacked.DropShadow && DebugViewSettings.drawShadows;
 
         /// <summary>Over the floor below's image and this floor's terrain, under its things.</summary>
         internal static float Altitude => AltitudeLayer.Floor.AltitudeFor();

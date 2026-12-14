@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "6f107d3bf4cf283c60769b0f13679a685ace8835b6bab5865d10bf232f4821a0",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "c0056b6fd88b58eebf9d853e913e37495a33e33e99bd6b8f12162ec34f80bc6e",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -193,8 +193,8 @@
     "Source/V2/ABStackedScene.cs": "174610ad6512a080660eadc164cb5f80e3227bfa2a94e88fa9f783de94f2c502",
     "Source/V2/ABStackedUiLayers.cs": "1c74050baee3a29514fb8cc5c8a09516f9433784f13789303bf5ce1b8892c474",
     "Source/V2/ABStackedUiOverlays.cs": "72ab0f2b5de080b539b6ea116fe4ab5486261fc7764fc8de6761272c7a887eb2",
-    "Source/V2/ABStackedView.cs": "d652e9158437cd1939b557592c4137095a268654ae984847740e7e83f973f78e",
-    "Source/V2/ABStackedWaylith.cs": "8c0392e80117953954c9ba22469664b2d6cc0e6c3349fe472391d86dc0ea5de5",
+    "Source/V2/ABStackedView.cs": "c594189993fb5e6bd8765bb87573be06a8b5f33e14f38ed7158aa22694f3dfbe",
+    "Source/V2/ABStackedWaylith.cs": "d833d4c1897e024b745590e9b93e97e5b5e7827f31e085d522b3d25240a09594",
     "Source/V2/ABStairAnim.cs": "6295096e0784c007f25b7adc2b740573bcb25c77a4976f54a53b6a6d6cb62a77",
     "Source/V2/ABStairPoseDraw.cs": "add7c163ffb35e6117fa49b1c5f8b44d6274b2b7d31c995e882aca667dba6c81",
     "Source/V2/ABStairsForbid.cs": "4f85355a8b2653f760357e60d888c633934919c2bbb9a2f1da8b74e0374c6c7f",
@@ -239,7 +239,7 @@
     "Source/V2/PlaceWorker_ABLinkApproach.cs": "2a5d35727bb69715ae4af0d3cc942f44d491ac51f6ff3adf2bd756adaec371f1",
     "Source/V2/SectionLayer_ABMountainCap.cs": "158376712184c3ad5382a2c8fd853ceab834b5b0209d90ef811394838b2b6f7d",
     "Source/V2/SectionLayer_ABRockRootFill.cs": "ba4e4682caef3c59611a8a7173f4c3f2cd7924b7f72f3bdfd4a26535845398ff",
-    "Source/V2/SectionLayer_ABStackedShade.cs": "bfd71b2ac1027a8927f2acb0ed41d201da4f373e22995fe5eab43515fb1c4043",
+    "Source/V2/SectionLayer_ABStackedShade.cs": "5d9c6a9911ce0d3cad9514360a77bd461c4e11cb820621ab370a805e409f9e4e",
     "Source/V2/SectionLayer_ABStackedSolid.cs": "1f3ed14b6506f7d92d060f26214c75738d7766a57dc20c435a3ba98f292b501e",
     "Source/V2/Showcase.cs": "f22b1218c962cfc97aa1eb6f776db0dea96b249217a3ca6a55e1244a98e2fdab",
     "Source/V2/ShowcaseUnloadWatcher.cs": "75c57490e684feba43439313f59a34ccebeabcfb1eb8b54f2e7f544347768043",

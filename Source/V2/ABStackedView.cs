@@ -700,9 +700,12 @@ namespace AsAboveSoBelow
                             }
                         }
                         mine ??= new SceneColorTargets(gd, rc.ColorFormat, rc.DepthFormat, "ABStackedViewed");
+                        bool provisioned = false;
                         try
                         {
-                            Size(e.Width, e.Height);
+                            mine.EnsureSized(slots, e.Width, e.Height);
+                            provisioned = true;
+                            BindImages(e.Width, e.Height);
                             for (int i = 0; i < MaxSlots; i++)
                             {
                                 int id = ShaderPropertyId.GetOrCreate(ViewTextureName(i));
@@ -716,6 +719,8 @@ namespace AsAboveSoBelow
                         catch (Exception ex)
                         {
                             LastError = ABGuard.ExceptionText(ex);
+                            // The engine can allocate native storage before publishing its wrapper.
+                            if (!provisioned) stopped = LastError;
                             Exception release = null;
                             DiscardImages(ref release); // New slots have never been submitted.
                             if (release != null) stopped = LastError + ". Cleanup failed: " + ABGuard.ExceptionText(release);
@@ -726,7 +731,7 @@ namespace AsAboveSoBelow
                 catch (Exception ex)
                 {
                     // No safe retry after an idle, ownership or constructor failure.
-                    stopped = ABGuard.ExceptionText(ex) ?? ex.GetType().Name;
+                    stopped ??= ABGuard.ExceptionText(ex);
                     return false;
                 }
             }
@@ -745,9 +750,8 @@ namespace AsAboveSoBelow
                     if (target != null) Cleanup(ref error, target.Dispose);
             }
 
-            private void Size(int w, int h)
+            private void BindImages(int w, int h)
             {
-                mine.EnsureSized(slots, w, h);
                 var depth = mine.Attachment?.DepthViews;
                 if (slotsOf(mine).Length != slots || depth?.Length != slots
                     || !ReferenceEquals(depth, mine.LoadAttachment?.DepthViews)
