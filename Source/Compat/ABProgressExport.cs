@@ -126,7 +126,7 @@ internal sealed class ABProgressExport
     private static VkRenderPass load;
     private static bool subscribed;
     private static ABProgressExport active;
-    private static FieldInfo Depth, iteratorLocals, iteratorMapDraw, iteratorManager;
+    private static FieldInfo Depth, iteratorLocals, iteratorMapDraw, iteratorManager, iteratorStreaming;
     private static FieldInfo[] targetEdges;
     private static FieldInfo oldStartZ, oldEndZ, smoothingProgress;
     private static FieldInfo frameHomeArea;
@@ -169,7 +169,10 @@ internal sealed class ABProgressExport
             if (manager?.Module.ModuleVersionId != new Guid("8e525d62-71cc-456f-a28f-e52892d86ba3") ||
                 typeof(MeshBatchRenderer).Module.ModuleVersionId != new Guid("9a1a08c3-f8cd-4ee1-a064-f604601e1372") ||
                 typeof(Camera).Module.ModuleVersionId != new Guid("dd094a29-ab38-441d-8978-a83e00d29067"))
-                throw new NotSupportedException("Unverified Progress Renderer or Waylith build");
+            {
+                Fallback("Stacked exports require a supported Progress Renderer and Waylith build.", showMessage: false);
+                return;
+            }
             Type Progress(string name) => manager.Assembly.GetType("ProgressRenderer." + name, true);
             Type pass = Progress("CaptureRenderPass"), offscreen = Progress("OffscreenMapDraw"), capture = Progress("MapCapture");
             Type tile = AccessTools.Inner(pass, "Tile"), draws = AccessTools.Inner(capture, "TileDraws");
@@ -205,6 +208,7 @@ internal sealed class ABProgressExport
             RequireField(iterator, "manual", typeof(bool));
             RequireField(iterator, "forceRenderFullMap", typeof(bool));
             iteratorManager = RequireField(iterator, "<>4__this", manager);
+            iteratorStreaming = RequireField(iterator, "<streamJpegXl>5__10", typeof(bool));
             iteratorLocals = RequireField(iterator, "<>8__1");
             iteratorMapDraw = RequireField(iteratorLocals.FieldType, "mapDraw", offscreen);
             targetEdges = new[] { "rsTargetStartX", "rsTargetStartZ", "rsTargetEndX", "rsTargetEndZ" }
@@ -280,7 +284,7 @@ internal sealed class ABProgressExport
             ProgressRendererCompat.ResolveCaptureBand = null;
             try { harmony?.UnpatchAll(Owner); }
             catch (Exception rollback) { e = new AggregateException(e,rollback); }
-            Fallback("Stacked exports require a supported Progress Renderer and Waylith build.", e, showMessage: false);
+            Fallback("The stacked export hooks could not be installed.", e.Message, showMessage: false);
         }
     }
 
@@ -353,11 +357,11 @@ internal sealed class ABProgressExport
 
     private sealed class Unsupported(string reason) : Exception(reason) { }
     private static readonly HashSet<string> notices = new();
-    private static void Fallback(string reason, Exception error = null, bool showMessage = true)
+    private static void Fallback(string reason, string detail = null, bool showMessage = true)
     {
         if (!notices.Add(reason)) return;
         string message = "[AASB] Progress Renderer is using its ordinary export. " + reason;
-        Safe(() => Log.Warning(error == null ? message : $"{message} ({error})"));
+        Safe(() => Log.Warning(detail == null ? message : $"{message} ({detail})"));
         if (showMessage)
             Safe(() => Messages.Message(message, RimWorld.MessageTypeDefOf.CautionInput, historical: false));
     }
@@ -406,10 +410,10 @@ internal sealed class ABProgressExport
         foreach (var edge in targetEdges) edge.SetValue(manager, -1f);
     }
 
-    internal static void Disable(Exception error)
+    internal static void Disable(string detail)
     {
         enabled = false;
-        Fallback("The stacked export bridge has been disabled for this session.", error);
+        Fallback("The stacked export bridge has been disabled for this session.", detail);
     }
 
     private static class Collect
@@ -431,6 +435,11 @@ internal sealed class ABProgressExport
                     return;
                 }
                 if (band == 0) return;
+                if ((bool)iteratorStreaming.GetValue(step.Iterator))
+                {
+                    Fallback("Streaming JPEG XL uses the ordinary capture.");
+                    return;
+                }
                 if (band >= ABStackedWaylith.MaxFloors || !ABStackedWaylith.Installed ||
                     ABStacked.DrawingLower || ABStacked.InPassNow || ABStackedUiLayers.Hidden || ABStackedWaylith.ExportBusy)
                 {
@@ -443,7 +452,7 @@ internal sealed class ABProgressExport
                     catch (Exception e)
                     {
                         ProgressRendererCompat.ResolveCaptureBand = null;
-                        Disable(e);
+                        Disable(e.Message);
                         return;
                     }
                     coverageChecked = true;
@@ -474,7 +483,7 @@ internal sealed class ABProgressExport
                 step.Job = job;
             }
             catch (Unsupported e) { Fallback(e.Message); }
-            catch (Exception e) { Fallback("Lower floors could not be collected.", e); }
+            catch (Exception e) { Fallback("Lower floors could not be collected.", e.Message); }
         }
     }
 
@@ -853,7 +862,7 @@ internal sealed class ABProgressExport
                 step.Job = null;
             }
             catch (Unsupported e) { Fallback(e.Message); }
-            catch (Exception e) { Fallback("Stacked tile preparation failed.", e); }
+            catch (Exception e) { Fallback("Stacked tile preparation failed.", e.Message); }
             finally { job.DropProducerState(); }
         }
 
@@ -1019,15 +1028,15 @@ internal sealed class ABProgressExport
             Fallback("The stacked export fence could not be confirmed.");
             return;
         }
+        if (cleanupError != null)
+        {
+            Disable(cleanupError.Message);
+            return; // A surviving framebuffer may still use these images.
+        }
         released = true;
         foreach (var plan in plans)
             if (tiles.TryGetValue(plan.Tile, out var p) && p == plan) tiles.Remove(plan.Tile);
         if (active == this) active = null;
-        if (cleanupError != null)
-        {
-            Disable(cleanupError);
-            return; // A surviving framebuffer may still use these images.
-        }
         foreach (var items in owned)
         {
             foreach (var item in items)

@@ -118,7 +118,7 @@ public static class ProgressRendererCompat
                     catch (Exception e)
                     {
                         ResolveCaptureBand = null;
-                        ABProgressExport.Disable(e);
+                        ABProgressExport.Disable(e.Message);
                     }
                 }
                 if (aBBandMap.BandExists(band))
