@@ -24,7 +24,7 @@ namespace AsAboveSoBelow
     /// (ABStackedView.cs). No floor's overlay touches another floor's pixels.
     /// </summary>
     [StaticConstructorOnStartup]
-    public static class ABStacked
+    public static partial class ABStacked
     {
         /// <summary>False once a rendering failure has switched the mod's rendering off
         /// (ABGuard.Rendering).</summary>
@@ -392,7 +392,7 @@ namespace AsAboveSoBelow
                 {
                     // Another caller (Progress Renderer's export) is capturing this drawing for
                     // its own image. Its capture and this frame's requests and stats are left
-                    // alone; the export shows the viewed floor.
+                    // alone. Progress Renderer can compose after its collection closes.
                     OuterCaptureSkips++;
                     return;
                 }
@@ -679,6 +679,23 @@ namespace AsAboveSoBelow
             }
         }
 
+        private static void DrawLayer(int n, Matrix4x4 m, RenderTexture image, Vector4 rect, float tint)
+        {
+            Material mat = layerMats[n];
+            if (mat == null)
+            {
+                mat = layerMats[n] = new Material(DefDatabase<ShaderDef>.GetNamed(LayerShaderName).Shader) { name = "ABStackedLayer" + n };
+                mat.renderQueue = ABStackedWaylith.LayerQueue + n;
+                // Only a default: each draw brings its own (layerProps).
+                mat.SetTexture("_MainTex", BaseContent.ClearTex);
+            }
+            layerProps.Clear();
+            layerProps.SetTexture("_MainTex", image);
+            layerProps.SetVector("_Rect", rect);
+            layerProps.SetFloat("_Tint", tint);
+            Graphics.DrawMesh(Quad, m, mat, 0, null, 0, layerProps);
+        }
+
         /// <summary>The layers, for the view feature: one quad per lower floor, deepest first,
         /// then one per frame slot for the viewed floor's image (the view feature draws the one
         /// for the slot the frame is recorded in). The lower quads cover the view the images
@@ -705,20 +722,7 @@ namespace AsAboveSoBelow
                     {
                         continue;
                     }
-                    Material mat = layerMats[n];
-                    if (mat == null)
-                    {
-                        mat = layerMats[n] = new Material(DefDatabase<ShaderDef>.GetNamed(LayerShaderName).Shader) { name = "ABStackedLayer" + n };
-                        mat.renderQueue = ABStackedWaylith.LayerQueue + n;
-                        // Only a default: each draw brings its own (layerProps).
-                        mat.SetTexture("_MainTex", BaseContent.ClearTex);
-                    }
-                    n++;
-                    layerProps.Clear();
-                    layerProps.SetTexture("_MainTex", img.rt);
-                    layerProps.SetVector("_Rect", img.drawn);
-                    layerProps.SetFloat("_Tint", Mathf.Pow(tint, viewBand - band));
-                    Graphics.DrawMesh(Quad, m, mat, 0, null, 0, layerProps);
+                    DrawLayer(n++, m, img.rt, img.drawn, Mathf.Pow(tint, viewBand - band));
                     MarkUsed(img);
                 }
                 Matrix4x4 wide = Matrix4x4.TRS(new Vector3(camPos.x, y, camPos.z), Quaternion.identity, new Vector3(halfW * 6f, 1f, halfH * 6f));

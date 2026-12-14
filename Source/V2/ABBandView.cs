@@ -424,6 +424,14 @@ namespace AsAboveSoBelow
             cachedFrame = -1;
         }
 
+        internal static void PinExport(CellRect band)
+        {
+            cachedFrame = Time.frameCount;
+            cachedActive = true;
+            cachedLo = band.minZ;
+            cachedHi = band.maxZ;
+        }
+
         private static void Postfix(ref CellRect __result)
         {
             if (ABStacked.InBandPass)

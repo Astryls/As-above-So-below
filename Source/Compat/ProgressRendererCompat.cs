@@ -18,6 +18,7 @@ public static class ProgressRendererCompat
     private static MethodInfo renderingSetter;
     private static MethodInfo manualRenderMethod;
     private static bool broken;
+    internal static Func<MapComponent, ABBandMap, int, int> ResolveCaptureBand;
     private static DesignationDef cornerMarker;
     private static bool cornerMarkerResolved;
     private static Map pinnedMap;
@@ -87,8 +88,9 @@ public static class ProgressRendererCompat
         ABLog.Dev("Progress Renderer compat: ACTIVE (renderingSetter=" + ((renderingSetter != null) ? "FOUND" : "absent") + " manualRender=" + ((manualRenderMethod != null) ? "FOUND" : "absent") + ").");
     }
 
-    internal static void NotifyRenderingChanged(Map map, bool rendering)
+    internal static void NotifyRenderingChanged(MapComponent manager, bool rendering)
     {
+        Map map = manager?.map;
         if (broken)
         {
             return;
@@ -110,13 +112,24 @@ public static class ProgressRendererCompat
             if (aBBandMap != null && aBBandMap.Banded)
             {
                 int band = TargetBand(map, aBBandMap);
+                if (ResolveCaptureBand is { } resolve)
+                {
+                    try { band = resolve(manager, aBBandMap, band); }
+                    catch (Exception e)
+                    {
+                        ResolveCaptureBand = null;
+                        ABProgressExport.Disable(e);
+                    }
+                }
                 if (aBBandMap.BandExists(band))
                 {
                     pinnedBand = band;
                     pinnedMarkers = null;
                     pinnedAtMs = Environment.TickCount;
                     pinnedMap = map;
-                    Patch_CameraDriver_ABClipViewToBand.Invalidate();
+                    if (ResolveCaptureBand != null && map != Find.CurrentMap)
+                        Patch_CameraDriver_ABClipViewToBand.PinExport(aBBandMap.RectOfBand(band));
+                    else Patch_CameraDriver_ABClipViewToBand.Invalidate();
                     ABLog.Dev("Progress Renderer: capture pinned to band " + band + " of " + aBBandMap.bandCount + " on " + map?.ToString() + ".");
                 }
             }
