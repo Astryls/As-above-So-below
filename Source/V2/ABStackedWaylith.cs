@@ -731,7 +731,7 @@ namespace AsAboveSoBelow
             public IRenderContext offscreen;
             public MeshBatchRenderer renderer;
             public int width, height;
-            public VkRect2D area;
+            public VkRect2D area, compositeArea;
             public bool empty;
             public UnityEngine.Color clear;
         }
@@ -1433,7 +1433,16 @@ namespace AsAboveSoBelow
                     scene.lastCapture = sceneCapture;
                     Interlocked.Increment(ref scene.users);
                     f.scene = scene;
-                    // A distorted sample can reach beyond the opening's scissor.
+                    // Every copy needs the full scene. Only the last slice feeds just the compositor.
+                    int x = Math.Max(0, f.area.Offset.X - 2);
+                    int y = Math.Max(0, f.area.Offset.Y - 2);
+                    int right = Math.Min(f.width, f.area.Offset.X + f.area.Extent.Width + 2);
+                    int bottom = Math.Min(f.height, f.area.Offset.Y + f.area.Extent.Height + 2);
+                    f.compositeArea = new VkRect2D
+                    {
+                        Offset = new VkOffset2D { X = x, Y = y },
+                        Extent = new VkExtent2D { Width = right - x, Height = bottom - y },
+                    };
                     f.area = new VkRect2D { Extent = new VkExtent2D { Width = f.width, Height = f.height } };
                 }
                 KeptUsed = kept;
@@ -1611,14 +1620,14 @@ namespace AsAboveSoBelow
                             pass = f.scene.resume;
                             start = end;
                         }
-                        RecordSlice(cb, f, in fc, clear, pass, start, int.MaxValue);
+                        RecordSlice(cb, f, in fc, clear, pass, start, int.MaxValue, afterLastGrab: true);
                     }
                     p.recorded++;
                 }
             }
 
             private static unsafe void RecordSlice(CommandBuffer cb, FloorPass f, in FrameContext fc,
-                VkClearValue* clear, VkRenderPass pass, int start, int end)
+                VkClearValue* clear, VkRenderPass pass, int start, int end, bool afterLastGrab = false)
             {
                 cb.BeginRenderPass(new VkRenderPassBeginInfo
                 {
@@ -1629,7 +1638,6 @@ namespace AsAboveSoBelow
                     ClearValues = clear,
                 }, VkSubpassContents.Inline);
                 // The viewport covers the target to align it with the view.
-                // Reader floors use a full scissor and other floors use the reached area.
                 var viewport = new VkViewport
                 {
                     X = 0f,
@@ -1639,7 +1647,7 @@ namespace AsAboveSoBelow
                     MinDepth = 0f,
                     MaxDepth = 1f,
                 };
-                VkRect2D scissor = f.area;
+                VkRect2D scissor = afterLastGrab ? f.compositeArea : f.area;
                 cb.SetViewport(0, new ReadOnlySpan<VkViewport>(in viewport));
                 cb.SetScissor(0, new ReadOnlySpan<VkRect2D>(in scissor));
                 // The floor's pipelines keep alpha as coverage (ABStackedView.cs).
