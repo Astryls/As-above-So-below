@@ -6,7 +6,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using AsAboveSoBelow;
+using Brutal.VulkanApi;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
@@ -36,6 +39,7 @@ using Verse.AI.Group;
 //             long enough to warn once, with a healthy interval and an idle interval.
 //   scenestorage Run alone with Tests/TestDefs, width 126, upper 3, tile 13 and a resizable window.
 //             Check three lower floors with two scene-copy points, retained and live draws, and idle retirement.
+//             Check the submitted scissors and a visible read from outside the final scissor.
 //             sceneTied=1 adds a third point at the first queue and exercises direct instancing.
 //   atomic    Run alone at 1280x800 with Tests/TestDefs. Check consecutive fault and recovery frames,
 //             partial preparation and recording, grabs, backdrop, overlap, resize and map changes.
@@ -5665,9 +5669,12 @@ public sealed class StackedRender : Rwtf.Scenario
         static readonly Dictionary<string, W.Texture> copied = new();
         static readonly Dictionary<string, int> pointCopies = new();
         static readonly HashSet<W.Texture> resolved = new();
+        static readonly ConditionalWeakTable<object, SliceCheck> scissors = new();
+        static SliceCheck floorScissors;
         static Brutal.VulkanApi.VkImage floorColor;
         static int width, height, expectedCopies, expectedReaders, reads, packetSlot;
-        static int copies, descriptors, instanced, packets, crossPacket, crossFloor, refused, rolledBack, retired;
+        static int copies, descriptors, instanced, packets, crossPacket, crossFloor, refused, rolledBack, retired, retainedReads;
+        static int fullSlices, croppedSlices, scissorErrors;
         static long peakBytes;
         static bool refuseNext;
         static object refusedPayload;
@@ -5677,6 +5684,13 @@ public sealed class StackedRender : Rwtf.Scenario
         {
             public readonly HashSet<W.GpuTextureAllocation> allocations = new();
             public readonly HashSet<Brutal.VulkanApi.VkDescriptorSet> sets = new();
+            public readonly List<W.FinalDrawItem> retainedReaders = new();
+        }
+
+        sealed class SliceCheck
+        {
+            public VkRect2D composite;
+            public int beforeCopy, afterCopy, grabQueues;
         }
 
         static object Field(object value, string name) => AccessTools.Field(value.GetType(), name).GetValue(value);
@@ -5700,6 +5714,8 @@ public sealed class StackedRender : Rwtf.Scenario
             Type scene = AccessTools.Inner(typeof(SW), "FloorScene");
             Patch(feature, "Build", postfix: nameof(Built));
             Patch(feature, "RecordFloors", nameof(BeginPacket), nameof(EndPacket));
+            harmony.Patch(AccessTools.DeclaredMethod(feature, "RecordSlice"),
+                transpiler: new HarmonyMethod(typeof(SceneStorageProbe), nameof(ObserveScissor)));
             Patch(payload, "DisposeFloors", postfix: nameof(Cleared));
             Patch(payload, "Dispose", nameof(Release));
             Patch(scene, "Dispose", nameof(Retire));
@@ -5718,9 +5734,30 @@ public sealed class StackedRender : Rwtf.Scenario
             if (__result != null) return;
             lock (gate)
             {
+                var floors = (System.Collections.IList)Field(p, "floors");
+                for (int i = 0; i < floors.Count; i++)
+                {
+                    var floor = floors[i];
+                    if (Field(floor, "scene") == null) continue;
+                    var req = SW.Requests[i];
+                    int w = (int)Field(floor, "width"), h = (int)Field(floor, "height");
+                    int x = Math.Max(0, (int)Math.Floor(req.u0 * w) - 2);
+                    int y = Math.Max(0, (int)Math.Floor((1f - req.v1) * h) - 2);
+                    int right = Math.Min(w, (int)Math.Ceiling(req.u1 * w) + 2);
+                    int bottom = Math.Min(h, (int)Math.Ceiling((1f - req.v0) * h) + 2);
+                    var grabs = (List<W.SceneGrabPoint>)Field(floor, "grabs");
+                    scissors.Add(floor, new SliceCheck
+                    {
+                        composite = new VkRect2D
+                        {
+                            Offset = new VkOffset2D { X = x, Y = y },
+                            Extent = new VkExtent2D { Width = right - x, Height = bottom - y },
+                        },
+                        grabQueues = grabs.Select(g => g.Queue).Distinct().Count(),
+                    });
+                }
                 if (!refuseNext) return;
                 refuseNext = false;
-                var floors = (System.Collections.IList)Field(p, "floors");
                 Require(floors.Cast<object>().Count(floor => Field(floor, "scene") != null) == 3,
                     "refusal must reach all three acquired reader floors");
                 refusedPayload = p;
@@ -5740,11 +5777,55 @@ public sealed class StackedRender : Rwtf.Scenario
             }
         }
 
+        static IEnumerable<CodeInstruction> ObserveScissor(IEnumerable<CodeInstruction> instructions)
+        {
+            int matches = 0;
+            var patched = new List<CodeInstruction>();
+            foreach (var instruction in instructions)
+            {
+                if (instruction.operand is MethodInfo method && method.Name == "SetScissor")
+                {
+                    patched.Add(new CodeInstruction(OpCodes.Dup).MoveLabelsFrom(instruction));
+                    patched.Add(new CodeInstruction(OpCodes.Ldarg_1));
+                    patched.Add(new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(SceneStorageProbe), nameof(Scissor))));
+                    matches++;
+                }
+                patched.Add(instruction);
+            }
+            if (matches != 1) throw new InvalidOperationException("Expected one submission of a lower-floor scissor");
+            return patched;
+        }
+
+        static void Scissor(ReadOnlySpan<VkRect2D> rects, object floor)
+        {
+            if (recording == null || !scissors.TryGetValue(floor, out var check)) return;
+            lock (gate)
+            {
+                var full = new VkRect2D { Extent = new VkExtent2D { Width = width, Height = height } };
+                bool afterCopy = copied.Count == expectedCopies;
+                var expected = afterCopy ? check.composite : full;
+                if (rects.Length != 1 || !rects[0].Equals(expected)) scissorErrors++;
+                if (afterCopy)
+                {
+                    check.afterCopy++;
+                    if (rects.Length == 1 && !rects[0].Equals(full)) croppedSlices++;
+                }
+                else
+                {
+                    check.beforeCopy++;
+                    fullSlices++;
+                }
+            }
+        }
+
         static void BeginPacket(object __instance, object p)
         {
             lock (gate)
             {
                 recording = new Packet();
+                foreach (object kept in (System.Collections.IList)Field(p, "kept"))
+                    recording.retainedReaders.AddRange(((W.FinalDrawItem[])Field(kept, "items"))
+                        .Where(item => item?.Binding.Shader.SceneGrab != null));
                 pending.Add(p, recording);
                 packetSlot = ((Waylith.Graphics.IRenderContext)Field(__instance, "rc")).SubmissionFrameIndex;
                 sources.Clear();
@@ -5761,6 +5842,7 @@ public sealed class StackedRender : Rwtf.Scenario
                 else
                 {
                     Require(sources.Count == 3, "reader packet did not draw three different floor colors");
+                    Require(recording.retainedReaders.Count == 0, "kept scene readers were not replayed");
                     packets++;
                 }
                 recording = null;
@@ -5777,6 +5859,7 @@ public sealed class StackedRender : Rwtf.Scenario
                 reads = 0;
                 expectedCopies = Count(floor, "grabs");
                 expectedReaders = Count(floor, "readers");
+                scissors.TryGetValue(floor, out floorScissors);
                 floorColor = (Brutal.VulkanApi.VkImage)Field(floor, "color");
                 width = (int)Field(floor, "width");
                 height = (int)Field(floor, "height");
@@ -5792,6 +5875,8 @@ public sealed class StackedRender : Rwtf.Scenario
             if (expectedCopies == 0) return;
             Require(copied.Count == expectedCopies && resolved.Count == expectedCopies && reads == expectedReaders,
                 $"floor copied {copied.Count}/{expectedCopies}, resolved {resolved.Count}/{expectedCopies}, bound {reads}/{expectedReaders}");
+            if (floorScissors == null || floorScissors.beforeCopy != floorScissors.grabQueues || floorScissors.afterCopy != 1)
+                scissorErrors++;
         }
 
         static void Copied(W.SceneGrabPoint point, Brutal.VulkanApi.VkImage sceneImage)
@@ -5852,6 +5937,16 @@ public sealed class StackedRender : Rwtf.Scenario
                     reads++;
                     descriptors++;
                     if (draw.Instancing != null) instanced++;
+                    int keptIndex = recording.retainedReaders.FindIndex(item => item.Mesh.Equals(draw.Mesh)
+                        && item.Matrix == draw.Matrix && item.Binding.Shader == draw.Binding.Shader);
+                    if (keptIndex >= 0)
+                    {
+                        var kept = recording.retainedReaders[keptIndex];
+                        Require(!ReferenceEquals(kept, draw) && !kept.HasOverride,
+                            "kept reader was mutated instead of making a frame-owned override");
+                        recording.retainedReaders.RemoveAt(keptIndex);
+                        retainedReads++;
+                    }
                 }
             }
         }
@@ -5886,6 +5981,7 @@ public sealed class StackedRender : Rwtf.Scenario
                 var sample = new Snapshot(active, bytes, allocations.Count, copies, descriptors, pointCopies.GetValueOrDefault("StackedGrab2"));
                 c.Event("lower-scene-storage", new { phase, sample,
                     instanced, slots = slots.OrderBy(i => i).ToArray(), packets, crossPacket, crossFloor, peakBytes,
+                    retainedReads, fullSlices, croppedSlices, scissorErrors,
                     refused, rolledBack, retired, pending = pending.Count, errors = errors.ToArray() });
                 return sample;
             }
@@ -5896,8 +5992,11 @@ public sealed class StackedRender : Rwtf.Scenario
             lock (gate)
             {
                 check("current-floor copies and native bindings", errors.Count == 0 && packets > 0
-                    && copies > 0 && descriptors > copies
+                    && copies > 0 && descriptors > copies && retainedReads > 0
                     && (instanced > 0) == tied, errors.ToArray());
+                check("submitted reader scissors stay full before copies and match the padded compositor afterward",
+                    scissorErrors == 0 && fullSlices > 0 && croppedSlices > 0,
+                    new { scissorErrors, fullSlices, croppedSlices });
                 check("reuse across floors and both pending submission slots", slots.Count == 2 && crossPacket > 0 && crossFloor > 0,
                     new { slots = slots.ToArray(), crossPacket, crossFloor });
                 check("scene rollback and retirement", refused == 1 && rolledBack == 1 && retired > 0
@@ -5921,6 +6020,10 @@ public sealed class StackedRender : Rwtf.Scenario
         var materials = names.Take(tied ? 3 : 2)
             .Select(name => new Material(DefDatabase<ShaderDef>.GetNamed(name).Shader)).ToArray();
         var instanced = tied ? new Material(materials[2]) { enableInstancing = true } : null;
+        var remote = tied ? null : new Material(materials[1]);
+        const int remoteDistance = 16;
+        const float zoom = 9f;
+        if (remote != null) remote.SetFloat("_ShiftLeft", remoteDistance / (2f * zoom));
         var matrices = new Matrix4x4[2];
         var idleMaterial = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Cutout, Color.green, 3400);
         int steadyCount = tied ? 3 : 2;
@@ -5930,16 +6033,17 @@ public sealed class StackedRender : Rwtf.Scenario
         StackedDraws.Install();
         IntVec3 At(int floor, int dz) => Up(bug, floor - 1) + new IntVec3(4 * (floor - 1), 0, dz);
         Material Marker(Color color) => MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Cutout, color, 2400);
-        LayerSubMesh Plane(IntVec3 pos, Material material, float altitude)
+        LayerSubMesh Plane(IntVec3 pos, Material material, float altitude, IntVec3? sectionAt = null,
+            float halfWidth = .7f, float halfHeight = .7f)
         {
-            var layer = m.mapDrawer.SectionAt(pos).GetLayer(typeof(StackedProbeLayer));
+            var layer = m.mapDrawer.SectionAt(sectionAt ?? pos).GetLayer(typeof(StackedProbeLayer));
             layers.Add(layer);
             var mesh = new LayerSubMesh(new Mesh(), material);
             layer.subMeshes.Add(mesh);
             Vector3 origin = pos.ToVector3Shifted();
             foreach (var offset in new[] { new Vector3(-1, 0, -1), new Vector3(-1, 0, 1),
                 new Vector3(1, 0, 1), new Vector3(1, 0, -1) })
-                mesh.verts.Add(new Vector3(origin.x + offset.x * .7f, altitude, origin.z + offset.z * .7f));
+                mesh.verts.Add(new Vector3(origin.x + offset.x * halfWidth, altitude, origin.z + offset.z * halfHeight));
             mesh.tris.AddRange(new[] { 0, 1, 2, 0, 2, 3 });
             mesh.uvs.AddRange(new[] { new Vector3(0, 0, 0), new Vector3(0, 1, 0), new Vector3(1, 1, 0), new Vector3(1, 0, 0) });
             mesh.FinalizeMesh(MeshParts.All);
@@ -5965,14 +6069,14 @@ public sealed class StackedRender : Rwtf.Scenario
         void SetReaders(bool enabled, bool secondOnly = false)
         {
             foreach (var reader in readers)
-                if (!secondOnly || reader.material == materials[1])
+                if (!secondOnly || reader.material.shader == materials[1].shader)
                     reader.mesh.material = enabled ? reader.material : idleMaterial;
             if (tied) StackedDraws.inDynamic = enabled ? DrawInstances : null;
         }
 
         Add(new StackedStep
         {
-            name = "scene-no-readers", band = s0 + 3, centre = centre, size = 9f, settle = 35,
+            name = "scene-no-readers", band = s0 + 3, centre = centre, size = zoom, settle = 35,
             pre = () =>
             {
                 DimOff(true);
@@ -6004,7 +6108,7 @@ public sealed class StackedRender : Rwtf.Scenario
         {
             Add(new StackedStep
             {
-                name = "scene-color-swap-" + cycle, band = s0 + 3, centre = centre, size = 9f,
+                name = "scene-color-swap-" + cycle, band = s0 + 3, centre = centre, size = zoom,
                 settle = before == null ? 45 : 90,
                 pre = () =>
                 {
@@ -6015,6 +6119,15 @@ public sealed class StackedRender : Rwtf.Scenario
                     if (cycle == 1) SceneStorageProbe.RefuseNext();
                     if (cycle != 0) return;
                     if (tied) StackedDraws.inDynamic = DrawInstances;
+                    else
+                    {
+                        var visible = At(2, -1);
+                        var source = visible + IntVec3.West * (remoteDistance + 1);
+                        // Put the distant geometry in the visible section so the test isolates the GPU scissors.
+                        Plane(source, Marker(Color.cyan), 6f, visible, 1.9f, 3f);
+                        readers.Add((Plane(source, materials[0], 7f, visible, 1.9f, 3f), materials[0]));
+                        AddReader(2, -1, remote);
+                    }
                     for (int floor = 0; floor < 3; floor++)
                     {
                         if (tied) AddReader(floor, 5, materials[2]);
@@ -6048,6 +6161,19 @@ public sealed class StackedRender : Rwtf.Scenario
                             Check("distinct point at the first queue works for regular and instanced readers",
                                 SingleStep(regular) && SingleStep(instance), new { cycle, floor, channel, regular, instance });
                         }
+                    }
+                    if (!tied)
+                    {
+                        int x = centre.x + 4, z = centre.z - 1;
+                        var target = StackedPixels.ScreenRect(x + .3f, z + .3f, x + .7f, z + .7f);
+                        var source = StackedPixels.ScreenRect(x - remoteDistance + .3f, z + .3f,
+                            x - remoteDistance + .7f, z + .7f);
+                        var request = SW.Requests.Single(q => q.band == s0 + 2);
+                        var rgb = Rgb(img, target);
+                        Check("final reader shows the distant color from both full copies",
+                            source.width > 0 && source.xMax + 2 < request.u0 * Screen.width
+                            && rgb[0] < 10 && Math.Abs(rgb[1] - 64) < 8 && Math.Abs(rgb[2] - 64) < 8,
+                            new { rgb, target = target.ToString(), source = source.ToString(), request.u0, request.u1 });
                     }
                     var sample = SceneStorageProbe.Sample(c, "swap-" + cycle);
                     Check("one temporary scene color per named point", sample.Active == steadyCount
