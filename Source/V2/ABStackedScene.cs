@@ -22,15 +22,18 @@ namespace AsAboveSoBelow
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "hasOverride")]
         private static extern ref bool HasOverride(FinalDrawItem draw);
 
-        // Owned by one lower image until its last payload retires. Each submission slot
-        // has its own texture per grab point, even when several points share a queue.
+        // The render thread submits all floor copies and fragment readers to one graphics queue.
+        // RecordGrab barriers order the next overwrite after previous fragment reads.
         private sealed class FloorScene : IDisposable
         {
             private readonly DeviceEx device;
             private readonly SceneGrabTargets targets;
-            private readonly Dictionary<(int, SceneGrabPoint), SceneGrabPoint> points = new();
+            // A busy format/extent group retains all the points it has encountered until it retires.
+            private readonly Dictionary<SceneGrabPoint, SceneGrabPoint> points = new();
             private readonly List<GpuTextureAllocation> placeholders = new();
             public readonly VkRenderPass first, resume;
+            public int users; // One reference per enrolled floor until its payload releases the floor.
+            public int lastCapture;
 
             public FloorScene(DeviceEx device, VkFormat format, int width, int height)
             {
@@ -55,19 +58,19 @@ namespace AsAboveSoBelow
                 device.DestroyRenderPass(first, device.VkAllocator);
             }
 
-            public void Bind(FloorPass floor, int slot)
+            public void Bind(FloorPass floor)
             {
                 foreach (FinalDrawItem draw in floor.readers)
                 {
                     SceneGrabPoint source = draw.Binding.Shader.SceneGrab;
-                    if (!points.TryGetValue((slot, source), out var point))
+                    if (!points.TryGetValue(source, out var point))
                     {
                         point = PrivatePoint(source.Name, source.Queue);
                         // RecordGrab replaces the constructor's 1x1 allocation without
-                        // releasing it. Retire it with the image, off the recording path.
+                        // releasing it. Retire it with the shared scene.
                         placeholders.Add(point.Texture.GpuResource);
                         point.Texture.GpuResource = null;
-                        points.Add((slot, source), point);
+                        points.Add(source, point);
                     }
 
                     // Force a frame descriptor, preserving property blocks and the host binding.
@@ -82,9 +85,9 @@ namespace AsAboveSoBelow
                 floor.grabs.Sort((a, b) => a.Queue.CompareTo(b.Queue));
             }
 
-            public void Grab(CommandBuffer cb, int slot, SceneGrabPoint source, VkImage image)
+            public void Grab(CommandBuffer cb, SceneGrabPoint source, VkImage image)
             {
-                targets.RecordGrab(cb, points[(slot, source)], image);
+                targets.RecordGrab(cb, points[source], image);
             }
 
             // Keep the baker's attachment formats, subpass and external dependencies
