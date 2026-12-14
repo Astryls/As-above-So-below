@@ -219,3 +219,31 @@ sets its own cache state, so off no longer leaks into kept. Obsolete copies/stac
 labels are rejected, as are unknown options, duplicates and unavailable views.
 Historical callback windows mix maps and adjacent frames while pawns move.
 Never use these aggregates as frozen deltas.
+
+## Lower scene-copy storage
+
+`scenestorage` in `StackedRender.cs` uses the test shaders in `Tests/TestDefs`.
+Run it alone with the native rendered fixture, `width=126`, `upper=3`, `tile=13`,
+and a resizable window. On the reference Mac use `screenW=3840`, `screenH=1944`
+to exercise the size transition. Set `sceneTied=1` for the same-queue and instanced readers.
+The default case requires two temporary scene colors across three floors and
+two submission slots. It checks the source image, full area, copies and native
+descriptor bindings, plus rendered colors across both queue boundaries. The
+default case also checks release and recovery after visiting world view and
+a second map.
+
+Each graphics feature owns its device's groups by color format and extent.
+A group owns one private destination per encountered scene point. The single
+graphics queue and the grab's fragment-read/transfer barriers order each
+overwrite. Every reader floor in a captured packet keeps the group alive until
+that floor's frame is released. Submission-slot descriptor pools still protect
+pending descriptors. A resize takes a different group with its own extent.
+
+Retirement runs before admission. A group can retire on the fifth capture
+since its last reader, including when readers return after four missed
+captures. Pending packets can delay retirement. A busy group keeps all its
+encountered points until the whole group retires, so one continuing reader can
+retain colors from previously active points and floors. Short bursts separated
+by four or more missed captures can reallocate those colors, and deferred
+backing allocations can briefly coexist with their replacements. With no
+groups, capture skips retirement work.

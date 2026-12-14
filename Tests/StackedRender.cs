@@ -34,6 +34,9 @@ using Verse.AI.Group;
 //             fault. Check the full log. Only init, nested and format should leave one TempJob array.
 //   refusals  Run separately for refusal=target, short or omit. Exercise the atomic hooks for
 //             long enough to warn once, with a healthy interval and an idle interval.
+//   scenestorage Run alone with Tests/TestDefs, width 126, upper 3, tile 13 and a resizable window.
+//             Check three lower floors with two scene-copy points, retained and live draws, and idle retirement.
+//             sceneTied=1 adds a third point at the first queue and exercises direct instancing.
 //   atomic    Run alone at 1280x800 with Tests/TestDefs. Check consecutive fault and recovery frames,
 //             partial preparation and recording, grabs, backdrop, overlap, resize and map changes.
 //             Optional atomicThrow=1 exercises the real ErrorOnce path. Run separately and expect
@@ -2681,7 +2684,7 @@ public sealed class StackedRender : Rwtf.Scenario
 
     static readonly HashSet<string> StandaloneSets = new HashSet<string>(StringComparer.Ordinal)
     {
-        "reference", "perf", "scope", "persist", "refusals", "atomic", "camera", "sunseam"
+        "reference", "perf", "scope", "persist", "refusals", "atomic", "camera", "sunseam", "scenestorage"
     };
 
     static readonly HashSet<string> CombinedSets = new HashSet<string>(StringComparer.Ordinal)
@@ -2751,6 +2754,7 @@ public sealed class StackedRender : Rwtf.Scenario
         AddGroup("persist", () => AddScope(true));
         AddGroup("refusals", AddRefusals);
         AddGroup("atomic", AddAtomic);
+        AddGroup("scenestorage", AddSceneStorage);
         AddGroup("camera", AddCamera);
         AddGroup("check", AddCheck);
         AddGroup("hidden", AddHidden);
@@ -2915,6 +2919,7 @@ public sealed class StackedRender : Rwtf.Scenario
     public override void Teardown(Context c)
     {
         if (selectedSets == null) return;
+        if (selectedSets.Contains("scenestorage")) SceneStorageProbe.Stop();
         if (selectedSets.Contains("reference")) Reference.Stop();
         restorePerf?.Invoke();
         if (selectedSets.Contains("scope") || selectedSets.Contains("persist")) ScopeProbe.Stop();
@@ -2932,7 +2937,7 @@ public sealed class StackedRender : Rwtf.Scenario
         var isolatedOwners = new HashSet<string>(StringComparer.Ordinal)
         {
             "aasb.stacked-render.scope", "aasb.stacked-render.atomic", "aasb.stacked-render.draws",
-            "aasb.stacked-render.timing", StackedUiGates.HarmonyId, StackedLayerDraws.HarmonyId
+            "aasb.stacked-render.timing", StackedUiGates.HarmonyId, StackedLayerDraws.HarmonyId, SceneStorageProbe.HarmonyId
         };
         var remaining = Harmony.GetAllPatchedMethods()
             .SelectMany(method => Harmony.GetPatchInfo(method).Owners)
@@ -5642,6 +5647,519 @@ public sealed class StackedRender : Rwtf.Scenario
                 post = () => { if (last) { StackedDraws.inDynamic = null; DimOff(false); } },
             });
         }
+    }
+
+    // Observe the engine calls that allocate, copy and bind the images. These patches belong
+    // to the rendered test adapter and work with both the original and shared scene storage.
+    static class SceneStorageProbe
+    {
+        public const string HarmonyId = "aasb.stacked-render.scene-storage";
+        static readonly Harmony harmony = new Harmony(HarmonyId);
+        static readonly object gate = new object();
+        static readonly PropertyInfo allocatedBytes = AccessTools.Property(typeof(W.GpuTextureAllocation), "AllocatedBytes");
+        static readonly HashSet<W.GpuTextureAllocation> allocations = new();
+        static readonly HashSet<int> slots = new();
+        static readonly Dictionary<object, Packet> pending = new();
+        static readonly List<string> errors = new();
+        static readonly HashSet<Brutal.VulkanApi.VkImage> sources = new();
+        static readonly Dictionary<string, W.Texture> copied = new();
+        static readonly Dictionary<string, int> pointCopies = new();
+        static readonly HashSet<W.Texture> resolved = new();
+        static Brutal.VulkanApi.VkImage floorColor;
+        static int width, height, expectedCopies, expectedReaders, reads, packetSlot;
+        static int copies, descriptors, instanced, packets, crossPacket, crossFloor, refused, rolledBack, retired;
+        static long peakBytes;
+        static bool refuseNext;
+        static object refusedPayload;
+        [ThreadStatic] static Packet recording;
+
+        sealed class Packet
+        {
+            public readonly HashSet<W.GpuTextureAllocation> allocations = new();
+            public readonly HashSet<Brutal.VulkanApi.VkDescriptorSet> sets = new();
+        }
+
+        static object Field(object value, string name) => AccessTools.Field(value.GetType(), name).GetValue(value);
+        static int Count(object value, string name) => ((System.Collections.IList)Field(value, name)).Count;
+        static long Bytes(W.GpuTextureAllocation allocation) => (long)allocatedBytes.GetValue(allocation);
+        static void Require(bool pass, string error)
+        {
+            if (!pass && errors.Count < 20) errors.Add(error);
+        }
+
+        public static void Install()
+        {
+            void Patch(Type type, string method, string prefix = null, string postfix = null)
+            {
+                harmony.Patch(AccessTools.DeclaredMethod(type, method),
+                    prefix == null ? null : new HarmonyMethod(typeof(SceneStorageProbe), prefix),
+                    postfix == null ? null : new HarmonyMethod(typeof(SceneStorageProbe), postfix));
+            }
+            Type feature = AccessTools.Inner(typeof(SW), "Feature");
+            Type payload = AccessTools.Inner(typeof(SW), "Payload");
+            Type scene = AccessTools.Inner(typeof(SW), "FloorScene");
+            Patch(feature, "Build", postfix: nameof(Built));
+            Patch(feature, "RecordFloors", nameof(BeginPacket), nameof(EndPacket));
+            Patch(payload, "DisposeFloors", postfix: nameof(Cleared));
+            Patch(payload, "Dispose", nameof(Release));
+            Patch(scene, "Dispose", nameof(Retire));
+            Patch(scene, "Bind", nameof(BeginFloor));
+            Patch(typeof(W.SceneGrabTargets), "RecordGrab", postfix: nameof(Copied));
+            Patch(typeof(W.MeshBatchRenderer), "ResolveTextureBinding", postfix: nameof(Resolve));
+            Patch(typeof(W.MeshBatchRenderer), "CreateOverrideMaterialDescriptorSet", postfix: nameof(Read));
+            Patch(typeof(W.MeshBatchRenderer), "GetOrCreateInstancedMaterialSet", postfix: nameof(Read));
+        }
+
+        public static void Stop() => harmony.UnpatchAll(HarmonyId);
+        public static void RefuseNext() { lock (gate) refuseNext = true; }
+
+        static void Built(object p, ref string __result)
+        {
+            if (__result != null) return;
+            lock (gate)
+            {
+                if (!refuseNext) return;
+                refuseNext = false;
+                var floors = (System.Collections.IList)Field(p, "floors");
+                Require(floors.Cast<object>().Count(floor => Field(floor, "scene") != null) == 3,
+                    "refusal must reach all three acquired reader floors");
+                refusedPayload = p;
+                refused++;
+                __result = "test refusal after lower scene acquisition";
+            }
+        }
+
+        static void Cleared(object __instance)
+        {
+            lock (gate)
+            {
+                if (!ReferenceEquals(refusedPayload, __instance)) return;
+                Require(Count(__instance, "floors") == 0, "refused floors survived rollback");
+                rolledBack++;
+                refusedPayload = null;
+            }
+        }
+
+        static void BeginPacket(object __instance, object p)
+        {
+            lock (gate)
+            {
+                recording = new Packet();
+                pending.Add(p, recording);
+                packetSlot = ((Waylith.Graphics.IRenderContext)Field(__instance, "rc")).SubmissionFrameIndex;
+                sources.Clear();
+                expectedCopies = 0;
+            }
+        }
+
+        static void EndPacket(object p)
+        {
+            lock (gate)
+            {
+                FinishFloor();
+                if (sources.Count == 0) pending.Remove(p);
+                else
+                {
+                    Require(sources.Count == 3, "reader packet did not draw three different floor colors");
+                    packets++;
+                }
+                recording = null;
+            }
+        }
+
+        static void BeginFloor(object floor)
+        {
+            lock (gate)
+            {
+                FinishFloor();
+                copied.Clear();
+                resolved.Clear();
+                reads = 0;
+                expectedCopies = Count(floor, "grabs");
+                expectedReaders = Count(floor, "readers");
+                floorColor = (Brutal.VulkanApi.VkImage)Field(floor, "color");
+                width = (int)Field(floor, "width");
+                height = (int)Field(floor, "height");
+                var area = (Brutal.VulkanApi.VkRect2D)Field(floor, "area");
+                Require(sources.Add(floorColor), "same source image used for different floors");
+                Require(area.Offset.X == 0 && area.Offset.Y == 0 && area.Extent.Width == width && area.Extent.Height == height,
+                    "reader did not render the full floor");
+            }
+        }
+
+        static void FinishFloor()
+        {
+            if (expectedCopies == 0) return;
+            Require(copied.Count == expectedCopies && resolved.Count == expectedCopies && reads == expectedReaders,
+                $"floor copied {copied.Count}/{expectedCopies}, resolved {resolved.Count}/{expectedCopies}, bound {reads}/{expectedReaders}");
+        }
+
+        static void Copied(W.SceneGrabPoint point, Brutal.VulkanApi.VkImage sceneImage)
+        {
+            if (recording == null) return;
+            lock (gate)
+            {
+                var allocation = point.Texture.GpuResource;
+                Require(floorColor.Equals(sceneImage), "copy used the wrong floor");
+                Require(!copied.ContainsValue(point.Texture) &&
+                    !copied.Values.Any(texture => ReferenceEquals(texture.GpuResource, allocation)) &&
+                    copied.TryAdd(point.Name, point.Texture), "different points must have distinct textures and images");
+                W.SceneGrabRegistry.TryResolve(point.Name, out var host);
+                Require(host != null && host.Texture != point.Texture && host.Texture.GpuResource != allocation,
+                    "lower point replaced the registered host texture");
+                Require(point.Texture.width == width && point.Texture.height == height, "copy extent differs from floor extent");
+                Require(allocation != null && !allocation.IsDisposed && Bytes(allocation) > 0, "copy has no attached allocation");
+                if (allocation == null) return;
+                if (pending.Any(pair => pair.Value != recording && pair.Value.allocations.Contains(allocation))) crossPacket++;
+                if (!recording.allocations.Add(allocation)) crossFloor++;
+                if (allocations.Add(allocation)) peakBytes = Math.Max(peakBytes, allocations.Sum(Bytes));
+                slots.Add(packetSlot);
+                copies++;
+                pointCopies[point.Name] = pointCopies.GetValueOrDefault(point.Name) + 1;
+            }
+        }
+
+        static void Resolve(W.Texture texture, Brutal.VulkanApi.VkDescriptorImageInfo __result)
+        {
+            if (recording == null || texture == null) return;
+            lock (gate)
+            {
+                if (!copied.ContainsValue(texture)) return;
+                resolved.Add(texture);
+                Require(__result.ImageView.Equals(texture.GpuResource.ImageView)
+                    && __result.ImageLayout == Brutal.VulkanApi.VkImageLayout.ShaderReadOnlyOptimal,
+                    "resolved descriptor has the wrong native view or layout");
+            }
+        }
+
+        static void Read(W.FinalDrawItem draw, Brutal.VulkanApi.VkDescriptorSet __result)
+        {
+            if (recording == null) return;
+            var host = draw.Binding.Shader.SceneGrab;
+            if (host == null) return;
+            lock (gate)
+            {
+                foreach (var slot in draw.Binding.Shader.MaterialLayout.TextureSlots)
+                {
+                    if (slot.PropertyId != host.TexturePropertyId) continue;
+                    Require(draw.HasOverride && copied.TryGetValue(host.Name, out var current)
+                        && ReferenceEquals(draw.Resources[slot.ResourceSlot], current),
+                        "reader did not bind its named copy from the current floor");
+                    Require(!__result.IsNull() &&
+                        !pending.Any(pair => pair.Value != recording && pair.Value.sets.Contains(__result)),
+                        "reader descriptor missing or owned by a pending packet");
+                    recording.sets.Add(__result);
+                    reads++;
+                    descriptors++;
+                    if (draw.Instancing != null) instanced++;
+                }
+            }
+        }
+
+        static void Release(object __instance)
+        {
+            lock (gate)
+            {
+                if (pending.Remove(__instance, out var packet))
+                    Require(packet.allocations.All(a => !a.IsDisposed && Bytes(a) > 0), "pending packet lost its allocation");
+            }
+        }
+
+        static void Retire(object __instance)
+        {
+            lock (gate)
+            {
+                if (AccessTools.Field(__instance.GetType(), "users") is FieldInfo users)
+                    Require((int)users.GetValue(__instance) == 0, "scene retired while a floor still used its render passes");
+                retired++;
+            }
+        }
+
+        public sealed record Snapshot(int Active, long Bytes, int Created, int Copies, int Descriptors, int SecondPointCopies);
+
+        public static Snapshot Sample(Context c, string phase)
+        {
+            lock (gate)
+            {
+                int active = allocations.Count(a => !a.IsDisposed);
+                long bytes = allocations.Sum(Bytes);
+                var sample = new Snapshot(active, bytes, allocations.Count, copies, descriptors, pointCopies.GetValueOrDefault("StackedGrab2"));
+                c.Event("lower-scene-storage", new { phase, sample,
+                    instanced, slots = slots.OrderBy(i => i).ToArray(), packets, crossPacket, crossFloor, peakBytes,
+                    refused, rolledBack, retired, pending = pending.Count, errors = errors.ToArray() });
+                return sample;
+            }
+        }
+
+        public static void VerifyRetirement(Action<string, bool, object> check, bool tied)
+        {
+            lock (gate)
+            {
+                check("current-floor copies and native bindings", errors.Count == 0 && packets > 0
+                    && copies > 0 && descriptors > copies
+                    && (instanced > 0) == tied, errors.ToArray());
+                check("reuse across floors and both pending submission slots", slots.Count == 2 && crossPacket > 0 && crossFloor > 0,
+                    new { slots = slots.ToArray(), crossPacket, crossFloor });
+                check("scene rollback and retirement", refused == 1 && rolledBack == 1 && retired > 0
+                    && pending.Count == 0 && allocations.All(a => a.IsDisposed && Bytes(a) == 0),
+                    new { refused, rolledBack, retired, pending = pending.Count });
+            }
+        }
+    }
+
+    void AddSceneStorage()
+    {
+        bool tied = c.Parameter("sceneTied", "0") == "1";
+        bool originalKeep = SW.Keep;
+        previousKeep ??= originalKeep;
+        var centre = Up(bug, 2);
+        var palette = new[] { Color.red, Color.green, Color.blue };
+        var planes = new List<(LayerSubMesh mesh, int floor)>();
+        var readers = new List<(LayerSubMesh mesh, Material material)>();
+        var layers = new HashSet<SectionLayer>();
+        string[] names = { "StackedGrab1", "StackedGrab2", "StackedGrabTied" };
+        var materials = names.Take(tied ? 3 : 2)
+            .Select(name => new Material(DefDatabase<ShaderDef>.GetNamed(name).Shader)).ToArray();
+        var instanced = tied ? new Material(materials[2]) { enableInstancing = true } : null;
+        var matrices = new Matrix4x4[2];
+        var idleMaterial = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Cutout, Color.green, 3400);
+        int steadyCount = tied ? 3 : 2;
+        int initialWidth = 0, initialHeight = 0, initialCreated = 0;
+
+        SceneStorageProbe.Install();
+        StackedDraws.Install();
+        IntVec3 At(int floor, int dz) => Up(bug, floor - 1) + new IntVec3(4 * (floor - 1), 0, dz);
+        Material Marker(Color color) => MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Cutout, color, 2400);
+        LayerSubMesh Plane(IntVec3 pos, Material material, float altitude)
+        {
+            var layer = m.mapDrawer.SectionAt(pos).GetLayer(typeof(StackedProbeLayer));
+            layers.Add(layer);
+            var mesh = new LayerSubMesh(new Mesh(), material);
+            layer.subMeshes.Add(mesh);
+            Vector3 origin = pos.ToVector3Shifted();
+            foreach (var offset in new[] { new Vector3(-1, 0, -1), new Vector3(-1, 0, 1),
+                new Vector3(1, 0, 1), new Vector3(1, 0, -1) })
+                mesh.verts.Add(new Vector3(origin.x + offset.x * .7f, altitude, origin.z + offset.z * .7f));
+            mesh.tris.AddRange(new[] { 0, 1, 2, 0, 2, 3 });
+            mesh.uvs.AddRange(new[] { new Vector3(0, 0, 0), new Vector3(0, 1, 0), new Vector3(1, 1, 0), new Vector3(1, 0, 0) });
+            mesh.FinalizeMesh(MeshParts.All);
+            return mesh;
+        }
+
+        void AddReader(int floor, int dz, Material material) => readers.Add((Plane(At(floor, dz), material, 7f), material));
+
+        void DrawInstances()
+        {
+            if (!ABStacked.InPassNow) return;
+            for (int floor = 0; floor < 3; floor++)
+            {
+                var pos = At(floor, -5);
+                if (!ABStacked.PassRectNow.Contains(pos)) continue;
+                for (int instance = 0; instance < matrices.Length; instance++)
+                    matrices[instance] = Matrix4x4.TRS(new Vector3(pos.x + .5f + instance, 7f, pos.z + .5f),
+                        Quaternion.identity, Vector3.one * .9f);
+                Graphics.DrawMeshInstanced(MeshPool.plane10, 0, instanced, matrices, matrices.Length);
+            }
+        }
+
+        void SetReaders(bool enabled, bool secondOnly = false)
+        {
+            foreach (var reader in readers)
+                if (!secondOnly || reader.material == materials[1])
+                    reader.mesh.material = enabled ? reader.material : idleMaterial;
+            if (tied) StackedDraws.inDynamic = enabled ? DrawInstances : null;
+        }
+
+        Add(new StackedStep
+        {
+            name = "scene-no-readers", band = s0 + 3, centre = centre, size = 9f, settle = 35,
+            pre = () =>
+            {
+                DimOff(true);
+                LayWide(7, (offset, floor) => floor == 0 || (floor == 1 && offset.x >= -1) || (floor == 2 && offset.x >= 2)
+                    ? TerrainDefOf.Concrete : ABDefOf.AB_OpenAir);
+                m.mapDrawer.RegenerateEverythingNow();
+                for (int floor = 0; floor < 3; floor++)
+                {
+                    foreach (int dz in tied ? new[] { -5, 5 } : Array.Empty<int>())
+                        planes.Add((Plane(At(floor, dz), Marker(palette[floor]), 6f), floor));
+                    foreach (int dz in new[] { -3, 0, 3 })
+                    {
+                        planes.Add((Plane(At(floor, dz), Marker(palette[floor]), 6f), floor));
+                        Plane(At(floor, dz), idleMaterial, 4f);
+                    }
+                }
+            },
+            check = img =>
+            {
+                initialWidth = img.w;
+                initialHeight = img.h;
+                var sample = SceneStorageProbe.Sample(c, "before");
+                Check("three ordinary floors need no temporary scene colors", ABStacked.LastFloors == 3
+                    && sample.Created == 0 && sample.Bytes == 0 && sample.Copies == 0 && sample.Descriptors == 0, sample);
+            }
+        });
+
+        void AddColorSwap(int cycle, Action before = null)
+        {
+            Add(new StackedStep
+            {
+                name = "scene-color-swap-" + cycle, band = s0 + 3, centre = centre, size = 9f,
+                settle = before == null ? 45 : 90,
+                pre = () =>
+                {
+                    SW.Keep = cycle < 2;
+                    before?.Invoke();
+                    foreach (var plane in planes)
+                        plane.mesh.material = Marker(palette[(plane.floor + cycle) % palette.Length]);
+                    if (cycle == 1) SceneStorageProbe.RefuseNext();
+                    if (cycle != 0) return;
+                    if (tied) StackedDraws.inDynamic = DrawInstances;
+                    for (int floor = 0; floor < 3; floor++)
+                    {
+                        if (tied) AddReader(floor, 5, materials[2]);
+                        AddReader(floor, 0, materials[0]);
+                        AddReader(floor, 3, materials[0]);
+                        AddReader(floor, 3, materials[1]);
+                    }
+                },
+                check = img =>
+                {
+                    for (int floor = 0; floor < 3; floor++)
+                    {
+                        int channel = (floor + cycle) % palette.Length;
+                        double[] Pixel(int dz)
+                        {
+                            int x = centre.x + 4 * (floor - 1), z = centre.z + dz;
+                            return Rgb(img, StackedPixels.ScreenRect(x + .3f, z + .3f, x + .7f, z + .7f));
+                        }
+                        bool IsColor(double[] rgb) => rgb[(channel + 1) % 3] < 10 && rgb[(channel + 2) % 3] < 10;
+                        bool SingleStep(double[] rgb) => IsColor(rgb) && rgb[channel] > 115 && rgb[channel] < 200;
+                        var full = Pixel(-3);
+                        var half = Pixel(0);
+                        var twice = Pixel(3);
+                        Check("current floor color at both queue boundaries", IsColor(full) && full[channel] > 245
+                            && SingleStep(half) && IsColor(twice) && twice[channel] > 35 && twice[channel] < half[channel] - 20,
+                            new { cycle, floor, channel, full, half, twice });
+                        if (tied)
+                        {
+                            var regular = Pixel(5);
+                            var instance = Pixel(-5);
+                            Check("distinct point at the first queue works for regular and instanced readers",
+                                SingleStep(regular) && SingleStep(instance), new { cycle, floor, channel, regular, instance });
+                        }
+                    }
+                    var sample = SceneStorageProbe.Sample(c, "swap-" + cycle);
+                    Check("one temporary scene color per named point", sample.Active == steadyCount
+                        && sample.Bytes >= (long)steadyCount * img.w * img.h * 4, new { sample, img.w, img.h });
+                    if (cycle == 0) initialCreated = sample.Created;
+                    if (cycle == 1 || cycle == 2)
+                        Check("retained and live replay reuse the initial colors", sample.Created == initialCreated, sample);
+                    if (cycle == 3)
+                        Check("resize creates an immutable-extent group", (img.w != initialWidth || img.h != initialHeight)
+                            && sample.Created == initialCreated + steadyCount, new { sample, img.w, img.h, initialWidth, initialHeight });
+                    Check("requested retained or live floor path", SW.Keep ? SW.KeptUsed > 0 : SW.KeptUsed == 0);
+                }
+            });
+        }
+
+        for (int cycle = 0; cycle < 3; cycle++) AddColorSwap(cycle);
+        if (!tied)
+        {
+            SceneStorageProbe.Snapshot partialStart = null;
+            Add(new StackedStep
+            {
+                name = "scene-partial-idle", band = s0 + 3, centre = centre, size = 9f, settle = 45, shot = false,
+                pre = () => SetReaders(false, secondOnly: true),
+                each = () =>
+                {
+                    // Leave any previously captured two-point packets time to record.
+                    if (frame == 10) partialStart = SceneStorageProbe.Sample(c, "partial-idle-settled");
+                },
+                post = () =>
+                {
+                    var sample = SceneStorageProbe.Sample(c, "partial-idle");
+                    Check("a busy group preserves its idle point without copying it", sample.Active == steadyCount
+                        && sample.Created == initialCreated && sample.Copies > partialStart.Copies
+                        && sample.SecondPointCopies == partialStart.SecondPointCopies, new { partialStart, sample });
+                    SetReaders(true, secondOnly: true);
+                }
+            });
+            AddColorSwap(3, () => Screen.SetResolution(initialWidth == 1600 ? 1280 : 1600,
+                initialWidth == 1600 ? 800 : 1000, FullScreenMode.Windowed));
+        }
+        Add(new StackedStep
+        {
+            name = "scene-all-readers-idle", band = s0 + 3, centre = centre, size = 9f, settle = 45, shot = false,
+            pre = () => SetReaders(false),
+            post = () =>
+            {
+                var sample = SceneStorageProbe.Sample(c, "idle");
+                Check("scene allocation retires while all three lower floors remain visible", ABStacked.LastFloors == 3
+                    && sample.Active == 0 && sample.Bytes == 0, sample);
+                SetReaders(true);
+            }
+        });
+        AddColorSwap(4);
+        if (!tied)
+        {
+            void CheckAway(string phase, bool arrived)
+            {
+                var sample = SceneStorageProbe.Sample(c, phase);
+                Check("lower colors and scene storage drain on " + phase, arrived && ABStacked.LiveImages == 0
+                    && sample.Active == 0 && sample.Bytes == 0, sample);
+            }
+
+            Add(new StackedStep
+            {
+                name = "scene-world-view", band = -1, settle = 40, shot = false,
+                pre = () => CameraJumper.TryShowWorld(),
+                post = () =>
+                {
+                    CheckAway("world view", !WorldRendererUtility.DrawingMap);
+                    CameraJumper.TryHideWorld();
+                }
+            });
+            AddColorSwap(5);
+            Add(new StackedStep
+            {
+                name = "scene-second-map", band = -1, settle = 40, shot = false,
+                pre = () =>
+                {
+                    c.ReleaseForNativeTransition();
+                    Current.Game.CurrentMap = StackedFixture.Other;
+                },
+                post = () =>
+                {
+                    CheckAway("second map", StackedFixture.Other != null && Find.CurrentMap == StackedFixture.Other);
+                    Current.Game.CurrentMap = m;
+                    c.AcquireNativeMap();
+                    c.ConfigureEnvironment(new EnvironmentPolicy { Weather = "Clear", Storyteller = false,
+                        RandomDiseases = false, RandomMentalStates = false, SuppressWildlife = true });
+                }
+            });
+            AddColorSwap(6);
+        }
+        Add(new StackedStep
+        {
+            name = "scene-drain", band = s0, centre = Up(bug, -1), settle = 45, shot = false,
+            pre = () =>
+            {
+                StackedDraws.inDynamic = null;
+                Rendering(false);
+                foreach (var layer in layers) layer.subMeshes.Clear();
+            },
+            post = () =>
+            {
+                SceneStorageProbe.Sample(c, "drain");
+                SceneStorageProbe.VerifyRetirement(Check, tied);
+                Check("finished lower colors also released during final drain", ABStacked.LiveImages == 0);
+                SW.Keep = originalKeep;
+                Rendering(true);
+                DimOff(false);
+                SceneStorageProbe.Stop();
+            }
+        });
     }
 
     void AddLowerGrabs()

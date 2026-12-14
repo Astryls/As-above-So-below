@@ -515,7 +515,6 @@ namespace AsAboveSoBelow
         /// flight uses the image.</summary>
         public static void Forget(ABStacked.Image image)
         {
-            State.feature?.ForgetScene(image);
             image.target = null;
             image.offscreen = null;
         }
@@ -755,7 +754,9 @@ namespace AsAboveSoBelow
             {
                 for (int i = 0; i < floors.Count; i++)
                 {
-                    floors[i].frame?.Dispose();
+                    var floor = floors[i];
+                    floor.frame?.Dispose();
+                    if (floor.scene != null) Interlocked.Decrement(ref floor.scene.users);
                 }
                 floors.Clear();
             }
@@ -834,12 +835,25 @@ namespace AsAboveSoBelow
             private static readonly Type offscreenType = AccessTools.TypeByName("RimWorldWaylith.Rendering.OffscreenRenderContext");
             private static readonly MethodInfo getTarget = AccessTools.Method(typeof(CameraTextureBaker), "GetOrCreateTarget");
             private static readonly Type targetType = AccessTools.Inner(typeof(CameraTextureBaker), "TargetResources");
-            private readonly Dictionary<ABStacked.Image, FloorScene> scenes = new();
+            // A feature belongs to one graphics device. Never resize a target still used by a payload.
+            private readonly Dictionary<(VkFormat, int, int), FloorScene> scenes = new();
+            private const int SceneCaptureGrace = 4;
+            private int sceneCapture;
             private static readonly FieldInfo tColor = AccessTools.Field(targetType, "Color");
 
-            public void ForgetScene(ABStacked.Image image)
+            private void RetireScenes()
             {
-                if (scenes.Remove(image, out var scene)) scene.Dispose();
+                sceneCapture++;
+                foreach (var pair in scenes)
+                {
+                    var scene = pair.Value;
+                    // Trim before admission: four missed captures can evict on the reader's return.
+                    // The grace period only controls reuse. The payload count protects pending work.
+                    if (unchecked(sceneCapture - scene.lastCapture) <= SceneCaptureGrace || Volatile.Read(ref scene.users) != 0)
+                        continue;
+                    scenes.Remove(pair.Key);
+                    scene.Dispose();
+                }
             }
 
             private static readonly FieldInfo tClearPass = AccessTools.Field(targetType, "ClearRenderPass");
@@ -912,6 +926,7 @@ namespace AsAboveSoBelow
                     {
                         return null;
                     }
+                    if (scenes.Count != 0) RetireScenes();
                     p = new Payload();
                     // Every image a quad or a pass used since the last frame stays alive until
                     // this frame retires, whether or not its pass is built below.
@@ -1409,11 +1424,15 @@ namespace AsAboveSoBelow
                     var image = Requests[k].image;
                     var color = (GpuTextureAllocation)tColor.GetValue(image.target);
                     f.color = color.Image;
-                    if (!scenes.TryGetValue(image, out f.scene))
+                    var key = (color.Format, f.width, f.height);
+                    if (!scenes.TryGetValue(key, out var scene))
                     {
-                        f.scene = new FloorScene(gd.Device, color.Format, f.width, f.height);
-                        scenes.Add(image, f.scene);
+                        scene = new FloorScene(gd.Device, color.Format, f.width, f.height);
+                        scenes.Add(key, scene);
                     }
+                    scene.lastCapture = sceneCapture;
+                    Interlocked.Increment(ref scene.users);
+                    f.scene = scene;
                     // A distorted sample can reach beyond the opening's scissor.
                     f.area = new VkRect2D { Extent = new VkExtent2D { Width = f.width, Height = f.height } };
                 }
@@ -1572,15 +1591,14 @@ namespace AsAboveSoBelow
                     }
                     else
                     {
-                        int slot = fc.SubmissionFrameIndex;
-                        f.scene.Bind(f, slot);
+                        f.scene.Bind(f);
                         int start = int.MinValue, index = 0;
                         VkRenderPass pass = f.scene.first;
                         while (index < f.grabs.Count)
                         {
                             int end = f.grabs[index].Queue;
                             RecordSlice(cb, f, in fc, clear, pass, start, end);
-                            do { f.scene.Grab(cb, slot, f.grabs[index++], f.color); }
+                            do { f.scene.Grab(cb, f.grabs[index++], f.color); }
                             while (index < f.grabs.Count && f.grabs[index].Queue == end);
 
                             const VkPipelineStageFlags tests = VkPipelineStageFlags.EarlyFragmentTestsBit | VkPipelineStageFlags.LateFragmentTestsBit;
@@ -1610,8 +1628,8 @@ namespace AsAboveSoBelow
                     ClearValueCount = 2,
                     ClearValues = clear,
                 }, VkSubpassContents.Inline);
-                // The whole target as the viewport, so the image lines up with the view;
-                // only the reached part is drawn.
+                // The viewport covers the target to align it with the view.
+                // Reader floors use a full scissor and other floors use the reached area.
                 var viewport = new VkViewport
                 {
                     X = 0f,
