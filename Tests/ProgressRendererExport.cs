@@ -71,6 +71,8 @@ namespace ProgressRendererTests
         private Vector3 camera;
         private CellRect view;
         private bool issued, zones, roof, configured, comparison, expectFresh;
+        private Material reader;
+        private readonly List<LayerSubMesh> signals = new();
         private bool edge, rim, originalDropShadow, originalDrawShadows, warmedRim;
         private float previousClearAlpha;
         private int warmFrames, liveRedirects;
@@ -121,7 +123,8 @@ namespace ProgressRendererTests
             startup = c.Parameter("startup", "");
             string faultMode = c.Parameter("workerFault", "");
             if (faultMode != "") fault = new WorkerFault(faultMode);
-            stages = rim ? RimStages : edge ? EdgeStages : comparison ? new[] { "mixed-home", "mixed-home-repeat" } :
+            bool scene = c.Parameter("selectedReader", "0") == "1";
+            stages = scene ? new[] { "reader-red", "reader-green", "reader-restored" } : rim ? RimStages : edge ? EdgeStages : comparison ? new[] { "mixed-home", "mixed-home-repeat" } :
                 startup != "" ? new[] { "startup-ordinary" } : fault != null ? new[] { "worker-fault", "worker-next" } :
                 foreground == "owner"
                 ? new[] { "background-concrete", "reference-wood", "mixed-home", "mixed-home-repeat", "retry" }
@@ -143,7 +146,7 @@ namespace ProgressRendererTests
             PrModSettings.RenderFeedback = RenderFeedback.None;
             PrModSettings.FrameHomeArea = false;
             PrModSettings.ScaleOutputImage = false;
-            if (fault?.Second == true) density = 130;
+            if (scene || fault?.Second == true) density = 130;
             PrModSettings.PixelsPerCell = density;
             PrModSettings.JPGQuality = 93;
             PrModSettings.ExcludedHours = 0;
@@ -177,7 +180,8 @@ namespace ProgressRendererTests
                 map.terrainGrid.SetTerrain(cell, TerrainDefOf.Concrete);
                 if (edge) map.terrainGrid.SetTerrain(cell + offset, ABDefOf.AB_OpenAir);
             }
-            foreach (var cell in CellRect.CenteredOn(patch + offset + IntVec3.East * 4, 1))
+            // Keep the color reference and reader outside the control floor's shadow.
+            foreach (var cell in CellRect.CenteredOn(patch + offset + IntVec3.East * (scene ? 5 : 4), scene ? 0 : 1))
                 map.terrainGrid.SetTerrain(cell, TerrainDefOf.Concrete);
             if (rim)
             {
@@ -191,6 +195,12 @@ namespace ProgressRendererTests
             lower = CellRect.CenteredOn(patch, 6);
             upper = fault?.Second == true ?
                 new CellRect(patch.x - 37, patch.z + offset.z - 3, 75, 7) : CellRect.CenteredOn(patch + offset, 6);
+            if (scene)
+            {
+                upper = new CellRect(patch.x - 62, patch.z + offset.z - 3, 75, 7);
+                Require(upper.minX >= 0 && upper.maxX < map.Size.x, "Expected the pinned wide reader crop.");
+                InstallReaders(offset);
+            }
             shifted = CellRect.CenteredOn(patch + offset + IntVec3.East * 4, 6);
             smoothed = CellRect.CenteredOn(patch + offset + IntVec3.East * 2, 6);
             mixed = CellRect.FromLimits(upper.minX, patch.z, upper.maxX, upper.maxZ);
@@ -226,6 +236,60 @@ namespace ProgressRendererTests
             if (expectFresh) Require(CoverageHooks() == default, "Idle exporter installed gameplay coverage.");
         }
 
+        // StackedGrab1 from Tests/TestDefs returns half the sampled RGB and opaque alpha.
+        private void InstallReaders(IntVec3 offset)
+        {
+            LayerSubMesh Plane(IntVec3 cell, Material material, float y)
+            {
+                var layer = map.mapDrawer.SectionAt(cell).GetLayer(typeof(StackedProbeLayer));
+                var mesh = new LayerSubMesh(new Mesh(), material);
+                layer.subMeshes.Add(mesh);
+                foreach (var corner in new[] { (0, 0), (0, 1), (1, 1), (1, 0) })
+                {
+                    mesh.verts.Add(new Vector3(cell.x + corner.Item1, y, cell.z + corner.Item2));
+                    mesh.uvs.Add(new Vector3(corner.Item1, corner.Item2, 0));
+                }
+                mesh.tris.AddRange(new[] { 0, 1, 2, 0, 2, 3 });
+                mesh.FinalizeMesh(MeshParts.All);
+                return mesh;
+            }
+            reader = new Material(DefDatabase<ShaderDef>.GetNamed("StackedGrab1").Shader);
+            foreach (int dx in new[] { 0, 2, 5 })
+            {
+                var cell = patch + IntVec3.East * dx;
+                signals.Add(Plane(cell, Signal(Color.red), 6f));
+                if (dx == 5) Plane(cell + offset, Signal(Color.blue), 6f);
+                if (dx != 0) Plane(cell + offset, reader, 7f);
+            }
+        }
+
+        private static Material Signal(Color color) =>
+            MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Cutout, color, 2400);
+
+        private void CheckReader(Context c, StackedPixels.Image image)
+        {
+            Require(stackedSubmissions == 1 && image.w == 9750 && image.h == 910, "Expected one tiled stacked export.");
+            bool green = stage == 1;
+            // The direct control is in tile one. Both readers are in the 1558-wide second tile.
+            int good = 0;
+            for (int y = 423; y < 487; y++)
+                for (int x = 8093; x < 8157; x++)
+                {
+                    int i = y * image.w + x;
+                    var direct = image.px[i];
+                    var open = image.px[i + 260];
+                    var covered = image.px[i + 650];
+                    if (direct.a == 255 && open.a == 255 && covered.a == 255 &&
+                        (green ? direct.g > 160 && direct.r < 8 : direct.r > 160 && direct.g < 8) &&
+                        Math.Abs(2 * open.r - direct.r) <= 4 && Math.Abs(2 * open.g - direct.g) <= 4 &&
+                        open.b < 8 && covered.b > 80 && covered.b < 150 && covered.r < 8 && covered.g < 8) good++;
+                }
+            if (stage == 0) concrete = image;
+            int drift = stage == 2 ? ChangedPixels(concrete, image, new RectInt(8093, 423, 714, 64), 0) : 0;
+            c.Event("selected-reader", new { stage = Stage, good, drift, stackedSubmissions });
+            c.Check("current lower signal, half-bright reader and opaque upper prefix " + Stage, good == 4096 && drift == 0);
+        }
+
         private void SetMarkers(params CellRect[] rects)
         {
             foreach (var marker in markers) map.designationManager.RemoveDesignation(marker);
@@ -258,6 +322,8 @@ namespace ProgressRendererTests
             {
                 deadline.Restart();
                 stackedSubmissions = 0;
+                if (reader != null)
+                    foreach (var signal in signals) signal.material = Signal(stage == 1 ? Color.green : Color.red);
                 if (Stage == "same-level") SetMarkers(lower, shifted);
                 if (edge) SetMarkers(CellRect.FromLimits(0, 300, 125, stage == 0 ? 325 : 326));
                 if (Mixed)
@@ -366,6 +432,11 @@ namespace ProgressRendererTests
             var solid = new RectInt(sample.x + 4 * density, sample.y, sample.width, sample.height);
             switch (Stage)
             {
+                case "reader-red":
+                case "reader-green":
+                case "reader-restored":
+                    CheckReader(c, image);
+                    break;
                 case "edge-start":
                 case "edge-first":
                 case "edge-second":
@@ -468,6 +539,7 @@ namespace ProgressRendererTests
             observer.UnpatchAll(observer.Id);
             observing = null;
             fault?.Uninstall();
+            if (reader != null) UnityEngine.Object.Destroy(reader);
             MapComponent_RenderManager.CaptureSaved -= OnSaved;
             PrModSettings.FrameHomeArea = false;
             GameComponentProgressManager.Enabled = manager.AutomaticRenderingEnabled = false;

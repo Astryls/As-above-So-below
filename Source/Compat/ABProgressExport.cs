@@ -166,7 +166,7 @@ internal sealed class ABProgressExport
         internal bool Manual, FullMap;
         internal ABProgressExport Job;
     }
-    private static PropertyInfo Target, TileDraws, DrawItems, DrawMap, Bounds;
+    private static PropertyInfo Target, Background, TileDraws, DrawItems, DrawMap, Bounds;
     private static MethodInfo CollectTile;
     private static Func<IRenderContext, int> UniformAlignment, StorageAlignment;
     private Map map, playerMap;
@@ -199,12 +199,13 @@ internal sealed class ABProgressExport
             Type list = typeof(List<>).MakeGenericType(tile);
             Depth = AccessTools.Field(tile, "depthView");
             Target = tile.GetProperty("Texture");
+            Background = tile.GetProperty("Background");
             TileDraws = tile.GetProperty("Draws");
             DrawItems = draws.GetProperty("Items");
             DrawMap = AccessTools.Property(offscreen, "Map");
             Bounds = AccessTools.Property(offscreen, "Bounds");
             if (Depth?.FieldType != typeof(VkImageView) || Target?.PropertyType != typeof(RenderTexture) ||
-                TileDraws?.PropertyType != draws || DrawItems?.PropertyType != typeof(List<FinalDrawItem>) ||
+                Background?.PropertyType != typeof(Brutal.Numerics.float4) || TileDraws?.PropertyType != draws || DrawItems?.PropertyType != typeof(List<FinalDrawItem>) ||
                 DrawMap?.PropertyType != typeof(Map) || Bounds?.PropertyType != typeof(CellRect) ||
                 AccessTools.Field(pass,"renderPass")?.FieldType != typeof(VkRenderPass) ||
                 AccessTools.Field(pass,"pending")?.FieldType != typeof(Task))
@@ -378,10 +379,13 @@ internal sealed class ABProgressExport
 
     private sealed class Unsupported(string reason) : Exception(reason) { }
     private static readonly HashSet<string> notices = new();
-    private static void Fallback(string reason, string detail = null)
+    private static void Fallback(string reason, string detail = null) =>
+        ExportNotice("Progress Renderer is using its ordinary export. " + reason, detail);
+
+    private static void ExportNotice(string reason, string detail = null)
     {
         if (!notices.Add(reason)) return;
-        string message = "[AASB] Progress Renderer is using its ordinary export. " + reason;
+        string message = "[AASB] " + reason;
         Safe(() => Log.Warning(detail == null ? message : $"{message} ({detail})"));
         Safe(() => Messages.Message(message, RimWorld.MessageTypeDefOf.CautionInput, historical: false));
     }
@@ -644,8 +648,10 @@ internal sealed class ABProgressExport
         public readonly Waylith.Rendering.Texture Target = target.CoreTexture;
         public readonly CameraView View = view;
         public readonly List<Layer> Layers = new();
-        public VkFramebuffer Floor, Output, Scene;
-        public CoreImage SceneImage;
+        public VkFramebuffer Floor, Output, Scene, SceneClear, Composite;
+        public bool FramebufferRetirementAttempted;
+        public CoreImage SceneImage, SelectedGrab;
+        public Brutal.Numerics.float4 ClearColor;
         public DeviceEx Device;
     }
 
@@ -702,7 +708,10 @@ internal sealed class ABProgressExport
                     // Never read a gameplay grab or sample a live color attachment.
                     int queue = ReaderQueue(readers);
                     prefix = draws.Where(d=>d.RenderQueue<queue).ToList();
-                    grab = grabs.FirstOrDefault(t=>t.width==target.width && t.height==target.height);
+                    bool selectedReader = i == Floors.Count;
+                    // A lower reader can overwrite its own grab while the selected grab accumulates.
+                    grab = grabs.FirstOrDefault(t => t.width == target.width && t.height == target.height &&
+                        (!selectedReader || t != plan.SceneImage));
                     if (grab==null)
                     {
                         privatePixels = checked(privatePixels + (long)target.width * target.height);
@@ -711,7 +720,12 @@ internal sealed class ABProgressExport
                         grab.wrapMode = Waylith.Rendering.TextureWrapMode.Clamp;
                         grabs.Add(grab);
                     }
-                    plan.SceneImage = grab;
+                    if (selectedReader)
+                    {
+                        plan.SelectedGrab = grab;
+                        plan.ClearColor = (Brutal.Numerics.float4)Background.GetValue(tile);
+                    }
+                    else plan.SceneImage = grab;
                     foreach (var reader in readers) ABStackedWaylith.BindExportGrab(reader,grab);
                 }
                 plan.Layers.Add(new Layer(view, draws, overlay, prefix, grab));
@@ -726,6 +740,8 @@ internal sealed class ABProgressExport
         int queue = readers[0].Binding.Shader.SceneGrab.Queue;
         if (readers.Any(d => d.Binding.Shader.SceneGrab.Queue != queue))
             throw new Unsupported("A floor requests multiple scene snapshots.");
+        if (readers.Any(d => d.RenderQueue < queue))
+            throw new Unsupported("A scene reader precedes its snapshot.");
         return queue;
     }
 
@@ -768,6 +784,7 @@ internal sealed class ABProgressExport
                 if (layer.Prefix != null) Charge(layer.Prefix);
                 Charge(layer.Draws);
                 Charge(layer.Quad);
+                if (p.SelectedGrab != null) Charge(layer.Quad);
             }
         if (bytes > UniformCapacity)
             throw new Unsupported("Stacked export exceeds the uniform buffer. Reduce the crop.");
@@ -998,7 +1015,7 @@ internal sealed class ABProgressExport
                 if (load.IsNull())
                     load = PostFxPassHelpers.CreateColorRenderPass(context.Device, ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Load);
                 Allocate(context.GraphicsDevice, job.scratch, "AB export floor");
-                if (plan.SceneImage != null) Allocate(context.GraphicsDevice, plan.SceneImage, "AB export scene");
+                foreach (var grab in job.grabs) Allocate(context.GraphicsDevice, grab, "AB export scene");
             }
             catch (Exception e)
             {
@@ -1033,27 +1050,47 @@ internal sealed class ABProgressExport
             p.Floor = d.CreateFramebuffer(in info, d.VkAllocator);
             if (p.SceneImage!=null)
             {
-                if (p.SceneImage.GpuResource==null) Allocate(context.GraphicsDevice,p.SceneImage,"AB export scene");
                 views[0] = p.SceneImage.GpuResource.ImageView;
                 p.Scene = d.CreateFramebuffer(in info,d.VkAllocator);
             }
-            views[0] = target.GpuResource.ImageView;
+            var fc = context;
+            if (p.SelectedGrab != null)
+            {
+                views[0] = p.SelectedGrab.GpuResource.ImageView;
+                p.SceneClear = d.CreateFramebuffer(in info, d.VkAllocator);
+                Draw(renderPass, p.SceneClear, null, p.View, true);
+            }
             info.RenderPass = load;
             info.AttachmentCount = 1;
+            if (p.SelectedGrab != null) p.Composite = d.CreateFramebuffer(in info, d.VkAllocator);
+            views[0] = target.GpuResource.ImageView;
             p.Output = d.CreateFramebuffer(in info, d.VkAllocator);
-            var fc = context;
             foreach (var layer in p.Layers)
             {
-                if (layer.Grab!=null)
+                bool selectedReader = layer.Grab != null && layer.Grab == p.SelectedGrab;
+                if (layer.Grab != null)
                 {
-                    Draw(renderPass,p.Scene,layer.Prefix,layer.View,true);
-                    layer.Grab.GpuResource.SetMipLayout(0,VkImageLayout.ShaderReadOnlyOptimal);
+                    if (selectedReader)
+                    {
+                        // Add the selected prefix over the same lower quads as the output.
+                        DrawFloor(layer, layer.Prefix);
+                        Draw(load, p.Composite, layer.Quad, p.View, false);
+                    }
+                    else Draw(renderPass, p.Scene, layer.Prefix, layer.View, true);
+                    layer.Grab.GpuResource.SetMipLayout(0, VkImageLayout.ShaderReadOnlyOptimal);
                     layer.Grab.GpuResource.MarkWritten();
                 }
-                Draw(renderPass, p.Floor, layer.Draws, layer.View, true);
+                DrawFloor(layer, layer.Draws);
+                Draw(load, p.Output, layer.Quad, p.View, false);
+                if (p.SelectedGrab != null && !selectedReader)
+                    Draw(load, p.Composite, layer.Quad, p.View, false);
+            }
+
+            void DrawFloor(Layer layer, List<FinalDrawItem> items)
+            {
+                Draw(renderPass, p.Floor, items, layer.View, true);
                 scratch.GpuResource.SetMipLayout(0, VkImageLayout.ShaderReadOnlyOptimal);
                 scratch.GpuResource.MarkWritten();
-                Draw(load, p.Output, layer.Quad, p.View, false);
             }
             target.GpuResource.MarkWritten();
             p.Job.framesRecorded++;
@@ -1066,11 +1103,13 @@ internal sealed class ABProgressExport
                 // Crop the full-size composite viewport at the tile edge. Shader UVs then read only the written prefix.
                 var vp = new VkViewport { Width = floor ? target.width : scratch.width, Height = floor ? target.height : scratch.height, MaxDepth = 1 };
                 VkClearValue* clear = stackalloc VkClearValue[2] { default, default };
+                if (draws == null) clear[0] = new VkClearColorValue { Float32 = p.ClearColor };
                 var cb = fc.CommandBuffer;
                 cb.BeginRenderPass(new VkRenderPassBeginInfo { RenderPass = pass, Framebuffer = fb, RenderArea = area,
                     ClearValueCount = floor ? 2 : 0, ClearValues = clear }, VkSubpassContents.Inline);
                 try
                 {
+                    if (draws == null) return;
                     cb.SetViewport(0, new ReadOnlySpan<VkViewport>(in vp));
                     cb.SetScissor(0, new ReadOnlySpan<VkRect2D>(in area));
                     batchRenderer.InvalidateCommandBufferBindings();
@@ -1097,6 +1136,10 @@ internal sealed class ABProgressExport
 
     private static void DestroyFramebuffers(TilePlan p)
     {
+        // A managed destroy can throw after consuming the handle. Keep any
+        // uncertain handles rooted, but never retry this tile's cleanup.
+        if (p.FramebufferRetirementAttempted) return;
+        p.FramebufferRetirementAttempted = true;
         void Destroy(ref VkFramebuffer fb)
         {
             if (fb.IsNull()) return;
@@ -1108,6 +1151,8 @@ internal sealed class ABProgressExport
             catch (Exception e) { p.Job.cleanupError ??= e; }
         }
         Destroy(ref p.Output);
+        Destroy(ref p.Composite);
+        Destroy(ref p.SceneClear);
         Destroy(ref p.Scene);
         Destroy(ref p.Floor);
     }
@@ -1123,32 +1168,31 @@ internal sealed class ABProgressExport
     private void Release()
     {
         if (released || pending is { IsCompleted: false }) return;
-        if (workerRefusal != null)
-        {
-            stackingDisabled = true;
-            Fallback("The worker declined stacked recording. Stacked exports are off for this session. Report this with your game log.", workerRefusal);
-        }
         // After all tiles were recorded, a fault may mean the queue wait failed. Keep this
         // job's GPU allocations rooted and decline future stacked jobs in this session.
         if (MayHaveSubmitted && pending?.IsCompletedSuccessfully != true)
         {
             stackingDisabled = true;
-            Fallback("GPU completion could not be confirmed. Stacked exports are off for this session. Restart the game before trying stacked export again.");
+            ExportNotice("The export request failed before saving. GPU completion could not be confirmed. Stacked exports are off for this session. Restart the game before trying stacked export again.");
             return;
         }
-        if (MayHaveSubmitted)
-            foreach (var plan in plans) DestroyFramebuffers(plan);
+        if (pending is { IsCompletedSuccessfully: false })
+        {
+            stackingDisabled = true;
+            ExportNotice("The export request failed before saving. Stacked exports are off for this session. Later requests use ordinary export.",
+                pending.Exception?.GetBaseException().Message);
+        }
+        else if (workerRefusal != null)
+        {
+            stackingDisabled = true;
+            Fallback("The worker declined stacked recording. Stacked exports are off for this session. Report this with your game log.", workerRefusal);
+        }
+        foreach (var plan in plans) DestroyFramebuffers(plan);
         if (cleanupError != null)
         {
             stackingDisabled = true;
-            Fallback("Stacked export resources could not be released. Restart the game before trying stacked export again.", cleanupError.Message);
+            ExportNotice("Stacked export resources could not be released. Restart the game before trying stacked export again.", cleanupError.Message);
             return; // A surviving framebuffer may still use these images.
-        }
-        if (pending is { IsCompletedSuccessfully: false } && workerRefusal == null)
-        {
-            stackingDisabled = true;
-            Fallback("The stacked image could not be recorded. Stacked exports are off for this session. Later requests use ordinary export.",
-                pending.Exception?.GetBaseException().Message);
         }
         released = true;
         foreach (var plan in plans)

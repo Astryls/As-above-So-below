@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "fa7648db49b27d025a64eba4e0101ce3a9accd2c08f85eca6abcf2fdb6cfee31",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "b35c6745037756dbe4126b5fe1258de027b5f70dc45d6a46ad3a6a9b6b139e74",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -10,7 +10,7 @@
     "Source/Compat/ABCEForwardLeanBounds.cs": "3af2b53a4f03f0594b2acdcf3a52f500d3dbd07fa7d648a3eabb4e50927628fb",
     "Source/Compat/ABCEHuntCompat.cs": "11d873eb463185013d292fc3c6ecad2f2078fd560cc5ee127510a0290206c368",
     "Source/Compat/ABGLBiomeGridSync.cs": "65d00bf8021b4445790b437b3f98039c8a5c28b9a65ad83bacb0255ead96d0fc",
-    "Source/Compat/ABProgressExport.cs": "30f2a36da78115ebf1f3a90e2e856171945de1f5740bdee02d3bfc8ff5c81ae1",
+    "Source/Compat/ABProgressExport.cs": "c13a794c8fd63d1cd156d1c0a1912cc8b5de3de1e91ea863707bdf1074aad0ee",
     "Source/Compat/AdaptiveStorageCompat.cs": "78639151730cc1e961fff9c176d2bb3e5fe75ca807e347f496aa26ab14c1bae8",
     "Source/Compat/CelestialLightingCompat.cs": "5e6df97b29aa6ec59d1bd2345ecad35ffe1ef4546ed4fef2fea49fe1328505f5",
     "Source/Compat/CombatExtendedCompat.cs": "ff61fe0123087cbfd8bd4943e3e4b2e847272768b4e62351f752bd603d7d8570",
