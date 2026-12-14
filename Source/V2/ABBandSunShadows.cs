@@ -6,10 +6,12 @@ using Verse;
 
 namespace AsAboveSoBelow
 {
+    [StaticConstructorOnStartup]
     [HarmonyPatch]
     internal static class ABBandSunShadows
     {
-        private const string ShaderName = "AB_BandSunShadow";
+        internal const string ShaderName = "AB_BandSunShadow";
+        internal static bool Available;
         private static Material bandMaterial;
 
         private static MethodBase TargetMethod() =>
@@ -36,7 +38,7 @@ namespace AsAboveSoBelow
             {
                 if (!mesh.finalized || mesh.material != MatBases.SunShadow)
                     continue;
-                if (bandMaterial == null && !Waylith.Rendering.ShaderRegistry.TryResolve(ShaderName, out _))
+                if (!Available)
                     return;
                 if (!WriteBandBounds(mesh.verts, mesh.tris, bands.Slot, bands.bandHeight,
                     bands.bandCount, mesh.uvs))

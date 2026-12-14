@@ -2,8 +2,9 @@
 // with initialWorldRecipe finite-no-pawn-v2, Core, Harmony and AASB. Parameters and controls below
 // are for width 126, Mountainous, tile 13/TemperateForest/71001 or 107/BorealForest/71003.
 // mode = natural (default), live, plain (no dressing), single, upper3, or late (synthetic, two up).
-// For compatibility runs, old = absolute output directory of the same case run on 521082d.
-// That build must fail on the first reload. Keep its untouched checkpoint and first.terrain.
+// For compatibility runs, old = absolute output directory of the same case run on the legacy writer.
+// Keep its untouched checkpoint and first.terrain. Default comparison is exact.
+// Only import=dev-ad156aa selects the recorded tile 13 dev checkpoint and its #68 expectation.
 public sealed class UpperFloorFixture : MountainRimFixture
 {
     public override FixtureContract Contract
@@ -379,6 +380,38 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
         Expect(back, "AB_MountainTop_Granite", true, true);
     }
 
+    // Pinned dev checkpoint and first native load. Do not infer exceptions from the candidate.
+    const string CheckpointHash = "365087F4DCD87074C848A4806C62B00348B62A7C1D80824B7B17C3BA02F63AD7";
+    static void VerifyCopy(string destination, string expected)
+    {
+        if (Hash(destination) != expected)
+            throw new InvalidDataException("checkpoint changed before load");
+    }
+
+    static string Hash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+
+    static string[] ExpectedImport(string legacy, string import)
+    {
+        string grid = Path.Combine(legacy, "first.terrain");
+        var rows = File.ReadAllLines(grid);
+        if (import.Length == 0) return rows;
+        if (import != "dev-ad156aa" || rows.Length != 48384 ||
+            Hash(Path.Combine(legacy, "profile", "Saves", "checkpoint.rws")) != CheckpointHash ||
+            Hash(grid) != "D5286FBEC8EF7F1A226E1E1291C934184FA961D00116A684D64049658139C1F6")
+            throw new InvalidDataException("unrecognized #68 import fixture");
+        const int stride = 126 * 128;
+        int changed = 0;
+        for (int i = stride; i < rows.Length; i++)
+        {
+            if (rows[i] != "AB_RoofSurface|-|-|-" || rows[i - stride] != "Slate_Rough|-|-|RoofRockThin")
+                continue;
+            rows[i] = "AB_ThinRockRooftop_Slate|-|-|-";
+            ++changed;
+        }
+        if (changed != 23) throw new InvalidDataException("unexpected #68 slate column count");
+        return rows;
+    }
+
     static UpperFloorTerrain active;
     readonly Harmony reload = new("aasb.tests.upper-terrain-reload");
     Context context;
@@ -387,11 +420,21 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
     int loads;
     string[] fresh, before, first, old;
     string legacy;
+    string[] expectedImport;
+    string checkpointHash;
 
     public override void Setup(Context c)
     {
         context = c;
         legacy = c.Parameter("old");
+        string import = c.Parameter("import");
+        if (import.Length > 0 && legacy.Length == 0)
+            throw new InvalidDataException("import requires old");
+        if (legacy.Length > 0)
+        {
+            expectedImport = ExpectedImport(legacy, import);
+            checkpointHash = import.Length == 0 ? Hash(Path.Combine(legacy, "profile", "Saves", "checkpoint.rws")) : CheckpointHash;
+        }
         fresh = Snapshot(c, "fresh");
         CheckSupports(c, "fresh");
         active = this;
@@ -434,7 +477,7 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
             else
             {
                 old = rows;
-                Compare(c, "old-vs-original-load", File.ReadAllLines(Path.Combine(legacy, "first.terrain")), rows);
+                Compare(c, "old-vs-original-load", expectedImport, rows);
             }
             string name = "terrain-" + stage;
             GameDataSaveLoader.SaveGame(name);
@@ -447,9 +490,8 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
             string src = Path.Combine(legacy, "profile", "Saves", "checkpoint.rws");
             string dst = GenFilePaths.FilePathForSavedGame("terrain-base");
             File.Copy(src, dst);
-            string Hash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
-            string sha256 = Hash(src);
-            c.Check("exact base checkpoint", sha256 == Hash(dst), sha256);
+            c.Event("base-checkpoint", new { checkpointHash });
+            VerifyCopy(dst, checkpointHash);
             GameDataSaveLoader.LoadGame("terrain-base");
         }
     }

@@ -157,6 +157,13 @@ namespace AsAboveSoBelow
             firstFloor = endFloor = 0;
         }
 
+        // Removal can run on the loader thread. Leave the current walk and its arrays alone.
+        internal static void ForgetExtentOwner(Map removed)
+        {
+            if (removed == null || ReferenceEquals(removed, extentMap))
+                extentMap = null;
+        }
+
         /// <summary>The map changed or went away: lets go of it.</summary>
         internal static void Forget()
         {

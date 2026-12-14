@@ -17,7 +17,7 @@ public sealed class MapLifetimeFixture : MountainRimFixture
             contract.Intent = "Check generation, draw and map cache lifetimes across native reload";
             contract.Interventions = contract.Interventions.Concat(new[] {
                 "flora-parity", "nested-draw-fault", "pending-transit-record", "teardown-observer", "two-test-pawns",
-                "interrupted-capture", "transit-buffers"
+                "interrupted-capture", "transit-buffers", "optional-uninstalled-shadow-memo"
             }).ToArray();
             return contract;
         }
@@ -25,18 +25,31 @@ public sealed class MapLifetimeFixture : MountainRimFixture
 
     protected override void ConfigureLevels(Context c)
     {
+        if (c.Parameter("uninstalled") == "1") ABMod.Settings.multiLevel = true;
         base.ConfigureLevels(c);
         ABMod.Settings.bandVegetationParity = true;
     }
 
     public override void Setup(Context c)
     {
+        if (c.Parameter("uninstalled") == "1")
+        {
+            c.Check("renderer starts uninstalled", !ABStackedWaylith.Installed);
+            Observer.Patch(AccessTools.Method(typeof(ABStackedWaylith), nameof(ABStackedWaylith.Ensure)),
+                prefix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(SkipInstallation)));
+        }
         Registrations = DressingSteps = 0;
         Observer.Patch(AccessTools.Method(Dressing, "Dress"),
             prefix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(DressingStarted)));
         Observer.Patch(AccessTools.Method(Dressing, "RegisterFloraFallback"),
             postfix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(Registered)));
         base.Setup(c);
+    }
+
+    static bool SkipInstallation(ref bool __result)
+    {
+        __result = false;
+        return false;
     }
 
     static void DressingStarted() =>
@@ -56,7 +69,39 @@ public sealed class MapLifetime : Rwtf.Scenario
     public override string[] RequiredCapabilities => new[] { "generated-map", "save-reload" };
     public override FixtureProvider Fixture => new MapLifetimeFixture();
 
-    static string[] retained;
+    static string[] retained, atClear, afterMaintenance;
+    static int outgoing, retired, beforeRetired;
+    static void Retired() => System.Threading.Interlocked.Increment(ref retired);
+    static bool primed;
+
+    // A reloaded map can reuse uniqueID. Keep only process-local identity hashes.
+    static int Identity(object value) => value == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(value);
+    static void BeforeClear()
+    {
+        beforeRetired = System.Threading.Volatile.Read(ref retired);
+        primed = Identity(Field(typeof(Patch_SunShadows_ABStackedRect), "lastMap")) == outgoing;
+    }
+
+    static string[] OutgoingRoots()
+    {
+        var state = AccessTools.Inner(typeof(ABStackedWaylith), "State");
+        var roots = new List<string>();
+        foreach (var (owner, field) in new[] {
+            (typeof(ABStacked), "lastMap"), (typeof(ABStackedReach), "map"),
+            (typeof(ABStackedCull), "extentMap"), (state, "keepMap")
+        })
+            if (Identity(Field(owner, field)) == outgoing) roots.Add(owner.Name + "." + field);
+        foreach (Section section in ((System.Collections.IDictionary)Field(state, "entries")).Keys)
+            if (Identity(section.map) == outgoing) { roots.Add("entries"); break; }
+        if (Count(typeof(ABStacked), "plan") != 0) roots.Add("plan");
+        return roots.ToArray();
+    }
+
+    static void AfterMaintain()
+    {
+        if (atClear != null && afterMaintenance == null && Identity(Find.CurrentMap) != outgoing)
+            afterMaintenance = OutgoingRoots();
+    }
     static Pawn outer, inner;
     static bool nested, localized, bothLocalized, bothTargets, innerRestored;
     static readonly Func<Stance_Busy, LocalTargetInfo> GameplayFocus =
@@ -71,6 +116,7 @@ public sealed class MapLifetime : Rwtf.Scenario
     {
         var held = new List<string>();
         foreach (var (owner, field) in new[] {
+            (typeof(Patch_SunShadows_ABStackedRect), "lastMap"),
             (typeof(ABAirSpawnGuard), "decorWindowMap"), (typeof(ABBands), "memo"),
             (typeof(Patch_MixedBiome_ABBandBiomeAt), "memo"), (typeof(ABRangeOverlay), "cachedMap"),
             (typeof(ABDesignatorClamp), "cachedMap"), (typeof(ABDesignatorClamp), "cachedBands"),
@@ -82,6 +128,7 @@ public sealed class MapLifetime : Rwtf.Scenario
         foreach (string buffer in new[] { "clips", "pendingWrites" })
             if (Count(typeof(ABStairAnim), buffer) != 0) held.Add(buffer);
         retained = held.ToArray();
+        atClear = ABStackedWaylith.Installed ? OutgoingRoots() : Array.Empty<string>();
     }
 
     sealed class DrawFault : Exception { }
@@ -131,15 +178,31 @@ public sealed class MapLifetime : Rwtf.Scenario
 
     public override void Assert(Context c)
     {
-        retained = null;
+        retained = atClear = afterMaintenance = null;
+        primed = false;
+        outgoing = Identity(c.Map);
         var observer = MapLifetimeFixture.Observer;
         observer.Patch(AccessTools.Method(typeof(Verse.Profile.MemoryUtility), "ClearAllMapsAndWorld"),
+            prefix: new HarmonyMethod(typeof(MapLifetime), nameof(BeforeClear)) { priority = Priority.First, before = new[] { "astryl.asabovesobelow" } },
             postfix: new HarmonyMethod(typeof(MapLifetime), nameof(AfterClear)));
+        if (c.Parameter("uninstalled") != "1")
+            observer.Patch(AccessTools.Method(AccessTools.Inner(typeof(ABStackedWaylith), "Payload"), "Dispose"),
+                postfix: new HarmonyMethod(typeof(MapLifetime), nameof(Retired)));
+        observer.Patch(AccessTools.Method(typeof(ABStacked), "Maintain"),
+            postfix: new HarmonyMethod(typeof(MapLifetime), nameof(AfterMaintain)));
         observer.Patch(AccessTools.Method(typeof(PawnRenderUtility), "DrawEquipmentAndApparelExtras"),
             prefix: new HarmonyMethod(typeof(MapLifetime), nameof(DuringDraw)) { priority = Priority.Last });
 
         var map = c.Map;
         var bands = ABBands.CompOf(map);
+        if (c.Parameter("uninstalled") == "1")
+        {
+            var patch = typeof(Patch_SunShadows_ABStackedRect);
+            var rect = AccessTools.Method(AccessTools.TypeByName("Verse.SectionLayer_SunShadows"), "GetSunShadowsViewRect");
+            rect.Invoke(null, new object[] { map, bands.RectOfBand(1) });
+            c.Check("shadow memo populated without installing the renderer",
+                !ABStackedWaylith.Installed && ReferenceEquals(Field(patch, "lastMap"), map));
+        }
         var ground = bands.RectOfBand(1).First(x => x.Standable(map) && !x.Fogged(map) && !map.areaManager.BuildRoof[x]);
         var sky = bands.RectOfBand(2).First(x => x.Standable(map) && x.GetTerrain(map) != ABDefOf.AB_OpenAir);
         var pawn = c.SpawnPawn("observer", "Colonist", ground, Faction.OfPlayer);
@@ -181,7 +244,7 @@ public sealed class MapLifetime : Rwtf.Scenario
             && Field(typeof(ABDesignatorClamp), "cachedBands") == bands);
         // No optional mod required. Use a vanilla designation for the two cached corners.
         var renderer = typeof(ProgressRendererCompat);
-        AccessTools.Method(renderer, "NotifyRenderingChanged").Invoke(null, new object[] { map, true });
+        AccessTools.Method(renderer, "NotifyRenderingChanged").Invoke(null, new object[] { bands, true });
         AccessTools.Method(renderer, "BandCorners").Invoke(null, new object[] {
             map.designationManager, bands.RectOfBand(1), DesignationDefOf.Mine });
         c.Check("interrupted capture holds both corners", Field(renderer, "pinnedMap") == map
@@ -202,6 +265,16 @@ public sealed class MapLifetime : Rwtf.Scenario
     public override void AfterReload(Context c)
     {
         var bands = ABBands.CompOf(c.Map);
+        if (c.Parameter("uninstalled") == "1")
+            c.Check("shadow memo held until clear without installation", primed && !ABStackedWaylith.Installed);
+        else
+        {
+            int retireCalls = System.Threading.Volatile.Read(ref retired) - beforeRetired;
+            string[] later = OutgoingRoots();
+            c.Check("capture and payload disposal observed after clear", retireCalls > 0 &&
+                afterMaintenance != null && afterMaintenance.Length == 0 && later.Length == 0,
+                new { atClear, afterMaintenance, later, retireCalls });
+        }
         c.Check("incoming component and surface biome resolve", bands == c.Map.GetComponent<ABBandMap>()
             && c.Map.BiomeAt(bands.RectOfBand(1).CenterCell) == c.Map.Biome);
         c.Check("draw, carve and outgoing game released their references",

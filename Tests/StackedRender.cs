@@ -2955,6 +2955,7 @@ public sealed class StackedRender : Rwtf.Scenario
     void AddCheck()
     {
         bool expectFail = c.Parameter("expectCheck", "pass") == "fail";
+        Dialog_MessageBox notice = null;
         Add(new StackedStep
         {
             name = "check-up" + ups, band = s0 + ups, centre = Up(at, ups), size = 13f, settle = 40, ui = true,
@@ -2971,21 +2972,29 @@ public sealed class StackedRender : Rwtf.Scenario
                 if (!expectFail)
                 {
                     Check("the renderer check passes", ok, ABStackedWaylith.Missing);
-                    Check("the feature is installed ahead of the host's map feature", ours >= 0 && host >= 0 && ours < host, features);
+                    string owner = typeof(ABStackedWaylith).FullName + "+";
+                    Check("exactly one lower and one view feature surround the host map",
+                        SW.Installed && host > 0 && host + 1 < features.Length &&
+                        features[host - 1] == owner + "Feature" && features[host + 1] == owner + "ViewFeature" &&
+                        features.Count(f => f.StartsWith(owner, StringComparison.Ordinal)) == 2, features);
                     Check("lower floors were drawn", ABStacked.LastFloors > 0 && ABStackedWaylith.Items > 0, ABStacked.Report());
                 }
                 else
                 {
                     Check("the renderer check fails on this build", !ok && ABStackedWaylith.Missing != null && ABStackedWaylith.Missing.Count > 0, ABStackedWaylith.Missing);
-                    Check("the player is told", windows.Contains("Dialog_MessageBox"), windows);
-                    Check("no feature was installed and nothing below was drawn", ours < 0 && ABStacked.LastFloors == 0, ABStacked.Report());
+                    string reason = c.Parameter("expectReason");
+                    var found = Find.WindowStack.Windows.OfType<Dialog_MessageBox>()
+                        .Where(w => reason.Length > 0 && w.text.ToString().Contains(reason)).ToList();
+                    if (found.Count == 1 && SW.Missing.Any(x => x.Contains(reason))) notice = found[0];
+                    Check("the player is told why setup failed", notice != null, new { reason, windows });
+                    Check("no feature was installed and nothing below was drawn", ours < 0 && !SW.Installed && SW.ViewSlots == 0 && ABStacked.LastFloors == 0, ABStacked.Report());
                 }
             },
         });
         Add(new StackedStep
         {
             name = "check-closed", band = s0 + ups, centre = Up(at, ups), size = 13f, settle = 20,
-            pre = () => { foreach (var w in Find.WindowStack.Windows.OfType<Dialog_MessageBox>().ToList()) w.Close(); },
+            pre = () => notice?.Close(),
         });
     }
 

@@ -59,10 +59,7 @@ public static partial class ABStackedWaylith
             covered ??= new();
             if (!covered.TryGetValue(source, out var binding))
             {
-                binding = new MaterialBinding(source.Id, source.MaterialId, source.MaterialVersion, source.DebugName,
-                    source.Shader, source.MaterialLayout, source.Uniforms, source.Resources, source.RenderQueue,
-                    source.ShaderVariant, source.PipelineState with { Blend = blend }, source.WrapModeOverride, source.UsesGlobals);
-                binding.UpdateStorageArrays(source.StorageArrays);
+                binding = ABProgressExport.CoveredBinding(source, blend);
                 covered.Add(source, binding);
             }
             ExportBinding(draw) = binding;
@@ -139,6 +136,15 @@ public static partial class ABStacked
 
 internal sealed class ABProgressExport
 {
+    internal static MaterialBinding CoveredBinding(MaterialBinding source, BlendState blend)
+    {
+        var binding = new MaterialBinding(source.Id, source.MaterialId, source.MaterialVersion, source.DebugName,
+            source.Shader, source.MaterialLayout, source.Uniforms, source.Resources, source.RenderQueue,
+            source.ShaderVariant, source.PipelineState with { Blend = blend }, source.WrapModeOverride, source.UsesGlobals);
+        binding.UpdateStorageArrays(source.StorageArrays);
+        return binding;
+    }
+
     internal readonly List<MeshDrawSubmissionSnapshot> Floors = new();
     private readonly List<TilePlan> plans = new();
     private readonly List<List<FinalDrawItem>> owned = new();
@@ -224,6 +230,7 @@ internal sealed class ABProgressExport
                 return field;
             }
 
+            Check(typeof(MaterialBinding), "UpdateStorageArrays", typeof(void), typeof(MaterialStorageArray[]));
             var moveNext = AccessTools.EnumeratorMoveNext(Check(manager, "DoRendering", typeof(IEnumerator), typeof(bool), typeof(bool)));
             Type iterator = moveNext.DeclaringType;
             RequireField(iterator, "manual", typeof(bool));
