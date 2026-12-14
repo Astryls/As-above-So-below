@@ -118,6 +118,41 @@ namespace AsAboveSoBelow
         /// <summary>The cap's clear square under atlas rim tiles (SectionLayer_ABMountainCap).</summary>
         public const string ClearCornerMaterialName = "ABClearCorner";
 
+        private static bool TryCoverageBlend(MaterialBinding material, BlendState blend, out BlendState coverage)
+        {
+            if (material?.DebugName == SolidMaterialName)
+            {
+                // Keep colour and replace alpha with the draw's own.
+                coverage = new BlendState(true, BlendFactor.Zero, BlendFactor.One, BlendOp.Add,
+                    BlendFactor.One, BlendFactor.Zero, BlendOp.Add);
+                return true;
+            }
+            if (material?.DebugName == ClearCornerMaterialName)
+            {
+                coverage = new BlendState(true, BlendFactor.One, BlendFactor.Zero, BlendOp.Add,
+                    BlendFactor.One, BlendFactor.Zero, BlendOp.Add);
+                return true;
+            }
+            coverage = blend;
+            if (!blend.Enabled) return false;
+
+            bool source = blend.ColorOp == BlendOp.Add &&
+                (blend.SrcColor == BlendFactor.SrcAlpha || blend.SrcColor == BlendFactor.One);
+            BlendFactor sa = BlendFactor.Zero, da = BlendFactor.One;
+            if (source && blend.DstColor == BlendFactor.OneMinusSrcAlpha)
+            {
+                sa = BlendFactor.One;
+                da = BlendFactor.OneMinusSrcAlpha;
+            }
+            else if (source && blend.DstColor == BlendFactor.Zero)
+            {
+                sa = BlendFactor.One;
+                da = BlendFactor.Zero;
+            }
+            coverage = blend with { SrcAlpha = sa, DstAlpha = da, AlphaOp = BlendOp.Add };
+            return true;
+        }
+
         private const BindingFlags AnyMember = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
         /// <summary>The frame slots of this session's renderer (frames in flight); 0 before
@@ -319,16 +354,36 @@ namespace AsAboveSoBelow
                 ViewSlots = slots;
                 app.BeforeGraphicsShutdown += _ => made.Shutdown();
 
-                var harmony = new Harmony("astryl.asabovesobelow.stackedview");
+                var harmony = new Harmony(CoverageOwner);
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(MapRenderFeature), "CaptureFrame"),
                     postfix: new HarmonyMethod(typeof(State), nameof(CapturePost)));
                 harmony.Patch(RecordMethod(pass),
                     prefix: new HarmonyMethod(typeof(State), nameof(RecordPre)),
                     finalizer: new HarmonyMethod(typeof(State), nameof(RecordFinal)));
                 harmony.Patch(GrabMethod(), prefix: new HarmonyMethod(typeof(State), nameof(GrabPre)));
-                harmony.Patch(PipelineMethod(),
-                    prefix: new HarmonyMethod(typeof(State), nameof(PipelinePre)),
-                    finalizer: new HarmonyMethod(typeof(State), nameof(PipelineFinal)));
+                EnsureCoverageHooks();
+            }
+
+            internal const string CoverageOwner = "astryl.asabovesobelow.stackedview";
+            private static bool coverageInstalled;
+
+            internal static void EnsureCoverageHooks()
+            {
+                if (coverageInstalled) return;
+                var harmony = new Harmony(CoverageOwner);
+                var pipeline = PipelineMethod();
+                try
+                {
+                    harmony.Patch(pipeline,
+                        prefix: new HarmonyMethod(typeof(State), nameof(PipelinePre)),
+                        finalizer: new HarmonyMethod(typeof(State), nameof(PipelineFinal)));
+                    coverageInstalled = true;
+                }
+                catch
+                {
+                    if (pipeline != null) harmony.Unpatch(pipeline, HarmonyPatchType.All, CoverageOwner);
+                    throw;
+                }
             }
 
             private static void CapturePost(object __result)
@@ -448,51 +503,11 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                BlendState b = pipelineState.Blend;
-                if (mat != null && mat.DebugName == SolidMaterialName)
+                if (TryCoverageBlend(mat, pipelineState.Blend, out var coverage))
                 {
-                    // Colour kept, alpha replaced by the draw's own.
-                    pipelineState = pipelineState with
-                    {
-                        Blend = new BlendState(true, BlendFactor.Zero, BlendFactor.One, BlendOp.Add, BlendFactor.One, BlendFactor.Zero, BlendOp.Add),
-                    };
+                    pipelineState = pipelineState with { Blend = coverage };
                     ScopedPipelines++;
-                    return;
                 }
-                if (mat != null && mat.DebugName == ClearCornerMaterialName)
-                {
-                    // Colour and alpha replaced by the draw's own.
-                    pipelineState = pipelineState with
-                    {
-                        Blend = new BlendState(true, BlendFactor.One, BlendFactor.Zero, BlendOp.Add, BlendFactor.One, BlendFactor.Zero, BlendOp.Add),
-                    };
-                    ScopedPipelines++;
-                    return;
-                }
-                if (!b.Enabled)
-                {
-                    return;
-                }
-                bool add = b.ColorOp == BlendOp.Add;
-                bool source = b.SrcColor == BlendFactor.SrcAlpha || b.SrcColor == BlendFactor.One;
-                BlendFactor sa, da;
-                if (add && source && b.DstColor == BlendFactor.OneMinusSrcAlpha)
-                {
-                    sa = BlendFactor.One;
-                    da = BlendFactor.OneMinusSrcAlpha;
-                }
-                else if (add && source && b.DstColor == BlendFactor.Zero)
-                {
-                    sa = BlendFactor.One;
-                    da = BlendFactor.Zero;
-                }
-                else
-                {
-                    sa = BlendFactor.Zero;
-                    da = BlendFactor.One;
-                }
-                pipelineState = pipelineState with { Blend = b with { SrcAlpha = sa, DstAlpha = da, AlphaOp = BlendOp.Add } };
-                ScopedPipelines++;
             }
 
             private static Exception PipelineFinal(ref PipelineState pipelineState, PipelineState __state, Exception __exception)

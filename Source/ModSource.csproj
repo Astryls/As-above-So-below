@@ -46,6 +46,10 @@
       <HintPath>$(RimWorldManagedDir)/Brutal.Vulkan.Abstractions.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="Brutal.Vulkan.Vma">
+      <HintPath>$(RimWorldManagedDir)/Brutal.Vulkan.Vma.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="Brutal.Core.Common">
       <HintPath>$(RimWorldManagedDir)/Brutal.Core.Common.dll</HintPath>
       <Private>false</Private>

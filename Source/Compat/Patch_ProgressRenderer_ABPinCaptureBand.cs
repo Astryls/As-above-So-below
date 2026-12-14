@@ -21,7 +21,7 @@ public static class Patch_ProgressRenderer_ABPinCaptureBand
     {
         try
         {
-            ProgressRendererCompat.NotifyRenderingChanged(__instance?.map, value);
+            ProgressRendererCompat.NotifyRenderingChanged(__instance, value);
         }
         catch (Exception ex)
         {
