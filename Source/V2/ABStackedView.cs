@@ -263,7 +263,7 @@ namespace AsAboveSoBelow
         /// or the renderer is issuing lower floors.</exception>
         public static bool BeginComposite()
         {
-            return installed && State.BeginComposite(CaptureOwner.Composite);
+            return installed && State.BeginComposite(CaptureOwner.Composite, out _);
         }
 
         public static void EndComposite()
@@ -334,15 +334,17 @@ namespace AsAboveSoBelow
                 scopeCache = scope > 0 ? prev : null;
             }
 
-            public static bool BeginComposite(CaptureOwner requested)
+            public static bool BeginComposite(CaptureOwner requested, out bool setupFailed)
             {
+                setupFailed = false;
                 CheckOwner(requested);
                 ViewFeature v = view;
                 if (v == null || !ABStacked.On || !UnityData.IsInMainThread || !v.CheckStatus())
                     return false;
                 if (!v.EnsureImages())
                 {
-                    if (v.CheckStatus() && requested != CaptureOwner.Issue)
+                    setupFailed = v.CheckStatus();
+                    if (setupFailed && requested != CaptureOwner.Issue)
                         ABStacked.PublicViewFailed();
                     return false;
                 }
@@ -689,8 +691,13 @@ namespace AsAboveSoBelow
                         {
                             if (e.Width == width && e.Height == height)
                                 return imagesReady = true;
-                            gd.WaitIdleAndRun(DiscardImages);
-                            if (stopped != null) return false;
+                            Exception release = null;
+                            gd.WaitIdleAndRun(() => DiscardImages(ref release));
+                            if (release != null)
+                            {
+                                stopped = ABGuard.ExceptionText(release) ?? release.GetType().Name;
+                                return false;
+                            }
                         }
                         mine ??= new SceneColorTargets(gd, rc.ColorFormat, rc.DepthFormat, "ABStackedViewed");
                         try
@@ -709,8 +716,9 @@ namespace AsAboveSoBelow
                         catch (Exception ex)
                         {
                             LastError = ABGuard.ExceptionText(ex);
-                            DiscardImages(); // New slots have never been submitted.
-                            if (stopped != null) stopped = LastError + ". Cleanup failed: " + stopped;
+                            Exception release = null;
+                            DiscardImages(ref release); // New slots have never been submitted.
+                            if (release != null) stopped = LastError + ". Cleanup failed: " + ABGuard.ExceptionText(release);
                             return false;
                         }
                     }
@@ -725,7 +733,7 @@ namespace AsAboveSoBelow
 
             // rev893 can publish a sparse array and can throw inside Resize before
             // forgetting destroyed framebuffers. Never resize a populated group.
-            private void DiscardImages()
+            private void DiscardImages(ref Exception error)
             {
                 imagesReady = false;
                 foreach (var texture in textures) texture.GpuResource = null;
@@ -733,10 +741,8 @@ namespace AsAboveSoBelow
                 ref var owned = ref slotsOf(mine);
                 var detached = owned;
                 owned = Array.Empty<Waylith.Rendering.RenderTexture>();
-                Exception error = null;
                 foreach (var target in detached)
                     if (target != null) Cleanup(ref error, target.Dispose);
-                if (error != null) stopped = ABGuard.ExceptionText(error) ?? error.GetType().Name;
             }
 
             private void Size(int w, int h)
@@ -820,7 +826,7 @@ namespace AsAboveSoBelow
                         Cleanup(ref error, () => gd.Device.DestroyRenderPass(grabClearPass, gd.Device.VkAllocator));
                     if (!grabLoadPass.IsNull())
                         Cleanup(ref error, () => gd.Device.DestroyRenderPass(grabLoadPass, gd.Device.VkAllocator));
-                    DiscardImages();
+                    DiscardImages(ref error);
                     if (mine != null) Cleanup(ref error, mine.Dispose);
                 });
                 if (error != null) ReportError("Viewed shutdown failed. " + ABGuard.ExceptionText(error));

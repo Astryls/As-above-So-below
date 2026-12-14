@@ -230,7 +230,11 @@ internal sealed class ABProgressExport
                 return field;
             }
 
-            Check(typeof(MaterialBinding), "UpdateStorageArrays", typeof(void), typeof(MaterialStorageArray[]));
+            var updateArrays = typeof(MaterialBinding).GetMethod("UpdateStorageArrays",
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly | BindingFlags.ExactBinding,
+                null, new[] { typeof(MaterialStorageArray[]) }, null);
+            if (updateArrays == null || updateArrays.ReturnType != typeof(void) || updateArrays.ContainsGenericParameters)
+                throw new MissingMethodException(typeof(MaterialBinding).FullName, "UpdateStorageArrays(MaterialStorageArray[])");
             var moveNext = AccessTools.EnumeratorMoveNext(Check(manager, "DoRendering", typeof(IEnumerator), typeof(bool), typeof(bool)));
             Type iterator = moveNext.DeclaringType;
             RequireField(iterator, "manual", typeof(bool));

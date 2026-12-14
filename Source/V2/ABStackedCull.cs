@@ -20,8 +20,14 @@ namespace AsAboveSoBelow
         // Counters for tests and measurements.
         public static int CulledSections, ShadowOnlySections, CulledThings, DrawnThings;
 
-        private static readonly AccessTools.FieldRef<DynamicDrawManager, List<Thing>> ThingsRef =
-            AccessTools.FieldRefAccess<DynamicDrawManager, List<Thing>>("drawThings");
+        // A missing draw field must not prevent map cache invalidation.
+        internal static class DrawFields
+        {
+            internal static readonly AccessTools.FieldRef<DynamicDrawManager, List<Thing>> Things =
+                AccessTools.FieldRefAccess<DynamicDrawManager, List<Thing>>("drawThings");
+            internal static readonly AccessTools.FieldRef<DynamicDrawManager, bool> DrawingNow =
+                AccessTools.FieldRefAccess<DynamicDrawManager, bool>("drawingNow");
+        }
 
         private static readonly List<Thing>[] floorThings = new List<Thing>[32];
         private static readonly (CellRect view, CellRect padded)[] camera = new (CellRect, CellRect)[32];
@@ -99,7 +105,7 @@ namespace AsAboveSoBelow
             firstFloor = lowest;
             endFloor = viewBand;
             int slot = bands.Slot;
-            List<Thing> all = ThingsRef(map.dynamicDrawManager);
+            List<Thing> all = DrawFields.Things(map.dynamicDrawManager);
             for (int i = 0; i < all.Count; i++)
             {
                 Thing t = all[i];
@@ -177,28 +183,25 @@ namespace AsAboveSoBelow
         /// Keep the current list intact while vanilla indexes it alongside its cull array.</summary>
         internal static void RemovedDuringFloor(DynamicDrawManager manager, Thing t)
         {
-            if ((mapThings ?? ThingsRef(manager)).Contains(t))
+            if ((mapThings ?? DrawFields.Things(manager)).Contains(t))
             {
                 // Not removed after all (a mod's prefix may have declined it).
                 return;
             }
-            bool pinned = manager == swapped && (outerWalk || DrawingNowRef(manager));
+            bool pinned = manager == swapped && (outerWalk || DrawFields.DrawingNow(manager));
             for (int b = pinned ? nextFloor + 1 : nextFloor; b < endFloor; b++)
             {
                 floorThings[b]?.Remove(t);
             }
         }
 
-        private static readonly AccessTools.FieldRef<DynamicDrawManager, bool> DrawingNowRef =
-            AccessTools.FieldRefAccess<DynamicDrawManager, bool>("drawingNow");
-
         /// <summary>Floor <paramref name="band"/>'s DrawDynamicThings call, with the floor's list
         /// standing in for the map's. The map's list is put back even if the call throws.</summary>
         internal static void DrawThings(Map map, int band)
         {
             DynamicDrawManager manager = map.dynamicDrawManager;
-            List<Thing> all = ThingsRef(manager);
-            ThingsRef(manager) = floorThings[band];
+            List<Thing> all = DrawFields.Things(manager);
+            DrawFields.Things(manager) = floorThings[band];
             mapThings = all;
             swapped = manager;
             nextFloor = band;
@@ -216,7 +219,7 @@ namespace AsAboveSoBelow
             }
             finally
             {
-                ThingsRef(manager) = all;
+                DrawFields.Things(manager) = all;
                 interruptedWalk = null;
                 nextFloor = band + 1;
                 mapThings = null;
@@ -405,9 +408,6 @@ namespace AsAboveSoBelow
             yield return AccessTools.Method(typeof(DynamicDrawManager), nameof(DynamicDrawManager.DeRegisterDrawable));
         }
 
-        private static readonly AccessTools.FieldRef<DynamicDrawManager, List<Thing>> ThingsRef =
-            AccessTools.FieldRefAccess<DynamicDrawManager, List<Thing>>("drawThings");
-
         // Prefixes that run after this one see the real map list.
         [HarmonyPriority(Priority.First)]
         private static void Prefix(DynamicDrawManager __instance, out List<Thing> __state)
@@ -416,8 +416,8 @@ namespace AsAboveSoBelow
             List<Thing> map = ABStackedCull.MapListDuringFloor(__instance);
             if (map != null)
             {
-                __state = ThingsRef(__instance);
-                ThingsRef(__instance) = map;
+                __state = ABStackedCull.DrawFields.Things(__instance);
+                ABStackedCull.DrawFields.Things(__instance) = map;
             }
         }
 
@@ -425,7 +425,7 @@ namespace AsAboveSoBelow
         {
             if (__state != null)
             {
-                ThingsRef(__instance) = __state;
+                ABStackedCull.DrawFields.Things(__instance) = __state;
             }
             // A postfix can throw after removal. RemovedDuringFloor checks actual membership.
             if ((__state != null || __instance == ABStackedCull.FrameManager)

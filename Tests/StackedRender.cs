@@ -45,10 +45,10 @@ using Verse.AI.Group;
 //             partial preparation and recording, grabs, backdrop, overlap, resize and map changes.
 //             Optional atomicThrow=1 exercises the real ErrorOnce path. Run separately and expect
 //             the harness to report the one injected target creation error even on the fixed build.
-//   check     The renderer check passed and the feature sits ahead of the host's map feature. With
-//             expectCheck=fail (the 4985 game) the check must fail, name what is missing, show a message, and
-//             draw nothing below. On 4985 the harness stops the run at its startup log review, on the
-//             check's error, before this case runs; that logged error is the evidence.
+//   check     Verify one lower and one viewed feature surround the host map feature.
+//             For expectCheck=fail, also pass expectReason=<invariant identifier>, for example
+//             AB_BandSunShadow. The missing list and one dialog must name it. If the harness
+//             rejects a startup error before the case runs, use an early window observer.
 //   hidden    A change under a solid upper floor gives no difference from above, with the floor below drawn
 //             from kept items; the same change under an opening does. Terrain, paint, pollution (Biotech), building, wall, item, snow, water, plant, pawn,
 //             seen from +1 and +3.
@@ -2984,8 +2984,10 @@ public sealed class StackedRender : Rwtf.Scenario
                     Check("the renderer check fails on this build", !ok && ABStackedWaylith.Missing != null && ABStackedWaylith.Missing.Count > 0, ABStackedWaylith.Missing);
                     string reason = c.Parameter("expectReason");
                     var found = Find.WindowStack.Windows.OfType<Dialog_MessageBox>()
-                        .Where(w => reason.Length > 0 && w.text.ToString().Contains(reason)).ToList();
-                    if (found.Count == 1 && SW.Missing.Any(x => x.Contains(reason))) notice = found[0];
+                        .Where(w => !string.IsNullOrWhiteSpace(reason) &&
+                            w.text.ToString().IndexOf(reason, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                    if (found.Count == 1 && SW.Missing?.Any(x =>
+                        x.IndexOf(reason, StringComparison.OrdinalIgnoreCase) >= 0) == true) notice = found[0];
                     Check("the player is told why setup failed", notice != null, new { reason, windows });
                     Check("no feature was installed and nothing below was drawn", ours < 0 && !SW.Installed && SW.ViewSlots == 0 && ABStacked.LastFloors == 0, ABStacked.Report());
                 }

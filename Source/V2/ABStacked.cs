@@ -553,7 +553,13 @@ namespace AsAboveSoBelow
                 }
                 ABStackedWaylith.RequestFrame = Time.frameCount;
                 LastLowest = lowest;
-                DrawComposite(viewBand, lowest, tint, background, camPos, halfW, halfH);
+                if (!DrawComposite(viewBand, lowest, tint, background, camPos, halfW, halfH))
+                {
+                    ResetIssue();
+                    if (!ABStackedWaylith.AbortIssue())
+                        throw new InvalidOperationException("cancelled lower draw still owns a capture");
+                    return;
+                }
             }
             finally
             {
@@ -720,13 +726,16 @@ namespace AsAboveSoBelow
         /// for the slot the frame is recorded in). The lower quads cover the view the images
         /// were drawn from; the viewed floor's quads are three views wide and read their image
         /// by screen position.</summary>
-        private static void DrawComposite(int viewBand, int lowest, float tint, Color background, Vector3 camPos, float halfW, float halfH)
+        private static bool DrawComposite(int viewBand, int lowest, float tint, Color background, Vector3 camPos, float halfW, float halfH)
         {
             Exception failure = null;
             try
             {
-                if (!ABStackedWaylith.BeginIssuedComposite())
-                    throw new ViewSetupException();
+                if (!ABStackedWaylith.BeginIssuedComposite(out bool setupFailed))
+                {
+                    if (setupFailed) throw new ViewSetupException();
+                    return false;
+                }
                 // Below everything, so a camera zoomed in closer than vanilla allows (its height drops
                 // with the zoom) never clips the quads. They draw in queue order with no depth test.
                 const float y = -0.05f;
@@ -765,6 +774,7 @@ namespace AsAboveSoBelow
             }
             CompositeBackground = background;
             CompositeFrame = Time.frameCount;
+            return true;
         }
 
         public static string Report()
