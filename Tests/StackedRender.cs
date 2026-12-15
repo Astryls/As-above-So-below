@@ -9466,8 +9466,19 @@ public sealed class SelectionVisibility : Rwtf.Scenario
         var on = Image(prefix + "selected", r);
         var after = Image(prefix + "after", r);
         var reopened = v == "open" ? Image(prefix + "reopened", r) : null;
-        int Diff(StackedPixels.Image a, StackedPixels.Image b, RectInt rect, int tol = 8) =>
-            StackedPixels.Diff(a, b, rect, tol, out _, out _);
+        int Diff(StackedPixels.Image a, StackedPixels.Image b, RectInt rect, int tol = 8)
+        {
+            int changed = StackedPixels.Diff(a, b, rect, tol, out int sampled, out _);
+            Require(changed >= 0 && sampled > 0, "invalid selection comparison " + prefix);
+            return changed;
+        }
+        if (reopened != null)
+        {
+            // A stale covered floor also differs from the deselected open view.
+            int reopenDifference = Diff(on, reopened, r);
+            Result($"{kind}/{v}/reopened", reopenDifference <= 4,
+                new { reopenDifference, area = Bounds(r) });
+        }
         void CheckArea(string part, RectInt area, bool visible)
         {
             int n = area.width * area.height;
@@ -9481,7 +9492,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
         }
         if (thing != null)
         {
-            // Sample each corner away from the body. Under cover, check the entire box for leaks.
+            // Corner boxes include the bracket tips inside the cell. Check the center separately.
             int cw = r.width * 9 / 20, ch = r.height * 9 / 20;
             var core = new RectInt(r.x + (r.width - r.width / 5) / 2, r.y + (r.height - r.height / 5) / 2,
                 r.width / 5, r.height / 5);
@@ -9579,7 +9590,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
     {
         var slots = SW.SlotComposites.Take(SW.ViewSlots).Select((n, i) => n - slotStart[i]).ToArray();
         ctx.Check("all selection views completed", !saved && hold == null && !Find.TickManager.ForcePaused &&
-            samples == 114 && comparisons == 31 && clicks == 31 && edits == 16 && results.Count == 202 &&
+            samples == 114 && comparisons == 31 && clicks == 31 && edits == 16 && results.Count == 209 &&
             removed.Count == 3 && Find.Selector.NumSelected == 0,
             new { samples, comparisons, clicks, edits, removed = removed.Count, results = results.Count });
         ctx.Check("selection composition on every slot", slots.Length > 0 && slots.All(n => n > 0) &&

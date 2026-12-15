@@ -12,13 +12,15 @@ and selection persistence across saves are outside this case's scope.
 
 At the pinned resolution and zoom, each 50 × 50 corner of the 112 × 112
 bracket box must change by at least 40 pixels. The central 22 × 22 area
-must stay within four changed pixels so a change to the object or terrain
-cannot substitute for selection feedback. Covered views allow at most four
+allows at most four changed pixels. This catches whole-cell substitutions
+but can miss changes confined to the outer part of the cell. Covered views allow at most four
 changed pixels across the entire box.
 
 More than half of each visible zone or plan edge strip must change. This
 rejects outlines that show just the ends of an edge. Both the selected and
-reopened views are compared with both deselected controls. The bracket and
+reopened views are compared with both deselected controls. After reopening,
+the original selected view and the reopened view must also agree within four
+changed pixels across the subject box. The bracket and
 edge checks ignore channel differences of eight or less.
 
 In the `exposed` view, one open column separates the object from the cover.
