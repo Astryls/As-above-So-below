@@ -3034,8 +3034,20 @@ public sealed class StackedRender : Rwtf.Scenario
             ?? throw new InvalidOperationException("RendererNotice type missing");
         void CheckClear(string stage)
         {
+            float sx = UI.screenWidth / (float)Screen.width, sy = UI.screenHeight / (float)Screen.height;
+            bool IntersectsSample(Window window, IntVec3 cell)
+            {
+                RectInt area = StackedPixels.Cells(CellRect.SingleCell(cell), .28f);
+                var guiRect = new Rect(area.xMin * sx, UI.screenHeight - area.yMax * sy,
+                    area.width * sx, area.height * sy);
+                return window.windowRect.Overlaps(guiRect);
+            }
             var blockers = Find.WindowStack.Windows.Where(w => w.GetType() == noticeType ||
-                w.layer == WindowLayer.Dialog || w.absorbInputAroundWindow).Select(w => w.GetType().Name).ToArray();
+                w.layer == WindowLayer.Dialog || w.absorbInputAroundWindow ||
+                (w.drawInScreenshotMode && (IntersectsSample(w, focus) ||
+                    IntersectsSample(w, focus + new IntVec3(3, 0, 0)) ||
+                    IntersectsSample(w, focus - new IntVec3(2, 0, 0)))))
+                .Select(w => w.GetType().Name).ToArray();
             int clearFrames = Time.frameCount - noticeClosedAt;
             Check("unobstructed shade " + stage, blockers.Length == 0 && clearFrames > 1, new { blockers, clearFrames });
         }
@@ -3110,6 +3122,13 @@ public sealed class StackedRender : Rwtf.Scenario
                     Check("ordinary drawing " + phase, ABStacked.On != guard && SW.Check() == guard &&
                         ABStacked.LastFloors == 0 && SW.RedirectedFrames <= redirects + 2,
                         new { ABStacked.On, ABStacked.LastFloors, SW.RedirectedFrames, redirects });
+                    double solidReference = StackedPixels.LumaMean(healthy, solid);
+                    double currentSolid = StackedPixels.LumaMean(image, solid);
+                    double ordinaryOpen = StackedPixels.LumaMean(image, far);
+                    Check("ordinary fallback retains the exposed solid control " + phase,
+                        solidReference > 0 && currentSolid > ordinaryOpen + 25 &&
+                        Math.Abs(currentSolid - solidReference) <= 2,
+                        new { solidReference, currentSolid, ordinaryOpen });
                     double unshadedEdge = StackedPixels.LumaMean(image, edge), unshadedFar = StackedPixels.LumaMean(image, far);
                     Check("ordinary edge is unshaded " + phase,
                         unshadedEdge >= 0 && unshadedFar >= 0 && Math.Abs(unshadedEdge - unshadedFar) <= 2,
