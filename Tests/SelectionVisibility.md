@@ -10,10 +10,16 @@ selector, checks off-floor edit guards and performs own-floor edits. Native
 reload checks that the probes were removed. OS input delivery, drag gestures,
 and selection persistence across saves are outside this case's scope.
 
-At the pinned resolution and zoom, each outer corner of the bracket box must
-change by at least 40 pixels against both deselected views. Reopening must
-restore all four corners. Covered views allow at most four changed pixels
-across the entire box. These checks ignore channel differences of eight or less.
+At the pinned resolution and zoom, each 50 × 50 corner of the 112 × 112
+bracket box must change by at least 40 pixels. The central 22 × 22 area
+must stay within four changed pixels so a change to the object or terrain
+cannot substitute for selection feedback. Covered views allow at most four
+changed pixels across the entire box.
+
+More than half of each visible zone or plan edge strip must change. This
+rejects outlines that show just the ends of an edge. Both the selected and
+reopened views are compared with both deselected controls. The bracket and
+edge checks ignore channel differences of eight or less.
 
 In the `exposed` view, one open column separates the object from the cover.
 The `half` view covers the object's own column. A retained zone or plan can

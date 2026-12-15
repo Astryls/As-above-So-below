@@ -9472,8 +9472,8 @@ public sealed class SelectionVisibility : Rwtf.Scenario
         {
             int n = area.width * area.height;
             int first = Diff(before, on, area), second = Diff(after, on, area), noise = Diff(before, after, area);
-            int again = reopened == null ? -1 : Diff(before, reopened, area);
-            int limit = n / 20;
+            int again = reopened == null ? -1 : Math.Min(Diff(before, reopened, area), Diff(after, reopened, area));
+            int limit = n / 2;
             bool pass = n >= 500 && noise <= n / 200 && (visible ?
                 Math.Min(first, second) > limit && (reopened == null || again > limit) :
                 Math.Max(first, second) <= n / 100);
@@ -9482,7 +9482,9 @@ public sealed class SelectionVisibility : Rwtf.Scenario
         if (thing != null)
         {
             // Sample each corner away from the body. Under cover, check the entire box for leaks.
-            int cw = r.width * 2 / 5, ch = r.height * 2 / 5;
+            int cw = r.width * 9 / 20, ch = r.height * 9 / 20;
+            var core = new RectInt(r.x + (r.width - r.width / 5) / 2, r.y + (r.height - r.height / 5) / 2,
+                r.width / 5, r.height / 5);
             int[] Corners(StackedPixels.Image a, StackedPixels.Image b) =>
                 new[] { Diff(a, b, new RectInt(r.xMin, r.yMin, cw, ch)),
                     Diff(a, b, new RectInt(r.xMax - cw, r.yMin, cw, ch)),
@@ -9490,13 +9492,16 @@ public sealed class SelectionVisibility : Rwtf.Scenario
                     Diff(a, b, new RectInt(r.xMax - cw, r.yMax - ch, cw, ch)) };
             var fromBefore = Corners(before, on);
             var fromAfter = Corners(after, on);
-            var fromReopen = reopened == null ? null : Corners(before, reopened);
+            var fromReopen = reopened == null ? null : Corners(before, reopened).Zip(Corners(after, reopened), Math.Min).ToArray();
             int first = Diff(before, on, r), second = Diff(after, on, r), noise = Diff(before, after, r);
+            int CoreDelta(StackedPixels.Image target) =>
+                Math.Max(Diff(before, target, core), Diff(after, target, core));
+            int coreChange = Math.Max(CoreDelta(on), reopened == null ? 0 : CoreDelta(reopened));
             bool visible = !Covered(mid);
             bool brackets = visible ? fromBefore.Min() >= 40 && fromAfter.Min() >= 40 &&
                 (fromReopen == null || fromReopen.Min() >= 40) : Math.Max(first, second) <= 4;
-            Result($"{kind}/{v}/brackets", brackets && noise <= 4,
-                new { visible, first, second, noise, fromBefore, fromAfter, fromReopen, area = Bounds(r) });
+            Result($"{kind}/{v}/brackets", brackets && noise <= 4 && coreChange <= 4,
+                new { visible, first, second, noise, coreChange, fromBefore, fromAfter, fromReopen, area = Bounds(r) });
             // An unselected thing should itself be visible at its cell when the column is open.
             var bare = Image($"control-{v}-empty", Box(CellRect.CenteredOn(mid, 2)));
             var center = Box(cells, .15f);
