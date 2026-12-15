@@ -1469,6 +1469,13 @@ public sealed class ColumnEdgesPipesScenario : Rwtf.Scenario
         EachOrder(OrderB, s => CheckNets("6 reload: middle removed and rebuilt keeps floors 0-3 one net", s, 0, 1, 2, 3));
         EachValve(v => CheckSwitchedOff("6 reload: valve stack", v));
         CheckManager("6 reload: pipe managers consistent");
+        if (Stacks.Any(st => st.network == "DubsBadHygiene.Sewage"))
+        {
+            var lists = AccessTools.GetDeclaredFields(typeof(Patch_DubsPipes_ABRiserLink))
+                .Where(f => f.IsStatic && f.FieldType == typeof(List<Thing>));
+            c.Check("finished Dubwise rebuild retains no carrier",
+                lists.All(f => !(f.GetValue(null) is List<Thing> held) || held.Count == 0));
+        }
         c.Event("adapter-counters", new
         {
             dubwise = Patch_DubsPipes_ABRiserLink.CounterReport(),

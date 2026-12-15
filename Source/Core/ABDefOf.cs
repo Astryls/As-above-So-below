@@ -25,8 +25,12 @@ namespace AsAboveSoBelow
         /// band renderer keys visibility off "is the cell above this one AB_OpenAir".</summary>
         public static TerrainDef AB_OpenAir;
 
-        /// <summary>Walkable rooftop surface in a band above a roofed structure.</summary>
+        /// <summary>Walkable rooftop above a built roof on the level below.</summary>
         public static TerrainDef AB_RoofSurface;
+
+        /// <summary>Walkable rooftop above a thin rock roof on the level below (#68). Same
+        /// properties as AB_RoofSurface; test for either with ABBands.IsRooftop.</summary>
+        public static TerrainDef AB_ThinRockRooftop;
 
         /// <summary>Peak surface generated where a mountain rises into the sky band.</summary>
         public static TerrainDef AB_MountainTop;
@@ -35,9 +39,18 @@ namespace AsAboveSoBelow
         /// impassable so it is not a walkway. Maintained by ABSkySync.</summary>
         public static TerrainDef AB_WallTop;
 
-        /// <summary>Dirty flag in SectionLayer_ABMountainCap's relevantChangeTypes, so a
-        /// below-content change can repaint the cap without dirtying every other layer.</summary>
-        public static MapMeshFlagDef AB_BelowThings;
+        /// <summary>Dirty flag for SectionLayer_ABStackedShade: a terrain change up to three
+        /// cells away, in a neighbouring section, moves the drop shadow.</summary>
+        public static MapMeshFlagDef AB_StackedShade;
+
+        /// <summary>With stacked rendering, a change up to two cells away on the same floor, in
+        /// another section (Patch_MapDrawer_ABStackedRimSignal). The mountain cap and the rock root
+        /// fill listen to it.</summary>
+        public static MapMeshFlagDef AB_StackedRim;
+
+        /// <summary>With stacked rendering, a change on a floor below that a floor above can see
+        /// (Patch_MapDrawer_ABStackedRimSignal). Only the rock root fill listens to it.</summary>
+        public static MapMeshFlagDef AB_StackedBelow;
 
         static ABDefOf()
         {

@@ -330,11 +330,10 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static readonly List<Thing> partners = new List<Thing>();
-
         private static void MergeFor(Map map, Family fam, object holder, int rebuiltLayer)
         {
-            // Each edge is visited from both ends; the second visit finds one net already.
+            // Keep one list local to this rebuild, including when Join triggers another rebuild.
+            List<Thing> partners = null;
             List<ABNetwork> nets = ABColumnNetworks.All;
             int matched = 0;
             int carriers = 0;
@@ -353,6 +352,7 @@ namespace AsAboveSoBelow
                 carriers += here.Count;
                 for (int j = 0; j < here.Count; j++)
                 {
+                    partners ??= new List<Thing>(2);
                     partners.Clear();
                     ABColumnLink.AppendPartners(here[j], partners);
                     for (int k = 0; k < partners.Count; k++)

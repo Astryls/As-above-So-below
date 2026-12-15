@@ -17,51 +17,11 @@ namespace AsAboveSoBelow
     {
         private static int probeSeenCalls;
 
-        [DebugAction("As above", "AB2: toggle cap corner fillers", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleCapCornerFillers()
-        {
-            SectionLayer_ABMountainCap.CornerFillersEnabled = !SectionLayer_ABMountainCap.CornerFillersEnabled;
-            Messages.Message("AB2: cap corner fillers " + (SectionLayer_ABMountainCap.CornerFillersEnabled ? "ON" : "OFF"), MessageTypeDefOf.TaskCompletion, historical: false);
-            V2ApplyBisect();
-        }
-
-        [DebugAction("As above", "AB2: toggle stone border rule", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleStoneBorderRule()
-        {
-            SectionLayer_ABMountainCap.StoneBorderRule = !SectionLayer_ABMountainCap.StoneBorderRule;
-            Messages.Message("AB2: stone border rule " + (SectionLayer_ABMountainCap.StoneBorderRule ? "ON (build 0053)" : "OFF (build 0051 fades)"), MessageTypeDefOf.TaskCompletion, historical: false);
-            V2ApplyBisect();
-        }
-
-        [DebugAction("As above", "AB2: toggle south filler stretch", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleSouthFillerStretch()
-        {
-            SectionLayer_ABMountainCap.SouthFillerStretch = !SectionLayer_ABMountainCap.SouthFillerStretch;
-            Messages.Message("AB2: south filler stretch " + (SectionLayer_ABMountainCap.SouthFillerStretch ? "ON (build 0053)" : "OFF (vanilla)"), MessageTypeDefOf.TaskCompletion, historical: false);
-            V2ApplyBisect();
-        }
-
-        [DebugAction("As above", "AB2: toggle ledge rock tile", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleLedgeRockTile()
-        {
-            SectionLayer_ABMountainCap.LedgeRockTile = !SectionLayer_ABMountainCap.LedgeRockTile;
-            Messages.Message("AB2: ledge rock tile " + (SectionLayer_ABMountainCap.LedgeRockTile ? "ON (option 3)" : "OFF (field plus rim tiles)"), MessageTypeDefOf.TaskCompletion, historical: false);
-            V2ApplyBisect();
-        }
-
         [DebugAction("As above", "AB2: toggle rock root fill", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
         private static void V2ToggleRockRootFill()
         {
             SectionLayer_ABRockRootFill.Enabled = !SectionLayer_ABRockRootFill.Enabled;
-            string text;
-            if (SectionLayer_ABRockRootFill.Enabled)
-            {
-                text = "ON";
-            }
-            else
-            {
-                text = (SectionLayer_ABMountainCap.LedgeRockTile ? "OFF (nothing under rock corners: worse than pre-fix while ledge rock tile is on)" : "OFF (pre-fix corners)");
-            }
+            string text = SectionLayer_ABRockRootFill.Enabled ? "ON" : "OFF (nothing under wall corners)";
 
             Messages.Message("AB2: rock root fill " + text, MessageTypeDefOf.TaskCompletion, historical: false);
             Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow();
@@ -73,21 +33,6 @@ namespace AsAboveSoBelow
         {
             ABBandCurtain.SpaceCurtainOff = !ABBandCurtain.SpaceCurtainOff;
             Messages.Message("AB2 bisect: space curtain " + (ABBandCurtain.SpaceCurtainOff ? "OFF" : "ON"), MessageTypeDefOf.TaskCompletion, historical: false);
-        }
-
-        [DebugAction("As above", "AB2: bisect - cycle space shadow mask", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2CycleSpaceShadowMask()
-        {
-            int num = (Patch_SectionLayer_Terrain_ABUnmaskShadows.SpaceMaskMode = (Patch_SectionLayer_Terrain_ABUnmaskShadows.SpaceMaskMode + 1) % 3);
-            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow();
-            string text = num switch
-            {
-                1 => "VANILLA (untouched)",
-                0 => "REBUILT for void cells",
-                _ => "OFF",
-            };
-            Messages.Message("AB2 bisect: space shadow mask " + text, MessageTypeDefOf.TaskCompletion, historical: false);
-            Log.Warning("[As above, So below] AB2 bisect: space shadow mask " + text);
         }
 
         private static void AppendOverlayForensics(Map map, IntVec3 c, StringBuilder sb)
@@ -119,11 +64,7 @@ namespace AsAboveSoBelow
                 Section sec = map.mapDrawer.SectionAt(c);
                 foreach (SectionLayer item in SectionLayersOf(sec))
                 {
-                    if (item is SectionLayer_ABBelowLighting sectionLayer_ABBelowLighting)
-                    {
-                        sb.AppendLine(sectionLayer_ABBelowLighting.ReportAt(c));
-                    }
-                    else if (item is SectionLayer_LightingOverlay sectionLayer_LightingOverlay)
+                    if (item is SectionLayer_LightingOverlay sectionLayer_LightingOverlay)
                     {
                         string text;
                         try
@@ -135,7 +76,7 @@ namespace AsAboveSoBelow
                             text = "(GlowReportAt threw: " + ex.GetType().Name + ")";
                         }
 
-                        sb.AppendLine("  vanilla overlay (invisible, still baked): visible=" + sectionLayer_LightingOverlay.Visible + " " + text);
+                        sb.AppendLine("  vanilla overlay: visible=" + sectionLayer_LightingOverlay.Visible + " " + text);
                     }
                     else
                     {
@@ -149,7 +90,7 @@ namespace AsAboveSoBelow
                             LayerSubMesh layerSubMesh2 = sectionLayer_Terrain.subMeshes[j];
                             if (layerSubMesh2.material == MatBases.ShadowMask)
                             {
-                                sb.AppendLine("  terrain ShadowMask submesh: verts=" + ((layerSubMesh2.mesh != null) ? layerSubMesh2.mesh.vertexCount : (-1)) + " disabled=" + layerSubMesh2.disabled + " finalized=" + layerSubMesh2.finalized + " mode=" + Patch_SectionLayer_Terrain_ABUnmaskShadows.SpaceMaskMode);
+                                sb.AppendLine("  terrain ShadowMask submesh: verts=" + ((layerSubMesh2.mesh != null) ? layerSubMesh2.mesh.vertexCount : (-1)) + " disabled=" + layerSubMesh2.disabled + " finalized=" + layerSubMesh2.finalized);
                             }
                         }
                     }
@@ -159,35 +100,6 @@ namespace AsAboveSoBelow
             {
                 sb.AppendLine("forensics threw: " + ex2);
             }
-        }
-
-        [DebugAction("As above", "AB2: bisect - vanilla lighting instead of ours", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleVanillaLighting()
-        {
-            bool flag = (Patch_LightingOverlay_ABSuppressOnBanded.LetVanillaDraw = !Patch_LightingOverlay_ABSuppressOnBanded.LetVanillaDraw);
-            ABV2Debug.DrawBelowLighting = !flag;
-            Messages.Message("AB2 bisect: " + (flag ? "VANILLA lighting overlay drawing, ours off" : "ours drawing, vanilla suppressed"), MessageTypeDefOf.TaskCompletion, historical: false);
-            Log.Warning("[As above, So below] AB2 bisect: " + (flag ? "VANILLA lighting overlay drawing, ours off" : "ours drawing, vanilla suppressed"));
-            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow();
-        }
-
-        [DebugAction("As above", "AB2: bisect - cut overlay over void", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleOverlayOverVoid()
-        {
-            SectionLayer_ABBelowLighting.VoidCut = !SectionLayer_ABBelowLighting.VoidCut;
-            string text = (SectionLayer_ABBelowLighting.VoidCut ? "CUT (void undimmed)" : "OFF (shipped rule: the void dims with the sky)");
-            Messages.Message("AB2 bisect: overlay over void " + text, MessageTypeDefOf.TaskCompletion, historical: false);
-            Log.Warning("[As above, So below] AB2 bisect: overlay over void " + text);
-            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow();
-        }
-
-        [DebugAction("As above", "AB2: bisect - zero below lighting colours", false, false, false, false, false, 0, false, allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleZeroBelowLightingColors()
-        {
-            SectionLayer_ABBelowLighting.ZeroColors = !SectionLayer_ABBelowLighting.ZeroColors;
-            Messages.Message("AB2 bisect: below lighting colours " + (SectionLayer_ABBelowLighting.ZeroColors ? "ALL ZERO" : "normal"), MessageTypeDefOf.TaskCompletion, historical: false);
-            Log.Warning("[As above, So below] AB2 bisect: below lighting colours " + (SectionLayer_ABBelowLighting.ZeroColors ? "ALL ZERO" : "normal"));
-            Find.CurrentMap?.mapDrawer?.RegenerateEverythingNow();
         }
 
         private static IntVec3 FindProbeCell(Map map, ABBandMap b)
@@ -680,7 +592,6 @@ namespace AsAboveSoBelow
             stringBuilder.Append("[As above, So below]").AppendLine(" V2 rock edge probe");
             ABBandMap aBBandMap = ABBands.CompOf(currentMap);
             bool flag = aBBandMap?.Banded ?? false;
-            TerrainDef aB_MountainTop = ABDefOf.AB_MountainTop;
             TerrainGrid terrainGrid = currentMap.terrainGrid;
             stringBuilder.Append("CELL ").Append(intVec);
             if (flag)
@@ -727,106 +638,52 @@ namespace AsAboveSoBelow
                 stringBuilder.AppendLine("  edifice=none");
             }
 
-            bool flag2 = SectionLayer_ABMountainCap.IsMassCell(currentMap, terrainGrid, aB_MountainTop, intVec);
             IntVec3 intVec2;
             if (edifice != null && (edifice.def.mineable || (edifice.def.building != null && edifice.def.building.isNaturalRock)))
             {
                 stringBuilder.AppendLine("  cap: wall cell, prints nothing (native sprite)");
             }
-            else if (!flag2)
+            else if (!SectionLayer_ABMountainCap.CapOn)
             {
-                stringBuilder.AppendLine("  cap: not a mass cell");
+                stringBuilder.AppendLine("  cap: off for this session (a rock graphic field it reads was not found; see the log)");
             }
-            else if (!flag || aBBandMap.BandOf(intVec) <= aBBandMap.surfaceBand || currentMap.fogGrid.IsFogged(intVec))
+            else if (!flag || !SectionLayer_ABMountainCap.CapSurfaceAt(currentMap, aBBandMap, intVec, out var surface))
             {
-                stringBuilder.AppendLine("  cap: not drawn here (surface/basement band, or fogged)");
+                stringBuilder.AppendLine("  cap: not drawn here (surface band, gutter, see-through, laid floor or built rooftop, or fogged)");
             }
             else
             {
-                int num2 = 0;
-                if (SectionLayer_ABMountainCap.Linked(currentMap, terrainGrid, aB_MountainTop, intVec + IntVec3.North))
+                int num2 = CapMask(currentMap, terrainGrid, intVec);
+                stringBuilder.Append("  cap: ").Append(surface).Append(" cell, terrain drawn by vanilla");
+                if (num2 == 15)
                 {
-                    num2 |= 1;
+                    stringBuilder.Append("; no drop beside it, so no edge tile (the rim's rock fade may reach in)");
                 }
-
-                if (SectionLayer_ABMountainCap.Linked(currentMap, terrainGrid, aB_MountainTop, intVec + IntVec3.East))
+                else if (SectionLayer_ABMountainCap.HasAtlasRock(currentMap, intVec))
                 {
-                    num2 |= 2;
-                }
-
-                if (SectionLayer_ABMountainCap.Linked(currentMap, terrainGrid, aB_MountainTop, intVec + IntVec3.South))
-                {
-                    num2 |= 4;
-                }
-
-                if (SectionLayer_ABMountainCap.Linked(currentMap, terrainGrid, aB_MountainTop, intVec + IntVec3.West))
-                {
-                    num2 |= 8;
-                }
-
-                bool flag3 = SectionLayer_ABMountainCap.LedgeRockTile && SectionLayer_ABMountainCap.LedgeInteriorTileFor(currentMap, aBBandMap, intVec) != null;
-                if (SectionLayer_ABMountainCap.LedgeRockTile)
-                {
-                    stringBuilder.Append("  cap: open mass cell, option 3: ").Append(flag3 ? ("atlas tile " + MaskText(num2) + " (no field)") : "rock has no atlas (variant mode): field kept").AppendLine();
+                    stringBuilder.Append("; atlas edge tile ").Append(MaskText(num2)).Append(" in ").Append(SectionLayer_ABMountainCap.CapRockAt(currentMap, intVec)?.defName ?? "null")
+                        .Append(", cleared under it (no solid coverage)");
                 }
                 else
                 {
-                    stringBuilder.Append("  cap: open mass cell, field + ").Append((num2 == 15) ? "NO atlas tile (mask 15, field alone)" : ("atlas tile " + MaskText(num2))).AppendLine();
+                    stringBuilder.Append(surface == SectionLayer_ABMountainCap.RimSurface.Mass ? "; variant rock sprite (no atlas)" : "; no lip (rock has no atlas)");
                 }
-
-                if ((flag && aBBandMap.LevelOf(intVec) > 0) & flag3)
-                {
-                    bool flag4 = SectionLayer_ABRockRootFill.TryPickLedgeGround(currentMap, aBBandMap, terrainGrid, aB_MountainTop, intVec, out var def, out var sample, out int drop);
-                    StringBuilder stringBuilder2 = stringBuilder.Append("  rootFill ledge: ground=");
-                    string value;
-                    if (!flag4)
-                    {
-                        value = "none (no unlinked neighbour, or nothing drawable)";
-                    }
-                    else
-                    {
-                        string defName = def.defName;
-                        intVec2 = sample;
-                        value = defName + " from " + intVec2.ToString() + (drop > 0 ? " (drop tone)" : "");
-                    }
-
-                    stringBuilder2.Append(value).AppendLine();
-                }
+                stringBuilder.AppendLine();
             }
 
             if ((edifice?.def.mineable ?? false) & flag)
             {
                 bool flag5 = SectionLayer_ABRockRootFill.IsExposedEdge(currentMap, aBBandMap, banded: true, currentMap.edificeGrid.InnerArray, currentMap.cellIndices, currentMap.roofGrid, intVec);
                 stringBuilder.Append("  rootFill: exposedEdge=").Append(flag5);
-                if (flag5 && aBBandMap.LevelOf(intVec) > 0 && terrainGrid.TerrainAt(intVec) == aB_MountainTop)
+                if (flag5 && aBBandMap.LevelOf(intVec) > 0 && ABRockTops.IsMountainTop(terrainGrid.TerrainAt(intVec)))
                 {
-                    bool flag6 = SectionLayer_ABRockRootFill.TryPickGround(currentMap, aBBandMap, terrainGrid, edifice, intVec, out var def2, out var sample2, out var tile, out int dropBelowRoot);
+                    bool flag6 = SectionLayer_ABRockRootFill.TryPickGround(currentMap, aBBandMap, terrainGrid, intVec, out var def2, out var sample2, out int dropBelowRoot);
                     StringBuilder stringBuilder3 = stringBuilder.Append(" ground=");
                     string value2;
                     if (flag6)
                     {
-                        if (!(tile != null))
-                        {
-                            string defName2 = def2.defName;
-                            string text;
-                            if (!sample2.IsValid)
-                            {
-                                text = " (rock's own rough stone)";
-                            }
-                            else
-                            {
-                                intVec2 = sample2;
-                                text = " from " + intVec2.ToString();
-                            }
-
-                            value2 = defName2 + text + (dropBelowRoot > 0 ? " (drop tone)" : "");
-                        }
-                        else
-                        {
-                            string name = tile.name;
-                            intVec2 = sample2;
-                            value2 = "ledge rock tile " + name + " from " + intVec2.ToString();
-                        }
+                        value2 = def2.defName + (sample2.IsValid ? " from " + sample2.ToString() : " (fogged sample: clean, unpainted)")
+                            + (dropBelowRoot > 0 ? " (drop tone)" : "");
                     }
                     else
                     {
@@ -851,7 +708,7 @@ namespace AsAboveSoBelow
                 for (int i = -1; i <= 1; i++)
                 {
                     IntVec3 n = intVec + new IntVec3(i, 0, num3);
-                    stringBuilder.Append(CellCode(currentMap, terrainGrid, aB_MountainTop, n)).Append(' ');
+                    stringBuilder.Append(CellCode(currentMap, terrainGrid, n)).Append(' ');
                 }
 
                 stringBuilder.AppendLine();
@@ -871,7 +728,7 @@ namespace AsAboveSoBelow
 
                     TerrainDef terrainDef = terrainGrid.TerrainAt(intVec3);
                     Building edifice2 = intVec3.GetEdifice(currentMap);
-                    stringBuilder.Append("    -").Append(j).Append(' ').Append(intVec3).Append(" level=").Append(aBBandMap.LevelOf(intVec3)).Append(" terrain=").Append(terrainDef?.defName ?? "null").Append(" edifice=").Append(edifice2?.def.defName ?? "none").Append(" fogged=").Append(currentMap.fogGrid.IsFogged(intVec3)).Append(" mass=").Append(SectionLayer_ABMountainCap.IsMassCell(currentMap, terrainGrid, aB_MountainTop, intVec3)).Append(" capMask=").Append(MaskText(CapMask(currentMap, terrainGrid, aB_MountainTop, intVec3))).Append(" massMask=").Append(MaskText(SectionLayer_ABMountainCap.MassMaskForProbe(currentMap, intVec3))).AppendLine();
+                    stringBuilder.Append("    -").Append(j).Append(' ').Append(intVec3).Append(" level=").Append(aBBandMap.LevelOf(intVec3)).Append(" terrain=").Append(terrainDef?.defName ?? "null").Append(" edifice=").Append(edifice2?.def.defName ?? "none").Append(" fogged=").Append(currentMap.fogGrid.IsFogged(intVec3)).Append(" mass=").Append(SectionLayer_ABMountainCap.IsMassCell(currentMap, terrainGrid, intVec3)).Append(" capMask=").Append(MaskText(CapMask(currentMap, terrainGrid, intVec3))).AppendLine();
                     if (!ABBands.ShowsBelow(terrainDef))
                     {
                         break;
@@ -879,31 +736,31 @@ namespace AsAboveSoBelow
                 }
             }
 
-            stringBuilder.Append("  flags: ledgeRockTile=").Append(SectionLayer_ABMountainCap.LedgeRockTile).Append(" cornerFillers=").Append(SectionLayer_ABMountainCap.CornerFillersEnabled).Append(" stoneBorder=").Append(SectionLayer_ABMountainCap.StoneBorderRule).Append(" southStretch=").Append(SectionLayer_ABMountainCap.SouthFillerStretch).Append(" massFieldFade=").Append(SectionLayer_ABMountainCap.MassFieldFadeEnabled).Append(" rockRootFill=").Append(SectionLayer_ABRockRootFill.Enabled).AppendLine();
+            stringBuilder.Append("  flags: rockRootFill=").Append(SectionLayer_ABRockRootFill.Enabled).AppendLine();
             Log.Warning(stringBuilder.ToString());
             intVec2 = intVec;
             Messages.Message("AB2: rock edge probe logged " + intVec2.ToString(), MessageTypeDefOf.TaskCompletion, historical: false);
         }
 
-        private static int CapMask(Map map, TerrainGrid grid, TerrainDef cap, IntVec3 c)
+        private static int CapMask(Map map, TerrainGrid grid, IntVec3 c)
         {
             int num = 0;
-            if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.North))
+            if (SectionLayer_ABMountainCap.Linked(map, c + IntVec3.North))
             {
                 num |= 1;
             }
 
-            if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.East))
+            if (SectionLayer_ABMountainCap.Linked(map, c + IntVec3.East))
             {
                 num |= 2;
             }
 
-            if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.South))
+            if (SectionLayer_ABMountainCap.Linked(map, c + IntVec3.South))
             {
                 num |= 4;
             }
 
-            if (SectionLayer_ABMountainCap.Linked(map, grid, cap, c + IntVec3.West))
+            if (SectionLayer_ABMountainCap.Linked(map, c + IntVec3.West))
             {
                 num |= 8;
             }
@@ -916,7 +773,7 @@ namespace AsAboveSoBelow
             return mask + " (" + (((mask & 1) != 0) ? "N" : "") + (((mask & 2) != 0) ? "E" : "") + (((mask & 4) != 0) ? "S" : "") + (((mask & 8) != 0) ? "W" : "") + ")";
         }
 
-        private static string CellCode(Map map, TerrainGrid grid, TerrainDef cap, IntVec3 n)
+        private static string CellCode(Map map, TerrainGrid grid, IntVec3 n)
         {
             if (!n.InBounds(map))
             {
@@ -930,7 +787,7 @@ namespace AsAboveSoBelow
             {
                 text = "W";
             }
-            else if (terrainDef == cap)
+            else if (ABRockTops.IsMountainTop(terrainDef))
             {
                 text = "L";
             }
@@ -969,7 +826,7 @@ namespace AsAboveSoBelow
                 {
                     if (selectedObject is Thing { Spawned: not false } thing)
                     {
-                        bool flag = ABBelowSelectionDraw.TryLocalize(currentMap, thing.DrawPos, out var localized2);
+                        bool flag = ABBelowOverlays.TryLocalizeToView(currentMap, thing.DrawPos, out var localized2);
                         Patch_SelectionBrackets_ABBelow.Calc(array, thing, thing.DrawPos, thing.RotatedSize.ToVector2(), selectTimes, Vector2.one, 1f, 1f);
                         stringBuilder.Append("\n  selected ").Append(thing.LabelShort).Append(" at ").Append(thing.Position).Append(" band ").Append(ABBands.CompOf(currentMap)?.BandOf(thing.Position)).Append(", DrawPos ").Append(thing.DrawPos).Append(", TryLocalize ").Append(flag ? ("-> " + localized2) : "no").Append(", bracket[0] ").Append(array[0]).Append(Find.CameraDriver.CurrentViewRect.Contains(array[0].ToIntVec3()) ? " (in view)" : " (OUT OF VIEW)");
                     }

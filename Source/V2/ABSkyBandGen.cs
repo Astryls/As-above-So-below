@@ -23,21 +23,22 @@ namespace AsAboveSoBelow
     ///              stays KindLedge so the rock face below still renders
     ///     rock  -> KindLedge within a wandering terrace width, KindWall behind it
     ///
-    /// THE LEDGE BAND IS >= 1 CELL BY CONSTRUCTION (option A's requirement, and it holds
-    /// without a special case): a plateau cell requires edgeDist >= 2, and TerraceWidth()
-    /// never returns less than 1, so no plateau or wall cell can ever touch a non-mass
-    /// cell - there is always at least one ledge cell between the mass interior and the
-    /// drop. The renderer leans on this: the rim is what carries the silhouette lip and
-    /// the cliff face.
+    /// THE LEDGE RING. A plateau cell needs edgeDist >= 2 and a wall cell needs edgeDist
+    /// greater than TerraceWidth(), which is at least 1. So when Classify returns, at least
+    /// one ledge cell lies between every plateau or wall cell and any non-mass cell inside
+    /// the band rect. Ledge cells are AB_MountainTop, and the cap renderer draws the rim lip
+    /// and cliff face on them.
     ///
-    /// Terrain then follows V1 exactly: ledge = mountain-top lip, wall = mineable rock
-    /// under thick roof (deep interior fogged like an unexplored vanilla mountain),
-    /// plateau = stone/gravel/soil by noise. Outside the mass: constructed roof below ->
-    /// rooftop, natural roof below -> mountain cap, nothing below -> open air (which is
-    /// what SectionLayer_ABBelowV2 renders the level below through).
+    /// Only Classify guarantees this; nothing later enforces it:
+    ///   - edgeDist is measured inside the band rect, so a plateau or wall cell can sit on
+    ///     the rect's first or last row, next to the gutter;
+    ///   - band dressing painted biome patch terrain over ledge cells until
+    ///     ABBandScope.AllowTerrainWrite and ABBandBiomeTerrain.PaintBand began refusing
+    ///     writes over AB_MountainTop and rooftops (#88);
+    ///   - in play, mining, laid floors and ABSkySync can still change rim cells.
     ///
-    /// NOT PORTED from V1: outcrop mounts and hidden-valley breaching. Both are additive
-    /// polish on top of this classification and can be layered in later.
+    /// Outside the mass, the roof below takes precedence. Unroofed cells use
+    /// the same edifice and projection rules as live sky sync.
     /// </summary>
     internal static class ABSkyBandGen
     {
@@ -176,12 +177,13 @@ namespace AsAboveSoBelow
                     switch (array6[num13])
                     {
                         case 1:
-                            terrainGrid.SetTerrain(intVec3, ABDefOf.AB_MountainTop);
+                            terrainGrid.SetTerrain(intVec3, ABRockTops.MountainTopOf(TopRock(map, intVec3, slot, rocks, noises)));
                             continue;
                         case 2:
                         {
+                            // A wall cell's top is the wall's own rock.
                             ThingDef def = rocks[ABRockGen.PickIndex(noises, intVec3)];
-                            terrainGrid.SetTerrain(intVec3, ABDefOf.AB_MountainTop);
+                            terrainGrid.SetTerrain(intVec3, ABRockTops.MountainTopOf(def));
                             GenSpawn.Spawn(def, intVec3, map);
                             roofGrid.SetRoof(intVec3, RoofDefOf.RoofRockThick);
                             list.Add(intVec3);
@@ -229,19 +231,21 @@ namespace AsAboveSoBelow
                     RoofDef roofDef2 = (intVec4.InBounds(map) ? roofGrid.RoofAt(intVec4) : null);
                     if (array4 != null && array4[num13])
                     {
-                        terrainGrid.SetTerrain(intVec3, ABDefOf.AB_RoofSurface);
+                        // Same kind as live sync: thin rock keeps its own rooftop next to a structure.
+                        terrainGrid.SetTerrain(intVec3, ABBands.RooftopFor(roofDef2, TopRockIfThin(map, intVec3, slot, roofDef2, rocks, noises)));
                     }
                     else if (ABSkySync.IsRooftopRoof(roofDef2))
                     {
-                        terrainGrid.SetTerrain(intVec3, ABOrbitRules.ProjectsUpperLevel(map, intVec4) ? ABDefOf.AB_RoofSurface : aB_OpenAir);
+                        terrainGrid.SetTerrain(intVec3, ABOrbitRules.ProjectsUpperLevel(map, intVec4)
+                            ? ABBands.RooftopFor(roofDef2, TopRockIfThin(map, intVec3, slot, roofDef2, rocks, noises)) : aB_OpenAir);
                     }
                     else if (roofDef2 != null)
                     {
-                        terrainGrid.SetTerrain(intVec3, ABDefOf.AB_MountainTop);
+                        terrainGrid.SetTerrain(intVec3, ABRockTops.MountainTopOf(TopRock(map, intVec3, slot, rocks, noises)));
                     }
                     else
                     {
-                        terrainGrid.SetTerrain(intVec3, aB_OpenAir);
+                        terrainGrid.SetTerrain(intVec3, ABSkySync.UnroofedTerrain(map, intVec4));
                     }
                 }
             }
@@ -274,6 +278,20 @@ namespace AsAboveSoBelow
             {
                 SeedFlora(map, list3, settings, edgeDistOut, cellRect, width);
             }
+        }
+
+        /// <summary>The rock of a top written at generation: the rock in the column below,
+        /// else the band's own rock pick for the cell (the rock its walls there would be).</summary>
+        private static ThingDef TopRock(Map map, IntVec3 cell, int slot, List<ThingDef> rocks, List<Perlin> noises)
+        {
+            return ABRockTops.RockBelow(map, new IntVec3(cell.x, 0, cell.z - slot))
+                ?? rocks[ABRockGen.PickIndex(noises, cell)];
+        }
+
+        private static ThingDef TopRockIfThin(Map map, IntVec3 cell, int slot, RoofDef roofBelow,
+            List<ThingDef> rocks, List<Perlin> noises)
+        {
+            return roofBelow == RoofDefOf.RoofRockThin ? TopRock(map, cell, slot, rocks, noises) : null;
         }
 
         /// <summary>No tarn water within this many cells of a drop. The user's rule -

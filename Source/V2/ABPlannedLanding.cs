@@ -440,8 +440,9 @@ namespace AsAboveSoBelow
                     }
                 }
             }
-            // Keep markers that are exactly right; replace any other (a marker of the wrong size or place - e.g.
-            // the per-cell 1x1 markers an earlier build of this change saved - or the wrong rotation).
+            // Keep markers that are exactly right; replace any other: a marker of the wrong size or place (e.g.
+            // 1x1 fallback markers once a sized def exists, or markers left from before the plan moved) or of
+            // the wrong rotation.
             List<PlannedLanding> existing = MarkersOf(source);
             if (existing != null)
             {
@@ -585,8 +586,8 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>After load: drop markers whose source is gone, and give link plans from saves made before
-        /// markers existed their markers - only where the plan's landing passes the normal (explored-cells)
+        /// <summary>After load: drop markers whose source is gone, and reconcile each link plan's markers. A plan
+        /// that lost all of its markers gets them back only where its landing passes the normal (explored-cells)
         /// preflight, as placement would have required.</summary>
         public override void FinalizeInit()
         {

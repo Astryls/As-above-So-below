@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using RimWorld;
 using UnityEngine;
 using Verse;
+using Verse.Profile;
 
 namespace AsAboveSoBelow
 {
@@ -38,6 +40,10 @@ namespace AsAboveSoBelow
 
         /// <summary>Which band index is the surface (level 0).</summary>
         public int surfaceBand;
+
+        /// <summary>ABRockTops.DefaultRock's cache. Not saved: it is worked out again from the
+        /// world tile.</summary>
+        internal ThingDef defaultTopRock;
 
         /// <summary>
         /// THE COLONY'S OWN CLIMATE, copied from the settings at generation and scribed.
@@ -123,7 +129,7 @@ namespace AsAboveSoBelow
         // ---- below-view fog gate (session-only, never scribed) --------------------
         //
         // Per-band verdict: does this band contain ANY unfogged cell? Every per-frame
-        // below pass (pawns, realtime things, thing overlays, forbidden markers)
+        // below pass (pawns, realtime things, thing overlays)
         // rejects fogged cells per thing, so when every band below the view is fully
         // fogged those whole-map walks provably produce nothing - the gate skips them
         // outright. Maintained EVENT-DRIVEN, zero Harmony: 1.6 raises
@@ -368,27 +374,6 @@ namespace AsAboveSoBelow
             // that regions moved. See the banner in ABBandComponents.
             ABBandComponents.Register(map);
 
-            // REPAIR THE SKY BAND BEFORE ANYTHING LOOKS AT IT.
-            //
-            // Placed here rather than in a load hook because this is the first point at
-            // which the damage for THIS load has already happened: Map.FinalizeLoading
-            // respawns every building first, and every one of those re-registers with the
-            // edifice grid and re-fires ABSkySync (see the load note in that file). Running
-            // earlier would repair a map that is about to be broken again.
-            //
-            // Map.FinalizeInit calls components LAST, after RebuildAllRegionsAndRooms, so
-            // the AB_WallTop -> AB_MountainTop rows change passability after the region
-            // build - TerrainGrid.SetTerrain's own change effects handle that incrementally,
-            // and the queued RegenerateEverythingNow still runs after this.
-            try
-            {
-                ABSkySync.RepairAfterLoad(map, this);
-            }
-            catch (System.Exception e)
-            {
-                Log.Error(ABLog.Tag + " V2: sky-sync repair threw (map left as-is): " + e);
-            }
-
             ABPollutionCount.ClearPollutionFromInvalidTerrain(map);
             ABGLBiomeGridSync.Sync(map, this, "finalize-init");
 
@@ -555,14 +540,26 @@ namespace AsAboveSoBelow
             ABNativePortals.Invalidate(map);
         }
 
-        /// <summary>Drop the per-band biome memo so an abandoned map is not pinned alive by
-        /// it (and can never be answered from a stale component).</summary>
         public override void MapRemoved()
         {
             base.MapRemoved();
-            Patch_MixedBiome_ABBandBiomeAt.Forget();
-            ABBands.ForgetMemo();
-            ABBelowForeignLayers.ReleaseAll(map);
+            ForgetMap(map);
+        }
+
+        // A null map means the whole game is being discarded.
+        internal static void ForgetMap(Map map)
+        {
+            ABBands.ForgetMap(map);
+            Patch_MixedBiome_ABBandBiomeAt.ForgetMap(map);
+            ABAirSpawnGuard.ForgetWindow(map);
+            ABBandedGeneration.ForgetDiagnostic(map);
+            ABDesignatorClamp.ForgetMap(map);
+            ProgressRendererCompat.ForgetMap(map);
+            Patch_SunShadows_ABStackedRect.Forget(map);
+            ABStackedReach.Forget(map);
+            ABStackedCull.ForgetExtentOwner(map);
+            ABRangeOverlay.ForgetMap(map);
+            ABWormholePather.ForgetMap(map);
         }
 
         public override void ExposeData()
@@ -598,5 +595,12 @@ namespace AsAboveSoBelow
                 openedBands = new List<int>();
             }
         }
+    }
+
+    // Menu and load clear all maps without calling MapRemoved.
+    [HarmonyPatch(typeof(MemoryUtility), nameof(MemoryUtility.ClearAllMapsAndWorld))]
+    internal static class Patch_MemoryUtility_ABForgetMaps
+    {
+        private static void Prefix() => ABBandMap.ForgetMap(null);
     }
 }

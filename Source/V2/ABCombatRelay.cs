@@ -35,7 +35,7 @@ namespace AsAboveSoBelow
     /// cell is open air the whole way to the viewed band - ABShaft.ColumnOpen, the same
     /// predicate the ballistics use, one copy (§14). Over a wide gap that is the full flight
     /// in real time; where the ceiling is solid the round is hidden, which is true. Roofs
-    /// come free: a roof on a lower level writes AB_RoofSurface into the band above it, so
+    /// come free: a roof on a lower level writes a rooftop terrain into the band above it, so
     /// the open-air test already refuses to see through them.
     ///
     /// (The first version drew case C only within the opening's mouth, on the argument that
@@ -49,11 +49,8 @@ namespace AsAboveSoBelow
     /// else's coming in. From below that is "you are taking fire through that hole", which a
     /// tracer alone would not say.
     ///
-    /// ⚠ THIS FILE ALSO OWNS EVERY CROSS-BAND PROJECTILE'S DRAW, INCLUDING CASE A. The
-    /// see-below realtime pass is single-band by construction (§5's documented last corner),
-    /// so a shot two levels down was invisible from the top anyway. Handing all four cases
-    /// to one owner is what stops the two passes double-drawing - see the exclusion in
-    /// ABBelowDynamicDraw.DrawBelowRealtimeThings.
+    /// A round on a level below the view (case A) is drawn by that floor's stacked pass, so
+    /// this file draws only rounds above the view.
     /// </summary>
     [StaticConstructorOnStartup]
     public static class ABCombatRelay
@@ -334,7 +331,7 @@ namespace AsAboveSoBelow
         }
 
         [ThreadStatic]
-        private static HashSet<Thing> drawnThisPass;
+        private static Stack<HashSet<Thing>> freeDrawSets;
 
         /// <summary>
         /// ⚠ COMBAT EXTENDED ROUNDS ABOVE THE VIEWED BAND ARE FOUND, NOT REMEMBERED. Any CE
@@ -344,7 +341,7 @@ namespace AsAboveSoBelow
         /// only), so they are picked up here each frame from the map's projectile list and
         /// drawn through the same open-column rule as registered rounds.
         /// </summary>
-        private static void DrawUnregisteredAbove(Map map, ABBandMap bands, int viewBand)
+        private static void DrawUnregisteredAbove(Map map, ABBandMap bands, int viewBand, HashSet<Thing> drawnThisPass)
         {
             Type ce = ABCECompat.ProjectileCE;
             if (ce == null || viewBand >= bands.bandCount - 1)
@@ -402,12 +399,32 @@ namespace AsAboveSoBelow
 
         private static void DrawProjectiles(Map map, ABBandMap bands, int viewBand)
         {
-            (drawnThisPass ?? (drawnThisPass = new HashSet<Thing>())).Clear();
             if (!live.TryGetValue(map, out List<Live> list) || list.Count == 0)
             {
-                DrawUnregisteredAbove(map, bands, viewBand);
+                DrawUnregisteredAbove(map, bands, viewBand, null);
                 return;
             }
+
+            // A nested draw needs its own set. Keep ours through the second pass, then
+            // drop the projectiles here, on the drawing thread, even if a draw throws.
+            var pool = freeDrawSets ??= new Stack<HashSet<Thing>>();
+            if (!pool.TryPop(out var drawn))
+                drawn = new HashSet<Thing>();
+            try
+            {
+                DrawRegistered(map, bands, viewBand, list, drawn);
+                DrawUnregisteredAbove(map, bands, viewBand, drawn);
+            }
+            finally
+            {
+                drawn.Clear();
+                pool.Push(drawn);
+            }
+        }
+
+        private static void DrawRegistered(Map map, ABBandMap bands, int viewBand,
+            List<Live> list, HashSet<Thing> drawnThisPass)
+        {
             int slot = bands.Slot;
             for (int i = list.Count - 1; i >= 0; i--)
             {
@@ -460,26 +477,8 @@ namespace AsAboveSoBelow
                         continue;
                     }
 
-                    // CASE A: the round is on a level below the one being watched. Draw it
-                    // through the column, using the SHARED descent rule so it appears exactly
-                    // where the floor below is actually visible - and for any depth, not just
-                    // one band.
-                    IntVec3 projCell = e.proj.Position;
-                    IntVec3 above = bands.Translate(projCell, viewBand);
-                    if (!above.InBounds(map) || bands.InGutter(above))
-                    {
-                        continue;
-                    }
-                    if (!ABBands.TryResolveVisibleBelow(map, bands, above, out IntVec3 seen,
-                            out int drop))
-                    {
-                        continue;
-                    }
-                    if (bands.BandOf(seen) != e.band)
-                    {
-                        continue; // something opaque between us and it
-                    }
-                    DrawAt(e.proj, new Vector3(loc.x, loc.y, loc.z + drop));
+                    // CASE A: the round is on a level below the one being watched. Its own
+                    // floor's stacked pass draws it.
                 }
                 catch (Exception ex)
                 {
@@ -488,13 +487,11 @@ namespace AsAboveSoBelow
                     list.RemoveAt(i);
                 }
             }
-            DrawUnregisteredAbove(map, bands, viewBand);
         }
 
-        /// <summary>All three phases, for the reason spelled out in
-        /// ABBelowDynamicDraw.DrawBelowRealtimeThings: a thing culled from the camera's view
-        /// rect never gets EnsureInitialized or ParallelPreDraw from vanilla, yet its cached
-        /// render results stay flagged valid, so skipping a phase is how it draws stale.</summary>
+        /// <summary>All three phases: a thing culled from the camera's view rect never gets
+        /// EnsureInitialized or ParallelPreDraw from vanilla, yet its cached render results
+        /// stay flagged valid, so skipping a phase is how it draws stale.</summary>
         private static void DrawAt(Thing t, Vector3 loc)
         {
             t.DynamicDrawPhaseAt(DrawPhase.EnsureInitialized, loc);
@@ -556,8 +553,8 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Runs after the see-below dynamic pass, so a relayed round composes over the level
-    /// below rather than under it.
+    /// Draws the relayed rounds and opening markers after the viewed floor's dynamic things.
+    /// Skipped inside a lower floor's stacked pass.
     /// </summary>
     [HarmonyPatch(typeof(DynamicDrawManager), nameof(DynamicDrawManager.DrawDynamicThings))]
     public static class Patch_DynamicDrawManager_ABCombatRelay
@@ -565,11 +562,15 @@ namespace AsAboveSoBelow
         private static readonly AccessTools.FieldRef<DynamicDrawManager, Map> MapRef =
             AccessTools.FieldRefAccess<DynamicDrawManager, Map>("map");
 
-        /// <summary>Priority below the below-pawn postfix so the ordering above is real and
-        /// not incidental. Harmony orders same-target postfixes by priority, not by file.</summary>
+        /// <summary>Nothing in this mod depends on the low priority since the copy system's
+        /// below-pawn postfix went away.</summary>
         [HarmonyPriority(Priority.Low)]
         private static void Postfix(DynamicDrawManager __instance)
         {
+            if (ABStacked.InBandPass)
+            {
+                return;
+            }
             try
             {
                 ABCombatRelay.Draw(MapRef(__instance));

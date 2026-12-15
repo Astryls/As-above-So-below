@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test only (Tests/StackedRender.cs): copy this file into Defs/Misc and the .glsl files into 1.7/Shaders of the mod folder under test. Never ship them. -->
+<Defs>
+  <ShaderDef><defName>ReviewOpaque</defName><shaderProgram><fragmentShaderFileName>ReviewOpaque.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>2910</renderQueue></shaderProgram></ShaderDef>
+  <ShaderDef><defName>StackedGrab1</defName><shaderProgram><fragmentShaderFileName>StackedGrab1.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3201</renderQueue><sceneGrab><name>StackedGrab1</name><queue>3201</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef><defName>StackedGrab2</defName><shaderProgram><fragmentShaderFileName>StackedGrab2.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3202</renderQueue><sceneGrab><name>StackedGrab2</name><queue>3202</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef><defName>StackedGrab3</defName><shaderProgram><fragmentShaderFileName>StackedGrab3.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3203</renderQueue><sceneGrab><name>StackedGrab3</name><queue>3203</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef>
+    <defName>StackedGrabTied</defName>
+    <shaderProgram>
+      <vertexShaderFileName>Transparent.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>StackedGrabTied.frag.glsl</fragmentShaderFileName>
+      <useTexture>false</useTexture>
+      <transparent>true</transparent>
+      <depthTest>false</depthTest>
+      <depthWrite>false</depthWrite>
+      <cullMode>None</cullMode>
+      <renderQueue>3201</renderQueue>
+      <sceneGrab><name>StackedGrabTied</name><queue>3201</queue></sceneGrab>
+    </shaderProgram>
+  </ShaderDef>
+  <ShaderDef><defName>StackedGrab4</defName><shaderProgram><fragmentShaderFileName>StackedGrab4.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3204</renderQueue><sceneGrab><name>StackedGrab4</name><queue>3204</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef><defName>StackedGrab5</defName><shaderProgram><fragmentShaderFileName>StackedGrab5.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3205</renderQueue><sceneGrab><name>StackedGrab5</name><queue>3205</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef><defName>StackedGrab6</defName><shaderProgram><fragmentShaderFileName>StackedGrab6.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3206</renderQueue><sceneGrab><name>StackedGrab6</name><queue>3206</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef><defName>StackedGrab7</defName><shaderProgram><fragmentShaderFileName>StackedGrab7.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3207</renderQueue><sceneGrab><name>StackedGrab7</name><queue>3207</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef><defName>StackedGrab8</defName><shaderProgram><fragmentShaderFileName>StackedGrab8.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3208</renderQueue><sceneGrab><name>StackedGrab8</name><queue>3208</queue></sceneGrab></shaderProgram></ShaderDef>
+  <ShaderDef><defName>StackedGrab9</defName><shaderProgram><fragmentShaderFileName>StackedGrab9.frag.glsl</fragmentShaderFileName><useTexture>false</useTexture><transparent>true</transparent><depthTest>false</depthTest><depthWrite>false</depthWrite><cullMode>None</cullMode><renderQueue>3209</renderQueue><sceneGrab><name>StackedGrab9</name><queue>3209</queue></sceneGrab></shaderProgram></ShaderDef>
+  <!-- Large sprites drawn away from their cell (#171): printed into their section's mesh (one from two sections away) or drawn each frame. -->
+  <ThingDef Name="StackedBigBase" Abstract="True">
+    <thingClass>Building</thingClass>
+    <category>Building</category>
+    <altitudeLayer>Building</altitudeLayer>
+    <useHitPoints>false</useHitPoints>
+    <selectable>true</selectable>
+    <rotatable>false</rotatable>
+    <statBases><MaxHitPoints>100</MaxHitPoints></statBases>
+    <building><isEdifice>false</isEdifice></building>
+    <graphicData>
+      <texPath>Things/Item/Equipment/WeaponMelee/Mace</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+      <drawSize>(4,4)</drawSize>
+    </graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedBigBase">
+    <defName>StackedBigPrinted</defName>
+    <label>big printed test sprite</label>
+    <drawerType>MapMeshOnly</drawerType>
+    <graphicData><drawOffset>(5,0,0)</drawOffset></graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedBigBase">
+    <defName>StackedBigDynamic</defName>
+    <label>big dynamic test sprite</label>
+    <drawerType>RealtimeOnly</drawerType>
+    <graphicData><drawOffset>(0,0,6)</drawOffset></graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedBigBase">
+    <defName>StackedBigFar</defName>
+    <label>big far test sprite</label>
+    <drawerType>MapMeshOnly</drawerType>
+    <graphicData><drawOffset>(-24,0,0)</drawOffset></graphicData>
+  </ThingDef>
+  <!-- Dynamic camera controls. The root can be outside the view even when the art is visible. -->
+  <ThingDef Name="StackedCameraBase" ParentName="StackedBigBase" Abstract="True">
+    <drawerType>RealtimeOnly</drawerType>
+    <rotatable>true</rotatable>
+    <graphicData>
+      <texPath>Things/Item/Artifact/PsychicSoothePulser</texPath>
+      <drawSize>(1,1)</drawSize>
+    </graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedCameraBase">
+    <defName>StackedCameraWide</defName>
+    <label>wide camera test sprite</label>
+    <graphicData><drawSize>(17,3)</drawSize></graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedCameraBase">
+    <defName>StackedCameraLong</defName>
+    <label>offset camera test sprite</label>
+    <graphicData><drawOffset>(11,0,0)</drawOffset></graphicData>
+  </ThingDef>
+  <ThingDef ParentName="StackedCameraBase">
+    <defName>StackedCameraAlways</defName>
+    <label>offscreen camera test sprite</label>
+    <drawOffscreen>true</drawOffscreen>
+    <graphicData><drawOffset>(11,0,0)</drawOffset></graphicData>
+  </ThingDef>
+  <ThingDef ParentName="MoteBase">
+    <defName>StackedCameraMote</defName>
+    <thingClass>MoteThrown</thingClass>
+    <altitudeLayer>MoteOverhead</altitudeLayer>
+    <mote><fadeInTime>0</fadeInTime><solidTime>600</solidTime><fadeOutTime>1</fadeOutTime></mote>
+    <graphicData>
+      <texPath>Things/Item/Artifact/PsychicSoothePulser</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+      <shaderType>Transparent</shaderType>
+      <drawSize>(1,1)</drawSize>
+      <drawOffset>(8,0,0)</drawOffset>
+    </graphicData>
+  </ThingDef>
+</Defs>

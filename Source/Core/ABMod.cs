@@ -18,6 +18,7 @@ namespace AsAboveSoBelow
             // Before defs load (HarmonyBoot runs only after startup): the planned-landing defs for each landing
             // size are generated alongside vanilla's implied defs.
             ABPlannedLandingDefs.Register();
+            ABRockTopsBoot.Register();
         }
 
         public override string SettingsCategory() => "As above, So below";
@@ -27,15 +28,6 @@ namespace AsAboveSoBelow
             Settings.DoWindowContents(inRect);
         }
 
-        /// <summary>
-        /// Rebake the map mesh when a setting that lives in VERTICES changed.
-        ///
-        /// The depth falloff is baked at print time (that is the whole reason it is free
-        /// per frame), so the running map keeps drawing the old scale until its sections
-        /// regenerate. Doing it here rather than in the slider means one regeneration when
-        /// the window closes instead of one per frame of a drag - RegenerateEverythingNow
-        /// rebuilds every section of a map that may be seven levels tall.
-        /// </summary>
         public override void WriteSettings()
         {
             base.WriteSettings();
@@ -43,24 +35,7 @@ namespace AsAboveSoBelow
             // temperature patch has to do - converge its applied/idle state now rather
             // than waiting for the next sweep.
             ABPatchLifecycle.Recheck("write-settings");
-            if (!ABSettings.ConsumeBakedVisualDirty()
-                || Current.ProgramState != ProgramState.Playing)
-            {
-                return;
-            }
-            try
-            {
-                Map map = Find.CurrentMap;
-                if (map?.mapDrawer != null)
-                {
-                    map.mapDrawer.RegenerateEverythingNow();
-                }
-            }
-            catch (System.Exception e)
-            {
-                Log.Warning(ABLog.Tag + " could not rebake the map mesh after a visual"
-                    + " setting change (it will refresh as sections dirty): " + e.Message);
-            }
+            ABStacked.Invalidate();
         }
     }
 

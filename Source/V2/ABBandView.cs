@@ -424,8 +424,22 @@ namespace AsAboveSoBelow
             cachedFrame = -1;
         }
 
+        internal static void PinExport(CellRect band)
+        {
+            cachedFrame = Time.frameCount;
+            cachedActive = true;
+            cachedLo = band.minZ;
+            cachedHi = band.maxZ;
+        }
+
         private static void Postfix(ref CellRect __result)
         {
+            if (ABStacked.InBandPass)
+            {
+                // Stacked rendering: a lower floor's draw calls see that floor's area.
+                __result = ABStacked.PassRect;
+                return;
+            }
             try
             {
                 if (cachedFrame != Time.frameCount)
@@ -508,12 +522,8 @@ namespace AsAboveSoBelow
         {
             try
             {
-                // Not while loading. The camera updates every frame throughout a load, and
-                // Map.ExposeData runs ConstructComponents() FIRST - so this per-frame path
-                // can reach a half-built ABBandMap whose bandCount already passes the Banded
-                // check while the state RectOfBand reads is not wired yet (observed: NRE in
-                // RectOfBand during load-in). Same rule CompOf uses for its cache, one layer
-                // out.
+                // The camera updates every frame, also while a save is read or written,
+                // when the band component may be only partly loaded.
                 if (Current.ProgramState != ProgramState.Playing
                     || Scribe.mode != LoadSaveMode.Inactive
                     || !ABGuard.On(ABGuard.Camera))
@@ -521,7 +531,11 @@ namespace AsAboveSoBelow
                     return;
                 }
                 Map map = Find.CurrentMap;
-                if (map == null || !ABBandView.TryBandBounds(map, out float minZ, out float maxZ))
+                // Loading a save from a running game disposes the old maps at once, then
+                // MemoryUtility.ClearAllMapsAndWorld nulls their fields (map.info among them,
+                // which Map.Size reads) on the loading thread before it drops them from the
+                // list. Until then the old map is still the current one.
+                if (map == null || map.Disposed || !ABBandView.TryBandBounds(map, out float minZ, out float maxZ))
                 {
                     return;
                 }

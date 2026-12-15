@@ -51,18 +51,6 @@ namespace AsAboveSoBelow
             Messages.Message("AB2: band info written to log.", MessageTypeDefOf.TaskCompletion, false);
         }
 
-        /// <summary>Per-pawn verdict from ONE below-pawn draw pass: drawn, or skipped and
-        /// why. Run it from the band ABOVE the pawn you cannot see - if the pawn is listed
-        /// DRAW then the masking is fine and the problem is draw order or altitude; if it is
-        /// listed SKIP the reason names the filter that rejected it.</summary>
-        [DebugAction("As above", "AB2: below pawn report", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2BelowPawnReport()
-        {
-            ABBelowDynamicDraw.ReportNextPass = true;
-            Messages.Message("AB2: below pawn report armed for the next frame - see log.",
-                MessageTypeDefOf.TaskCompletion, false);
-        }
-
         /// <summary>Point-in-time view of every in-flight transit. Use when pawns or animals
         /// look stuck at a stairwell: an ageing record whose distToNear is not shrinking is a
         /// stuck pawn, a young record with a large distance is one still walking.</summary>
@@ -94,74 +82,6 @@ namespace AsAboveSoBelow
             Messages.Message("AB2: combat logging " + (ABV2Debug.LogCombat ? "ON" : "OFF") + ".",
                 MessageTypeDefOf.TaskCompletion, false);
             Log.Warning(ABLog.Tag + " combat logging " + (ABV2Debug.LogCombat ? "ON" : "OFF"));
-        }
-
-        /// <summary>A/B for the retracting rock field. OFF = the historical full-cell opaque
-        /// quad, which squares off the mass silhouette past its own black outline once per
-        /// level; ON = the fill eroded to the tile's own link rule so it hides under the art.
-        /// Flips all three emitters at once (cap in-band, cross-level, below-terrain base) -
-        /// they are one look and splitting the switch would invite half-fixing it.</summary>
-        [DebugAction("As above", "AB2: toggle mass field fade", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleMassFieldFade()
-        {
-            SectionLayer_ABMountainCap.MassFieldFadeEnabled =
-                !SectionLayer_ABMountainCap.MassFieldFadeEnabled;
-            Messages.Message(
-                "AB2: mass field fade "
-                    + (SectionLayer_ABMountainCap.MassFieldFadeEnabled ? "ON (retracts under the outline)" : "OFF (full-cell square)"),
-                MessageTypeDefOf.TaskCompletion, false);
-            V2ApplyBisect();
-        }
-
-        /// <summary>A/B for the multi-level descent. OFF = one level per column (the shared
-        /// descent's own answer); ON = keep descending through mass to the first solid floor.
-        /// Kept separate from the field fade because they fail differently: the fade is a
-        /// look, this one is a COST.</summary>
-        [DebugAction("As above", "AB2: toggle mass depth cut", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleMassDepthCut()
-        {
-            SectionLayer_ABMountainCap.MassDepthCutEnabled =
-                !SectionLayer_ABMountainCap.MassDepthCutEnabled;
-            Messages.Message(
-                "AB2: mass depth cut "
-                    + (SectionLayer_ABMountainCap.MassDepthCutEnabled ? "ON (through to the first floor)" : "OFF (one level)"),
-                MessageTypeDefOf.TaskCompletion, false);
-            V2ApplyBisect();
-        }
-
-        [DebugAction("As above", "AB2: bisect - toggle below terrain", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleBelowTerrain()
-        {
-            ABV2Debug.DrawBelowTerrain = !ABV2Debug.DrawBelowTerrain;
-            V2ApplyBisect();
-        }
-
-        [DebugAction("As above", "AB2: bisect - toggle below things", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleBelowThings()
-        {
-            ABV2Debug.DrawBelowThings = !ABV2Debug.DrawBelowThings;
-            V2ApplyBisect();
-        }
-
-        [DebugAction("As above", "AB2: bisect - toggle below air mask", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleBelowAirMask()
-        {
-            ABV2Debug.DrawBelowAirMask = !ABV2Debug.DrawBelowAirMask;
-            V2ApplyBisect();
-        }
-
-        [DebugAction("As above", "AB2: bisect - toggle below lighting", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleBelowLighting()
-        {
-            ABV2Debug.DrawBelowLighting = !ABV2Debug.DrawBelowLighting;
-            V2ApplyBisect();
-        }
-
-        [DebugAction("As above", "AB2: bisect - toggle below water depth", allowedGameStates = AllowedGameStates.PlayingOnMap)]
-        private static void V2ToggleBelowWater()
-        {
-            ABV2Debug.DrawBelowWater = !ABV2Debug.DrawBelowWater;
-            V2ApplyBisect();
         }
 
         /// <summary>Everything the water systems know, per band. Run it BEFORE theorising
@@ -401,7 +321,6 @@ namespace AsAboveSoBelow
             }
 
             int num4 = 0;
-            int num5 = 0;
             foreach (Section item2 in AllSectionsOf(currentMap))
             {
                 foreach (SectionLayer item3 in SectionLayersOf(item2))
@@ -410,15 +329,10 @@ namespace AsAboveSoBelow
                     {
                         num4++;
                     }
-                    else if (item3 is SectionLayer_ABBelowLighting && item3.Visible)
-                    {
-                        num5++;
-                    }
                 }
             }
 
-            stringBuilder.AppendLine("vanilla lighting layers still visible: " + num4 + "  (MUST be 0 on a banded map)");
-            stringBuilder.AppendLine("AB below-lighting layers visible: " + num5);
+            stringBuilder.AppendLine("vanilla lighting layers visible: " + num4);
             AppendOverlayForensics(currentMap, intVec, stringBuilder);
             Log.Warning("[As above, So below] V2 lighting report:\n" + stringBuilder);
             Messages.Message("AB2: lighting report written to log.", MessageTypeDefOf.TaskCompletion, historical: false);

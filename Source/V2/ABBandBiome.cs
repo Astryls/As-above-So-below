@@ -79,8 +79,14 @@ namespace AsAboveSoBelow
             return bands;
         }
 
-        /// <summary>Dropped when a map goes away, so a recycled Map reference can never
-        /// be answered from a stale component.</summary>
+        internal static void ForgetMap(Map map)
+        {
+            if (map == null || memo?.map == map)
+            {
+                Forget();
+            }
+        }
+
         public static void Forget()
         {
             memo = null;

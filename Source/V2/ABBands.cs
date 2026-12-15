@@ -77,7 +77,14 @@ namespace AsAboveSoBelow
 
         private static CompMemo memo;
 
-        /// <summary>Drop the front cache so a removed map is not pinned alive by it.</summary>
+        internal static void ForgetMap(Map map)
+        {
+            if (map == null || memo?.map == map)
+            {
+                ForgetMemo();
+            }
+        }
+
         public static void ForgetMemo()
         {
             memo = null;
@@ -247,14 +254,40 @@ namespace AsAboveSoBelow
             return t != null && (t == ABDefOf.AB_OpenAir || t == ABDefOf.AB_WallTop);
         }
 
+        /// <summary>A solid cell of a banded map: not a gutter row, and not see-through
+        /// (<see cref="ShowsBelow"/>). Mass, rooftops, plateau ground and laid floors all
+        /// count. The rim art, the stacked coverage and the drop shadow share this test.</summary>
+        public static bool IsSolid(ABBandMap bands, TerrainGrid grid, IntVec3 c)
+        {
+            return !bands.InGutter(c) && !ShowsBelow(grid.TerrainAt(c));
+        }
+
+        /// <summary>A rooftop: the walkable top of a roof on the level below, built
+        /// (AB_RoofSurface) or thin rock (generic or per-rock thin rock rooftop). Use this, not
+        /// a comparison with one def, wherever any rooftop is meant.</summary>
+        public static bool IsRooftop(TerrainDef t)
+        {
+            return t != null && (t == ABDefOf.AB_RoofSurface || ABRockTops.IsThinRockRooftop(t));
+        }
+
+        /// <summary>The rooftop terrain for a roof below: the thin rock rooftop of
+        /// <paramref name="rock"/> over thin rock (generic when the rock is null), AB_RoofSurface
+        /// over anything else.</summary>
+        public static TerrainDef RooftopFor(RoofDef roofBelow, ThingDef rock)
+        {
+            return roofBelow == RimWorld.RoofDefOf.RoofRockThin
+                ? ABRockTops.ThinRockRooftopOf(rock)
+                : ABDefOf.AB_RoofSurface;
+        }
+
         /// <summary>
         /// True when the cell holds its own floor-covering building (a wall, say), so the
         /// cursor should point at that building and not through it at the level below.
         ///
         /// Issue #21. A wall stacked on a lower wall stands on AB_WallTop, and ShowsBelow is a
         /// TERRAIN test, so the cell still reads as see-through with the wall standing in it.
-        /// Drawing copes (SectionLayer_ABBelowV2 prints lower levels a hair under the viewing
-        /// level), but pointing descended straight past the stacked wall: hover readouts,
+        /// Drawing copes (the wall is drawn over the floor below), but pointing descended
+        /// straight past the stacked wall: hover readouts,
         /// targeting and right-click orders all landed on the wall below. Kept out of
         /// ShowsBelow on purpose: the START cell of a view keeps drawing the level below (the
         /// stacked wall is drawn over it), so only pointing asks about the start cell.
@@ -392,8 +425,8 @@ namespace AsAboveSoBelow
         /// the gutter at the destination and some at the source.
         ///
         /// ⚠ THAT DRIFT IS NOT COSMETIC - IT IS HOW THE DESCENT BUG KEEPS COMING BACK.
-        /// <c>SectionLayer_ABBelowLighting.SourceIndex</c> wrote its own preamble and then a
-        /// single <c>idx - slot * sizeX</c> step, which is the one-descent bug for the EIGHTH
+        /// A removed lighting layer wrote its own preamble and then a single
+        /// <c>idx - slot * sizeX</c> step, which is the one-descent bug for the EIGHTH
         /// time. It survived the standing `grep '- Slot'` audit for one reason: it was
         /// written as INDEX arithmetic, so it did not contain the string the audit looks for.
         /// A rule enforced by grepping for a syntax only catches that syntax. Enforcing it by

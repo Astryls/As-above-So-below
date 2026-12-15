@@ -60,15 +60,8 @@ namespace AsAboveSoBelow
     public class Building_ABStairs2 : Building_Door
     {
         /// <summary>Every far end this link connects to. Stairs and ladders have exactly
-        /// one; the elevator has one per other level of the column.
-        ///
-        /// This replaced a single scribed `counterpart` reference - the rework the elevator
-        /// was deferred for. Old saves are migrated in ExposeData: the legacy
-        /// "AB2_counterpart" key is still read and merged into the list at PostLoadInit, so
-        /// pre-elevator stairs keep their pairing across the upgrade.</summary>
+        /// one; the elevator has one per other level of the column.</summary>
         private List<Building_ABStairs2> counterparts = new List<Building_ABStairs2>();
-
-        private Building_ABStairs2 legacyCounterpart;
 
         public IReadOnlyList<Building_ABStairs2> Counterparts => counterparts;
 
@@ -168,7 +161,6 @@ namespace AsAboveSoBelow
 
             if (respawningAfterLoad)
             {
-                NoteLegacySharedEnd(map);
                 // Links are runtime state; rebuild them from the saved counterpart refs.
                 // Each pair links when its SECOND end spawns (the first end sees the other
                 // still unspawned and skips); ABWormhole.Link dedupes, so both trying is fine.
@@ -187,22 +179,6 @@ namespace AsAboveSoBelow
             }
             TryEstablish(map);
         }
-
-        /// <summary>Issue #31: builds before the fix let a second ladder adopt a middle end that was
-        /// already paired, so one end can have two non-shaft counterparts. Those are kept (splitting
-        /// would delete something the player built); the teardown rule in DeSpawn keeps both routes
-        /// safe. One dev log line per map.</summary>
-        private void NoteLegacySharedEnd(Map map)
-        {
-            if (LinksAllLevels || counterparts.Count < 2 || map == null || !legacyLogged.Add(map.uniqueID))
-            {
-                return;
-            }
-            ABLog.Dev("V2: " + def.defName + " at " + Position + " is a shared landing for "
-                + counterparts.Count + " links (saved before #31). Both routes are kept.");
-        }
-
-        private static readonly HashSet<int> legacyLogged = new HashSet<int>();
 
         /// <summary>
         /// Connects this link. Issue #28: every landing is validated (fog included) BEFORE
@@ -458,8 +434,8 @@ namespace AsAboveSoBelow
                 cps[i]?.counterparts.Remove(this);
             }
             base.DeSpawn(mode);
-            // A shaft is one structure: destroying any member collapses all of it. The
-            // latch stops each cascading DeSpawn from re-entering the collapse.
+            // A link is one structure: destroying any end takes its counterparts with it (every
+            // member of a shaft). The latch stops each cascading DeSpawn from re-entering.
             if (collapsingShaft)
             {
                 return;
@@ -467,15 +443,9 @@ namespace AsAboveSoBelow
             collapsingShaft = true;
             try
             {
-                // Issue #31: a counterpart goes only when this is a shaft (collapse, unchanged) or
-                // nothing else still uses it. An ordinary pair behaves exactly as before. A middle
-                // landing shared by two ladders (saved before the fix) stays while either ladder
-                // stands, so removing one ladder never cuts the other route.
-                bool shaft = LinksAllLevels;
                 for (int i = 0; i < cps.Count; i++)
                 {
-                    if (cps[i] != null && cps[i].Spawned
-                        && (shaft || !ABLinkLanding.HasLiveCounterpart(cps[i], this)))
+                    if (cps[i] != null && cps[i].Spawned)
                     {
                         cps[i].Destroy(DestroyMode.Vanish);
                     }
@@ -491,20 +461,9 @@ namespace AsAboveSoBelow
         {
             base.ExposeData();
             Scribe_Collections.Look(ref counterparts, "AB2_counterparts", LookMode.Reference);
-            // Legacy single-counterpart saves (pre-elevator). Read the old key and merge.
-            Scribe_References.Look(ref legacyCounterpart, "AB2_counterpart");
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
-                if (counterparts == null)
-                {
-                    counterparts = new List<Building_ABStairs2>();
-                }
                 counterparts.RemoveAll(c => c == null);
-                if (legacyCounterpart != null)
-                {
-                    AddCounterpart(legacyCounterpart);
-                    legacyCounterpart = null;
-                }
             }
         }
 
