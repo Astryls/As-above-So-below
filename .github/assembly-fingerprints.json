@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "633c7b178ab27f5d7e76e750339fb78d68498987aeb348ff2313239398278149",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "0da2070a127ae8ca0f2b5b62d73fefab640374a656827d1a9ac6f49e8f616b52",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -182,7 +182,7 @@
     "Source/V2/ABShamblerCrossLevel.cs": "e5700958b0c7e4cc5ea4f74956e51859cdb0e82a9e4e574c90217afa82efd1c4",
     "Source/V2/ABSkyBandGen.cs": "2bde694c592e0150d0739206d48008161fa13aec9787e644bf2256f0e8417f4c",
     "Source/V2/ABSkyLanding.cs": "81ce4765722c86ce2433fb0a00cc350984291e1815146448cb422f7261e890b2",
-    "Source/V2/ABSkySync.cs": "5ca5abe7e5761bae25e8ba0df4889507a5b9db67b3a2a12a97faf931e5c6798b",
+    "Source/V2/ABSkySync.cs": "0b58431e1006753adcaddafe8148dabd3adf1c82567069d1e21fef553e302f17",
     "Source/V2/ABSkyfallerRelay.cs": "37ffd29587f8d5de000d92e53f3a04758de013f2571ff1fe57ec2e814542f78e",
     "Source/V2/ABSpaceBackdrop.cs": "0899ac3ac96fdecd531a6fbf2303feb5e00c881f3f6df0943b6a3845f70d53a1",
     "Source/V2/ABStacked.cs": "a5563fe0e0480acc22551e6b9359ee33f884b9a32f5ca1c3d3ac08dafbe16601",
@@ -207,6 +207,7 @@
     "Source/V2/ABV2Debug.cs": "e96cd8d5822d4eb16f71758d2869e352a3a48f1fe9eced2d9f0e022d638768e4",
     "Source/V2/ABVanillaFlight.cs": "9cf931b274874d346b8b223320f20ac3e95042fcf5f9182043878f5fe19f7665",
     "Source/V2/ABVehicleRampExt.cs": "8243f57daddc82d6d2f6c0b551b8b731f77a7848a8b4a0cbd8652267256ffcfb",
+    "Source/V2/ABWallTopPlacement.cs": "5abfecd5752e9dc05c0c02764abfc7a51ef68147b5cd914c9f1aed0510d2dccf",
     "Source/V2/ABWaterMapSize.cs": "8607592ba524c426cd1a2811b44ec02178ca43ee3171b2edf74166662b78bf1f",
     "Source/V2/ABWaterV2.cs": "1c236c22fe69069067de1c1ec46a047e8908504c8ac6efba3116b27512e128aa",
     "Source/V2/ABWormhole.cs": "d78c13287f9cda3c66a689c174ad9d3d4de090073a34f8f2a99825362470f715",
