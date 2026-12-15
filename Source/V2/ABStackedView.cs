@@ -23,13 +23,26 @@ namespace AsAboveSoBelow
         {
             try
             {
-                ABStackedWaylith.Check();
+                if (!ABStackedWaylith.Check())
+                    LongEventHandler.QueueLongEvent(ABStackedWaylith.TellPlayer, null, false, null);
             }
             catch (Exception e)
             {
-                Log.Error(ABLog.Tag + " Stacked rendering: the renderer check threw. " + e);
+                ABStackedWaylith.ReportError("Renderer check failed. " + ABGuard.ExceptionText(e));
             }
         }
+    }
+
+    [HarmonyPatch]
+    internal static class Patch_StackedEntryNotice
+    {
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            yield return AccessTools.DeclaredMethod(typeof(UIRoot_Entry), nameof(UIRoot_Entry.Init));
+            yield return AccessTools.DeclaredMethod(typeof(RimWorld.UIRoot_Play), nameof(RimWorld.UIRoot_Play.Init));
+        }
+
+        private static void Postfix() => ABStackedWaylith.TellPlayer();
     }
 
     /// <summary>
@@ -176,6 +189,8 @@ namespace AsAboveSoBelow
                 missing.Add("MapRenderFeature.MapMainPass");
                 return;
             }
+            var owned = NeedField(missing, typeof(SceneColorTargets), "targets", typeof(Waylith.Rendering.RenderTexture[]), false, "SceneColorTargets.targets");
+            if (owned?.IsInitOnly == true) missing.Add("writable SceneColorTargets.targets");
             NeedField(missing, feature, "sceneTargets", typeof(SceneColorTargets), false, "MapRenderFeature.sceneTargets");
             NeedField(missing, pass, "sceneTargets", typeof(SceneColorTargets), false, "MapMainPass.sceneTargets");
             NeedField(missing, pass, "sceneGrabTargets", typeof(SceneGrabTargets), false, "MapMainPass.sceneGrabTargets");
@@ -248,7 +263,7 @@ namespace AsAboveSoBelow
         /// or the renderer is issuing lower floors.</exception>
         public static bool BeginComposite()
         {
-            return installed && State.BeginComposite(CaptureOwner.Composite);
+            return installed && State.BeginComposite(CaptureOwner.Composite, out _);
         }
 
         public static void EndComposite()
@@ -319,21 +334,28 @@ namespace AsAboveSoBelow
                 scopeCache = scope > 0 ? prev : null;
             }
 
-            public static bool BeginComposite(CaptureOwner requested)
+            public static bool BeginComposite(CaptureOwner requested, out bool setupFailed)
             {
+                setupFailed = false;
                 CheckOwner(requested);
                 ViewFeature v = view;
-                if (v == null || !v.EnsureImages())
+                if (v == null || !ABStacked.On || !UnityData.IsInMainThread || !v.CheckStatus())
+                    return false;
+                if (!v.EnsureImages())
                 {
+                    setupFailed = v.CheckStatus();
+                    if (setupFailed && requested != CaptureOwner.Issue)
+                        ABStacked.PublicViewFailed();
                     return false;
                 }
+                ABStacked.ViewReady();
                 compositeCmds.Clear();
                 IssuedComposite = requested == CaptureOwner.Issue;
                 Capture(compositeCmds, requested);
                 return true;
             }
 
-            public static void InstallView(EngineApplication app, FrameRenderer fr, int mapAt)
+            private static ViewFeature PrepareView(EngineApplication app, FrameRenderer fr, int mapAt)
             {
                 int slots = app.RenderContext.FramesInFlight;
                 if (slots < 1 || slots > MaxSlots)
@@ -346,49 +368,37 @@ namespace AsAboveSoBelow
                 passRenderer = AccessTools.FieldRefAccess<object, MeshBatchRenderer>(AccessTools.Field(pass, "renderer"));
                 passGrabs = AccessTools.FieldRefAccess<object, SceneGrabTargets>(AccessTools.Field(pass, "sceneGrabTargets"));
                 SceneColorTargets real = (SceneColorTargets)AccessTools.Field(typeof(MapRenderFeature), "sceneTargets").GetValue(map);
-                ViewFeature made = new ViewFeature(app.GraphicsDevice, app.RenderContext, real, slots);
-                // Right after the map feature: its pass has filled the mod's image by then, and
-                // everything later (camera captures, post effects, UI) finds the scene image whole.
-                fr.InsertFeature(mapAt + 1, made);
-                view = made;
-                ViewSlots = slots;
-                app.BeforeGraphicsShutdown += _ => made.Shutdown();
-
-                var harmony = new Harmony(CoverageOwner);
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(MapRenderFeature), "CaptureFrame"),
-                    postfix: new HarmonyMethod(typeof(State), nameof(CapturePost)));
-                harmony.Patch(RecordMethod(pass),
-                    prefix: new HarmonyMethod(typeof(State), nameof(RecordPre)),
-                    finalizer: new HarmonyMethod(typeof(State), nameof(RecordFinal)));
-                harmony.Patch(GrabMethod(), prefix: new HarmonyMethod(typeof(State), nameof(GrabPre)));
-                EnsureCoverageHooks();
+                if (real == null)
+                    throw new InvalidOperationException("map feature has no scene targets");
+                return new ViewFeature(app.GraphicsDevice, app.RenderContext, real, slots);
             }
 
-            internal const string CoverageOwner = "astryl.asabovesobelow.stackedview";
-            private static bool coverageInstalled;
-
-            internal static void EnsureCoverageHooks()
+            private static void PatchView(Harmony harmony)
             {
-                if (coverageInstalled) return;
-                var harmony = new Harmony(CoverageOwner);
-                var pipeline = PipelineMethod();
-                try
+                Type pass = typeof(MapRenderFeature).GetNestedType("MapMainPass", AnyMember);
+                void Attach(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod finalizer = null)
                 {
-                    harmony.Patch(pipeline,
-                        prefix: new HarmonyMethod(typeof(State), nameof(PipelinePre)),
-                        finalizer: new HarmonyMethod(typeof(State), nameof(PipelineFinal)));
-                    coverageInstalled = true;
+                    harmony.Patch(method, prefix: prefix, postfix: postfix, finalizer: finalizer);
+                    var info = Harmony.GetPatchInfo(method);
+                    if (info == null || (prefix != null && !HasHook(info.Prefixes, harmony.Id, prefix.method))
+                        || (postfix != null && !HasHook(info.Postfixes, harmony.Id, postfix.method))
+                        || (finalizer != null && !HasHook(info.Finalizers, harmony.Id, finalizer.method)))
+                        throw new InvalidOperationException("missing stacked hook on " + method.Name);
                 }
-                catch
-                {
-                    if (pipeline != null) harmony.Unpatch(pipeline, HarmonyPatchType.All, CoverageOwner);
-                    throw;
-                }
+                Attach(AccessTools.DeclaredMethod(typeof(MapRenderFeature), "CaptureFrame"),
+                    postfix: new HarmonyMethod(typeof(State), nameof(CapturePost)));
+                Attach(RecordMethod(pass),
+                    prefix: new HarmonyMethod(typeof(State), nameof(RecordPre)),
+                    finalizer: new HarmonyMethod(typeof(State), nameof(RecordFinal)));
+                Attach(GrabMethod(), prefix: new HarmonyMethod(typeof(State), nameof(GrabPre)));
+                Attach(PipelineMethod(),
+                    prefix: new HarmonyMethod(typeof(State), nameof(PipelinePre)),
+                    finalizer: new HarmonyMethod(typeof(State), nameof(PipelineFinal)));
             }
 
             private static void CapturePost(object __result)
             {
-                mapFrame = __result as MeshDrawFrame;
+                if (installed) mapFrame = __result as MeshDrawFrame;
             }
 
             private struct MapState
@@ -405,6 +415,7 @@ namespace AsAboveSoBelow
             private static void RecordPre(object __instance, ref FrameContext ctx, object featurePayload, out MapState __state)
             {
                 __state = default;
+                if (!installed) return;
                 ViewFeature v = view;
                 MeshDrawFrame map = featurePayload as MeshDrawFrame;
                 ViewPayload p = null;
@@ -574,13 +585,19 @@ namespace AsAboveSoBelow
 
         /// <summary>Owns the viewed floor's images and draws the layers onto the scene image
         /// and into scene grabs. Its renderer, images and grab passes are made on the first
-        /// frame that shows a lower floor and kept until shutdown.</summary>
+        /// frame that shows a lower floor. A resize replaces the image slots.</summary>
         private sealed class ViewFeature : IRenderFeature
         {
             private readonly GraphicsDevice gd;
             private readonly IRenderContext rc;
             private readonly SceneColorTargets real;
-            private readonly SceneColorTargets mine;
+            private SceneColorTargets mine;
+            private readonly AccessTools.FieldRef<SceneColorTargets, Waylith.Rendering.RenderTexture[]> slotsOf =
+                AccessTools.FieldRefAccess<SceneColorTargets, Waylith.Rendering.RenderTexture[]>("targets");
+            private volatile string stopped;
+            private volatile bool stopPending;
+            private string extentFailure;
+            public int SlotCount => slots;
             private readonly IRenderPass[] passes;
             private readonly int slots;
             /// <summary>One texture per frame slot, each the global its view material reads.</summary>
@@ -598,7 +615,7 @@ namespace AsAboveSoBelow
             private VkRenderPass compositorPass;
             private int width, height;
             private volatile bool imagesReady;
-            private bool active, shutDown;
+            private bool active, shutDown, settingUpImages;
 
             public ViewFeature(GraphicsDevice gd, IRenderContext rc, SceneColorTargets real, int slots)
             {
@@ -606,16 +623,14 @@ namespace AsAboveSoBelow
                 this.rc = rc;
                 this.real = real;
                 this.slots = slots;
-                mine = new SceneColorTargets(gd, rc.ColorFormat, rc.DepthFormat, "ABStackedViewed");
                 textures = new Waylith.Rendering.Texture2D[slots];
                 for (int i = 0; i < slots; i++)
                 {
-                    textures[i] = new Waylith.Rendering.Texture2D(1, 1)
-                    {
-                        Name = "ABStackedViewed" + i,
-                        filterMode = Waylith.Rendering.FilterMode.Point,
-                        wrapMode = Waylith.Rendering.TextureWrapMode.Clamp,
-                    };
+                    var texture = Waylith.Rendering.Texture2D.CreateUnbacked(1, 1);
+                    texture.Name = "ABStackedViewed" + i;
+                    texture.filterMode = Waylith.Rendering.FilterMode.Point;
+                    texture.wrapMode = Waylith.Rendering.TextureWrapMode.Clamp;
+                    textures[i] = texture;
                 }
                 passes = new IRenderPass[] { new ViewPass(this) };
             }
@@ -626,54 +641,167 @@ namespace AsAboveSoBelow
 
             public IReadOnlyList<IRenderPass> Passes => passes;
 
-            /// <summary>Main thread, before the first composite: the viewed images, one per
-            /// frame slot, at the render target's size. No frame uses them before this
-            /// returns, so the render thread cannot be reading them.</summary>
+            // Main thread only. Rebuild callbacks leave value-only diagnostics.
+            public bool CheckStatus()
+            {
+                // Slow setup can call third-party hooks through allocation, cleanup and diagnostics.
+                if (settingUpImages) return false;
+                string reason = stopped;
+                if (reason != null && !stopPending) Stop("Viewed targets unavailable", stopped);
+                return reason == null && !shutDown;
+            }
+
             public bool EnsureImages()
             {
-                if (imagesReady)
+                if (settingUpImages || shutDown || stopped != null) return false;
+                if (imagesReady) return true;
+                settingUpImages = true;
+                try { return SetUpImages(); }
+                finally { settingUpImages = false; }
+            }
+
+            private bool SetUpImages()
+            {
+                try
                 {
-                    return true;
-                }
-                lock (sizeLock)
-                {
-                    if (shutDown)
+                    bool drain;
+                    lock (sizeLock)
                     {
-                        return false;
+                        if (extentFailure != null)
+                        {
+                            LastError = extentFailure;
+                            extentFailure = null;
+                            return false;
+                        }
+                        drain = mine != null && slotsOf(mine).Length != 0;
                     }
-                    if (!imagesReady)
+
+                    // Never wait for render-thread catch-up while holding the callback lock.
+                    var app = EngineApplication.Instance;
+                    if (!ReferenceEquals(app.RenderContext, rc) || rc.FramesInFlight != slots)
+                        throw new InvalidOperationException("render context or slot count changed");
+                    if (drain) app.WaitForRenderThreadIdle();
+                    lock (sizeLock)
                     {
+                        if (shutDown || stopped != null) return false;
+                        VkExtent2D e;
                         try
                         {
-                            VkExtent2D e = rc.GetExtent();
-                            Size(e.Width, e.Height);
-                            for (int i = 0; i < MaxSlots; i++)
-                            {
-                                // Slots past the renderer's count read slot 0's image; their
-                                // material is never drawn.
-                                GlobalShaderState.SetTexture(ShaderPropertyId.GetOrCreate(ViewTextureName(i)), textures[i < slots ? i : 0]);
-                            }
-                            imagesReady = true;
+                            e = rc.GetExtent();
+                            if (e.Width <= 0 || e.Height <= 0)
+                                throw new InvalidOperationException("invalid viewed extent");
                         }
                         catch (Exception ex)
                         {
-                            LastError = ex.ToString();
-                            Log.ErrorOnce(ABLog.Tag + " stacked rendering: the viewed floor's images could not be made. Lower floors will not be drawn. " + ex, 0x5ab57ae);
-                            ABStacked.NotePassFailure();
+                            LastError = ABGuard.ExceptionText(ex);
+                            return false;
+                        }
+                        if (drain)
+                        {
+                            if (e.Width == width && e.Height == height)
+                                return imagesReady = true;
+                            Exception release = null;
+                            Cleanup(ref release, () => gd.WaitIdleAndRun(() => DiscardImages(ref release)));
+                            if (release != null)
+                            {
+                                if (LatchStop(release)) DescribeStop(release);
+                                return false;
+                            }
+                        }
+                        mine ??= new SceneColorTargets(gd, rc.ColorFormat, rc.DepthFormat, "ABStackedViewed");
+                        bool provisioned = false;
+                        try
+                        {
+                            mine.EnsureSized(slots, e.Width, e.Height);
+                            provisioned = true;
+                            BindImages(e.Width, e.Height);
+                            for (int i = 0; i < MaxSlots; i++)
+                            {
+                                int id = ShaderPropertyId.GetOrCreate(ViewTextureName(i));
+                                var texture = textures[i < slots ? i : 0];
+                                GlobalShaderState.SetTexture(id, texture);
+                                if (!GlobalShaderState.TryGetTexture(id, out var bound) || !ReferenceEquals(bound, texture))
+                                    throw new InvalidOperationException("missing viewed texture binding " + i);
+                            }
+                            return imagesReady = true;
+                        }
+                        catch (Exception ex)
+                        {
+                            // The engine can allocate native storage before publishing its wrapper.
+                            bool firstStop = !provisioned && LatchStop(ex);
+                            Exception release = null;
+                            // New slots have never been submitted.
+                            Cleanup(ref release, () => DiscardImages(ref release));
+                            if (provisioned && release != null) firstStop = LatchStop(ex);
+                            if (firstStop) DescribeStop(ex, release);
+                            else if (stopped == null) LastError = ABGuard.ExceptionText(ex);
                             return false;
                         }
                     }
+                }
+                catch (Exception ex)
+                {
+                    // No safe retry after an idle, ownership or constructor failure.
+                    if (LatchStop(ex)) DescribeStop(ex);
+                    return false;
+                }
+            }
+
+            private bool LatchStop(Exception cause)
+            {
+                lock (sizeLock)
+                {
+                    if (stopped != null) return false;
+                    stopPending = true;
+                    stopped = cause.GetType().FullName ?? "Viewed target failure";
+                    imagesReady = false;
                     return true;
                 }
             }
 
-            /// <summary>Under the size lock: one image per frame slot, each pointed to by its
-            /// texture. A resize frees the old images at once (RenderTexture.Resize), as the host
-            /// frees its own scene targets in the same rebuild, which the window runs with the
-            /// device idle.</summary>
-            private void Size(int w, int h)
+            private void DescribeStop(Exception cause, Exception cleanup = null)
             {
-                mine.EnsureSized(slots, w, h);
+                try
+                {
+                    string reason = ABGuard.ExceptionText(cause);
+                    if (cleanup != null) reason += ". Cleanup failed: " + ABGuard.ExceptionText(cleanup);
+                    stopped = reason;
+                }
+                finally { stopPending = false; }
+            }
+
+            // rev893 can publish a sparse array and can throw inside Resize before
+            // forgetting destroyed framebuffers. Never resize a populated group.
+            private void DiscardImages(ref Exception error)
+            {
+                imagesReady = false;
+                foreach (var texture in textures) texture.GpuResource = null;
+                if (mine == null) return;
+                ref var owned = ref slotsOf(mine);
+                var detached = owned;
+                owned = Array.Empty<Waylith.Rendering.RenderTexture>();
+                foreach (var target in detached)
+                    if (target != null) Cleanup(ref error, target.Dispose);
+            }
+
+            private void BindImages(int w, int h)
+            {
+                var depth = mine.Attachment?.DepthViews;
+                if (slotsOf(mine).Length != slots || depth?.Length != slots
+                    || !ReferenceEquals(depth, mine.LoadAttachment?.DepthViews)
+                    || !ReferenceEquals(depth, mine.BackdropAttachment?.DepthViews))
+                    throw new InvalidOperationException("incomplete viewed attachments");
+                width = w;
+                height = h;
+                for (int i = 0; i < slots; i++)
+                {
+                    var target = mine.Current(i);
+                    if (target == null || target.Width != w || target.Height != h
+                        || !Usable(mine.Attachment, i) || !Usable(mine.LoadAttachment, i)
+                        || !Usable(mine.BackdropAttachment, i) || target.ColorView.IsNull()
+                        || depth[i].IsNull())
+                        throw new InvalidOperationException("incomplete viewed target slot " + i);
+                }
                 for (int i = 0; i < slots; i++)
                 {
                     Waylith.Rendering.RenderTexture t = mine.Current(i);
@@ -684,30 +812,37 @@ namespace AsAboveSoBelow
                     // a white texture for an image whose noted layout is still undefined.
                     t.Color.CurrentLayout = VkImageLayout.ShaderReadOnlyOptimal;
                 }
-                width = w;
-                height = h;
             }
 
-            /// <summary>The window's size changed. Runs on the main thread while the render
-            /// thread is idle, or on the render thread between frames, as the host's own
-            /// targets are resized.</summary>
             public void OnRenderTargetRebuilt(IRenderTarget renderTarget)
             {
-                if (renderTarget is IRenderContext context)
+                if (!installed) return;
+                lock (sizeLock)
                 {
-                    lock (sizeLock)
+                    if (shutDown || stopped != null) return;
+                    try
                     {
-                        if (shutDown)
+                        if (!ReferenceEquals(renderTarget, rc) || rc.FramesInFlight != slots)
+                            throw new InvalidOperationException("unexpected viewed render context");
+                        if (imagesReady)
                         {
-                            return;
+                            try
+                            {
+                                VkExtent2D e = rc.GetExtent();
+                                if (e.Width != width || e.Height != height) imagesReady = false;
+                            }
+                            catch (Exception ex)
+                            {
+                                imagesReady = false;
+                                extentFailure = ABGuard.ExceptionText(ex);
+                            }
                         }
-                        VkExtent2D e = context.GetExtent();
-                        if (imagesReady && (e.Width != width || e.Height != height))
-                        {
-                            Size(e.Width, e.Height);
-                        }
+                        Volatile.Read(ref compositor)?.OnRenderContextRebuilt(rc);
                     }
-                    Volatile.Read(ref compositor)?.OnRenderContextRebuilt(context);
+                    catch (Exception ex)
+                    {
+                        if (LatchStop(ex)) DescribeStop(ex);
+                    }
                 }
             }
 
@@ -715,29 +850,24 @@ namespace AsAboveSoBelow
             {
                 lock (sizeLock)
                 {
-                    if (shutDown)
-                    {
-                        return;
-                    }
+                    if (shutDown) return;
                     shutDown = true;
                     imagesReady = false;
                 }
+                Exception error = null;
                 gd.WaitIdleAndRun(() =>
                 {
-                    compositor?.Dispose();
+                    if (compositor != null) Cleanup(ref error, compositor.Dispose);
                     compositor = null;
                     if (!grabClearPass.IsNull())
-                    {
-                        gd.Device.DestroyRenderPass(grabClearPass, gd.Device.VkAllocator);
-                        gd.Device.DestroyRenderPass(grabLoadPass, gd.Device.VkAllocator);
-                    }
-                    for (int i = 0; i < textures.Length; i++)
-                    {
-                        // The images belong to the targets, not the textures.
-                        textures[i].GpuResource = null;
-                    }
-                    mine.Dispose();
+                        Cleanup(ref error, () => gd.Device.DestroyRenderPass(grabClearPass, gd.Device.VkAllocator));
+                    if (!grabLoadPass.IsNull())
+                        Cleanup(ref error, () => gd.Device.DestroyRenderPass(grabLoadPass, gd.Device.VkAllocator));
+                    DiscardImages(ref error);
+                    if (mine != null) Cleanup(ref error, mine.Dispose);
                 });
+                if (error != null) ReportError("Viewed shutdown failed. " + ABGuard.ExceptionText(error));
+                if (stopped != null && !failed) ReportError("Viewed targets stopped. " + stopped);
             }
 
             /// <summary>Main thread: the compositor and the grabs' render passes, once.</summary>
@@ -756,12 +886,15 @@ namespace AsAboveSoBelow
                     load = Waylith.Rendering.PostFx.PostFxPassHelpers.CreateColorRenderPass(gd.Device, rc.ColorFormat, VkFormat.Undefined, VkAttachmentLoadOp.Load);
                     renderer = new MeshBatchRenderer(gd, rc, false);
                 }
-                catch
+                catch (Exception cause)
                 {
+                    bool firstStop = LatchStop(cause);
+                    Exception cleanup = null;
                     if (!load.IsNull())
-                        gd.Device.DestroyRenderPass(load, gd.Device.VkAllocator);
+                        Cleanup(ref cleanup, () => gd.Device.DestroyRenderPass(load, gd.Device.VkAllocator));
                     if (!clear.IsNull())
-                        gd.Device.DestroyRenderPass(clear, gd.Device.VkAllocator);
+                        Cleanup(ref cleanup, () => gd.Device.DestroyRenderPass(clear, gd.Device.VkAllocator));
+                    if (firstStop) DescribeStop(cause, cleanup);
                     throw;
                 }
                 grabClearPass = clear;
@@ -779,6 +912,7 @@ namespace AsAboveSoBelow
 
             public object CaptureFrame(in FrameTiming timing)
             {
+                if (!installed) return null;
                 active = false;
                 MeshDrawFrame map = State.mapFrame;
                 State.mapFrame = null;

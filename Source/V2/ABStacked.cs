@@ -252,7 +252,7 @@ namespace AsAboveSoBelow
         [ABGameReset]
         private static void ResetFailures()
         {
-            failedIssues = failedLowerCaptures = failedViewCaptures = 0;
+            failedIssues = failedSetups = failedLowerCaptures = failedViewCaptures = 0;
             nextFailureLog = 0;
             suppressedFailures = 0;
         }
@@ -356,7 +356,7 @@ namespace AsAboveSoBelow
         }
 
         internal static bool DrawingLower { get; private set; }
-        private static int failedIssues, failedLowerCaptures, failedViewCaptures;
+        private static int failedIssues, failedSetups, failedLowerCaptures, failedViewCaptures;
         private const int MaxFailedIssues = 3;
         private static double nextFailureLog;
         private static int suppressedFailures;
@@ -419,7 +419,6 @@ namespace AsAboveSoBelow
             catch (Exception e)
             {
                 ResetIssue();
-                NotePassFailure();
                 bool restored = ABStackedWaylith.AbortIssue() && ABStackedUiLayers.Hidden == wasHidden;
                 if (!wasHidden && ABStackedUiLayers.Hidden)
                 {
@@ -428,39 +427,56 @@ namespace AsAboveSoBelow
                     try { ABStackedUiLayers.Restore(); }
                     catch (Exception retry) { e = new AggregateException(e, retry); }
                 }
-                // Keep the latest cause even during the warning cooldown. An exception
-                // object may reference a map through a mod's fields or Exception.Data.
-                ABStackedWaylith.LastError = ABGuard.ExceptionText(e);
-                if (!restored || ABStackedCull.DynamicFaulted || ++failedIssues >= MaxFailedIssues)
-                {
-                    failedIssues = 0;
-                    ABGuard.Disable(ABGuard.Rendering, e, !restored ? "restoring lower draw state"
-                        : ABStackedCull.DynamicFaulted ? "unsafe dynamic draw" : "repeated lower draw failures");
-                    return;
-                }
-                double now = Time.realtimeSinceStartupAsDouble;
-                if (now >= nextFailureLog)
-                {
-                    nextFailureLog = now + 30;
-                    try
-                    {
-                        Log.Warning(ABLog.Tag + " Skipped lower floors on frame " + Time.frameCount
-                            + " (" + suppressedFailures + " earlier warnings suppressed). " + ABGuard.ExceptionText(e, messageOnly: true));
-                    }
-                    catch
-                    {
-                        // A warning hook must not turn a skipped frame into another failure.
-                    }
-                    suppressedFailures = 0;
-                }
-                else
-                {
-                    suppressedFailures++;
-                }
+                NoteIssueFailure(e, restored, e is ViewSetupException);
             }
             finally
             {
                 DrawingLower = false;
+            }
+        }
+
+        private sealed class ViewSetupException : Exception
+        {
+            public ViewSetupException() : base(ABStackedWaylith.LastError ?? "Viewed targets unavailable") { }
+        }
+
+        // A frame without a composite says nothing about setup recovery.
+        internal static void ViewReady() => failedSetups = 0;
+        internal static void PublicViewFailed() => NoteIssueFailure(new ViewSetupException(), true, true);
+
+        private static void NoteIssueFailure(Exception e, bool restored, bool setup)
+        {
+            NotePassFailure();
+            if (restored && setup && ABStackedWaylith.RestartRequired) return;
+            // Keep the latest cause even during the warning cooldown. An exception
+            // object may reference a map through a mod's fields or Exception.Data.
+            ABStackedWaylith.LastError = ABGuard.ExceptionText(e);
+            ref int streak = ref (setup ? ref failedSetups : ref failedIssues);
+            if (!restored || (!setup && ABStackedCull.DynamicFaulted) || ++streak >= MaxFailedIssues)
+            {
+                streak = 0;
+                ABGuard.Disable(ABGuard.Rendering, e, !restored ? "restoring lower draw state"
+                    : setup ? "preparing viewed floor images" : ABStackedCull.DynamicFaulted ? "unsafe dynamic draw" : "repeated lower draw failures");
+                return;
+            }
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now >= nextFailureLog)
+            {
+                nextFailureLog = now + 30;
+                try
+                {
+                    Log.Warning(ABLog.Tag + " Skipped lower floors on frame " + Time.frameCount
+                        + " (" + suppressedFailures + " earlier warnings suppressed). " + ABGuard.ExceptionText(e, messageOnly: true));
+                }
+                catch
+                {
+                    // A warning hook must not turn a skipped frame into another failure.
+                }
+                suppressedFailures = 0;
+            }
+            else
+            {
+                suppressedFailures++;
             }
         }
 
@@ -537,7 +553,13 @@ namespace AsAboveSoBelow
                 }
                 ABStackedWaylith.RequestFrame = Time.frameCount;
                 LastLowest = lowest;
-                DrawComposite(viewBand, lowest, tint, background, camPos, halfW, halfH);
+                if (!DrawComposite(viewBand, lowest, tint, background, camPos, halfW, halfH))
+                {
+                    ResetIssue();
+                    if (!ABStackedWaylith.AbortIssue())
+                        throw new InvalidOperationException("cancelled lower draw still owns a capture");
+                    return;
+                }
             }
             finally
             {
@@ -704,14 +726,15 @@ namespace AsAboveSoBelow
         /// for the slot the frame is recorded in). The lower quads cover the view the images
         /// were drawn from; the viewed floor's quads are three views wide and read their image
         /// by screen position.</summary>
-        private static void DrawComposite(int viewBand, int lowest, float tint, Color background, Vector3 camPos, float halfW, float halfH)
+        private static bool DrawComposite(int viewBand, int lowest, float tint, Color background, Vector3 camPos, float halfW, float halfH)
         {
             Exception failure = null;
             try
             {
-                if (!ABStackedWaylith.BeginIssuedComposite())
+                if (!ABStackedWaylith.BeginIssuedComposite(out bool setupFailed))
                 {
-                    return;
+                    if (setupFailed) throw new ViewSetupException();
+                    return false;
                 }
                 // Below everything, so a camera zoomed in closer than vanilla allows (its height drops
                 // with the zoom) never clips the quads. They draw in queue order with no depth test.
@@ -751,13 +774,15 @@ namespace AsAboveSoBelow
             }
             CompositeBackground = background;
             CompositeFrame = Time.frameCount;
+            return true;
         }
 
         public static string Report()
         {
             var sb = new System.Text.StringBuilder();
             sb.Append("stacked on=").Append(On).Append(" installed=").Append(ABStackedWaylith.Installed)
-                .Append(" failures=").Append(PassFailures).Append(" consecutive=").Append(failedIssues)
+                .Append(" restartRequired=").Append(ABStackedWaylith.RestartRequired)
+                .Append(" setupFailures=").Append(failedSetups).Append(" failures=").Append(PassFailures).Append(" consecutive=").Append(failedIssues)
                 .Append(" lowerSkips=").Append(ABStackedWaylith.Skipped).Append(" lastLower=").Append(ABStackedWaylith.LastSkip)
                 .Append(" viewSkips=").Append(ABStackedWaylith.ViewSkips).Append(" lastView=").Append(ABStackedWaylith.LastViewSkip)
                 .Append(" recordSkips=").Append(Volatile.Read(ref ABStackedWaylith.RecordSkips)).Append(" lastRecord=").Append(ABStackedWaylith.LastRecordSkip)
@@ -791,8 +816,9 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(DynamicDrawManager), nameof(DynamicDrawManager.DrawDynamicThings))]
     public static class Patch_DynamicDrawManager_ABStacked
     {
-        private static readonly AccessTools.FieldRef<DynamicDrawManager, Map> MapRef =
-            AccessTools.FieldRefAccess<DynamicDrawManager, Map>("map");
+        private static AccessTools.FieldRef<DynamicDrawManager, Map> MapRef;
+
+        private static void Prepare() => MapRef = AccessTools.FieldRefAccess<DynamicDrawManager, Map>("map");
 
         [HarmonyPriority(Priority.Last)]
         private static void Postfix(DynamicDrawManager __instance)
@@ -811,8 +837,10 @@ namespace AsAboveSoBelow
     public static class Patch_SunShadows_ABStackedRect
     {
         private static readonly Type Layer = AccessTools.TypeByName("Verse.SectionLayer_SunShadows");
-        private static readonly AccessTools.FieldRef<int> FrameRef =
-            AccessTools.StaticFieldRefAccess<int>(AccessTools.Field(Layer, "frame"));
+        private static AccessTools.FieldRef<int> FrameRef;
+
+        // Keep the teardown path usable even if Harmony cannot prepare this patch.
+        private static void Prepare() => FrameRef = AccessTools.StaticFieldRefAccess<int>(AccessTools.Field(Layer, "frame"));
 
         private static Map lastMap;
         private static CellRect lastRect;
@@ -823,8 +851,10 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>Lets go of the map; the next pass asks again.</summary>
-        internal static void Forget()
+        internal static void Forget(Map removed = null)
         {
+            if (removed != null && !ReferenceEquals(removed, lastMap))
+                return;
             lastMap = null;
             lastRect = default;
         }

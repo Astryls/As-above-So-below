@@ -75,15 +75,19 @@ namespace AsAboveSoBelow
         public static readonly HashSet<string> StrayNames = new HashSet<string>();
         public static readonly HashSet<string> ViewOnlyNames = new HashSet<string>();
 
-        private static bool installed, failed, told;
+        private static volatile bool installed;
+        private static bool failed, told, telling, installing;
+        private static int noticeFailures;
+        private const int MaxNoticeFailures = 2;
 
         public static bool Installed => installed;
+        internal static bool RestartRequired => failed;
 
-        // ---- startup check (reflection only; safe on any build) ----------------------
+        // ---- startup check after the class patches ----------------------
 
-        /// <summary>Resolves every engine member the boundary uses, once. True when all are
-        /// there. The IL scan covers direct calls, field accesses, types and interface
-        /// implementations; the list below covers the private members read by reflection.</summary>
+        /// <summary>Checks the gameplay renderer once. The IL scan covers the stacked boundary
+        /// and the checks here cover required hooks, private members and shader registrations.
+        /// Progress Renderer checks its optional API during its own installation.</summary>
         public static bool Check()
         {
             if (Missing != null)
@@ -98,43 +102,81 @@ namespace AsAboveSoBelow
                 {
                     CheckedBuild = app.Assembly.GetName().Name + " " + app.Assembly.ManifestModule.ModuleVersionId.ToString("N").Substring(0, 8);
                 }
+                CheckDrawHook(missing);
+                NeedField(missing, typeof(DynamicDrawManager), "map", typeof(Map), false, "DynamicDrawManager.map");
+                NeedField(missing, typeof(DynamicDrawManager), "drawThings", typeof(List<Thing>), false, "DynamicDrawManager.drawThings");
+                var drawing = NeedField(missing, typeof(DynamicDrawManager), "drawingNow", typeof(bool), false, "DynamicDrawManager.drawingNow");
+                if (drawing?.IsInitOnly == true) missing.Add("writable DynamicDrawManager.drawingNow");
+                var frame = NeedField(missing, AccessTools.TypeByName("Verse.SectionLayer_SunShadows"), "frame", typeof(int), true, "SectionLayer_SunShadows.frame");
+                if (frame?.IsInitOnly == true) missing.Add("writable shadow frame");
                 ScanBoundary(missing);
                 CheckReflected(missing);
-                CheckShaders(missing);
                 CheckView(missing);
             }
             catch (Exception e)
             {
-                missing.Add("check threw: " + e.GetType().Name + ": " + e.Message);
+                missing.Add("check threw: " + e.GetType().Name + ": " + ABGuard.ExceptionText(e, messageOnly: true));
+            }
+            // Section regeneration can still use band sun shadows when stacking is unavailable.
+            try { CheckShaders(missing); }
+            catch (Exception e)
+            {
+                missing.Add("shader check threw: " + ABGuard.ExceptionText(e, messageOnly: true));
             }
             Missing = missing;
             if (missing.Count > 0)
             {
-                Log.Error(ABLog.Tag + " Stacked rendering cannot run on this game build's renderer (" + CheckedBuild + ", RimWorld "
-                    + RimWorld.VersionControl.CurrentVersionStringWithRev + "): " + missing.Count
-                    + " engine member(s) the mod uses are missing or changed. Lower floors will not be drawn. Missing: "
-                    + string.Join("; ", missing));
+                ReportError("Stacked rendering unavailable (" + CheckedBuild + "). " + string.Join("; ", missing));
             }
             return missing.Count == 0;
+        }
+
+        private static void CheckDrawHook(List<string> missing)
+        {
+            // Startup constructor order is unspecified. Finish the class patches before inspecting them.
+            string owner = HarmonyBoot.Harmony.Id;
+            MethodInfo draw = AccessTools.DeclaredMethod(typeof(DynamicDrawManager), nameof(DynamicDrawManager.DrawDynamicThings), Type.EmptyTypes);
+            MethodInfo expected = AccessTools.DeclaredMethod(typeof(Patch_DynamicDrawManager_ABStacked), "Postfix");
+            var info = draw == null ? null : Harmony.GetPatchInfo(draw);
+            if (info == null || expected == null || !HasHook(info.Postfixes, owner, expected))
+                missing.Add("DynamicDrawManager.DrawDynamicThings stacked drawing postfix");
+        }
+
+        private static bool HasHook(IEnumerable<HarmonyLib.Patch> patches, string owner, MethodInfo expected)
+        {
+            foreach (var patch in patches)
+                if (patch.owner == owner && patch.PatchMethod == expected)
+                    return true;
+            return false;
         }
 
         /// <summary>The shaders ship with the mod (1.7/Shaders, Defs/Misc/AB_Shaders.xml).</summary>
         private static void CheckShaders(List<string> missing)
         {
             MethodInfo resolve = AccessTools.Method("Waylith.Rendering.ShaderRegistry:TryResolve");
+            ABBandSunShadows.Available = CheckShader(missing, resolve, ABBandSunShadows.ShaderName);
             foreach (string name in new[] { ABStacked.LayerShaderName, ABStacked.ViewShaderName, ABStacked.ShadeShaderName, ABStacked.SolidShaderName, ABStacked.ClearCornerShaderName })
+                CheckShader(missing, resolve, name);
+        }
+
+        private static bool CheckShader(List<string> missing, MethodInfo resolve, string name)
+        {
+            try
             {
                 if (DefDatabase<ShaderDef>.GetNamedSilentFail(name) == null)
                 {
                     missing.Add("shader def " + name);
-                    continue;
+                    return false;
                 }
                 object[] args = { name, null };
-                if (resolve == null || !(bool)resolve.Invoke(null, args))
-                {
-                    missing.Add("shader " + name + " not registered");
-                }
+                if (resolve != null && (bool)resolve.Invoke(null, args)) return true;
+                missing.Add("shader " + name + " not registered");
             }
+            catch (Exception e)
+            {
+                missing.Add("shader " + name + ": " + ABGuard.ExceptionText(e, messageOnly: true));
+            }
+            return false;
         }
 
         private static readonly Dictionary<short, OpCode> OpCodesByValue = BuildOpCodes();
@@ -317,7 +359,7 @@ namespace AsAboveSoBelow
             {
                 e = r.LoaderExceptions[0];
             }
-            return e.GetType().Name + ": " + e.Message;
+            return e.GetType().Name + ": " + ABGuard.ExceptionText(e, messageOnly: true);
         }
 
         private static void Add(List<string> missing, HashSet<string> seen, string what)
@@ -379,30 +421,80 @@ namespace AsAboveSoBelow
             NeedField(missing, typeof(MeshDrawSubmission), "captureArena", typeof(DrawPropertyArena), true, "MeshDrawSubmission.captureArena");
         }
 
+        // WindowStack can remove existing singleton windows of the incoming window's exact type.
+        private sealed class RendererNotice : Dialog_MessageBox
+        {
+            public RendererNotice(string text) : base(text) { }
+        }
+
         /// <summary>Tells the player, once per session, why the floors below are blank.</summary>
         public static void TellPlayer()
         {
-            if (told || Missing == null || Missing.Count == 0 || Find.WindowStack == null)
-            {
+            if (told || telling || noticeFailures >= MaxNoticeFailures || Missing == null || Missing.Count == 0)
                 return;
+            telling = true;
+            WindowStack windows = null;
+            RendererNotice notice = null;
+            try
+            {
+                // QuickStarter replaces the entry window stack when it loads Play.
+                if (GenScene.InEntryScene && GenCommandLine.CommandLineArgPassed("quicktest")) return;
+                windows = Find.WindowStack;
+                if (windows == null) return;
+                string text = "AB_StackedCheckFailed".Translate(RimWorld.VersionControl.CurrentVersionStringWithRev, CheckedBuild,
+                    Missing.Count, string.Join("\n", Missing.GetRange(0, Math.Min(6, Missing.Count))));
+                notice = new RendererNotice(text);
+                windows.Add(notice);
+                told = true;
             }
-            told = true;
-            string text = "AB_StackedCheckFailed".Translate(RimWorld.VersionControl.CurrentVersionStringWithRev, CheckedBuild,
-                Missing.Count, string.Join("\n", Missing.GetRange(0, Math.Min(6, Missing.Count))));
-            Find.WindowStack.Add(new Dialog_MessageBox(text));
+            catch (Exception e)
+            {
+                // PostOpen or another mod's postfix can throw after Add has inserted it.
+                if (notice != null)
+                    foreach (Window window in windows.Windows)
+                        if (ReferenceEquals(window, notice))
+                        {
+                            told = true;
+                            break;
+                        }
+                if (++noticeFailures == 1)
+                    ReportError("Could not show renderer notice. " + ABGuard.ExceptionText(e));
+            }
+            finally
+            {
+                telling = false;
+            }
+        }
+
+        internal static void ReportError(string reason)
+        {
+            try { Log.Error(ABLog.Tag + " " + reason); }
+            catch { } // A log hook can fail during recovery.
+        }
+
+        private static void Stop(string reason, string detail)
+        {
+            if (failed) return;
+            failed = true;
+            Missing.Add(reason + ". Restart required.");
+            LastError = detail;
+            ReportError(reason + ". Stacked rendering disabled until restart. " + detail);
+            TellPlayer();
+        }
+
+        private static void Cleanup(ref Exception failure, Action action)
+        {
+            try { action(); }
+            catch (Exception e) { failure = failure == null ? e : new AggregateException(failure, e); }
         }
 
         /// <summary>Checks the build and inserts the feature, once. False when either failed.</summary>
         public static bool Ensure()
         {
-            if (installed)
-            {
-                return true;
-            }
-            if (failed)
-            {
+            if (failed || installing || !UnityData.IsInMainThread)
                 return false;
-            }
+            if (installed)
+                return State.view.CheckStatus();
             if (!Check())
             {
                 failed = true;
@@ -410,18 +502,17 @@ namespace AsAboveSoBelow
             }
             try
             {
+                installing = true;
                 Install();
                 installed = true;
                 return true;
             }
             catch (Exception e)
             {
-                failed = true;
-                LastError = e.ToString();
-                Missing.Add("install threw: " + e.GetType().Name + ": " + e.Message);
-                Log.Error(ABLog.Tag + " Stacked rendering cannot run: its render feature could not be installed. Lower floors will not be drawn. " + e);
+                Stop("install threw: " + ABGuard.ExceptionText(e, messageOnly: true), ABGuard.ExceptionText(e));
                 return false;
             }
+            finally { installing = false; }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -465,7 +556,7 @@ namespace AsAboveSoBelow
         private enum CaptureOwner { None, Issue, Floor, Composite }
 
         internal static void BeginIssuedFloor(int band) => State.BeginFloor(band, CaptureOwner.Issue);
-        internal static bool BeginIssuedComposite() => State.BeginComposite(CaptureOwner.Issue);
+        internal static bool BeginIssuedComposite(out bool setupFailed) => State.BeginComposite(CaptureOwner.Issue, out setupFailed);
         internal static void EndIssuedCapture() => State.EndCapture(CaptureOwner.Issue);
 
         internal static void ClearIssuedCommands()
@@ -577,10 +668,13 @@ namespace AsAboveSoBelow
                 int at = -1;
                 for (int i = 0; i < fr.GetFeatureCount(); i++)
                 {
-                    if (fr.GetFeatureAt(i) is MapRenderFeature)
+                    var item = fr.GetFeatureAt(i);
+                    if (item is Feature || item is ViewFeature)
+                        throw new InvalidOperationException("stacked feature already registered");
+                    if (item is MapRenderFeature)
                     {
+                        if (at >= 0) throw new InvalidOperationException("multiple map render features");
                         at = i;
-                        break;
                     }
                 }
                 if (at < 0)
@@ -592,12 +686,54 @@ namespace AsAboveSoBelow
                     lists[i] = new List<MeshDrawCommand>(1024);
                     marks[i] = new List<Mark>(256);
                 }
+                var host = fr.GetFeatureAt(at);
                 Feature made = new Feature(app.GraphicsDevice, app.RenderContext, baker);
-                // Ahead of the map feature, so the images are drawn before the map pass samples them.
-                fr.InsertFeature(at, made);
-                feature = made;
-                InstallView(app, fr, at + 1);
-                app.BeforeGraphicsShutdown += _ => made.Shutdown();
+                ViewFeature upper = PrepareView(app, fr, at);
+                var harmony = new Harmony("astryl.asabovesobelow.stackedview");
+                if (Harmony.HasAnyPatches(harmony.Id))
+                    throw new InvalidOperationException("stacked view patch owner already in use");
+
+                void Shutdown(EngineApplication _)
+                {
+                    if (!installed) return;
+                    Exception error = null;
+                    Cleanup(ref error, upper.Shutdown);
+                    Cleanup(ref error, made.Shutdown);
+                    if (error != null) ReportError("Stacked shutdown failed. " + ABGuard.ExceptionText(error));
+                }
+                try
+                {
+                    PatchView(harmony);
+                    app.BeforeGraphicsShutdown += Shutdown;
+                    fr.InsertFeature(at, made);
+                    fr.InsertFeature(at + 2, upper);
+                    if (!ReferenceEquals(fr.GetFeatureAt(at), made) || !ReferenceEquals(fr.GetFeatureAt(at + 1), host)
+                        || !ReferenceEquals(fr.GetFeatureAt(at + 2), upper))
+                        throw new InvalidOperationException("stacked feature order changed during installation");
+                    feature = made;
+                    view = upper;
+                    ViewSlots = upper.SlotCount;
+                }
+                catch (Exception cause)
+                {
+                    Exception rollback = null;
+                    Cleanup(ref rollback, () => fr.RemoveFeature(upper, dispose: false));
+                    Cleanup(ref rollback, () => fr.RemoveFeature(made, dispose: false));
+                    Cleanup(ref rollback, () => app.BeforeGraphicsShutdown -= Shutdown);
+                    Cleanup(ref rollback, () => harmony.UnpatchAll(harmony.Id));
+                    Cleanup(ref rollback, () =>
+                    {
+                        if (Harmony.HasAnyPatches(harmony.Id))
+                            throw new InvalidOperationException("stacked view hooks remain");
+                        for (int i = 0; i < fr.GetFeatureCount(); i++)
+                            if (ReferenceEquals(fr.GetFeatureAt(i), made) || ReferenceEquals(fr.GetFeatureAt(i), upper))
+                                throw new InvalidOperationException("inert stacked feature remains");
+                    });
+                    if (rollback != null)
+                        throw new InvalidOperationException(ABGuard.ExceptionText(cause, true) + ". Rollback failed: "
+                            + ABGuard.ExceptionText(rollback), cause);
+                    throw;
+                }
             }
 
             public static bool OuterOpen()
@@ -878,6 +1014,7 @@ namespace AsAboveSoBelow
 
             public void OnRenderTargetRebuilt(IRenderTarget renderTarget)
             {
+                if (!installed) return;
                 Interlocked.Exchange(ref State.rebuildRequested, 1);
                 if (renderTarget is IRenderContext context)
                 {
@@ -897,23 +1034,26 @@ namespace AsAboveSoBelow
                 }
                 shutDown = true;
                 // The cache lets go of its sets now; a frame still in flight holds its own refs.
-                ClearIssuedCommands();
-                State.Forget("shutdown");
+                Exception error = null;
+                Cleanup(ref error, ClearIssuedCommands);
+                Cleanup(ref error, () => State.Forget("shutdown"));
                 gd.WaitIdleAndRun(() =>
                 {
-                    foreach (var scene in scenes.Values) scene.Dispose();
+                    foreach (var scene in scenes.Values) Cleanup(ref error, scene.Dispose);
                     scenes.Clear();
                     for (int i = 0; i < renderers.Length; i++)
                     {
-                        renderers[i]?.Dispose();
+                        if (renderers[i] != null) Cleanup(ref error, renderers[i].Dispose);
                         renderers[i] = null;
                     }
                 });
                 LiveRenderers = 0;
+                if (error != null) ReportError("Lower shutdown failed. " + ABGuard.ExceptionText(error));
             }
 
             public object CaptureFrame(in FrameTiming timing)
             {
+                if (!installed) return null;
                 active = false;
                 State.prepared = null;
                 State.mapFrame = null;
@@ -931,7 +1071,7 @@ namespace AsAboveSoBelow
                     // Every image a quad or a pass used since the last frame stays alive until
                     // this frame retires, whether or not its pass is built below.
                     ABStacked.TakeRefs(p.images);
-                    if (!ABStacked.On || State.owner != CaptureOwner.None
+                    if (!State.view.CheckStatus() || !ABStacked.On || State.owner != CaptureOwner.None
                         || Requests.Count == 0 || RequestFrame != UnityEngine.Time.frameCount)
                     {
                         return Finish(p);

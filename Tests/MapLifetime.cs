@@ -1,7 +1,8 @@
 // #153. Append to Tests/MountainRim.cs and run aasb.map-lifetime on its pinned tile 13
 // (finite-no-pawn-v2, width 126, seed 71001). The runner's native checkpoint reload
-// crosses MemoryUtility on the loader thread. Record only values there and assert on
-// the main thread, before a subsequent game can mask a missed release.
+// crosses MemoryUtility on the loader thread. Assert on the main thread before another
+// game can mask a missed release. Use singleMap=1 to test individual removal. For
+// uninstalled=1, start the disposable profile with multiLevel off before launch.
 public sealed class MapLifetimeFixture : MountainRimFixture
 {
     internal static readonly Harmony Observer = new("aasb.tests.map-lifetime");
@@ -17,7 +18,7 @@ public sealed class MapLifetimeFixture : MountainRimFixture
             contract.Intent = "Check generation, draw and map cache lifetimes across native reload";
             contract.Interventions = contract.Interventions.Concat(new[] {
                 "flora-parity", "nested-draw-fault", "pending-transit-record", "teardown-observer", "two-test-pawns",
-                "interrupted-capture", "transit-buffers"
+                "interrupted-capture", "transit-buffers", "optional-uninstalled-shadow-memo"
             }).ToArray();
             return contract;
         }
@@ -25,18 +26,31 @@ public sealed class MapLifetimeFixture : MountainRimFixture
 
     protected override void ConfigureLevels(Context c)
     {
+        if (c.Parameter("uninstalled") == "1") ABMod.Settings.multiLevel = true;
         base.ConfigureLevels(c);
         ABMod.Settings.bandVegetationParity = true;
     }
 
     public override void Setup(Context c)
     {
+        if (c.Parameter("uninstalled") == "1")
+        {
+            c.Check("renderer starts uninstalled", !ABStackedWaylith.Installed);
+            Observer.Patch(AccessTools.Method(typeof(ABStackedWaylith), nameof(ABStackedWaylith.Ensure)),
+                prefix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(SkipInstallation)));
+        }
         Registrations = DressingSteps = 0;
         Observer.Patch(AccessTools.Method(Dressing, "Dress"),
             prefix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(DressingStarted)));
         Observer.Patch(AccessTools.Method(Dressing, "RegisterFloraFallback"),
             postfix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(Registered)));
         base.Setup(c);
+    }
+
+    static bool SkipInstallation(ref bool __result)
+    {
+        __result = false;
+        return false;
     }
 
     static void DressingStarted() =>
@@ -56,7 +70,92 @@ public sealed class MapLifetime : Rwtf.Scenario
     public override string[] RequiredCapabilities => new[] { "generated-map", "save-reload" };
     public override FixtureProvider Fixture => new MapLifetimeFixture();
 
-    static string[] retained;
+    static readonly (Type owner, string field)[] CacheOwners = {
+        (typeof(Patch_SunShadows_ABStackedRect), "lastMap"),
+        (typeof(ABStackedReach), "map"),
+        (typeof(ABStackedCull), "extentMap"),
+    };
+    static readonly Type RendererState = AccessTools.Inner(typeof(ABStackedWaylith), "State");
+    static readonly FieldInfo PayloadImages = AccessTools.Field(AccessTools.Inner(typeof(ABStackedWaylith), "Payload"), "images");
+    static string[] retained, beforeClear, atClear, afterMaintenance;
+    static System.WeakReference<Map> outgoing;
+    static Retirement outgoingImage;
+
+    // Weak keys let an image, texture or map go even if the observer is kept alive.
+    // The token contains only counters, and follows the exact image from a real payload.
+    sealed class Retirement
+    {
+        public int Captured, PayloadReleases, Retirements, TextureReleases;
+    }
+
+    static System.Runtime.CompilerServices.ConditionalWeakTable<ABStacked.Image, Retirement> images;
+    static System.Runtime.CompilerServices.ConditionalWeakTable<RenderTexture, Retirement> textures;
+
+    static bool IsOutgoing(object map) =>
+        map != null && outgoing != null && outgoing.TryGetTarget(out Map original) && ReferenceEquals(original, map);
+
+    static void Captured(object __result)
+    {
+        if (atClear != null || __result == null || !IsOutgoing(Find.CurrentMap)) return;
+        foreach (var image in (List<ABStacked.Image>)PayloadImages.GetValue(__result))
+        {
+            if (image.rt == null) continue;
+            var token = images.GetValue(image, _ => new Retirement());
+            textures.GetValue(image.rt, _ => token);
+            System.Threading.Interlocked.Increment(ref token.Captured);
+        }
+    }
+
+    static void ReleasedFromPayload(ABStacked.Image __0, bool __runOriginal)
+    {
+        if (__runOriginal && images.TryGetValue(__0, out var token))
+            System.Threading.Interlocked.Increment(ref token.PayloadReleases);
+    }
+
+    static void RetiredImage(ABStacked.Image __0, bool __runOriginal)
+    {
+        if (__runOriginal && images.TryGetValue(__0, out var token))
+            System.Threading.Interlocked.Increment(ref token.Retirements);
+    }
+
+    static void ReleasedTexture(RenderTexture __instance, bool __runOriginal)
+    {
+        if (__runOriginal && textures.TryGetValue(__instance, out var token))
+            System.Threading.Interlocked.Increment(ref token.TextureReleases);
+    }
+
+    static void BeforeClear()
+    {
+        if (atClear != null) return;
+        beforeClear = CacheOwners.Where(x => IsOutgoing(Field(x.owner, x.field))).Select(x => x.field).ToArray();
+        if (images == null || !IsOutgoing(Field(typeof(ABStacked), "lastMap"))) return;
+        foreach (var image in (ABStacked.Image[])Field(typeof(ABStacked), "images"))
+        {
+            if (image == null || image.rt == null || !images.TryGetValue(image, out var token) || token.Captured == 0) continue;
+            outgoingImage = token;
+            break;
+        }
+    }
+
+    static string[] OutgoingRoots()
+    {
+        var roots = new List<string>();
+        foreach (var (owner, field) in CacheOwners.Concat(new[] {
+            (typeof(ABStacked), "lastMap"), (RendererState, "keepMap")
+        }))
+            if (IsOutgoing(Field(owner, field))) roots.Add(owner.Name + "." + field);
+        foreach (Section section in ((System.Collections.IDictionary)Field(RendererState, "entries")).Keys)
+            if (IsOutgoing(section.map)) { roots.Add("entries"); break; }
+        if (Count(typeof(ABStacked), "plan") != 0) roots.Add("plan");
+        return roots.ToArray();
+    }
+
+    static void AfterMaintain()
+    {
+        if (atClear != null && afterMaintenance == null && !IsOutgoing(Find.CurrentMap))
+            afterMaintenance = OutgoingRoots();
+    }
+
     static Pawn outer, inner;
     static bool nested, localized, bothLocalized, bothTargets, innerRestored;
     static readonly Func<Stance_Busy, LocalTargetInfo> GameplayFocus =
@@ -69,8 +168,11 @@ public sealed class MapLifetime : Rwtf.Scenario
 
     static void AfterClear()
     {
+        if (atClear != null) return;
         var held = new List<string>();
         foreach (var (owner, field) in new[] {
+            (typeof(Patch_SunShadows_ABStackedRect), "lastMap"),
+            (typeof(ABStackedReach), "map"), (typeof(ABStackedCull), "extentMap"),
             (typeof(ABAirSpawnGuard), "decorWindowMap"), (typeof(ABBands), "memo"),
             (typeof(Patch_MixedBiome_ABBandBiomeAt), "memo"), (typeof(ABRangeOverlay), "cachedMap"),
             (typeof(ABDesignatorClamp), "cachedMap"), (typeof(ABDesignatorClamp), "cachedBands"),
@@ -82,6 +184,7 @@ public sealed class MapLifetime : Rwtf.Scenario
         foreach (string buffer in new[] { "clips", "pendingWrites" })
             if (Count(typeof(ABStairAnim), buffer) != 0) held.Add(buffer);
         retained = held.ToArray();
+        atClear = ABStackedWaylith.Installed ? OutgoingRoots() : Array.Empty<string>();
     }
 
     sealed class DrawFault : Exception { }
@@ -131,15 +234,46 @@ public sealed class MapLifetime : Rwtf.Scenario
 
     public override void Assert(Context c)
     {
-        retained = null;
+        if (c.Parameter("singleMap") == "1")
+        {
+            CheckSingleRemoval(c);
+            return;
+        }
+        retained = beforeClear = atClear = afterMaintenance = null;
+        outgoingImage = null;
+        outgoing = new System.WeakReference<Map>(c.Map);
         var observer = MapLifetimeFixture.Observer;
         observer.Patch(AccessTools.Method(typeof(Verse.Profile.MemoryUtility), "ClearAllMapsAndWorld"),
+            prefix: new HarmonyMethod(typeof(MapLifetime), nameof(BeforeClear)) { priority = Priority.First, before = new[] { "astryl.asabovesobelow" } },
             postfix: new HarmonyMethod(typeof(MapLifetime), nameof(AfterClear)));
+        if (c.Parameter("uninstalled") != "1")
+        {
+            images = new();
+            textures = new();
+            observer.Patch(AccessTools.Method(AccessTools.Inner(typeof(ABStackedWaylith), "Feature"), "CaptureFrame"),
+                postfix: new HarmonyMethod(typeof(MapLifetime), nameof(Captured)));
+            observer.Patch(AccessTools.Method(typeof(ABStacked), "ReleaseRef"),
+                postfix: new HarmonyMethod(typeof(MapLifetime), nameof(ReleasedFromPayload)));
+            observer.Patch(AccessTools.DeclaredMethod(typeof(ABStackedWaylith), nameof(ABStackedWaylith.Forget), new[] { typeof(ABStacked.Image) }),
+                postfix: new HarmonyMethod(typeof(MapLifetime), nameof(RetiredImage)));
+            observer.Patch(AccessTools.DeclaredMethod(typeof(RenderTexture), nameof(RenderTexture.Release), Type.EmptyTypes),
+                postfix: new HarmonyMethod(typeof(MapLifetime), nameof(ReleasedTexture)));
+        }
+        observer.Patch(AccessTools.Method(typeof(ABStacked), "Maintain"),
+            postfix: new HarmonyMethod(typeof(MapLifetime), nameof(AfterMaintain)));
         observer.Patch(AccessTools.Method(typeof(PawnRenderUtility), "DrawEquipmentAndApparelExtras"),
             prefix: new HarmonyMethod(typeof(MapLifetime), nameof(DuringDraw)) { priority = Priority.Last });
 
         var map = c.Map;
         var bands = ABBands.CompOf(map);
+        if (c.Parameter("uninstalled") == "1")
+        {
+            var patch = typeof(Patch_SunShadows_ABStackedRect);
+            var rect = AccessTools.Method(AccessTools.TypeByName("Verse.SectionLayer_SunShadows"), "GetSunShadowsViewRect");
+            rect.Invoke(null, new object[] { map, bands.RectOfBand(1) });
+            c.Check("shadow memo populated without installing the renderer",
+                !ABStackedWaylith.Installed && ReferenceEquals(Field(patch, "lastMap"), map));
+        }
         var ground = bands.RectOfBand(1).First(x => x.Standable(map) && !x.Fogged(map) && !map.areaManager.BuildRoof[x]);
         var sky = bands.RectOfBand(2).First(x => x.Standable(map) && x.GetTerrain(map) != ABDefOf.AB_OpenAir);
         var pawn = c.SpawnPawn("observer", "Colonist", ground, Faction.OfPlayer);
@@ -181,7 +315,7 @@ public sealed class MapLifetime : Rwtf.Scenario
             && Field(typeof(ABDesignatorClamp), "cachedBands") == bands);
         // No optional mod required. Use a vanilla designation for the two cached corners.
         var renderer = typeof(ProgressRendererCompat);
-        AccessTools.Method(renderer, "NotifyRenderingChanged").Invoke(null, new object[] { map, true });
+        AccessTools.Method(renderer, "NotifyRenderingChanged").Invoke(null, new object[] { bands, true });
         AccessTools.Method(renderer, "BandCorners").Invoke(null, new object[] {
             map.designationManager, bands.RectOfBand(1), DesignationDefOf.Mine });
         c.Check("interrupted capture holds both corners", Field(renderer, "pinnedMap") == map
@@ -199,11 +333,74 @@ public sealed class MapLifetime : Rwtf.Scenario
             && Count(typeof(ABWormholePather), "restoreQueue") > 0);
     }
 
+    // Prime each cache through its normal producer, then remove the map with no frame or
+    // foreground switch between the precondition and the immediate ownership check.
+    static bool PrimeOwners(Map map)
+    {
+        var bands = ABBands.CompOf(map);
+        if (bands?.Banded != true) return false;
+        var view = bands.RectOfBand(bands.surfaceBand + 1);
+        ABStackedReach.Compute(map, bands, bands.surfaceBand + 1, view);
+        var section = map.mapDrawer.SectionAt(view.CenterCell);
+        AccessTools.Method(typeof(ABStackedCull), "PrintedExtent").Invoke(null, new object[] { section });
+        AccessTools.Method(AccessTools.TypeByName("Verse.SectionLayer_SunShadows"), "GetSunShadowsViewRect")
+            .Invoke(null, new object[] { map, view });
+        return CacheOwners.All(x => ReferenceEquals(map, Field(x.owner, x.field)))
+            && ((Array)Field(typeof(ABStackedReach), "open")).Length > 0
+            && ((bool[])Field(typeof(ABStackedCull), "extentValid")).Any(x => x);
+    }
+
+    static void CheckSingleRemoval(Context c)
+    {
+        var active = c.Map;
+        foreach (bool matching in new[] { false, true })
+        {
+            int tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).First(i =>
+                !Find.WorldGrid[i].WaterCovered && Find.WorldGrid[i].PrimaryBiome == active.Biome &&
+                Find.WorldGrid[i].hilliness == Hilliness.Mountainous && !Find.WorldObjects.AnyWorldObjectAt(i));
+            var parent = (MapParent)WorldObjectMaker.MakeWorldObject(WorldObjectDefOf.Settlement);
+            parent.Tile = tile;
+            parent.SetFaction(Faction.OfPlayer);
+            Find.WorldObjects.Add(parent);
+            var victim = MapGenerator.GenerateMap(new IntVec3(active.Size.x, 1, active.Size.x), parent, parent.MapGeneratorDef);
+            Current.Game.CurrentMap = active;
+            Map owner = matching ? victim : active;
+            c.Check("populated cache owners before " + (matching ? "matching" : "unrelated") + " removal", PrimeOwners(owner));
+            Current.Game.DeinitAndRemoveMap(victim, false);
+            var owners = CacheOwners.Select(x => (Map)Field(x.owner, x.field)).ToArray();
+            c.Check(matching ? "matching removal cleared every owner immediately" : "unrelated removal preserved every owner",
+                Find.CurrentMap == active && Find.Maps.Contains(active) && !Find.Maps.Contains(victim)
+                    && owners.All(map => ReferenceEquals(map, matching ? null : active)),
+                owners.Select(map => map?.uniqueID).ToArray());
+        }
+    }
+
     public override void AfterReload(Context c)
     {
         var bands = ABBands.CompOf(c.Map);
         c.Check("incoming component and surface biome resolve", bands == c.Map.GetComponent<ABBandMap>()
             && c.Map.BiomeAt(bands.RectOfBand(1).CenterCell) == c.Map.Biome);
+        if (c.Parameter("singleMap") == "1") return;
+        if (c.Parameter("uninstalled") == "1")
+            c.Check("shadow memo held until clear without installation",
+                beforeClear?.Contains("lastMap") == true && !ABStackedWaylith.Installed);
+        else
+        {
+            string[] later = OutgoingRoots();
+            c.Check("all three outgoing cache owners existed before full teardown",
+                beforeClear?.Length == CacheOwners.Length, beforeClear);
+            int captured = outgoingImage == null ? 0 : System.Threading.Volatile.Read(ref outgoingImage.Captured);
+            int payloadReleases = outgoingImage == null ? 0 : System.Threading.Volatile.Read(ref outgoingImage.PayloadReleases);
+            int textureReleases = outgoingImage == null ? 0 : System.Threading.Volatile.Read(ref outgoingImage.TextureReleases);
+            int retirements = outgoingImage == null ? 0 : System.Threading.Volatile.Read(ref outgoingImage.Retirements);
+            // The engine can call Release again when the same wrapper is destroyed.
+            c.Check("the outgoing image lost its payload references and retired exactly once",
+                captured > 0 && payloadReleases == captured && retirements == 1 && textureReleases > 0,
+                new { captured, payloadReleases, retirements, textureReleases });
+            c.Check("deferred outgoing roots cleared on maintenance",
+                afterMaintenance != null && afterMaintenance.Length == 0 && later.Length == 0,
+                new { atClear, afterMaintenance, later });
+        }
         c.Check("draw, carve and outgoing game released their references",
             focusRestored && callbacksReleased && retained != null && retained.Length == 0,
             new { focusRestored, callbacksReleased, retained });

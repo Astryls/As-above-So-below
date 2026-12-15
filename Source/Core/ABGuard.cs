@@ -109,12 +109,11 @@ namespace AsAboveSoBelow
         {
             try
             {
-                return messageOnly ? e.Message : e.ToString();
+                string text = messageOnly ? e.Message : e.ToString();
+                if (!string.IsNullOrWhiteSpace(text)) return text;
             }
-            catch
-            {
-                return e?.GetType().FullName ?? "Unknown exception";
-            }
+            catch { }
+            return e?.GetType().FullName ?? "Unknown exception";
         }
 
         /// <summary>Trip a subsystem's kill switch after an error. Pass a

@@ -555,6 +555,9 @@ namespace AsAboveSoBelow
             ABBandedGeneration.ForgetDiagnostic(map);
             ABDesignatorClamp.ForgetMap(map);
             ProgressRendererCompat.ForgetMap(map);
+            Patch_SunShadows_ABStackedRect.Forget(map);
+            ABStackedReach.Forget(map);
+            ABStackedCull.ForgetExtentOwner(map);
             ABRangeOverlay.ForgetMap(map);
             ABWormholePather.ForgetMap(map);
         }
