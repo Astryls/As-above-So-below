@@ -10,6 +10,21 @@ selector, checks off-floor edit guards and performs own-floor edits. Native
 reload checks that the probes were removed. OS input delivery, drag gestures,
 and selection persistence across saves are outside this case's scope.
 
+At the pinned resolution and zoom, each outer corner of the bracket box must
+change by at least 40 pixels against both deselected views. Reopening must
+restore all four corners. Covered views allow at most four changed pixels
+across the entire box. These checks ignore channel differences of eight or less.
+
+In the `exposed` view, one open column separates the object from the cover.
+The `half` view covers the object's own column. A retained zone or plan can
+show its outline through air even though clicking from above cannot select it.
+
+The edit checks test expansion and shrink eligibility at lower coordinates.
+The projected upper cell starts empty, so its shrink refusal alone proves
+nothing about cross-floor protection. The scenario also checks that shrinking
+an upper mark leaves the lower footprint unchanged. It does not test expansion
+at the projected upper cell.
+
 ## Run
 
 Use RWTF host and SDK f88f282 or a compatible revision with rendered native
@@ -17,6 +32,9 @@ progression. Stage the ordinary mod package (`1.7`, `About`, `Defs`, `Languages`
 `Textures`, `LoadFolders.xml`, `LICENSE`) on Scratch. Use the default lower-floor
 cache setting, Harmony, Core and the RWTF bridge. Start from a private standalone
 copy with Steam disabled, no DLC or Control, and no staged test defs or shaders.
+Keep the pointer off the game window and avoid input during capture.
+Use a disposable colony. The scenario changes terrain, weather, time and display
+settings and removes the probes without restoring the original map.
 Use the host game lease and run both arms serially with fresh disposable profiles.
 
 Save this example as `keep-0.json` with real absolute paths. For `keep-1.json`,
@@ -76,6 +94,6 @@ rwtf --config "$config" validate "$run"
 ```
 
 Review the `selection-result` events and the PNGs named by `selection-shot` in each run.
-Require all checks to pass, Steam initialization to fail, and the private game
-and lease to be released before starting the next arm. Retain the game and
+Require all checks to pass and verify Steam stayed uninitialized. Release the
+private game and lease before starting the next arm. Retain the game and
 launcher logs through shutdown.

@@ -9473,7 +9473,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
             int n = area.width * area.height;
             int first = Diff(before, on, area), second = Diff(after, on, area), noise = Diff(before, after, area);
             int again = reopened == null ? -1 : Diff(before, reopened, area);
-            int limit = thing != null ? 20 : n / 20;
+            int limit = n / 20;
             bool pass = n >= 500 && noise <= n / 200 && (visible ?
                 Math.Min(first, second) > limit && (reopened == null || again > limit) :
                 Math.Max(first, second) <= n / 100);
@@ -9481,7 +9481,22 @@ public sealed class SelectionVisibility : Rwtf.Scenario
         }
         if (thing != null)
         {
-            CheckArea("brackets", r, !Covered(mid));
+            // Sample each corner away from the body. Under cover, check the entire box for leaks.
+            int cw = r.width * 2 / 5, ch = r.height * 2 / 5;
+            int[] Corners(StackedPixels.Image a, StackedPixels.Image b) =>
+                new[] { Diff(a, b, new RectInt(r.xMin, r.yMin, cw, ch)),
+                    Diff(a, b, new RectInt(r.xMax - cw, r.yMin, cw, ch)),
+                    Diff(a, b, new RectInt(r.xMin, r.yMax - ch, cw, ch)),
+                    Diff(a, b, new RectInt(r.xMax - cw, r.yMax - ch, cw, ch)) };
+            var fromBefore = Corners(before, on);
+            var fromAfter = Corners(after, on);
+            var fromReopen = reopened == null ? null : Corners(before, reopened);
+            int first = Diff(before, on, r), second = Diff(after, on, r), noise = Diff(before, after, r);
+            bool visible = !Covered(mid);
+            bool brackets = visible ? fromBefore.Min() >= 40 && fromAfter.Min() >= 40 &&
+                (fromReopen == null || fromReopen.Min() >= 40) : Math.Max(first, second) <= 4;
+            Result($"{kind}/{v}/brackets", brackets && noise <= 4,
+                new { visible, first, second, noise, fromBefore, fromAfter, fromReopen, area = Bounds(r) });
             // An unselected thing should itself be visible at its cell when the column is open.
             var bare = Image($"control-{v}-empty", Box(CellRect.CenteredOn(mid, 2)));
             var center = Box(cells, .15f);
