@@ -9016,3 +9016,600 @@ public static class StackedLayerDraws
         counts[k] = n + Math.Max(0, Count() - __state);
     }
 }
+
+// --case aasb.selection-visibility --rendered, in separate profiles with keep=0 and keep=1.
+// The click path starts empty. Only an own-floor click seeds the retained selection series.
+public sealed class SelectionVisibility : Rwtf.Scenario
+{
+    public override string Id => "aasb.selection-visibility";
+    public override string Intent => "Selection through openings, occlusion and cell edit isolation";
+    public override string EvidenceLevel => "direct-api";
+    public override string ProgressionMode => "native-frames-v1";
+    public override string[] SupportedGameVersions => new[] { "1.7" };
+    public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2" };
+    public override string[] RequiredDefs => new[] { "Steel", "Stool" };
+    public override FixtureProvider Fixture => new StackedFixture();
+
+    // Keep pawn position, lighting and terrain fixed across asynchronously saved frames.
+    sealed class Hold : Window
+    {
+        public Hold()
+        {
+            forcePause = true;
+            preventCameraMotion = focusWhenOpened = doWindowBackground = drawShadow = false;
+            layer = WindowLayer.GameUI;
+            closeOnAccept = closeOnCancel = false;
+        }
+        protected override float Margin => 0;
+        protected override void SetInitialSizeAndPosition() => windowRect = new Rect(2, 2, 4, 4);
+        public override void DoWindowContents(Rect r) { }
+    }
+
+    Context c;
+    Map map;
+    IntVec3 mid, step;
+    Hold hold;
+    int tick, level, samples, clicks, edits, comparisons;
+    int[] slotStart;
+    bool saved, keep, oldKeep, oldZones, oldShot, oldWorld, oldPause;
+    string kind, view, identity;
+    Zone zone;
+    Plan plan;
+    Thing thing;
+    object Subject => (object)zone ?? (object)plan ?? thing;
+    string LoadId => zone?.GetUniqueLoadID() ?? plan?.GetUniqueLoadID() ?? thing?.GetUniqueLoadID();
+    CellRect cells;
+    IEnumerator<bool> sequence;
+    readonly List<(string name, bool pass, object data)> results = new();
+    readonly Dictionary<string, RectInt> boxes = new();
+    readonly HashSet<string> removed = new();
+    static readonly string[] MarkViews = { "own", "open", "half", "solid" };
+    static readonly string[] ThingViews = { "own", "open", "exposed", "half", "solid" };
+
+    void Require(bool pass, string message)
+    {
+        if (!pass) throw new InvalidOperationException($"{kind}/{view} at {Time.frameCount}: {message}");
+    }
+
+    void Result(string name, bool pass, object data)
+    {
+        results.Add((name, pass, data));
+        c.Event("selection-result", new { name, pass, data });
+    }
+
+    public override void Setup(Context ctx)
+    {
+        c = ctx;
+        map = c.Map;
+        var bands = ABBands.CompOf(map);
+        step = IntVec3.North * bands.Slot;
+        var region = bands.RectOfBand(bands.surfaceBand).ContractedBy(26);
+        mid = region.Cells.OrderBy(p => (p - region.CenterCell).LengthHorizontalSquared).First(p =>
+            CellRect.CenteredOn(p, 6).Cells.All(q => q.GetEdifice(map) == null && !q.GetTerrain(map).IsWater &&
+                !q.Roofed(map) && (q + step).GetTerrain(map) == ABDefOf.AB_OpenAir));
+        Require(c.Parameter("keep") is "0" or "1" && ABMod.Settings.cacheLowerFloors, "specify keep=0 or 1 with caching available");
+        oldKeep = SW.Keep;
+        oldShot = Find.ScreenshotModeHandler.Active;
+        oldZones = Find.PlaySettings.showZones;
+        oldWorld = DebugViewSettings.drawWorldOverlays;
+        oldPause = Prefs.PauseOnLoad;
+        saved = true;
+        Prefs.PauseOnLoad = false;
+        keep = SW.Keep = c.Parameter("keep") == "1";
+        slotStart = SW.SlotComposites.ToArray();
+        map.weatherManager.curWeather = map.weatherManager.lastWeather = WeatherDefOf.Clear;
+        foreach (var q in CellRect.CenteredOn(mid, 6))
+        {
+            foreach (var p in new[] { q, q + step })
+            {
+                foreach (var t in p.GetThingList(map).ToArray())
+                    if (t is not Pawn && !t.Destroyed && t.def.destroyable) t.Destroy(DestroyMode.Vanish);
+                map.roofGrid.SetRoof(p, null);
+                map.fogGrid.Unfog(p);
+                map.snowGrid.SetDepth(p, 0f);
+            }
+            map.terrainGrid.SetTerrain(q, TerrainDefOf.Soil);
+        }
+        Screen.SetResolution(1920, 1200, FullScreenMode.Windowed);
+        c.Event("selection-site", new { keep, mid = mid.ToString(), slot = bands.Slot,
+            assembly = typeof(ABBandView).Module.ModuleVersionId.ToString() });
+        sequence = Exercise().GetEnumerator();
+    }
+
+    public override bool AdvanceNative(Context ctx) => !sequence.MoveNext();
+
+    IEnumerable<bool> Exercise()
+    {
+        Find.Selector.ClearSelection();
+        Find.DesignatorManager.Deselect();
+        Find.ScreenshotModeHandler.Active = false;
+        Find.PlaySettings.showZones = DebugViewSettings.drawWorldOverlays = true;
+        Require(ABBandView.SetBand(map, ABBands.CompOf(map).surfaceBand, false), "surface");
+        Find.TickManager.gameStartAbsTick = 10 * GenDate.TicksPerDay + 12 * GenDate.TicksPerHour - Find.TickManager.TicksGame;
+        tick = c.Tick;
+        hold = new Hold();
+        Find.WindowStack.Add(hold);
+        cells = CellRect.CenteredOn(mid, 2);
+        kind = "control";
+        // The same lower swap must be visible to the west and masked to the east in a split view.
+        foreach (string v in new[] { "open", "half", "solid" })
+        {
+            foreach (string state in new[] { "concrete", "wood", "restored" })
+            {
+                var terrain = state == "wood" ? TerrainDefOf.WoodPlankFloor : TerrainDefOf.Concrete;
+                Require(terrain.scatterType == null, "scatter in terrain control");
+                foreach (var p in cells) map.terrainGrid.SetTerrain(p, terrain);
+                foreach (var wait in Capture(v, state, false)) yield return wait;
+            }
+            CompareTerrain(v);
+        }
+        foreach (var p in cells) map.terrainGrid.SetTerrain(p, TerrainDefOf.Soil);
+        foreach (string v in ThingViews)
+            foreach (var wait in Capture(v, "empty", false)) yield return wait;
+
+        foreach (string subject in new[] { "stockpile", "expanded", "growing", "plan", "item", "building", "pawn" })
+        {
+            kind = subject;
+            foreach (var wait in Settle("own", false)) yield return wait;
+            PrepareSubject();
+            var views = thing == null ? MarkViews : ThingViews;
+            foreach (string v in views)
+            {
+                foreach (var wait in Capture(v, "before", false)) yield return wait;
+                if (v != "own")
+                {
+                    Click(thing != null && !Covered(mid));
+                    Find.Selector.ClearSelection();
+                    Verify(false);
+                }
+            }
+            foreach (var wait in Settle("own", false)) yield return wait;
+            Click(true);
+            foreach (string v in views)
+            {
+                foreach (var wait in Capture(v, "selected", true)) yield return wait;
+                if (thing == null) EditControl();
+            }
+            foreach (var wait in Capture("open", "reopened", true)) yield return wait;
+            foreach (var wait in Settle("own", true)) yield return wait;
+            foreach (var wait in Settle("open", true)) yield return wait;
+            // Deselect from above. No selection is recreated on the return trip.
+            Find.Selector.ClearSelection();
+            foreach (string v in views.Skip(1).Append("own"))
+            {
+                foreach (var wait in Capture(v, "after", false)) yield return wait;
+                Compare(v);
+            }
+            if (subject != "stockpile") Remove();
+        }
+        Restore();
+    }
+
+    void PrepareSubject()
+    {
+        cells = CellRect.CenteredOn(mid, 2);
+        if (kind == "expanded")
+        {
+            Require(zone is Zone_Stockpile && LoadId == identity, "lost original stockpile");
+            Find.Selector.Select(zone, false);
+            var add = new Designator_ZoneAddStockpile_Expand();
+            var strip = new CellRect(cells.maxX + 1, cells.minZ, 2, cells.Height);
+            Require(strip.Cells.All(p => add.CanDesignateCell(p).Accepted), "own-floor expansion refused");
+            add.DesignateMultiCell(strip.Cells);
+            cells = new CellRect(cells.minX, cells.minZ, cells.Width + 2, cells.Height);
+            Verify(true);
+            Find.Selector.ClearSelection();
+        }
+        else
+        {
+            Require(Subject == null, "stale subject");
+            switch (kind)
+            {
+                case "stockpile": zone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, map.zoneManager); break;
+                case "growing": zone = new Zone_Growing(map.zoneManager); break;
+                case "plan": plan = new Plan(Designator_Plan_Add.Colors.First(), map.planManager); break;
+                case "item": thing = ThingMaker.MakeThing(ThingDefOf.Steel); break;
+                case "building": thing = ThingMaker.MakeThing(c.Def<ThingDef>("Stool"), ThingDefOf.WoodLog); break;
+                case "pawn": thing = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist,
+                    Faction.OfPlayer, canGeneratePawnRelations: false, forceGenerateNewPawn: true)); break;
+            }
+            if (thing != null)
+            {
+                cells = CellRect.SingleCell(mid);
+                GenSpawn.Spawn(thing, mid, map);
+                if (thing is Building) thing.SetFaction(Faction.OfPlayer);
+            }
+            else
+            {
+                if (zone != null) map.zoneManager.RegisterZone(zone);
+                foreach (var p in cells)
+                    if (zone != null) zone.AddCell(p); else plan.AddCell(p);
+            }
+            identity = LoadId;
+        }
+        Verify(false);
+        c.Event("selection-subject", new { kind, identity, cells = cells.Area, type = Subject.GetType().Name });
+    }
+
+    bool Covered(IntVec3 p) => view == "solid" || (view == "half" && p.x >= mid.x) ||
+        (view == "exposed" && p.x >= mid.x + 2);
+
+    void Verify(bool selected)
+    {
+        Require(Find.CurrentMap == map && ABBandView.CurrentLevel(map) == level, "map or level changed");
+        Require(c.Tick == tick && Find.TickManager.ForcePaused, "clock advanced");
+        Require(!Find.ScreenshotModeHandler.Active && DebugViewSettings.drawWorldOverlays && Find.PlaySettings.showZones &&
+            Find.DesignatorManager.SelectedDesignator == null, "UI changed");
+        Require(SW.Keep == keep && ABStacked.On, "renderer or retention changed");
+        Require(selected ? Subject != null && Find.Selector.NumSelected == 1 &&
+            ReferenceEquals(Find.Selector.SingleSelectedObject, Subject) && Find.Selector.IsSelected(Subject)
+            : Find.Selector.NumSelected == 0, "unexpected selector state");
+        if (Subject == null) return;
+        Require(LoadId == identity, "changed ID");
+        if (thing != null)
+            Require(thing.Spawned && thing.Map == map && thing.Position == mid && thing.def.selectable &&
+                mid.GetThingList(map).Contains(thing), "lost selectable thing");
+        else
+            Require((zone?.CellCount ?? plan.CellCount) == cells.Area && cells.Cells.All(p =>
+                zone != null ? map.zoneManager.ZoneAt(p) == zone : map.planManager.PlanAt(p) == plan), "changed footprint");
+    }
+
+    // The 1.7 input shim stores the pointer in a Vector2Control. Restore it before returning to the game.
+    void Click(bool expect)
+    {
+        Verify(false);
+        Require(!Selector.ShiftIsHeld, "shift held");
+        var mouse = UnityEngine.InputSystem.Mouse.current.position;
+        var set = AccessTools.Method(mouse.GetType(), "SetValue", new[] { typeof(Vector2) });
+        var select = AccessTools.Method(typeof(Selector), "SelectUnderMouse", Type.EmptyTypes);
+        Require(set != null && select != null, "click API missing");
+        var original = mouse.ReadValue();
+        var cell = mid + step * level;
+        Vector2 screen = Find.Camera.WorldToScreenPoint(cell.ToVector3Shifted());
+        try
+        {
+            set.Invoke(mouse, new object[] { screen });
+            var raw = ABMouseDescend.RawMouseMapPosition();
+            Require(raw.ToIntVec3() == cell && Find.ColonistBar.ColonistOrCorpseAt(UI.MousePositionOnUIInverted) == null,
+                "pointer missed map cell");
+            bool through = ABBelowClickThrough.TryTranslate(map, raw, out var translated);
+            bool lifted = false;
+            if (thing != null)
+            {
+                lifted = ABBelowOverlays.TryLocalizeToView(map, thing.DrawPos, out var local);
+                Require(lifted == (level == 1 && !Covered(mid)) &&
+                    (!lifted || Math.Abs(local.z - thing.DrawPos.z - step.z) < .01f), "incorrect bracket projection");
+            }
+            select.Invoke(Find.Selector, null);
+            var picked = Find.Selector.SingleSelectedObject;
+            bool hit = ReferenceEquals(picked, Subject) && Find.Selector.NumSelected == 1;
+            bool route = level == 0 || (Covered(mid) ? !through : through && translated.ToIntVec3() == mid);
+            Result($"{kind}/{view} click", route && (expect ? hit : Find.Selector.NumSelected == 0),
+                new { kind, view, identity, cell = cell.ToString(), through, translated = translated.ToString(),
+                    expect, hit, lifted, count = Find.Selector.NumSelected, picked = picked?.GetType().Name });
+            clicks++;
+        }
+        finally
+        {
+            set.Invoke(mouse, new object[] { original });
+            Require(mouse.ReadValue() == original, "pointer restoration");
+        }
+        if (level == 0) Verify(true);
+    }
+
+    void EditControl()
+    {
+        Verify(true);
+        Designator shrink = plan != null ? new Designator_Plan_Shrink() : new Designator_ZoneDelete_Shrink();
+        Designator add;
+        if (plan != null)
+        {
+            var expand = new Designator_Plan_Expand();
+            expand.Initialize(plan.Color);
+            add = expand;
+        }
+        else add = zone is Zone_Growing ? new Designator_ZoneAdd_Growing_Expand() : new Designator_ZoneAddStockpile_Expand();
+        var edge = new IntVec3(cells.minX, 0, mid.z);
+        var adjacent = edge + IntVec3.West;
+        bool canShrink = shrink.CanDesignateCell(edge).Accepted;
+        bool canAdd = add.CanDesignateCell(adjacent).Accepted;
+        bool projected = level == 1 && shrink.CanDesignateCell(edge + step).Accepted;
+        bool ok = canShrink == (level == 0) && canAdd == (level == 0) && !projected;
+        if (level == 1)
+        {
+            // The shrink implementation checks each supplied cell. Expansion relies on the dragger's
+            // prefilter, so never pass a refused cell directly to its mutation method.
+            shrink.DesignateMultiCell(new[] { edge + step, edge });
+            Verify(true);
+            if (view == "solid")
+            {
+                // An edit at the same local coordinate must still work on the actual viewed floor.
+                var upper = edge + step;
+                Zone upperZone = null;
+                Plan upperPlan = null;
+                try
+                {
+                    if (plan != null) upperPlan = new Plan(plan.Color, map.planManager);
+                    else
+                    {
+                        upperZone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, map.zoneManager);
+                        map.zoneManager.RegisterZone(upperZone);
+                    }
+                    foreach (var p in new[] { upper, upper + IntVec3.North })
+                        if (upperZone != null) upperZone.AddCell(p); else upperPlan.AddCell(p);
+                    Require(shrink.CanDesignateCell(upper).Accepted, "viewed removal refused");
+                    shrink.DesignateMultiCell(new[] { upper });
+                    ok &= map.zoneManager.ZoneAt(upper) == null && map.planManager.PlanAt(upper) == null &&
+                        (upperZone?.CellCount ?? upperPlan.CellCount) == 1;
+                    Verify(true);
+                }
+                finally
+                {
+                    upperZone?.Delete(false);
+                    upperPlan?.Delete(false);
+                }
+            }
+        }
+        Result($"{kind}/{view} cell edits", ok, new { identity, canShrink, canAdd, projected, cells = cells.Area });
+        edits++;
+    }
+
+    IEnumerable<bool> Settle(string v, bool selected)
+    {
+        Verify(selected);
+        view = v;
+        int next = v == "own" ? 0 : 1;
+        if (next != level)
+        {
+            Require(ABBandView.TryStep(map, next - level), "step refused");
+            level = next;
+            Verify(selected);
+        }
+        foreach (var p in CellRect.CenteredOn(mid, 6))
+        {
+            var terrain = Covered(p) ? TerrainDefOf.WoodPlankFloor : ABDefOf.AB_OpenAir;
+            if ((p + step).GetTerrain(map) != terrain) map.terrainGrid.SetTerrain(p + step, terrain);
+            map.fogGrid.Unfog(p);
+            map.fogGrid.Unfog(p + step);
+        }
+        int start = SW.RedirectedFrames, used = 0;
+        for (int i = 0; i < 192; i++)
+        {
+            Find.CameraDriver.SetRootPosAndSize((mid + step * level).ToVector3Shifted(), 14f);
+            yield return false;
+            Verify(selected);
+            if (level == 1 && i >= 6 && SW.KeptUsed > 0 && SW.KeptSections > 0) used++;
+            if (i < 23) continue;
+            int redirects = SW.RedirectedFrames - start;
+            bool ready = level == 0 || (redirects >= 4 && ABStacked.LastFloors > 0 &&
+                (keep ? SW.KeepOff == "" && used >= 3 : SW.KeepOff == "switched off" && used == 0));
+            if (ready || i == 191)
+            {
+                c.Event("selection-ready", new { kind, view, selected, redirects, used, keep, SW.KeepOff,
+                    SW.KeptSections, SW.KeptUsed, ABStacked.LastFloors, ABStacked.PassFailures, SW.RecordSkips, frames = i + 1 });
+                Require(ready, "lower composition or retention not ready");
+                yield break;
+            }
+        }
+    }
+
+    static int[] Bounds(RectInt r) => new[] { r.xMin, r.yMin, r.xMax, r.yMax };
+    RectInt Box(CellRect r, float inset = 0f) => StackedPixels.Cells(r.MovedBy((step * level).ToIntVec2), inset);
+    string PathOf(string name) => Path.Combine(c.Output, name + ".png");
+
+    IEnumerable<bool> Capture(string v, string state, bool selected)
+    {
+        foreach (var wait in Settle(v, selected)) yield return wait;
+        Require(CellRect.CenteredOn(mid, 6).Cells.All(p =>
+            (p + step).GetTerrain(map) == (Covered(p) ? TerrainDefOf.WoodPlankFloor : ABDefOf.AB_OpenAir) &&
+            !p.Fogged(map) && !(p + step).Fogged(map) && (p + step).GetEdifice(map) == null &&
+            (p + step).GetFirstPawn(map) == null && (p.GetFirstPawn(map) == null || p.GetFirstPawn(map) == thing)),
+            "cover, fog or pawn changed");
+        string name = $"{kind}-{v}-{state}";
+        var r = Box(cells, thing == null ? 0 : -0.8f);
+        Require(Screen.width == 1920 && Screen.height == 1200 && r.xMin > Screen.width * .34 && r.xMax < Screen.width * .72 &&
+            r.yMin > Screen.height * .39 && r.yMax < Screen.height * .68, "unexpected capture geometry");
+        boxes.Add(name, r);
+        c.Event("selection-shot", new { name, kind, view, state, level, selected, identity, count = Find.Selector.NumSelected,
+            keep, area = Bounds(r), camera = Find.Camera.transform.position.ToString(), zoom = Find.Camera.orthographicSize,
+            frame = Time.frameCount, screen = new[] { Screen.width, Screen.height } });
+        string path = PathOf(name);
+        Require(!File.Exists(path), "duplicate image");
+        ScreenCapture.CaptureScreenshot(path);
+        int ready = 0;
+        for (int i = 0; i < 186; i++)
+        {
+            yield return false;
+            Verify(selected);
+            if (File.Exists(path) && new FileInfo(path).Length > 0 && ++ready >= 4)
+            {
+                samples++;
+                yield break;
+            }
+        }
+        throw new TimeoutException(name);
+    }
+
+    StackedPixels.Image Image(string name, RectInt? expected = null)
+    {
+        if (expected.HasValue) Require(Bounds(boxes[name]).SequenceEqual(Bounds(expected.Value)), "camera drift " + name);
+        var image = StackedPixels.Load(PathOf(name));
+        Require(image != null && image.w == Screen.width && image.h == Screen.height, "invalid image " + name);
+        return image;
+    }
+
+    void CompareTerrain(string v)
+    {
+        string prefix = $"control-{v}-";
+        var rect = boxes[prefix + "concrete"];
+        var a = Image(prefix + "concrete");
+        var b = Image(prefix + "wood", rect);
+        var d = Image(prefix + "restored", rect);
+        foreach (int side in new[] { -1, 1 })
+        {
+            var p = mid + IntVec3.East * side;
+            var area = Box(new CellRect(p.x, p.z - 1, 1, 3), .20f);
+            int change = StackedPixels.Diff(a, b, area, 8, out int n, out _);
+            int noise = StackedPixels.Diff(a, d, area, 8, out _, out _);
+            bool visible = !Covered(p);
+            Result($"terrain/{v}/{side}", n > 1000 && noise <= n / 100 &&
+                (visible ? change > n / 4 : change <= n / 100), new { visible, change, noise, n, area = Bounds(area) });
+        }
+    }
+
+    void Compare(string v)
+    {
+        comparisons++;
+        string prefix = $"{kind}-{v}-";
+        var r = boxes[prefix + "before"];
+        var before = Image(prefix + "before");
+        var on = Image(prefix + "selected", r);
+        var after = Image(prefix + "after", r);
+        var reopened = v == "open" ? Image(prefix + "reopened", r) : null;
+        int Diff(StackedPixels.Image a, StackedPixels.Image b, RectInt rect, int tol = 8)
+        {
+            int changed = StackedPixels.Diff(a, b, rect, tol, out int sampled, out _);
+            Require(changed >= 0 && sampled > 0, "invalid selection comparison " + prefix);
+            return changed;
+        }
+        if (reopened != null)
+        {
+            // A stale covered floor also differs from the deselected open view.
+            int reopenDifference = Diff(on, reopened, r);
+            Result($"{kind}/{v}/reopened", reopenDifference <= 4,
+                new { reopenDifference, area = Bounds(r) });
+        }
+        void CheckArea(string part, RectInt area, bool visible)
+        {
+            int n = area.width * area.height;
+            int first = Diff(before, on, area), second = Diff(after, on, area), noise = Diff(before, after, area);
+            int again = reopened == null ? -1 : Math.Min(Diff(before, reopened, area), Diff(after, reopened, area));
+            int limit = n / 2;
+            bool pass = n >= 500 && noise <= n / 200 && (visible ?
+                Math.Min(first, second) > limit && (reopened == null || again > limit) :
+                Math.Max(first, second) <= n / 100);
+            Result($"{kind}/{v}/{part}", pass, new { visible, first, second, again, noise, n, limit, area = Bounds(area) });
+        }
+        if (thing != null)
+        {
+            // Corner boxes include the bracket tips inside the cell. Check the center separately.
+            int cw = r.width * 9 / 20, ch = r.height * 9 / 20;
+            var core = new RectInt(r.x + (r.width - r.width / 5) / 2, r.y + (r.height - r.height / 5) / 2,
+                r.width / 5, r.height / 5);
+            int[] Corners(StackedPixels.Image a, StackedPixels.Image b) =>
+                new[] { Diff(a, b, new RectInt(r.xMin, r.yMin, cw, ch)),
+                    Diff(a, b, new RectInt(r.xMax - cw, r.yMin, cw, ch)),
+                    Diff(a, b, new RectInt(r.xMin, r.yMax - ch, cw, ch)),
+                    Diff(a, b, new RectInt(r.xMax - cw, r.yMax - ch, cw, ch)) };
+            var fromBefore = Corners(before, on);
+            var fromAfter = Corners(after, on);
+            var fromReopen = reopened == null ? null : Corners(before, reopened).Zip(Corners(after, reopened), Math.Min).ToArray();
+            int first = Diff(before, on, r), second = Diff(after, on, r), noise = Diff(before, after, r);
+            int CoreDelta(StackedPixels.Image target) =>
+                Math.Max(Diff(before, target, core), Diff(after, target, core));
+            int coreChange = Math.Max(CoreDelta(on), reopened == null ? 0 : CoreDelta(reopened));
+            bool visible = !Covered(mid);
+            bool brackets = visible ? fromBefore.Min() >= 40 && fromAfter.Min() >= 40 &&
+                (fromReopen == null || fromReopen.Min() >= 40) : Math.Max(first, second) <= 4;
+            Result($"{kind}/{v}/brackets", brackets && noise <= 4 && coreChange <= 4,
+                new { visible, first, second, noise, coreChange, fromBefore, fromAfter, fromReopen, area = Bounds(r) });
+            // An unselected thing should itself be visible at its cell when the column is open.
+            var bare = Image($"control-{v}-empty", Box(CellRect.CenteredOn(mid, 2)));
+            var center = Box(cells, .15f);
+            int changed = Diff(bare, before, center), restored = Diff(bare, after, center);
+            int pixels = center.width * center.height;
+            Result($"{kind}/{v}/object", Covered(mid) ? Math.Max(changed, restored) <= pixels / 100 :
+                Math.Min(changed, restored) > 20, new { changed, restored, pixels, center = Bounds(center) });
+            var outside = Box(cells, -2.3f);
+            int guard = Diff(before, on, outside) - Diff(before, on, r);
+            int n = outside.width * outside.height - r.width * r.height;
+            Result($"{kind}/{v}/surround", guard <= n / 200, new { guard, n, outside = Bounds(outside) });
+            return;
+        }
+        int w = Mathf.CeilToInt(.42f * r.width / cells.Width), h = Mathf.CeilToInt(.42f * r.height / cells.Height);
+        var inner = new RectInt(r.x + w, r.y + h, r.width - w * 2, r.height - h * 2);
+        var strip = new RectInt(r.xMin - 3 * w, r.yMin, 2 * w, r.height);
+        int middle = Diff(before, on, inner), guardChange = Diff(before, on, strip);
+        Result($"{kind}/{v}/controls", middle <= inner.width * inner.height / 100 &&
+            guardChange <= strip.width * strip.height / 200, new { middle, guardChange, inner = Bounds(inner), strip = Bounds(strip) });
+        CheckArea("west", new RectInt(r.x, inner.y, w, inner.height), v != "solid");
+        CheckArea("east", new RectInt(inner.xMax, inner.y, w, inner.height), v == "own" || v == "open");
+        foreach (int y in new[] { r.y, inner.yMax })
+        {
+            string side = y == r.y ? "south" : "north";
+            if (v == "half")
+            {
+                int split = Box(CellRect.SingleCell(mid)).xMin;
+                CheckArea(side + "-open", new RectInt(r.x, y, split - 3 - r.x, h), true);
+                CheckArea(side + "-covered", new RectInt(split + 3, y, r.xMax - split - 3, h), false);
+            }
+            else CheckArea(side, new RectInt(r.x, y, r.width, h), v != "solid");
+        }
+        var empty = Image($"control-{v}-empty", Box(CellRect.CenteredOn(mid, 2)));
+        int tolerance = plan == null ? 2 : 16;
+        int fill = Diff(empty, before, r, tolerance), remaining = Diff(empty, after, r, tolerance);
+        int total = r.width * r.height;
+        Result($"{kind}/{v}/unselected", v == "own" ? Math.Min(fill, remaining) > total / 10 :
+            Math.Max(fill, remaining) <= total / 50, new { fill, remaining, tolerance, total, area = Bounds(r) });
+    }
+
+    void Remove()
+    {
+        if (Subject == null) return;
+        Find.Selector.ClearSelection();
+        zone?.Delete(false);
+        plan?.Delete(false);
+        if (thing != null && !thing.Destroyed)
+        {
+            removed.Add(thing.GetUniqueLoadID());
+            thing.Destroy(DestroyMode.Vanish);
+        }
+        zone = null;
+        plan = null;
+        thing = null;
+        identity = null;
+    }
+
+    void Restore()
+    {
+        if (!saved) return;
+        if (hold != null) { hold.Close(false); hold = null; }
+        if (Find.CurrentMap == map)
+        {
+            Remove();
+            Find.PlaySettings.showZones = oldZones;
+        }
+        if (Find.UIRoot is UIRoot_Play play) play.screenshotMode.Active = oldShot;
+        DebugViewSettings.drawWorldOverlays = oldWorld;
+        Prefs.PauseOnLoad = oldPause;
+        SW.Keep = oldKeep;
+        saved = false;
+    }
+
+    public override void Assert(Context ctx)
+    {
+        var slots = SW.SlotComposites.Take(SW.ViewSlots).Select((n, i) => n - slotStart[i]).ToArray();
+        ctx.Check("all selection views completed", !saved && hold == null && !Find.TickManager.ForcePaused &&
+            samples == 114 && comparisons == 31 && clicks == 31 && edits == 16 && results.Count == 209 &&
+            removed.Count == 3 && Find.Selector.NumSelected == 0,
+            new { samples, comparisons, clicks, edits, removed = removed.Count, results = results.Count });
+        ctx.Check("selection composition on every slot", slots.Length > 0 && slots.All(n => n > 0) &&
+            ABStacked.PassFailures == 0, new { slots, ABStacked.PassFailures, SW.RecordSkips });
+    }
+
+    public override void AfterReload(Context ctx)
+    {
+        ctx.Check("probe subjects absent after native reload", ctx.Map != map &&
+            CellRect.CenteredOn(mid, 6).Cells.SelectMany(p => new[] { p, p + step }).All(p =>
+                ctx.Map.zoneManager.ZoneAt(p) == null && ctx.Map.planManager.PlanAt(p) == null &&
+                p.GetThingList(ctx.Map).All(t => !removed.Contains(t.GetUniqueLoadID()))));
+        // Report visual failures after the replacement-game gate so reload is exercised on a mismatch.
+        foreach (var r in results) ctx.Check(r.name, r.pass, r.data);
+    }
+
+    public override void Teardown(Context ctx)
+    {
+        sequence?.Dispose();
+        Restore();
+    }
+}
