@@ -612,9 +612,11 @@ namespace AsAboveSoBelow
     /// assumption that you are bridging over water or a chasm and there is nothing worth
     /// remembering underneath.
     ///
-    /// ⚠ AB_WallTop IS IMPASSABLE AND BUILDABLE AT THE SAME TIME, which is exactly the
-    /// combination vanilla never has to consider. Lay a floor across the tops of a stacked
-    /// wall and the wall top silently became Sand in the under grid; the derive pipeline
+    /// ⚠ AB_WallTop IS IMPASSABLE AND STILL AFFORDS CONSTRUCTION, which is exactly the
+    /// combination vanilla never has to consider. New orders on a bare wall top are refused
+    /// at placement (Patch_GenConstruct_ABWallTopPlacement), but an order or frame placed on
+    /// a real roof can still be finished after that roof is removed over its wall. Finish a
+    /// floor there and the wall top silently became Sand in the under grid; the derive pipeline
     /// then read Sand, concluded the cell was not its business, and froze that column for
     /// good - the same permanent-freeze failure as the rooftop case, arriving by a different
     /// route. Restoring the layer afterwards is the whole fix.
