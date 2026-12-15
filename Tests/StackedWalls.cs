@@ -21,6 +21,11 @@ using Verse.AI.Group;
 //                  and not as the granite wall below it, saves screenshots of every layout for review, and checks
 //                  after the runner's save/reload that stacked walls still stand on wall tops and floors laid on
 //                  empty wall tops are still there.
+//
+// All layouts are compatibility fixtures written straight to the grids (GenSpawn and SetTerrain), not ordered. In
+// play a new order on a bare wall top is refused (Patch_GenConstruct_ABWallTopPlacement); stacks like these come
+// from building on a real roof, or from orders and floors left behind when that roof is removed.
+//
 //   walls.pointer  Fakes the mouse over a stacked wall and over an empty wall top, then runs the game's own
 //                  hover cell and click selection: the stacked wall must be what is pointed at, while the empty wall
 //                  top still points through to the floor below.
