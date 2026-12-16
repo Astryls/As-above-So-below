@@ -9156,15 +9156,21 @@ public sealed class SelectionVisibility : Rwtf.Scenario
             foreach (string v in views)
             {
                 foreach (var wait in Capture(v, "before", false)) yield return wait;
+                if (thing == null) CheckGroupSelection();
                 if (v != "own")
                 {
-                    Click(thing != null && !Covered(mid));
+                    Click(mid, !Covered(mid));
+                    if (thing == null && v == "half")
+                    {
+                        Find.Selector.ClearSelection();
+                        Click(mid + IntVec3.West, true);
+                    }
                     Find.Selector.ClearSelection();
                     Verify(false);
                 }
             }
             foreach (var wait in Settle("own", false)) yield return wait;
-            Click(true);
+            Click(mid, true);
             foreach (string v in views)
             {
                 foreach (var wait in Capture(v, "selected", true)) yield return wait;
@@ -9255,7 +9261,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
     }
 
     // The 1.7 input shim stores the pointer in a Vector2Control. Restore it before returning to the game.
-    void Click(bool expect)
+    void Click(IntVec3 target, bool expect)
     {
         Verify(false);
         Require(!Selector.ShiftIsHeld, "shift held");
@@ -9264,7 +9270,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
         var select = AccessTools.Method(typeof(Selector), "SelectUnderMouse", Type.EmptyTypes);
         Require(set != null && select != null, "click API missing");
         var original = mouse.ReadValue();
-        var cell = mid + step * level;
+        var cell = target + step * level;
         Vector2 screen = Find.Camera.WorldToScreenPoint(cell.ToVector3Shifted());
         try
         {
@@ -9283,11 +9289,30 @@ public sealed class SelectionVisibility : Rwtf.Scenario
             select.Invoke(Find.Selector, null);
             var picked = Find.Selector.SingleSelectedObject;
             bool hit = ReferenceEquals(picked, Subject) && Find.Selector.NumSelected == 1;
-            bool route = level == 0 || (Covered(mid) ? !through : through && translated.ToIntVec3() == mid);
+            bool route = level == 0 || (Covered(target) ? !through : through && translated.ToIntVec3() == target);
             Result($"{kind}/{view} click", route && (expect ? hit : Find.Selector.NumSelected == 0),
                 new { kind, view, identity, cell = cell.ToString(), through, translated = translated.ToString(),
                     expect, hit, lifted, count = Find.Selector.NumSelected, picked = picked?.GetType().Name });
             clicks++;
+            if (kind == "stockpile" && view == "open")
+            {
+                Find.Selector.ClearSelection();
+                var item = GenSpawn.Spawn(ThingDefOf.Steel, mid, map);
+                try
+                {
+                    select.Invoke(Find.Selector, null);
+                    bool itemFirst = ReferenceEquals(Find.Selector.SingleSelectedObject, item);
+                    select.Invoke(Find.Selector, null);
+                    bool zoneNext = ReferenceEquals(Find.Selector.SingleSelectedObject, zone);
+                    Result("stockpile/open click cycle", itemFirst && zoneNext, new { itemFirst, zoneNext });
+                    clicks += 2;
+                }
+                finally
+                {
+                    Find.Selector.ClearSelection();
+                    item.Destroy();
+                }
+            }
         }
         finally
         {
@@ -9295,6 +9320,122 @@ public sealed class SelectionVisibility : Rwtf.Scenario
             Require(mouse.ReadValue() == original, "pointer restoration");
         }
         if (level == 0) Verify(true);
+    }
+
+    // End outside both marks so vanilla's single-click fallback cannot mask a missed drag.
+    void CheckGroupSelection()
+    {
+        Verify(false);
+        var west = mid + IntVec3.West * 4;
+        Zone secondZone = null;
+        Plan secondPlan = null;
+        var mouse = UnityEngine.InputSystem.Mouse.current.position;
+        var set = AccessTools.Method(mouse.GetType(), "SetValue", new[] { typeof(Vector2) });
+        var drag = AccessTools.Method(typeof(Selector), "SelectInsideDragBox");
+        var doubleClick = AccessTools.Method(typeof(Selector), "SelectAllMatchingObjectUnderMouseOnScreen");
+        var selector = Find.Selector;
+        var start = selector.dragBox.start;
+        var original = mouse.ReadValue();
+        void Point(IntVec3 cell)
+        {
+            var target = cell + step * level;
+            Vector2 screen = Find.Camera.WorldToScreenPoint(target.ToVector3Shifted());
+            set.Invoke(mouse, new object[] { screen });
+            Require(ABMouseDescend.RawMouseMapPosition().ToIntVec3() == target, "group pointer missed");
+        }
+        try
+        {
+            if (plan != null)
+            {
+                secondPlan = new Plan(Designator_Plan_Add.Colors.First(color => color != plan.Color), map.planManager);
+                secondPlan.AddCell(west);
+            }
+            else
+            {
+                secondZone = new Zone_Growing(map.zoneManager);
+                map.zoneManager.RegisterZone(secondZone);
+                secondZone.AddCell(west);
+            }
+            object second = (object)secondZone ?? secondPlan;
+            bool open = view != "solid";
+            bool includeFirst = open && zone is not Zone_Stockpile;
+            selector.dragBox.start = (west + IntVec3.South + step * level).ToVector3Shifted();
+            Point(mid + IntVec3.East * 5 + IntVec3.North);
+            var rect = selector.dragBox.ScreenRect;
+            Require(selector.dragBox.IsValid && !Selector.ShiftIsHeld, "invalid drag");
+            drag.Invoke(selector, null);
+            bool Matches() => selector.NumSelected == (includeFirst ? 2 : open ? 1 : 0) &&
+                selector.IsSelected(Subject) == includeFirst && selector.IsSelected(second) == open;
+            if (plan == null)
+                Require(Matches(), "drag selected wrong zones");
+            else
+            {
+                // Vanilla scans multiple plans but SelectInternal retains only the last one.
+                var plans = ThingSelectionUtility.MultiSelectablePlansInScreenRectDistinct(rect).ToList();
+                Require(plans.Count == (open ? 2 : 0) && plans.Contains(plan) == open &&
+                    plans.Contains(secondPlan) == open && selector.NumSelected == (open ? 1 : 0) &&
+                    ReferenceEquals(selector.SingleSelectedObject, plans.LastOrDefault()), "plan drag mismatch");
+                var matches = ThingSelectionUtility.MultiSelectablePlansInScreenRectDistinct(rect, plan.Color).ToList();
+                Require(matches.Count == (open ? 1 : 0) && matches.Contains(plan) == open, "plan color filter");
+                if (view == "half")
+                {
+                    // The last row of the drag reaches this upper plan after both lower plans.
+                    var upper = new Plan(plan.Color, map.planManager);
+                    try
+                    {
+                        upper.AddCell(mid + step + IntVec3.East * 4 + IntVec3.North);
+                        var mixed = ThingSelectionUtility.MultiSelectablePlansInScreenRectDistinct(rect).ToList();
+                        drag.Invoke(selector, null);
+                        Require(mixed.SequenceEqual(new[] { plan, secondPlan, upper }) &&
+                            ReferenceEquals(selector.SingleSelectedObject, upper), "mixed-floor plan order");
+                    }
+                    finally
+                    {
+                        selector.ClearSelection();
+                        upper.Delete(false);
+                    }
+                }
+            }
+            selector.ClearSelection();
+            if (view == "open" && zone is Zone_Growing)
+            {
+                map.fogGrid.Refog(CellRect.SingleCell(west));
+                try
+                {
+                    Require(west.Fogged(map) &&
+                        ThingSelectionUtility.MultiSelectableZonesInScreenRectDistinct(rect).SequenceEqual(new[] { zone }),
+                        "fogged lower zone or duplicate");
+                }
+                finally { map.fogGrid.Unfog(west); }
+                var item = GenSpawn.Spawn(ThingDefOf.Steel, mid, map);
+                try
+                {
+                    drag.Invoke(selector, null);
+                    Require(ReferenceEquals(selector.SingleSelectedObject, item), "drag priority over zones");
+                }
+                finally
+                {
+                    selector.ClearSelection();
+                    item.Destroy();
+                }
+            }
+            if (zone is Zone_Growing && open)
+            {
+                Point(west);
+                doubleClick.Invoke(selector, null);
+                Require(Matches(), "double-click selected wrong growing zones");
+            }
+            c.Event("selection-group", new { kind, view, open, includeFirst });
+        }
+        finally
+        {
+            selector.ClearSelection();
+            selector.dragBox.start = start;
+            set.Invoke(mouse, new object[] { original });
+            secondZone?.Delete(false);
+            secondPlan?.Delete(false);
+        }
+        Verify(false);
     }
 
     void EditControl()
@@ -9590,7 +9731,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
     {
         var slots = SW.SlotComposites.Take(SW.ViewSlots).Select((n, i) => n - slotStart[i]).ToArray();
         ctx.Check("all selection views completed", !saved && hold == null && !Find.TickManager.ForcePaused &&
-            samples == 114 && comparisons == 31 && clicks == 31 && edits == 16 && results.Count == 209 &&
+            samples == 114 && comparisons == 31 && clicks == 37 && edits == 16 && results.Count == 214 &&
             removed.Count == 3 && Find.Selector.NumSelected == 0,
             new { samples, comparisons, clicks, edits, removed = removed.Count, results = results.Count });
         ctx.Check("selection composition on every slot", slots.Length > 0 && slots.All(n => n > 0) &&

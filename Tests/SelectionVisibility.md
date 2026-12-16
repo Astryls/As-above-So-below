@@ -7,8 +7,8 @@ through an opening, split cover, full cover and the reopened floor. Unselected
 zone tint and plan fill are checked separately, alongside a lower-terrain swap
 that verifies the cover. The case exercises a synthetic pointer with the real
 selector, checks off-floor edit guards and performs own-floor edits. Native
-reload checks that the probes were removed. OS input delivery, drag gestures,
-and selection persistence across saves are outside this case's scope.
+reload checks that the probes were removed. OS input delivery and selection persistence
+across saves are outside this case's scope.
 
 At the pinned resolution and zoom, each 50 × 50 corner of the 112 × 112
 bracket box must change by at least 40 pixels. The central 22 × 22 area
@@ -24,8 +24,18 @@ changed pixels across the subject box. The bracket and
 edge checks ignore channel differences of eight or less.
 
 In the `exposed` view, one open column separates the object from the cover.
-The `half` view covers the object's own column. A retained zone or plan can
-show its outline through air even though clicking from above cannot select it.
+The `half` view covers the object's own column. For zones and plans,
+the case clicks both the covered centre and the adjacent open cell to the west.
+Only the open cell should select the lower zone or plan. With steel in an open
+stockpile, the first click should select the steel and the next the stockpile.
+
+The synthetic drag box ends outside both marks, so a single click at release
+cannot satisfy the test. It checks growing zones, stockpile exclusion and
+plans of two colors on the same floor and through open, split and solid cover.
+Vanilla scans both plans and retains the last one. A mixed-floor drag must
+retain the upper plan on the final row after scanning both lower plans.
+The case also invokes double-click selection for growing zones and checks
+that fog hides a lower zone and steel takes priority over zones.
 
 The edit checks test expansion and shrink eligibility at lower coordinates.
 The projected upper cell starts empty, so its shrink refusal alone proves
