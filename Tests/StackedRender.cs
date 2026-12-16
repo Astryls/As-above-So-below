@@ -9377,6 +9377,24 @@ public sealed class SelectionVisibility : Rwtf.Scenario
                     ReferenceEquals(selector.SingleSelectedObject, plans.LastOrDefault()), "plan drag mismatch");
                 var matches = ThingSelectionUtility.MultiSelectablePlansInScreenRectDistinct(rect, plan.Color).ToList();
                 Require(matches.Count == (open ? 1 : 0) && matches.Contains(plan) == open, "plan color filter");
+                if (view == "half")
+                {
+                    // The last row of the drag reaches this upper plan after both lower plans.
+                    var upper = new Plan(plan.Color, map.planManager);
+                    try
+                    {
+                        upper.AddCell(mid + step + IntVec3.East * 4 + IntVec3.North);
+                        var mixed = ThingSelectionUtility.MultiSelectablePlansInScreenRectDistinct(rect).ToList();
+                        drag.Invoke(selector, null);
+                        Require(mixed.SequenceEqual(new[] { plan, secondPlan, upper }) &&
+                            ReferenceEquals(selector.SingleSelectedObject, upper), "mixed-floor plan order");
+                    }
+                    finally
+                    {
+                        selector.ClearSelection();
+                        upper.Delete(false);
+                    }
+                }
             }
             selector.ClearSelection();
             if (view == "open" && zone is Zone_Growing)

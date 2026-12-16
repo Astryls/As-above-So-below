@@ -20,7 +20,7 @@ namespace AsAboveSoBelow
                 Zone zone = map.zoneManager.ZoneAt(cell);
                 return zone != null && zone.IsMultiselectable
                     && (matchType == null || zone.GetType() == matchType.GetType()) ? zone : null;
-            }, zone => zone.Cells);
+            });
         }
 
         [HarmonyPostfix]
@@ -31,11 +31,11 @@ namespace AsAboveSoBelow
             {
                 Plan plan = map.planManager.PlanAt(cell);
                 return plan != null && (match == null || plan.Color == match) ? plan : null;
-            }, plan => plan.Cells);
+            });
         }
 
         private static IEnumerable<T> WithBelow<T>(IEnumerable<T> original, Rect rect,
-            Func<Map, IntVec3, T> candidateAt, Func<T, List<IntVec3>> cells) where T : class
+            Func<Map, IntVec3, T> candidateAt) where T : class
         {
             Map map = Find.CurrentMap;
             ABBandMap bands = ABBands.CompOf(map);
@@ -46,28 +46,26 @@ namespace AsAboveSoBelow
             }
 
             int view = ABBandView.CurrentBand(map);
-            CellRect bounds = bands.RectOfBand(view);
-            CellRect box = ABScreenRect.GetMapRect(rect);
-            bool overhang = box.minZ < bounds.minZ || box.maxZ > bounds.maxZ;
-            box = box.ClipInsideRect(bounds);
-            var seen = new HashSet<T>();
-            foreach (T mark in original)
-            {
-                // A wide camera can put another band's real cells behind the curtain.
-                if (overhang && !cells(mark).Exists(c => box.Contains(c))) continue;
-                seen.Add(mark);
-                yield return mark;
-            }
+            CellRect box = ABScreenRect.GetMapRect(rect).ClipInsideRect(bands.RectOfBand(view));
+            if (box.minX > box.maxX || box.minZ > box.maxZ) yield break;
 
-            if (view <= 0 || !Patch_ThingSelectionUtility_ABBelow.Enabled) yield break;
+            // Vanilla keeps the last plan. Interleave floors in the rectangle's cell order.
+            var current = new HashSet<T>(original);
+            var seen = new HashSet<T>();
+            bool descend = view > 0 && Patch_ThingSelectionUtility_ABBelow.Enabled;
             foreach (IntVec3 above in box)
             {
-                if (ABBands.CoveredAt(map, above) ||
+                if (current.Count > 0)
+                {
+                    T upper = candidateAt(map, above);
+                    if (upper != null && current.Remove(upper) && seen.Add(upper)) yield return upper;
+                }
+                if (!descend || ABBands.CoveredAt(map, above) ||
                     !ABBands.TryResolveVisibleFrom(map, bands, above, true, out var below, out _))
                     continue;
 
-                T mark = candidateAt(map, below);
-                if (mark != null && seen.Add(mark)) yield return mark;
+                T lower = candidateAt(map, below);
+                if (lower != null && seen.Add(lower)) yield return lower;
             }
         }
     }

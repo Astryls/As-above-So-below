@@ -32,7 +32,8 @@ stockpile, the first click should select the steel and the next the stockpile.
 The synthetic drag box ends outside both marks, so a single click at release
 cannot satisfy the test. It checks growing zones, stockpile exclusion and
 plans of two colors on the same floor and through open, split and solid cover.
-Vanilla scans both plans and retains the last one.
+Vanilla scans both plans and retains the last one. A mixed-floor drag must
+retain the upper plan on the final row after scanning both lower plans.
 The case also invokes double-click selection for growing zones and checks
 that fog hides a lower zone and steel takes priority over zones.
 
