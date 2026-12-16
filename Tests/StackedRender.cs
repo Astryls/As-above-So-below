@@ -9158,13 +9158,18 @@ public sealed class SelectionVisibility : Rwtf.Scenario
                 foreach (var wait in Capture(v, "before", false)) yield return wait;
                 if (v != "own")
                 {
-                    Click(thing != null && !Covered(mid));
+                    Click(mid, !Covered(mid));
+                    if (thing == null && v == "half")
+                    {
+                        Find.Selector.ClearSelection();
+                        Click(mid + IntVec3.West, true);
+                    }
                     Find.Selector.ClearSelection();
                     Verify(false);
                 }
             }
             foreach (var wait in Settle("own", false)) yield return wait;
-            Click(true);
+            Click(mid, true);
             foreach (string v in views)
             {
                 foreach (var wait in Capture(v, "selected", true)) yield return wait;
@@ -9255,7 +9260,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
     }
 
     // The 1.7 input shim stores the pointer in a Vector2Control. Restore it before returning to the game.
-    void Click(bool expect)
+    void Click(IntVec3 target, bool expect)
     {
         Verify(false);
         Require(!Selector.ShiftIsHeld, "shift held");
@@ -9264,7 +9269,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
         var select = AccessTools.Method(typeof(Selector), "SelectUnderMouse", Type.EmptyTypes);
         Require(set != null && select != null, "click API missing");
         var original = mouse.ReadValue();
-        var cell = mid + step * level;
+        var cell = target + step * level;
         Vector2 screen = Find.Camera.WorldToScreenPoint(cell.ToVector3Shifted());
         try
         {
@@ -9283,11 +9288,30 @@ public sealed class SelectionVisibility : Rwtf.Scenario
             select.Invoke(Find.Selector, null);
             var picked = Find.Selector.SingleSelectedObject;
             bool hit = ReferenceEquals(picked, Subject) && Find.Selector.NumSelected == 1;
-            bool route = level == 0 || (Covered(mid) ? !through : through && translated.ToIntVec3() == mid);
+            bool route = level == 0 || (Covered(target) ? !through : through && translated.ToIntVec3() == target);
             Result($"{kind}/{view} click", route && (expect ? hit : Find.Selector.NumSelected == 0),
                 new { kind, view, identity, cell = cell.ToString(), through, translated = translated.ToString(),
                     expect, hit, lifted, count = Find.Selector.NumSelected, picked = picked?.GetType().Name });
             clicks++;
+            if (kind == "stockpile" && view == "open")
+            {
+                Find.Selector.ClearSelection();
+                var item = GenSpawn.Spawn(ThingDefOf.Steel, mid, map);
+                try
+                {
+                    select.Invoke(Find.Selector, null);
+                    bool itemFirst = ReferenceEquals(Find.Selector.SingleSelectedObject, item);
+                    select.Invoke(Find.Selector, null);
+                    bool zoneNext = ReferenceEquals(Find.Selector.SingleSelectedObject, zone);
+                    Result("stockpile/open click cycle", itemFirst && zoneNext, new { itemFirst, zoneNext });
+                    clicks += 2;
+                }
+                finally
+                {
+                    Find.Selector.ClearSelection();
+                    item.Destroy();
+                }
+            }
         }
         finally
         {
@@ -9590,7 +9614,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
     {
         var slots = SW.SlotComposites.Take(SW.ViewSlots).Select((n, i) => n - slotStart[i]).ToArray();
         ctx.Check("all selection views completed", !saved && hold == null && !Find.TickManager.ForcePaused &&
-            samples == 114 && comparisons == 31 && clicks == 31 && edits == 16 && results.Count == 209 &&
+            samples == 114 && comparisons == 31 && clicks == 37 && edits == 16 && results.Count == 214 &&
             removed.Count == 3 && Find.Selector.NumSelected == 0,
             new { samples, comparisons, clicks, edits, removed = removed.Count, results = results.Count });
         ctx.Check("selection composition on every slot", slots.Length > 0 && slots.All(n => n > 0) &&

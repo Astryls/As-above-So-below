@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "211081e6dc28e814c4d29b9ab7c466e4c496f4f70d9e93d5bd7b3170c0a26324",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "c06ba5631d8831b37fdc814544e491c5f2d34ffc78de9351e5374d646bf30f80",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -107,7 +107,7 @@
     "Source/V2/ABBasementBiomeDef.cs": "add0279b18b3a5c34c0b50e988195b0e208475522d153851858ccf7757b87f85",
     "Source/V2/ABBeamRay.cs": "cb7115f5812456d5369e526e273c25a667588e4b522bf154522707303be1b3f8",
     "Source/V2/ABBeamSweep.cs": "495bd40c783c13c89cbf20ecb91c97308422bdda75048babefabb8e4332b6d40",
-    "Source/V2/ABBelowClickThrough.cs": "6ceadb018e8012d615ba03850b77adc4c73658f441b724f5543ef0aef8212f8b",
+    "Source/V2/ABBelowClickThrough.cs": "5376f3ff6bd26f156f7e85f97b7a9e41923e7f720c5a11c0ff2227df391c5d66",
     "Source/V2/ABBelowFlecks.cs": "7c034b8e11c6c284ddf7bf7f39b7d67315a3926859a006f0e83daffdead2c0f9",
     "Source/V2/ABBelowMultiSelect.cs": "dfea599ce1598925202367f2f5ca7018bbf4735b46e343ded3c46e0abdf37159",
     "Source/V2/ABBelowOverlays.cs": "54281c68324aef926890c2ca44e371b331551d731097b97f5da6a8a65c9ab332",

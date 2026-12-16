@@ -24,8 +24,10 @@ changed pixels across the subject box. The bracket and
 edge checks ignore channel differences of eight or less.
 
 In the `exposed` view, one open column separates the object from the cover.
-The `half` view covers the object's own column. A retained zone or plan can
-show its outline through air even though clicking from above cannot select it.
+The `half` view covers the object's own column. For zones and plans,
+the case clicks both the covered centre and the adjacent open cell to the west.
+Only the open cell should select the lower zone or plan. With steel in an open
+stockpile, the first click should select the steel and the next the stockpile.
 
 The edit checks test expansion and shrink eligibility at lower coordinates.
 The projected upper cell starts empty, so its shrink refusal alone proves
