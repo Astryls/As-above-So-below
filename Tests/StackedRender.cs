@@ -9156,6 +9156,7 @@ public sealed class SelectionVisibility : Rwtf.Scenario
             foreach (string v in views)
             {
                 foreach (var wait in Capture(v, "before", false)) yield return wait;
+                if (thing == null) CheckGroupSelection();
                 if (v != "own")
                 {
                     Click(mid, !Covered(mid));
@@ -9319,6 +9320,104 @@ public sealed class SelectionVisibility : Rwtf.Scenario
             Require(mouse.ReadValue() == original, "pointer restoration");
         }
         if (level == 0) Verify(true);
+    }
+
+    // End outside both marks so vanilla's single-click fallback cannot mask a missed drag.
+    void CheckGroupSelection()
+    {
+        Verify(false);
+        var west = mid + IntVec3.West * 4;
+        Zone secondZone = null;
+        Plan secondPlan = null;
+        var mouse = UnityEngine.InputSystem.Mouse.current.position;
+        var set = AccessTools.Method(mouse.GetType(), "SetValue", new[] { typeof(Vector2) });
+        var drag = AccessTools.Method(typeof(Selector), "SelectInsideDragBox");
+        var doubleClick = AccessTools.Method(typeof(Selector), "SelectAllMatchingObjectUnderMouseOnScreen");
+        var selector = Find.Selector;
+        var start = selector.dragBox.start;
+        var original = mouse.ReadValue();
+        void Point(IntVec3 cell)
+        {
+            var target = cell + step * level;
+            Vector2 screen = Find.Camera.WorldToScreenPoint(target.ToVector3Shifted());
+            set.Invoke(mouse, new object[] { screen });
+            Require(ABMouseDescend.RawMouseMapPosition().ToIntVec3() == target, "group pointer missed");
+        }
+        try
+        {
+            if (plan != null)
+            {
+                secondPlan = new Plan(Designator_Plan_Add.Colors.First(color => color != plan.Color), map.planManager);
+                secondPlan.AddCell(west);
+            }
+            else
+            {
+                secondZone = new Zone_Growing(map.zoneManager);
+                map.zoneManager.RegisterZone(secondZone);
+                secondZone.AddCell(west);
+            }
+            object second = (object)secondZone ?? secondPlan;
+            bool open = view != "solid";
+            bool includeFirst = open && zone is not Zone_Stockpile;
+            selector.dragBox.start = (west + IntVec3.South + step * level).ToVector3Shifted();
+            Point(mid + IntVec3.East * 5 + IntVec3.North);
+            var rect = selector.dragBox.ScreenRect;
+            Require(selector.dragBox.IsValid && !Selector.ShiftIsHeld, "invalid drag");
+            drag.Invoke(selector, null);
+            bool Matches() => selector.NumSelected == (includeFirst ? 2 : open ? 1 : 0) &&
+                selector.IsSelected(Subject) == includeFirst && selector.IsSelected(second) == open;
+            if (plan == null)
+                Require(Matches(), "drag selected wrong zones");
+            else
+            {
+                // Vanilla scans multiple plans but SelectInternal retains only the last one.
+                var plans = ThingSelectionUtility.MultiSelectablePlansInScreenRectDistinct(rect).ToList();
+                Require(plans.Count == (open ? 2 : 0) && plans.Contains(plan) == open &&
+                    plans.Contains(secondPlan) == open && selector.NumSelected == (open ? 1 : 0) &&
+                    ReferenceEquals(selector.SingleSelectedObject, plans.LastOrDefault()), "plan drag mismatch");
+                var matches = ThingSelectionUtility.MultiSelectablePlansInScreenRectDistinct(rect, plan.Color).ToList();
+                Require(matches.Count == (open ? 1 : 0) && matches.Contains(plan) == open, "plan color filter");
+            }
+            selector.ClearSelection();
+            if (view == "open" && zone is Zone_Growing)
+            {
+                map.fogGrid.Refog(CellRect.SingleCell(west));
+                try
+                {
+                    Require(west.Fogged(map) &&
+                        ThingSelectionUtility.MultiSelectableZonesInScreenRectDistinct(rect).SequenceEqual(new[] { zone }),
+                        "fogged lower zone or duplicate");
+                }
+                finally { map.fogGrid.Unfog(west); }
+                var item = GenSpawn.Spawn(ThingDefOf.Steel, mid, map);
+                try
+                {
+                    drag.Invoke(selector, null);
+                    Require(ReferenceEquals(selector.SingleSelectedObject, item), "drag priority over zones");
+                }
+                finally
+                {
+                    selector.ClearSelection();
+                    item.Destroy();
+                }
+            }
+            if (zone is Zone_Growing && open)
+            {
+                Point(west);
+                doubleClick.Invoke(selector, null);
+                Require(Matches(), "double-click selected wrong growing zones");
+            }
+            c.Event("selection-group", new { kind, view, open, includeFirst });
+        }
+        finally
+        {
+            selector.ClearSelection();
+            selector.dragBox.start = start;
+            set.Invoke(mouse, new object[] { original });
+            secondZone?.Delete(false);
+            secondPlan?.Delete(false);
+        }
+        Verify(false);
     }
 
     void EditControl()
