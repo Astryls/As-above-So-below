@@ -368,6 +368,29 @@ public sealed class CrossLevelFire3Scenario : Rwtf.Scenario
         return p;
     }
 
+    private Func<Context, bool> DirectHit(string direction, Pawn shooter, Pawn castTarget, IntVec3 cell)
+    {
+        Pawn target = null;
+        return Shot(direction + "-direct", cc =>
+        {
+            // A real cast can down its target. Keep that subject spawned for reload and
+            // use a fresh pawn on the same line so vanilla's lying-pawn miss roll cannot apply.
+            CrossLevelFireShow.Park(castTarget, cell + new IntVec3(5, 0, 0));
+            target = CrossLevelFireShow.SpawnClean(cc, direction + "-direct-target", cell);
+            target.drafter.Drafted = true;
+            cc.Check(direction + " two levels: direct target is standing at launch",
+                target.Spawned && target.Position == cell && !target.Downed && target.GetPosture() == PawnPosture.Standing,
+                new { posture = target.GetPosture().ToString(), downed = target.Downed, position = target.Position.ToString() });
+            return DirectLaunch(cc, shooter, target);
+        }, (cc, r) =>
+        {
+            var hit = VRec.ImpactOf(r).hit;
+            cc.Check(direction + " two levels: a launch that hits its intended target hits it after shifting twice",
+                VRec.Jumps(r) == 2 && hit == target,
+                new { hit = hit?.LabelShort, posture = target.GetPosture().ToString(), downed = target.Downed, path = VRec.Path(r) });
+        });
+    }
+
     private void BuildSteps(Context c)
     {
         Map map = c.Map;
@@ -394,7 +417,7 @@ public sealed class CrossLevelFire3Scenario : Rwtf.Scenario
         });
 
         // 2. The real cast down: one round, shifted down twice, at the two floors' crossings,
-        //    hits. The opening markers sit at each floor's own crossing.
+        //    with an opening marker at each crossing.
         steps.Add(cc => { ThreeLevel.ClearMarkers(cc.Map); return true; });
         steps.Add(Shot("down", cc => Cast(cc.Map, downShooter.equipment.PrimaryEq.PrimaryVerb, downTarget), (cc, r) =>
         {
@@ -416,7 +439,7 @@ public sealed class CrossLevelFire3Scenario : Rwtf.Scenario
                 new { marks = marks.Select(m => m.cell + " " + m.upper + "/" + m.lower).ToArray(), floors = ThreeLevel.Describe(downSol) });
         }));
 
-        // 3. The real cast up: shifted up twice, hits.
+        // 3. The real cast up shifts twice and can scatter.
         steps.Add(Shot("up", cc => Cast(cc.Map, upShooter.equipment.PrimaryEq.PrimaryVerb, upTarget), (cc, r) =>
         {
             var imp = VRec.ImpactOf(r);
@@ -428,17 +451,8 @@ public sealed class CrossLevelFire3Scenario : Rwtf.Scenario
                 && (imp.hit == upTarget || (end.z >= 2 * Slot && new Vector2(end.x - UpTargetCell.x - 0.5f, end.z - UpTargetCell.z - 0.5f).magnitude < 6f)),
                 new { jumps, hit = imp.hit?.LabelShort, end = end.ToString("F2"), path = VRec.Path(r) });
         }));
-        // The hit itself, without the cast's roll: a direct launch at each target hits it.
-        steps.Add(Shot("down-direct", cc => DirectLaunch(cc, downShooter, downTarget), (cc, r) =>
-        {
-            cc.Check("down two levels: a launch that hits its intended target hits it after shifting twice",
-                VRec.Jumps(r) == 2 && VRec.ImpactOf(r).hit == downTarget, new { hit = VRec.ImpactOf(r).hit?.LabelShort, path = VRec.Path(r) });
-        }));
-        steps.Add(Shot("up-direct", cc => DirectLaunch(cc, upShooter, upTarget), (cc, r) =>
-        {
-            cc.Check("up two levels: a launch that hits its intended target hits it after shifting twice",
-                VRec.Jumps(r) == 2 && VRec.ImpactOf(r).hit == upTarget, new { hit = VRec.ImpactOf(r).hit?.LabelShort, path = VRec.Path(r) });
-        }));
+        steps.Add(DirectHit("down", downShooter, downTarget, DownTargetCell));
+        steps.Add(DirectHit("up", upShooter, upTarget, UpTargetCell));
 
         // 4. Through the solid middle floor: the cast is refused, and a direct Launch (no
         //    crossing of its own) shifts once and lands on band 1's floor, where its line meets it.
@@ -551,7 +565,9 @@ public sealed class CrossLevelFire3Scenario : Rwtf.Scenario
 
     public override void AfterReload(Context c)
     {
-        var sol = ThreeLevel.Solve(downShooter.equipment.PrimaryEq.PrimaryVerb, DownShooterCell, downTarget, out _);
+        var shooter = c.Subject<Pawn>("down-shooter");
+        var target = c.Subject<Pawn>("down-direct-target");
+        var sol = ThreeLevel.Solve(shooter.equipment.PrimaryEq.PrimaryVerb, DownShooterCell, target, out _);
         c.Check("after reload the two-level shot still solves", ThreeLevel.Valid(sol), ThreeLevel.Describe(sol));
     }
 }
