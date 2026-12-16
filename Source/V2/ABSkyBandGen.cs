@@ -151,7 +151,6 @@ namespace AsAboveSoBelow
 
             bool[] noMeadow = (flag ? Dilate(array3, width, height, 2) : null);
             byte[] array6 = Classify(array2, noMeadow, width, height, out var edgeDistOut);
-            bool[] array7 = ComputeFogMask(array6, width, height);
             ABSettings settings = ABMod.Settings;
             float num10 = Mathf.Clamp((settings != null) ? settings.peakSoilFraction : 0.15f, 0f, 0.5f);
             Perlin noise = new Perlin(0.05, 2.0, 0.5, 5, Rand.Range(0, int.MaxValue), QualityMode.Medium);
@@ -159,8 +158,7 @@ namespace AsAboveSoBelow
             BiomeDef biomeDef = ABBandRocks.BiomeOfBand(map, bands, band);
             TerrainDef terrainDef = ArableTerrainFor(biomeDef ?? map.Biome);
             TerrainDef terrainDef2 = ABBandRocks.GravelFor(map, biomeDef);
-            List<IntVec3> list = new List<IntVec3>();
-            List<IntVec3> list2 = new List<IntVec3>();
+            List<IntVec3> walls = new List<IntVec3>();
             List<IntVec3> list3 = new List<IntVec3>();
             for (int num11 = 0; num11 < height; num11++)
             {
@@ -186,12 +184,7 @@ namespace AsAboveSoBelow
                             terrainGrid.SetTerrain(intVec3, ABRockTops.MountainTopOf(def));
                             GenSpawn.Spawn(def, intVec3, map);
                             roofGrid.SetRoof(intVec3, RoofDefOf.RoofRockThick);
-                            list.Add(intVec3);
-                            if (array7[num13])
-                            {
-                                list2.Add(intVec3);
-                            }
-
+                            walls.Add(intVec3);
                             continue;
                         }
 
@@ -250,15 +243,19 @@ namespace AsAboveSoBelow
                 }
             }
 
-            for (int num16 = 0; num16 < list2.Count; num16++)
+            if (walls.Count > 0)
             {
-                IntVec3 intVec5 = list2[num16];
-                map.fogGrid.Refog(new CellRect(intVec5.x, intVec5.z, 1, 1));
+                ABOreGen.ScatterOres(map, walls, Mathf.Clamp(settings?.basementOreDensity ?? 6f, 0f, 12f) * 0.5f);
             }
 
-            if (list.Count > 0)
+            // Vanilla reveals the first wall beside open space, including diagonals.
+            // Neighbours outside this floor cannot expose its rock.
+            foreach (IntVec3 wall in walls)
             {
-                ABOreGen.ScatterOres(map, list, Mathf.Clamp(settings?.basementOreDensity ?? 6f, 0f, 12f) * 0.5f);
+                if (IsEnclosed(map, cellRect, wall))
+                {
+                    map.fogGrid.Refog(CellRect.SingleCell(wall));
+                }
             }
 
             CarveTarns(map, cellRect, width, height, array6, edgeDistOut, settings);
@@ -691,124 +688,17 @@ namespace AsAboveSoBelow
             return Mathf.Clamp(w, 1, max);
         }
 
-        /// <summary>Wall depth at which the interior fogs.</summary>
-        private const int FogDepth = 3;
-
-        /// <summary>Fog regions smaller than this are dropped outright: a handful of
-        /// fogged cells buys nothing and costs another soft border.</summary>
-        private const int MinFogComponent = 24;
-
-        /// <summary>
-        /// The fog mask: wall cells at least FogDepth into the rock, keeping only
-        /// components big enough to be worth a border - "one centre hole" rather than a
-        /// scatter of small ones, which is what multiplied the border lines before.
-        ///
-        /// Distance is measured out of everything that is NOT wall (open mass cells and
-        /// off-mass cells alike), so a tunnel or a plateau bay pushes the fog line back
-        /// exactly as a player would expect.
-        /// </summary>
-        private static bool[] ComputeFogMask(byte[] kind, int w, int h)
+        private static bool IsEnclosed(Map map, CellRect floor, IntVec3 wall)
         {
-            int count = w * h;
-            int[] depth = new int[count];
-            Queue<int> queue = new Queue<int>();
-            for (int i = 0; i < count; i++)
+            foreach (IntVec3 offset in GenAdj.AdjacentCells)
             {
-                if (kind[i] == KindWall)
+                IntVec3 neighbour = wall + offset;
+                if (floor.Contains(neighbour) && map.edificeGrid[neighbour]?.def.MakeFog != true)
                 {
-                    depth[i] = int.MaxValue;
-                }
-                else
-                {
-                    depth[i] = 0;
-                    queue.Enqueue(i);
+                    return false;
                 }
             }
-            while (queue.Count > 0)
-            {
-                int cur = queue.Dequeue();
-                int cx = cur % w;
-                int cz = cur / w;
-                int d = depth[cur] + 1;
-                for (int dz = -1; dz <= 1; dz++)
-                {
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dz == 0)
-                        {
-                            continue;
-                        }
-                        int nx = cx + dx;
-                        int nz = cz + dz;
-                        if (nx < 0 || nz < 0 || nx >= w || nz >= h)
-                        {
-                            continue;
-                        }
-                        int n = nz * w + nx;
-                        if (depth[n] > d)
-                        {
-                            depth[n] = d;
-                            queue.Enqueue(n);
-                        }
-                    }
-                }
-            }
-            bool[] mask = new bool[count];
-            for (int i = 0; i < count; i++)
-            {
-                mask[i] = kind[i] == KindWall && depth[i] >= FogDepth;
-            }
-            // Prune fog islands below the size threshold.
-            bool[] seen = new bool[count];
-            List<int> comp = new List<int>();
-            for (int i = 0; i < count; i++)
-            {
-                if (!mask[i] || seen[i])
-                {
-                    continue;
-                }
-                comp.Clear();
-                queue.Clear();
-                queue.Enqueue(i);
-                seen[i] = true;
-                while (queue.Count > 0)
-                {
-                    int cur = queue.Dequeue();
-                    comp.Add(cur);
-                    int cx = cur % w;
-                    int cz = cur / w;
-                    for (int dz = -1; dz <= 1; dz++)
-                    {
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            if (dx == 0 && dz == 0)
-                            {
-                                continue;
-                            }
-                            int nx = cx + dx;
-                            int nz = cz + dz;
-                            if (nx < 0 || nz < 0 || nx >= w || nz >= h)
-                            {
-                                continue;
-                            }
-                            int n = nz * w + nx;
-                            if (mask[n] && !seen[n])
-                            {
-                                seen[n] = true;
-                                queue.Enqueue(n);
-                            }
-                        }
-                    }
-                }
-                if (comp.Count < MinFogComponent)
-                {
-                    for (int k = 0; k < comp.Count; k++)
-                    {
-                        mask[comp[k]] = false;
-                    }
-                }
-            }
-            return mask;
+            return true;
         }
 
         private static float Noise01(Perlin noise, IntVec3 c)
