@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Linq;
+using HarmonyLib;
 using AsAboveSoBelow;
 using RimWorld;
 using RimWorld.Planet;
@@ -16,7 +18,29 @@ public sealed class UpperMountainFogFixture : RandomFloorsGenFixture
     protected override Map GenerateColony(MapParent parent, Map placeholder, Context c)
     {
         Find.WorldGrid[parent.Tile].hilliness = Hilliness.Mountainous;
-        return base.GenerateColony(parent, placeholder, c);
+        var probe = new Harmony("aasb.test.upper-mountain-fog");
+        var scatter = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABOreGen"), "ScatterOres",
+            new[] { typeof(Map), typeof(List<IntVec3>), typeof(float) });
+        foggedBeforeScatter = null;
+        try
+        {
+            probe.Patch(scatter, prefix: new HarmonyMethod(typeof(UpperMountainFogFixture), nameof(BeforeScatter)));
+            Map map = base.GenerateColony(parent, placeholder, c);
+            c.Check("upper rock is clear until ore placement", foggedBeforeScatter == 0);
+            return map;
+        }
+        finally
+        {
+            probe.UnpatchAll(probe.Id);
+        }
+    }
+
+    private static int? foggedBeforeScatter;
+
+    private static void BeforeScatter(Map map, List<IntVec3> candidates)
+    {
+        foggedBeforeScatter = candidates.Count(map.fogGrid.IsFogged);
+        Log.Message($"Upper mountain ore pass in {Current.ProgramState}, {foggedBeforeScatter} fogged walls");
     }
 }
 
@@ -40,7 +64,9 @@ public sealed class UpperMountainFog : Rwtf.Scenario
         var inside = walls.Where(p => GenAdj.AdjacentCells.All(d => !sky.Contains(p + d) || Rock(p + d))).ToHashSet();
         var rim = walls.Where(p => !inside.Contains(p)).ToList();
         int fogged = inside.Count(map.fogGrid.IsFogged);
-        c.Event("upper-rock", new { interior = inside.Count, fogged, edge = rim.Count });
+        int ore = walls.Count(p => p.GetEdifice(map).def.building.isResourceRock);
+        c.Event("upper-rock", new { interior = inside.Count, fogged, edge = rim.Count, ore });
+        c.Check("the generated mountain includes ore", ore > 0);
         c.Check("enclosed rock is hidden", inside.Count > 0 && fogged == inside.Count);
         c.Check("exposed faces stay visible", rim.Count > 0 && !rim.Any(map.fogGrid.IsFogged));
         c.Check("open upper floor stays visible", !sky.Cells.Any(p => !Rock(p) && p.Fogged(map)));

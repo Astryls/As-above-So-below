@@ -243,6 +243,11 @@ namespace AsAboveSoBelow
                 }
             }
 
+            if (walls.Count > 0)
+            {
+                ABOreGen.ScatterOres(map, walls, Mathf.Clamp(settings?.basementOreDensity ?? 6f, 0f, 12f) * 0.5f);
+            }
+
             // Vanilla reveals the first wall beside open space, including diagonals.
             // Neighbours outside this floor cannot expose its rock.
             foreach (IntVec3 wall in walls)
@@ -251,11 +256,6 @@ namespace AsAboveSoBelow
                 {
                     map.fogGrid.Refog(CellRect.SingleCell(wall));
                 }
-            }
-
-            if (walls.Count > 0)
-            {
-                ABOreGen.ScatterOres(map, walls, Mathf.Clamp(settings?.basementOreDensity ?? 6f, 0f, 12f) * 0.5f);
             }
 
             CarveTarns(map, cellRect, width, height, array6, edgeDistOut, settings);
