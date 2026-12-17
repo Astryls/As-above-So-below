@@ -314,7 +314,30 @@ namespace AsAboveSoBelow
                 return stopEnd;
             }
             lastSpan = SpanAt(range);
-            return end + Offset(level[lastSpan]);
+            return InBandEnd(end + Offset(level[lastSpan]), lastSpan);
+        }
+
+        /// <summary>A range end past its floor's band edge (between CE's last sample and the
+        /// range) moved back along the ray to that edge. No collision test runs there.</summary>
+        private Vector3 InBandEnd(Vector3 end, int span)
+        {
+            if (ABBeamRay.InBand(map, bands, end.ToIntVec3(), band[span]))
+                return end;
+            CellRect rect = bands.RectOfBand(band[span]);
+            Vector3 from = origin + Offset(level[span]);
+            float exit = range;
+            if (direction.x > 1e-7f)
+                exit = Mathf.Min(exit, (rect.maxX + 1 - from.x) / direction.x);
+            else if (direction.x < -1e-7f)
+                exit = Mathf.Min(exit, (rect.minX - from.x) / direction.x);
+            if (direction.z > 1e-7f)
+                exit = Mathf.Min(exit, (rect.maxZ + 1 - from.z) / direction.z);
+            else if (direction.z < -1e-7f)
+                exit = Mathf.Min(exit, (rect.minZ - from.z) / direction.z);
+            Vector3 p = from + direction * Mathf.Max(exit, start[span]);
+            p.x = Mathf.Clamp(p.x, rect.minX + 0.001f, rect.maxX + 0.999f);
+            p.z = Mathf.Clamp(p.z, rect.minZ + 0.001f, rect.maxZ + 0.999f);
+            return p;
         }
 
         /// <summary>Start of the terminal floor's visual, which CE's SpawnBeam draws: the muzzle

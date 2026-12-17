@@ -415,13 +415,11 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
             {
                 ABCERayPath path = spare ?? new ABCERayPath();
                 spare = null;
-                if (!path.Build(__instance, map, bands, fromBand, __1, __2, __3, __4, __5))
-                {
-                    path.Reset();
-                    spare = path;
-                    return true;
-                }
                 active = path;
+                // A ray that never leaves the shooter's floor keeps the path, so CE's samples
+                // stop at that floor's band edge instead of running into the next band.
+                if (!path.Build(__instance, map, bands, fromBand, __1, __2, __3, __4, __5))
+                    return true;
                 if (ABCombatV2.TryCastingLine(verb, out _, out ABShotSolution solved)
                     && solved.exposedTarget && target == verb.CurrentTarget)
                     ABCEFlight.MarkReturnRound(__instance, true);

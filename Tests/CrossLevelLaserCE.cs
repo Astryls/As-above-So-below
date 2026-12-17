@@ -69,6 +69,7 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
         public Vector3 aim;
         public LocalTargetInfo target;
         public float range, spread;
+        public float? angle;
 
         public object Describe() => new
         {
@@ -136,6 +137,12 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
         Spawn(c, "sup-far", new IntVec3(137, 0, 10), others, bystander: true);
         Spawn(c, "same-target", new IntVec3(150, 0, 16));
         Spawn(c, "shield-target", new IntVec3(115, 0, 8));
+        // A shallow miss aimed at band 1 that never reaches a floor plane in range: CE's whole-map
+        // samples would cross the gutter into band 1 and hit this wall and suppress this pawn.
+        // Band 1 is open air there; floor the cell so the wall stays on band 1.
+        c.Map.terrainGrid.SetTerrain(new IntVec3(40, 0, Slot + 59), c.Def<TerrainDef>("AB_RoofSurface"));
+        things["shallow-wall"] = Build(c, ThingDefOf.Wall, new IntVec3(40, 0, Slot + 59));
+        Spawn(c, "shallow-band1", new IntVec3(41, 0, Slot + 60), others, bystander: true);
 
         observer = new Harmony("aasb.test.cross-level-laser-ce");
         observer.Patch(AccessTools.DeclaredMethod(LaserBeamCE, "SpawnBeam", new[] { typeof(Vector3), typeof(Vector3) }),
@@ -231,15 +238,21 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
     /// <paramref name="aimBand"/>. The ray is the straight 3D line between them with floors
     /// stacked <see cref="Storey"/> apart.</summary>
     private Shot Fire(Context c, string name, Pawn launcher, Vector3 from, Vector3 aim, LocalTargetInfo target,
-        float range = 40f, float spread = 0f)
+        float range = 40f, float spread = 0f, float? shotAngle = null)
     {
         int fromBand = Mathf.FloorToInt(from.z) / Slot, aimBand = Mathf.FloorToInt(aim.z) / Slot;
         var global = new Vector3(aim.x, aim.y + (aimBand - fromBand) * Storey, aim.z - (aimBand - fromBand) * Slot);
         Vector3 d = global - from;
-        float angle = Mathf.Atan2(d.y, new Vector2(d.x, d.z).magnitude);
+        // A set angle (a missed aim) keeps the bearing toward the aim point.
+        float angle = shotAngle ?? Mathf.Atan2(d.y, new Vector2(d.x, d.z).magnitude);
         float rotation = (Mathf.Atan2(d.z, d.x) - 1.570795f) * Mathf.Rad2Deg;
+        if (shotAngle.HasValue)
+        {
+            var flat = new Vector2(d.x, d.z).normalized;
+            d = new Vector3(flat.x * Mathf.Cos(angle), Mathf.Sin(angle), flat.y * Mathf.Cos(angle));
+        }
         var shot = new Shot { name = name, from = from, dir = d.normalized, launcher = launcher, aim = aim, target = target,
-            range = range, spread = spread };
+            range = range, spread = spread, angle = shotAngle };
         var beam = ThingMaker.MakeThing(c.Def<ThingDef>("Bullet_Laser_BeamRepeater"));
         GenSpawn.Spawn(beam, launcher.Position, c.Map);
         AccessTools.Field(ProjectileCE, "intendedTarget").SetValue(beam, target);
@@ -367,7 +380,7 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
     {
         Shot down = null, pass = null, cover = null, sandbag = null, up = null, opening = null, falloff = null,
             control = null, floor = null, ceiling = null, suppression = null, same = null, spent = null, skip = null,
-            steep = null, shield = null, delayed = null;
+            steep = null, shield = null, delayed = null, shallow = null, level = null, rising = null;
         int delayedTick = 0, waited = 0;
 
         steps.Add(c =>
@@ -515,6 +528,37 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
                 && shield.graphics.Where(g => g.native).All(g => BandOf(g.b) == 0) && Bands(shield, 2, 1, 0) && Joined(shield)
                 && ExtrasOnOwnFloors(shield), shield.Describe());
 
+            // Misses aimed at band 1 that stay on the top floor: CE's samples stop at band 2's edge
+            // (z 128) and nothing past the gutter is hit, suppressed or drawn.
+            bool OnTop(Vector3 v) => BandOf(v) == 2 && Mathf.FloorToInt(v.z) % Slot < Slot - 2;
+            bool StaysOnTop(Shot s) => s.graphics.Count == 1 && s.graphics[0].native && s.visuals.Count == 1
+                && OnTop(s.visuals[0].a) && OnTop(s.visuals[0].b) && s.impacts.All(i => i.hit == null && OnTop(i.exact))
+                && s.suppressed.All(p => BandOf(p.pawn.Position.ToVector3Shifted()) == 2) && s.destroyed;
+            var wall = things["shallow-wall"];
+            int wallHp = wall.HitPoints, bystanderBefore = Hurt("shallow-band1");
+            var shallowTarget = new LocalTargetInfo(new IntVec3(40, 0, Slot + 10));
+            shallow = Fire(c, "shallow-miss", gunner, top(40), At(new IntVec3(40, 0, Slot + 10), Chest), shallowTarget,
+                shotAngle: -0.03f);
+            Vector3 sample28 = shallow.from + shallow.dir * 28f;
+            c.Check("shallow miss premise: the ray meets band 1's floor plane past its range, and CE's sample 28 is over band 1 at the wall",
+                (0f - Muzzle) / shallow.dir.y > 40f && new IntVec3(Mathf.FloorToInt(sample28.x), 0, Mathf.FloorToInt(sample28.z)) == wall.Position,
+                new { crossing = (0f - Muzzle) / shallow.dir.y, sample28 = sample28.ToString("F2"), wall = wall.Position.ToString(),
+                    wallSpawned = wall.Spawned, at = string.Join(", ", new IntVec3(40, 0, Slot + 59).GetThingList(c.Map).Select(t => t.def.defName)) });
+            c.Check("shallow miss: the ray stops at the top floor's band edge; the band 1 wall and pawn beyond the gutter are untouched",
+                StaysOnTop(shallow) && wall.HitPoints == wallHp && Hurt("shallow-band1") == bystanderBefore
+                && !shallow.suppressed.Any(p => p.pawn == pawns["shallow-band1"]), new { shot = shallow.Describe(), wallHp, now = wall.HitPoints });
+            // Level, range ending in the gutter between CE's last sample (z 128.5) and the range end.
+            level = Fire(c, "level-short-miss", gunner, top(45), At(new IntVec3(45, 0, Slot + 10), Chest),
+                new LocalTargetInfo(new IntVec3(45, 0, Slot + 10)), range: 23.8f, shotAngle: 0f);
+            c.Check("level short miss: the range end past the last sample is drawn to the top floor's edge, not into the gutter",
+                StaysOnTop(level) && level.impacts.Count == 0 && level.visuals[0].b.z >= 2 * Slot && level.visuals[0].b.z < 2 * Slot + 0.01f,
+                level.Describe());
+            // Wrong way: rising with no floor above.
+            rising = Fire(c, "rising-miss", gunner, top(35), At(new IntVec3(35, 0, Slot + 10), Chest),
+                new LocalTargetInfo(new IntVec3(35, 0, Slot + 10)), shotAngle: 0.03f);
+            c.Check("rising miss: a ray climbing away from band 1 stops at the top floor's edge",
+                StaysOnTop(rising), rising.Describe());
+
             // A delayed explosion stays on CE's own (last) graphic.
             var projectile = down.beam.def.projectile;
             int delay = projectile.explosionDelay;
@@ -572,10 +616,13 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             Photograph("down-two-floors", () => down, view);
             Photograph("closed-middle-floor", () => floor, view);
         }
+        // The top floor's band edge (z 128) and, one floor down, the wall and pawn the ray used to reach.
+        Photograph("shallow-miss", () => shallow, 2, new Vector3(40.5f, 0f, 2 * Slot + 3f));
+        Photograph("shallow-miss", () => shallow, 1, new Vector3(40.5f, 0f, Slot + 59f));
         steps.Add(c => done = true);
     }
 
-    private void Photograph(string name, Func<Shot> get, int viewBand = -1)
+    private void Photograph(string name, Func<Shot> get, int viewBand = -1, Vector3? focus = null)
     {
         int wait = -1;
         steps.Add(c =>
@@ -590,7 +637,9 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             if (wait < 0)
             {
                 CrossLevelFireShow.ViewLevel(c.Map, view);
-                if (viewBand < 0)
+                if (focus.HasValue)
+                    Find.CameraDriver.SetRootPosAndSize(focus.Value, 9f);
+                else if (viewBand < 0)
                     Find.CameraDriver.SetRootPosAndSize(new Vector3(last.end.x, 0f, last.end.y + 2f), 9f);
                 else
                 {
@@ -603,7 +652,7 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             }
             // Fire the same ray again once the view has settled, so CE's beam is on screen.
             if (wait == 2)
-                Fire(c, s.name + "-photo", s.launcher, s.from, s.aim, s.target, s.range, s.spread);
+                Fire(c, s.name + "-photo", s.launcher, s.from, s.aim, s.target, s.range, s.spread, s.angle);
             if (--wait > 0)
                 return false;
             var marks = new List<object>();
@@ -619,6 +668,11 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             {
                 marks.Add("impact " + (i.hit?.LabelShort ?? "floor"));
                 marks.Add(i.exact + new Vector3(0f, 0f, (view - BandOf(i.exact)) * Slot));
+            }
+            if (name == "shallow-miss")
+            {
+                marks.Add("band 1 wall");
+                marks.Add(things["shallow-wall"].Position.ToVector3Shifted() + new Vector3(0f, 0f, (view - 1) * Slot));
             }
             CrossLevelFireShow.Capture(c, "laser-" + name + (viewBand < 0 ? "" : "-view") + "-band" + view, marks.ToArray());
             return true;
