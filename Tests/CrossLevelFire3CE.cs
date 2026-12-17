@@ -89,22 +89,23 @@ public sealed class CrossLevelFire3CEScenario : Rwtf.Scenario
         var map = c.Map;
         var sync = AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABSkySync"), "Suspended");
         var wasSync = sync.GetValue(null);
-        sync.SetValue(null, true);
         var pce = AccessTools.TypeByName("CombatExtended.ProjectileCE");
         var original = AccessTools.DeclaredMethod(pce, "CheckCellForCollision", new[] { typeof(IntVec3) });
         var prefix = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.Patch_CE_CheckCellForCollision_ABPastUpCrossing"), "Prefix");
         Thing wall = null;
-        TerrainDef floorBefore = null;
+        Thing round = null;
+        TerrainDef floorBefore = map.terrainGrid.TerrainAt(probe.wallCell);
+        RoofDef roofBefore = map.roofGrid.RoofAt(probe.wallCell);
         try
         {
+            sync.SetValue(null, true);
             foreach (var t in probe.wallCell.GetThingList(map).ToArray())
                 if (!(t is Pawn)) t.Destroy();
             // A floor under the wall (a building on open air drops to the band below).
-            floorBefore = map.terrainGrid.TerrainAt(probe.wallCell);
             map.terrainGrid.SetTerrain(probe.wallCell, c.Def<TerrainDef>("AB_RoofSurface"));
             wall = GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.Steel), probe.wallCell, map);
             map.roofGrid.SetRoof(probe.wallCell, RoofDefOf.RoofRockThin);
-            var round = ProbeRound(c, probe.last, probe.exact);
+            round = ProbeRound(c, probe.last, probe.exact);
             string premise = "roofed=" + probe.wallCell.Roofed(map) + " roof=" + probe.wallCell.GetRoof(map)?.defName + " cover=" + probe.wallCell.GetCover(map)?.def.defName
                 + " meetAbove=" + map.terrainGrid.TerrainAt(probe.meetCell + new IntVec3(0, 0, Slot)).defName;
             if (unpatched)
@@ -121,34 +122,39 @@ public sealed class CrossLevelFire3CEScenario : Rwtf.Scenario
             }
             var exactAfter = (Vector3)AccessTools.Field(pce, "exactPosition").GetValue(round);
             info = premise + " collided=" + hit + " exactAfter=" + exactAfter.ToString("F2") + " destroyed=" + round.Destroyed;
-            if (!round.Destroyed)
-                round.Destroy();
             return hit;
         }
         finally
         {
-            if (wall != null && !wall.Destroyed)
-                wall.Destroy();
-            map.roofGrid.SetRoof(probe.wallCell, null);
-            if (floorBefore != null)
+            try
+            {
+                if (round != null && !round.Destroyed)
+                    round.Destroy();
+                if (wall != null && !wall.Destroyed)
+                    wall.Destroy();
+                map.roofGrid.SetRoof(probe.wallCell, roofBefore);
                 map.terrainGrid.SetTerrain(probe.wallCell, floorBefore);
-            sync.SetValue(null, wasSync);
+            }
+            finally
+            {
+                sync.SetValue(null, wasSync);
+            }
         }
     }
 
     /// <summary>Call CE's CheckIntercept for a broadshield and a hand-set crossing tick, with
     /// or without the mod's patch. True = intercepted.</summary>
-    private static bool ProbeShield(Context c, ShieldProbe probe, bool unpatched, out string info)
+    private static bool ProbeShield(Context c, ShieldProbe probe, bool unpatched, out Vector3 exactAfter, out string info)
     {
-        var map = c.Map;
         var pce = AccessTools.TypeByName("CombatExtended.ProjectileCE");
         var original = AccessTools.GetDeclaredMethods(pce).First(m => m.Name == "CheckIntercept" && m.GetParameters().Length >= 2 && m.GetParameters()[1].ParameterType == typeof(CompProjectileInterceptor));
         var patch = AccessTools.TypeByName("AsAboveSoBelow.Patch_CE_CheckIntercept_ABCrossingTick");
         var shield = ThreeLevel.SpawnBroadshield(c, probe.shieldCell);
+        Thing round = null;
         try
         {
             var comp = shield.TryGetComp<CompProjectileInterceptor>();
-            var round = ProbeRound(c, probe.last, probe.exact);
+            round = ProbeRound(c, probe.last, probe.exact);
             if (unpatched)
                 new Harmony("aasb.test.unpatch").Unpatch(original, HarmonyPatchType.All, ModHarmonyId);
             bool hit;
@@ -163,16 +169,22 @@ public sealed class CrossLevelFire3CEScenario : Rwtf.Scenario
                     new Harmony(ModHarmonyId).Patch(original, prefix: new HarmonyMethod(AccessTools.Method(patch, "Prefix")),
                         postfix: new HarmonyMethod(AccessTools.Method(patch, "Postfix")), finalizer: new HarmonyMethod(AccessTools.Method(patch, "Finalizer")));
             }
-            var exactAfter = (Vector3)AccessTools.Field(pce, "exactPosition").GetValue(round);
+            exactAfter = (Vector3)AccessTools.Field(pce, "exactPosition").GetValue(round);
             info = "active=" + comp.Active + " intercepted=" + hit + " exactAfter=" + exactAfter.ToString("F2");
-            if (!round.Destroyed)
-                round.Destroy();
             return hit;
         }
         finally
         {
-            if (!shield.Destroyed)
-                shield.Destroy();
+            try
+            {
+                if (round != null && !round.Destroyed)
+                    round.Destroy();
+            }
+            finally
+            {
+                if (!shield.Destroyed)
+                    shield.Destroy();
+            }
         }
     }
 
@@ -423,6 +435,9 @@ public sealed class CrossLevelFire3CEScenario : Rwtf.Scenario
                 bool without = ProbeCellSkip(cc, probe, unpatched: true, out string withoutInfo);
                 cc.Check("cell skip (" + probe.name + "): a lower-band wall-and-roof cell the tick enters past the up-crossing meet point is skipped by the mod and impacted by CE without it",
                     !with && without && withInfo.Contains("cover=Wall") && withInfo.Contains("roofed=True"), new { withPrefix = withInfo, withoutPrefix = withoutInfo });
+                bool afterRestore = ProbeCellSkip(cc, probe, unpatched: false, out string restoredInfo);
+                cc.Check("cell skip (" + probe.name + "): the restored prefix skips the wall-and-roof cell",
+                    !afterRestore && restoredInfo.Contains("cover=Wall") && restoredInfo.Contains("roofed=True"), restoredInfo);
             }
             return true;
         });
@@ -437,10 +452,13 @@ public sealed class CrossLevelFire3CEScenario : Rwtf.Scenario
         {
             foreach (var probe in new[] { ShieldProbe.Up, ShieldProbe.Down })
             {
-                bool with = ProbeShield(cc, probe, unpatched: false, out string withInfo);
-                bool without = ProbeShield(cc, probe, unpatched: true, out string withoutInfo);
+                bool with = ProbeShield(cc, probe, unpatched: false, out _, out string withInfo);
+                bool without = ProbeShield(cc, probe, unpatched: true, out _, out string withoutInfo);
                 cc.Check("shield clip (" + probe.name + "): a shield in the band being left, met only past the crossing's meet point, does not stop the round with the mod and does without it",
                     !with && without, new { withPatch = withInfo, withoutPatch = withoutInfo });
+                bool afterRestore = ProbeShield(cc, probe, unpatched: false, out Vector3 exactAfter, out string restoredInfo);
+                cc.Check("shield clip (" + probe.name + "): the restored patch skips interception and preserves the end of the tick",
+                    !afterRestore && exactAfter == probe.exact, new { restored = restoredInfo, expected = probe.exact.ToString("F2") });
             }
             return true;
         });
