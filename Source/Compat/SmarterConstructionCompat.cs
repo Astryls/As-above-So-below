@@ -217,56 +217,30 @@ internal static class SmarterConstructionCompat
 
         try
         {
-            HashSet<IntVec3> hashSet = new HashSet<IntVec3>(pockets);
-            List<IntVec3> list = new List<IntVec3>();
-            Queue<IntVec3> queue = new Queue<IntVec3>();
-            IntVec3[] cardinalDirectionsAround = GenAdj.CardinalDirectionsAround;
-            while (hashSet.Count > 0)
+            // Smarter Construction already flood-filled these cells with the proposed wall blocked.
+            // Starting at usable entrances leaves disconnected pockets in the result.
+            var queue = new Queue<IntVec3>();
+            foreach (var link in ABNativePortals.LinksFor(map))
             {
-                IntVec3 item = IntVec3.Invalid;
-                using (HashSet<IntVec3>.Enumerator enumerator = hashSet.GetEnumerator())
-                {
-                    if (enumerator.MoveNext())
-                    {
-                        IntVec3 current = enumerator.Current;
-                        item = current;
-                    }
-                }
+                if (!pockets.Contains(link.Entry) || !ABNativePortals.CanUseMouths(map, null, link))
+                    continue;
 
-                hashSet.Remove(item);
-                list.Clear();
-                queue.Clear();
-                queue.Enqueue(item);
-                bool flag = false;
+                int before = pockets.Count;
+                pockets.Remove(link.Entry);
+                queue.Enqueue(link.Entry);
                 while (queue.Count > 0)
                 {
-                    IntVec3 intVec = queue.Dequeue();
-                    list.Add(intVec);
-                    if (!flag && ABWormhole.NearAnyAnchor(map, intVec, 2))
+                    var cell = queue.Dequeue();
+                    foreach (var direction in GenAdj.CardinalDirectionsAround)
                     {
-                        flag = true;
-                    }
-
-                    for (int i = 0; i < cardinalDirectionsAround.Length; i++)
-                    {
-                        IntVec3 item2 = intVec + cardinalDirectionsAround[i];
-                        if (hashSet.Remove(item2))
-                        {
-                            queue.Enqueue(item2);
-                        }
+                        var neighbor = cell + direction;
+                        if (pockets.Remove(neighbor))
+                            queue.Enqueue(neighbor);
                     }
                 }
 
-                if (flag)
-                {
-                    for (int j = 0; j < list.Count; j++)
-                    {
-                        pockets.Remove(list[j]);
-                    }
-
-                    totalPocketsFreed++;
-                    ABLog.Dev("Smarter Construction: released a " + list.Count + "-cell pocket with a level link in it; the wall is buildable.");
-                }
+                totalPocketsFreed++;
+                ABLog.Dev($"Smarter Construction: released a {before - pockets.Count}-cell pocket via {link.Entry}.");
             }
         }
         catch (Exception ex)
