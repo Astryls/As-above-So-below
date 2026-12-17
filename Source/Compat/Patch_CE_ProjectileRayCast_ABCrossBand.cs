@@ -77,6 +77,7 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
         {
             spawnBeam = AccessTools.Method(laser, "SpawnBeam", new[] { typeof(Vector3), typeof(Vector3) });
             impact = AccessTools.Method(laser, "Impact", new[] { typeof(Thing), typeof(Vector3) });
+            ABCEBeamSegments.Resolve(projectile, AccessTools.TypeByName("CombatExtended.Lasers.LaserBeamDefCE"));
         }
         suppression = AccessTools.Method(projectile, "RayCastSuppression", new[] { typeof(IntVec3), typeof(IntVec3), typeof(Map) });
         applySuppression = AccessTools.Method(projectile, "ApplySuppression", new[] { typeof(Pawn), typeof(float) });

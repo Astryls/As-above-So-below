@@ -9,13 +9,16 @@ using UnityEngine;
 using Verse;
 using Verse.AI;
 
-// Combat Extended laser rays across floors (#48, collisions). Build with Tests/CrossLevelFire3.cs
+// Combat Extended laser rays across floors (#48, collisions and beam graphics). Build with Tests/CrossLevelFire3.cs
 // (three-level fixture and layout), Tests/CrossLevelFireShow.cs, Tests/CrossLevelFire.cs,
 // Tests/CrossLevelFireCE.cs and Tests/WorkshopParity.cs.
 //
 // Each case calls CE's real RayCast on a beam-repeater laser with a hand-set angle, so the ray
 // is known exactly; every Harmony patch on RayCast runs. Columns are 10 cells apart so
 // suppression (3 cells) never reaches a neighbour. Layout: see Tests/CrossLevelFire3.cs.
+//
+// The drawn path is read from the beam graphics (LaserBeamGraphicCE) the shot really spawns:
+// CE's SpawnBeam draws the last floor; each floor crossed before it has its own graphic.
 public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
 {
     private const int Slot = ThreeLevel.Slot;
@@ -24,7 +27,7 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
     private const float Chest = 0.9f;
 
     public override string Id => "aasb.cross-level-laser-ce";
-    public override string Intent => "A CE laser fired across floors samples one ray from its real muzzle: it hits what stands on any floor it passes, stops at closed floors and at walls in an opening, falls off and suppresses along the whole path, and same-floor rays are unchanged";
+    public override string Intent => "A CE laser fired across floors samples one ray from its real muzzle: it hits what stands on any floor it passes, stops at closed floors and at walls in an opening, falls off and suppresses along the whole path, draws one inert beam graphic per floor joined at each floor plane, and same-floor rays are unchanged";
     public override string ProgressionMode => "native-frames-v1";
     public override string EvidenceLevel => "direct-api";
     public override string[] SupportedGameVersions => new[] { "1.7" };
@@ -35,6 +38,21 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
     private static Type ProjectileCE => AccessTools.TypeByName("CombatExtended.ProjectileCE");
     private static Type LaserBeamCE => AccessTools.TypeByName("CombatExtended.Lasers.LaserBeamCE");
     private static Type RayPatch => AccessTools.TypeByName("AsAboveSoBelow.Patch_CE_ProjectileRayCast_ABCrossBand");
+    private static Type BeamGraphic => AccessTools.TypeByName("CombatExtended.Lasers.LaserBeamGraphicCE");
+
+    /// <summary>One spawned beam graphic. Native ones come from CE's SpawnBeam.</summary>
+    private sealed class Graphic
+    {
+        public Thing thing;
+        public Vector3 a, b;
+        public IntVec3 anchor;
+        public int detonation;
+        public ThingDef projDef;
+        public bool native;
+
+        public override string ToString() => (native ? "native " : "extra ") + a.ToString("F3") + " -> " + b.ToString("F3")
+            + " at " + anchor + " detonation " + detonation;
+    }
 
     private sealed class Shot
     {
@@ -45,6 +63,7 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
         public readonly List<(Thing hit, Vector3 muzzle, Vector3 exact, IntVec3 cell, float modifier)> impacts = new List<(Thing, Vector3, Vector3, IntVec3, float)>();
         public readonly List<(Pawn pawn, float scale)> suppressed = new List<(Pawn, float)>();
         public List<(Vector2 start, Vector2 end, int band)> path = new List<(Vector2, Vector2, int)>();
+        public readonly List<Graphic> graphics = new List<Graphic>();
         public bool destroyed;
         public Pawn launcher;
         public Vector3 aim;
@@ -59,11 +78,15 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
                 + " muzzle " + i.muzzle.ToString("F3") + " modifier " + i.modifier.ToString("F5")).ToArray(),
             suppressed = suppressed.Select(s => s.pawn.LabelShort + " x" + s.scale.ToString("F2")).ToArray(),
             path = path.Select(p => "band " + p.band + ": " + p.start.ToString("F3") + " -> " + p.end.ToString("F3")).ToArray(),
+            graphics = graphics.Select(g => g.ToString()).ToArray(),
             destroyed
         };
     }
 
     private static Shot recording;
+    private static int inSpawnBeam;
+    private static readonly List<Graphic> allGraphics = new List<Graphic>();
+    private static readonly List<(Thing graphic, IntVec3 cell, int tick)> explosions = new List<(Thing, IntVec3, int)>();
     private Harmony observer;
     private Pawn gunner;
     private readonly Dictionary<string, Pawn> pawns = new Dictionary<string, Pawn>();
@@ -76,6 +99,9 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
     public override void Setup(Context c)
     {
         ThreeLevel.Layout(c);
+        allGraphics.Clear();
+        explosions.Clear();
+        inSpawnBeam = 0;
         others = Find.FactionManager.AllFactionsListForReading
             .Where(f => !f.IsPlayer && f.def.humanlikeFaction && f.def.basicMemberKind != null && !f.temporary)
             .OrderBy(f => f.HostileTo(Faction.OfPlayer) ? 1 : 0).FirstOrDefault();
@@ -109,10 +135,16 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
         Spawn(c, "sup-end", new IntVec3(129, 0, 9), others, bystander: true);
         Spawn(c, "sup-far", new IntVec3(137, 0, 10), others, bystander: true);
         Spawn(c, "same-target", new IntVec3(150, 0, 16));
+        Spawn(c, "shield-target", new IntVec3(115, 0, 8));
 
         observer = new Harmony("aasb.test.cross-level-laser-ce");
         observer.Patch(AccessTools.DeclaredMethod(LaserBeamCE, "SpawnBeam", new[] { typeof(Vector3), typeof(Vector3) }),
-            prefix: new HarmonyMethod(typeof(CrossLevelLaserCEScenario), nameof(SpawnBeam)));
+            prefix: new HarmonyMethod(typeof(CrossLevelLaserCEScenario), nameof(SpawnBeam)),
+            finalizer: new HarmonyMethod(typeof(CrossLevelLaserCEScenario), nameof(SpawnBeamDone)));
+        observer.Patch(AccessTools.DeclaredMethod(BeamGraphic, "SpawnSetup"),
+            postfix: new HarmonyMethod(typeof(CrossLevelLaserCEScenario), nameof(GraphicSpawned)));
+        observer.Patch(AccessTools.DeclaredMethod(BeamGraphic, "Explode"),
+            prefix: new HarmonyMethod(typeof(CrossLevelLaserCEScenario), nameof(Explode)));
         observer.Patch(AccessTools.DeclaredMethod(LaserBeamCE, "Impact", new[] { typeof(Thing), typeof(Vector3) }),
             prefix: new HarmonyMethod(typeof(CrossLevelLaserCEScenario), nameof(Impact)));
         observer.Patch(AccessTools.DeclaredMethod(ProjectileCE, "ApplySuppression", new[] { typeof(Pawn), typeof(float) }),
@@ -149,8 +181,34 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
 
     private static void SpawnBeam(Thing __instance, Vector3 a, Vector3 b)
     {
+        inSpawnBeam++;
         if (recording != null && recording.beam == __instance)
             recording.visuals.Add((a, b));
+    }
+
+    private static void SpawnBeamDone() => inSpawnBeam--;
+
+    private static void GraphicSpawned(Thing __instance)
+    {
+        var g = new Graphic
+        {
+            thing = __instance,
+            a = (Vector3)AccessTools.Field(BeamGraphic, "a").GetValue(__instance),
+            b = (Vector3)AccessTools.Field(BeamGraphic, "b").GetValue(__instance),
+            anchor = __instance.Position,
+            detonation = (int)AccessTools.Field(BeamGraphic, "ticksToDetonation").GetValue(__instance),
+            projDef = (ThingDef)AccessTools.Field(BeamGraphic, "projDef").GetValue(__instance),
+            native = inSpawnBeam > 0
+        };
+        allGraphics.Add(g);
+        recording?.graphics.Add(g);
+    }
+
+    // Recorded, not run: the test checks which graphic explodes, not the blast.
+    private static bool Explode(Thing __instance)
+    {
+        explosions.Add((__instance, ((Vector3)AccessTools.Field(BeamGraphic, "b").GetValue(__instance)).ToIntVec3(), Find.TickManager.TicksGame));
+        return false;
     }
 
     private static void Impact(Thing __instance, Thing hitThing, Vector3 muzzle)
@@ -189,10 +247,6 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
         var props = (VerbProperties)AccessTools.Method(typeof(object), "MemberwiseClone")
             .Invoke(gunner.equipment.Primary.def.Verbs[0], null);
         props.range = range;
-        // Absent before the ray-loop hooks: the path checks then fail instead of throwing.
-        var pathType = AccessTools.TypeByName("AsAboveSoBelow.ABCERayPath");
-        var path = pathType == null ? new List<object>() : (System.Collections.IList)AccessTools.Field(pathType, "LastPath").GetValue(null);
-        path.Clear();
         recording = shot;
         try
         {
@@ -204,12 +258,10 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
         {
             recording = null;
         }
-        foreach (var segment in path)
-        {
-            var t = segment.GetType();
-            shot.path.Add(((Vector2)t.GetField("Start").GetValue(segment), (Vector2)t.GetField("End").GetValue(segment),
-                (int)t.GetField("Band").GetValue(segment)));
-        }
+        // The drawn path: every floor's graphic in firing order, the native (last) one at the end.
+        // Shield reflections are native graphics after the first and are not part of the path.
+        foreach (var g in shot.graphics.Where(g => !g.native).Concat(shot.graphics.Where(g => g.native).Take(1)))
+            shot.path.Add((new Vector2(g.a.x, g.a.z), new Vector2(g.b.x, g.b.z), BandOf((g.a + g.b) / 2f)));
         shot.destroyed = beam.Destroyed;
         if (!beam.Destroyed)
             beam.Destroy();
@@ -267,15 +319,34 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
 
     private static bool Bands(Shot s, params int[] bands) => s.path.Select(p => p.band).SequenceEqual(bands);
 
-    // One visual, on the terminal floor, from where the ray entered it (or the muzzle).
+    // One native visual (CE's SpawnBeam), on the terminal floor, from where the ray entered it
+    // (or the muzzle), and one inert graphic, anchored on its own floor, for each floor before.
     private static bool OneLocalVisual(Shot s)
     {
-        if (s.visuals.Count != 1 || s.path.Count == 0)
+        if (s.visuals.Count != 1 || s.path.Count == 0 || s.graphics.Count(g => g.native) != 1)
             return false;
         var (a, b) = s.visuals[0];
         var last = s.path[s.path.Count - 1];
-        return BandOf(a) == last.band && BandOf(b) == last.band
+        return BandOf(a) == last.band && BandOf(b) == last.band && ExtrasOnOwnFloors(s)
+            && s.graphics.Count(g => !g.native) == s.path.Count - 1
             && (new Vector2(a.x, a.z) - last.start).magnitude < 0.01f && (new Vector2(b.x, b.z) - last.end).magnitude < 0.01f;
+    }
+
+    // Every extra graphic: wholly on one floor, anchored inside it, the shot's own beam def,
+    // no delayed explosion, and not empty.
+    private static bool ExtrasOnOwnFloors(Shot s) => s.graphics.Where(g => !g.native).All(g =>
+        BandOf(g.a) == BandOf(g.b) && g.anchor.z / Slot == BandOf(g.a) && g.detonation == 0 && g.projDef == s.beam.def
+        && new Vector2(g.b.x - g.a.x, g.b.z - g.a.z).magnitude >= 0.01f);
+
+    // The first drawn segment starts at the barrel end: 0.9 along the ray from the real muzzle.
+    private static bool StartsAtBarrel(Shot s)
+    {
+        if (s.path.Count == 0)
+            return false;
+        var first = s.path[0];
+        int floors = first.band - BandOf(s.from);
+        Vector3 barrel = s.from + s.dir * 0.9f;
+        return (new Vector2(barrel.x, barrel.z + floors * Slot) - first.start).magnitude < 0.01f;
     }
 
     // Consecutive floor segments meet one Slot apart, at the same x.
@@ -295,7 +366,9 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
     private void BuildSteps()
     {
         Shot down = null, pass = null, cover = null, sandbag = null, up = null, opening = null, falloff = null,
-            control = null, floor = null, ceiling = null, suppression = null, same = null, spent = null, skip = null;
+            control = null, floor = null, ceiling = null, suppression = null, same = null, spent = null, skip = null,
+            steep = null, shield = null, delayed = null;
+        int delayedTick = 0, waited = 0;
 
         steps.Add(c =>
         {
@@ -315,6 +388,10 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
                 Bands(down, 2, 1, 0) && Joined(down), down.Describe());
             c.Check("down two floors: one visual, on the ground floor, from where the ray entered it",
                 OneLocalVisual(down), down.Describe());
+            c.Check("down two floors: the drawn path starts at the barrel end on the top floor and every graphic is CE's own beam",
+                StartsAtBarrel(down) && down.graphics.All(g => g.projDef == down.beam.def)
+                && down.graphics.Count(g => !g.native) == 2 && down.graphics.Single(g => g.native).detonation
+                    == down.beam.def.projectile.explosionDelay, down.Describe());
             var hit = down.impacts.FirstOrDefault();
             c.Check("down two floors: the impact's muzzle is on the ground floor, on the shot's bearing",
                 down.impacts.Count == 1 && BandOf(hit.muzzle) == 0 && Mathf.Abs(hit.muzzle.x - 20.5f) < 0.01f
@@ -325,11 +402,12 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             pass = Fire(c, "blocker-on-middle-floor", gunner, top(30), At(new IntVec3(30, 0, 8), Chest), pawns["pass-target"]);
             c.Check("middle floor: a pawn standing on band 1 in the ray's path takes the hit; the target does not",
                 pass.impacts.Count == 1 && pass.impacts[0].hit == pawns["mid-blocker"] && Hurt("mid-blocker") > blockerBefore
-                && Hurt("pass-target") == before && Bands(pass, 2, 1), pass.Describe());
+                && Hurt("pass-target") == before && Bands(pass, 2, 1) && Joined(pass) && OneLocalVisual(pass), pass.Describe());
 
             cover = Fire(c, "wall-cover", gunner, top(40), At(new IntVec3(40, 0, 8), Chest), pawns["cover-target"]);
             c.Check("cover: a wall in front of the target on the ground floor stops the ray",
-                cover.impacts.Count == 1 && cover.impacts[0].hit == things["cover-wall"] && Bands(cover, 2, 1, 0), cover.Describe());
+                cover.impacts.Count == 1 && cover.impacts[0].hit == things["cover-wall"] && Bands(cover, 2, 1, 0)
+                && Joined(cover) && OneLocalVisual(cover), cover.Describe());
 
             before = Hurt("sandbag-target");
             sandbag = Fire(c, "over-sandbags", gunner, top(50), At(new IntVec3(50, 0, 8), Chest), pawns["sandbag-target"]);
@@ -348,7 +426,8 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             c.Check("opening: a wall right under band 1's opening tops it with a floor (ABSkySync), so the ray stops on that floor",
                 c.Map.terrainGrid.TerrainAt(new IntVec3(70, 0, Slot + 12)).defName != "AB_OpenAir"
                 && opening.impacts.Count == 1 && opening.impacts[0].hit == null && Hurt("opening-target") == before
-                && opening.impacts[0].exact.ToIntVec3() == new IntVec3(70, 0, Slot + 12) && Bands(opening, 2, 1), opening.Describe());
+                && opening.impacts[0].exact.ToIntVec3() == new IntVec3(70, 0, Slot + 12) && Bands(opening, 2, 1)
+                && Joined(opening) && OneLocalVisual(opening), opening.Describe());
 
             var skipOpeningAbove = new IntVec3(skipOpening.x, 0, skipOpening.z + Slot);
             c.Check("opening premise: a diagonal ray enters band 0 through open air and passes a wall cell that no CE sample reads",
@@ -413,11 +492,67 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
 
             before = Hurt("same-target");
             same = Fire(c, "same-floor", gunner, new Vector3(150.5f, Muzzle, 4.5f), At(new IntVec3(150, 0, 16), Chest), pawns["same-target"]);
-            c.Check("same floor: CE's own ray hits the target; the visual starts at the barrel and no cross-floor path is recorded",
+            c.Check("same floor: CE's own ray hits the target; one native visual from the barrel and no extra graphic",
                 same.impacts.Count == 1 && same.impacts[0].hit == pawns["same-target"] && Hurt("same-target") > before
-                && same.path.Count == 0 && same.visuals.Count == 1
+                && same.graphics.Count == 1 && same.graphics[0].native && same.visuals.Count == 1
                 && Mathf.Abs(Vector3.Distance(same.visuals[0].a, same.from) - 0.9f) < 0.001f, same.Describe());
+            // The barrel ends past the first floor plane: nothing is drawn on the ground floor, the
+            // middle floor's graphic starts at the barrel end and the ray is spent on the top floor.
+            steep = Fire(c, "barrel-past-floor", gunner, new Vector3(175.5f, Muzzle, 4.5f), new Vector3(175.5f, 1.132f, Slot + 5.5f),
+                new LocalTargetInfo(new IntVec3(175, 0, Slot + 5)), range: 4f);
+            c.Check("barrel past a floor: no graphic below the barrel end; the first starts at it on the middle floor; the ray is spent on the top floor",
+                Bands(steep, 1, 2) && StartsAtBarrel(steep) && Joined(steep) && OneLocalVisual(steep) && steep.impacts.Count == 0
+                && steep.destroyed, steep.Describe());
+
+            // A shield belt reflects the beam where it hits (CE's SpawnBeamReflections, five
+            // native visuals); the floors before still get one graphic each, once.
+            var shielded = pawns["shield-target"];
+            ThreeLevel.WearChargedShieldBelt(c, shielded);
+            shield = Fire(c, "shield-reflections", gunner, top(115), At(new IntVec3(115, 0, 8), Chest), shielded);
+            c.Check("shield: the ray hits the shielded target once; CE adds its five reflections on the ground floor; the floors above get one graphic each",
+                shield.impacts.Count == 1 && shield.impacts[0].hit == shielded && shield.visuals.Count == 6
+                && shield.graphics.Count(g => g.native) == 6 && shield.graphics.Count(g => !g.native) == 2
+                && shield.graphics.Where(g => g.native).All(g => BandOf(g.b) == 0) && Bands(shield, 2, 1, 0) && Joined(shield)
+                && ExtrasOnOwnFloors(shield), shield.Describe());
+
+            // A delayed explosion stays on CE's own (last) graphic.
+            var projectile = down.beam.def.projectile;
+            int delay = projectile.explosionDelay;
+            projectile.explosionDelay = 3;
+            try
+            {
+                delayed = Fire(c, "delayed-explosion", gunner, top(125), new Vector3(125.5f, -0.6f, 8.5f), new LocalTargetInfo(new IntVec3(125, 0, 8)));
+            }
+            finally
+            {
+                projectile.explosionDelay = delay;
+            }
+            delayedTick = Find.TickManager.TicksGame;
+            c.Check("delayed explosion: only CE's last graphic carries the delay; the graphics above carry none",
+                Bands(delayed, 2, 1, 0) && delayed.graphics.Single(g => g.native).detonation == 3
+                && delayed.graphics.Where(g => !g.native).All(g => g.detonation == 0), delayed.Describe());
             c.Event("ce-counters", AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABCECompat"), "CounterReport").Invoke(null, null));
+            return true;
+        });
+
+        // Graphics fade out and go; the delayed one explodes once, on the ground floor at its end.
+        steps.Add(c =>
+        {
+            var def = (ThingDef)AccessTools.Field(AccessTools.TypeByName("CombatExtended.Lasers.LaserBeamDefCE"), "beamGraphic")
+                .GetValue(down.beam.def);
+            int lifetime = (int)AccessTools.Field(down.beam.def.GetType(), "lifetime").GetValue(down.beam.def);
+            if (Find.TickManager.TicksGame < delayedTick + lifetime + 5 && ++waited < 2400)
+                return false;
+            var native = delayed.graphics.Single(g => g.native);
+            c.Check("delayed explosion: CE's last graphic explodes once, at its end on the ground floor; no other graphic explodes",
+                explosions.Count == 1 && explosions[0].graphic == native.thing && explosions[0].cell == native.b.ToIntVec3()
+                && BandOf(native.b) == 0, new { explosions = explosions.Select(e => e.graphic + " " + e.cell + " @" + e.tick).ToArray(),
+                    delayed = delayed.Describe() });
+            var left = c.Map.listerThings.ThingsOfDef(def).Count;
+            c.Check("cleanup: every beam graphic the shots spawned is gone after its lifetime",
+                allGraphics.Count > 0 && allGraphics.All(g => g.thing.Destroyed) && left == 0,
+                new { graphics = allGraphics.Count, alive = allGraphics.Count(g => !g.thing.Destroyed), left, lifetime,
+                    ticks = Find.TickManager.TicksGame - delayedTick });
             return true;
         });
 
@@ -430,10 +565,17 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             ("up-two-floors", () => up), ("suppression", () => suppression)
         })
             Photograph(name, get);
+        // The joined segments seen from every floor: the top floor shows the floors below
+        // through the openings (stacked), each lower floor shows its own segment. Open and blocked.
+        foreach (int view in new[] { 2, 1, 0 })
+        {
+            Photograph("down-two-floors", () => down, view);
+            Photograph("closed-middle-floor", () => floor, view);
+        }
         steps.Add(c => done = true);
     }
 
-    private void Photograph(string name, Func<Shot> get)
+    private void Photograph(string name, Func<Shot> get, int viewBand = -1)
     {
         int wait = -1;
         steps.Add(c =>
@@ -444,10 +586,18 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             if (s == null || s.path.Count == 0)
                 return true;
             var last = s.path[s.path.Count - 1];
+            int view = viewBand < 0 ? last.band : viewBand;
             if (wait < 0)
             {
-                CrossLevelFireShow.ViewLevel(c.Map, last.band);
-                Find.CameraDriver.SetRootPosAndSize(new Vector3(last.end.x, 0f, last.end.y + 2f), 9f);
+                CrossLevelFireShow.ViewLevel(c.Map, view);
+                if (viewBand < 0)
+                    Find.CameraDriver.SetRootPosAndSize(new Vector3(last.end.x, 0f, last.end.y + 2f), 9f);
+                else
+                {
+                    var first = s.path[0];
+                    Vector2 a = first.start + new Vector2(0f, (view - first.band) * Slot), b = last.end + new Vector2(0f, (view - last.band) * Slot);
+                    Find.CameraDriver.SetRootPosAndSize(new Vector3((a.x + b.x) / 2f, 0f, (a.y + b.y) / 2f), 12f);
+                }
                 wait = 22;
                 return false;
             }
@@ -459,7 +609,7 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             var marks = new List<object>();
             foreach (var p in s.path)
             {
-                float shift = (last.band - p.band) * Slot;
+                float shift = (view - p.band) * Slot;
                 marks.Add("segment start (band " + p.band + ")");
                 marks.Add(new Vector3(p.start.x, 0f, p.start.y + shift));
                 marks.Add("segment end (band " + p.band + ")");
@@ -468,9 +618,9 @@ public sealed class CrossLevelLaserCEScenario : Rwtf.Scenario
             foreach (var i in s.impacts)
             {
                 marks.Add("impact " + (i.hit?.LabelShort ?? "floor"));
-                marks.Add(i.exact);
+                marks.Add(i.exact + new Vector3(0f, 0f, (view - BandOf(i.exact)) * Slot));
             }
-            CrossLevelFireShow.Capture(c, "laser-" + name + "-band" + last.band, marks.ToArray());
+            CrossLevelFireShow.Capture(c, "laser-" + name + (viewBand < 0 ? "" : "-view") + "-band" + view, marks.ToArray());
             return true;
         });
     }

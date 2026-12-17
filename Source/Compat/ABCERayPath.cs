@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 using Verse;
 
@@ -52,10 +51,7 @@ namespace AsAboveSoBelow
         internal int lastSpan;
         internal Vector3 muzzle;
         internal int muzzleSpan;
-
-        /// <summary>Every floor's segment of the last cross-floor CE ray, in firing order and
-        /// in each floor's own map coordinates. Filled when the ray resolves.</summary>
-        internal static readonly List<ABBeamRay.Segment> LastPath = new List<ABBeamRay.Segment>();
+        private bool drawn;
 
         internal int Spans => count;
 
@@ -83,6 +79,7 @@ namespace AsAboveSoBelow
             current = null;
             lastSpan = 0;
             muzzleSpan = 0;
+            drawn = false;
             Add(0f, fromBand, 0);
 
             double rise = direction.y;
@@ -320,23 +317,32 @@ namespace AsAboveSoBelow
             return end + Offset(level[lastSpan]);
         }
 
-        /// <summary>Start of the terminal floor's visual: the muzzle on the muzzle's floor,
-        /// otherwise where the ray entered the terminal floor.</summary>
+        /// <summary>Start of the terminal floor's visual, which CE's SpawnBeam draws: the muzzle
+        /// on the muzzle's floor, otherwise where the ray entered the terminal floor. The floors
+        /// crossed before it get their own beam graphics here, once per shot, starting at the
+        /// muzzle on the muzzle's floor. Floors the barrel reaches past draw nothing.</summary>
         internal Vector3 VisualStart(Vector3 muzzlePoint, Vector3 end)
         {
+            float muzzleAt = Vector3.Dot(muzzlePoint - origin, direction);
             muzzle = muzzlePoint;
-            muzzleSpan = SpanAt(Vector3.Dot(muzzlePoint - origin, direction));
+            muzzleSpan = SpanAt(muzzleAt);
             int span = lastSpan;
             Vector3 from = span == muzzleSpan ? muzzlePoint + Offset(level[span]) : EntryOf(span);
-            LastPath.Clear();
-            for (int s = 0; s <= span; s++)
+            if (!drawn)
             {
-                Vector3 a = s == span ? from : EntryOf(s);
-                Vector3 b = s == span ? end : ExitOf(s);
-                LastPath.Add(new ABBeamRay.Segment(new Vector2(a.x, a.z), new Vector2(b.x, b.z), band[s]));
+                drawn = true;
+                for (int s = muzzleSpan; s < span; s++)
+                {
+                    Vector3 a = PointAt(s, s == muzzleSpan ? Mathf.Max(muzzleAt, start[s]) : start[s]);
+                    Vector3 b = ExitOf(s);
+                    if (new Vector2(b.x - a.x, b.z - a.z).sqrMagnitude >= ABCEBeamSegments.MinLength * ABCEBeamSegments.MinLength)
+                        ABCEBeamSegments.Draw(beam, map, bands, band[s], a, b);
+                }
             }
             return from;
         }
+
+        private Vector3 PointAt(int span, float distance) => origin + direction * distance + Offset(level[span]);
 
         internal Vector3 EntryOf(int span) => origin + direction * start[span] + Offset(level[span]);
 
