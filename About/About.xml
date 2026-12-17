@@ -47,6 +47,10 @@
     <li>ZLevels1.1</li>
     <li>AzraelGodKing.Strata</li>
     <li>zades.aasb.thinroofsupport</li>
+    <!-- As Above, So Below 2 — Extended Compatibility & Fixes -->
+    <li>vragerr.aasb2extendedcompatibility</li>
+    <!-- RimThreaded Overclocked -->
+    <li>drpepper.rimthreaded.overclocked</li>
   </incompatibleWith>
   <modVersion>2.0.3</modVersion>
 </ModMetaData>
