@@ -127,6 +127,12 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
 
     public override void Setup(Context c)
     {
+        // Suppressing wildlife stops new spawns, but animals from map generation can intercept test shots.
+        var wildlife = c.Map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == null && p.RaceProps.Animal).ToList();
+        foreach (var animal in wildlife)
+            animal.Destroy(DestroyMode.Vanish);
+        c.Event("ce-range-cleared", new { wildlife = wildlife.Count });
+
         // Band 0: open ground up to the room's south wall line (z 21), which generation can
         // leave as rock at some columns.
         foreach (var cell in new CellRect(2, 2, 124, 20))
