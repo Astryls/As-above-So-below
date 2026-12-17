@@ -7,33 +7,7 @@ using Verse;
 
 namespace AsAboveSoBelow
 {
-    /// <summary>
-    /// V2 - per-band environment.
-    ///
-    /// This is the file that pays V2's ONE genuine regression. In V1 every level is a
-    /// pocket map, so PocketMapProperties.biome gives each level a real BiomeDef for
-    /// free. V2 has one Map, and Map.Biome is a get-only property derived from the world
-    /// tile - so per-band biome has to be resolved explicitly and fed to the consumers
-    /// that care.
-    ///
-    /// RESOLVED 2026-07-28: the "feed each consumer explicitly" plan is superseded. 1.6
-    /// ships a per-CELL biome API (map.BiomeAt -> MixedBiomeMapComponent.GetBiomeAt) that
-    /// vanilla itself routes plant spawning, animal spawning and generation terrain
-    /// through. ABBandBiome patches that single cell-parameterized choke point and calls
-    /// BiomeOf below, so those consumers are now correct by construction rather than one
-    /// bespoke patch at a time. This function is the single source of truth for "what
-    /// biome is this cell in".
-    ///
-    /// STILL DELIBERATELY NOT DONE: a contextual map.Biome getter override driven by an
-    /// ambient "current cell" latch. It would additionally catch third-party code that
-    /// reads map.Biome directly, and it is precisely the lying-to-vanilla-behind-a-global
-    /// pattern that made V1 unmaintainable. A cell-parameterized query is not that.
-    ///
-    /// What V2 gets RIGHT that V1 had to fake: "the basement has no weather and no
-    /// plants" is not a biome property here - the basement is roofed solid rock, so the
-    /// roof grid stops rain, snow and sunlight exactly as it does for any vanilla indoor
-    /// space. That is why V1's LevelClimate/ClimateSync mirrors have no counterpart here.
-    /// </summary>
+    /// <summary>Per-floor biome and climate rules for a shared map.</summary>
     public static class ABBandEnv
     {
         /// <summary>Degrees offset from the map's outdoor temperature, per level.
@@ -172,47 +146,46 @@ namespace AsAboveSoBelow
             return BiomeOf(map, ABBands.CompOf(map), cell);
         }
 
-        /// <summary>
-        /// Overload for callers that have already resolved the band component.
-        ///
-        /// This exists for one reason: MixedBiomeMapComponent.GetBiomeAt is called PER CELL
-        /// inside WildPlantSpawner's scan loops, and the convenience overload above cost two
-        /// ConditionalWeakTable probes on every one of those calls - one inside
-        /// ABBands.LevelOf, another inside the basement branch - even though the caller had
-        /// just resolved the same component. Threading it through removes both from the
-        /// hottest path this file has.
-        /// </summary>
         public static BiomeDef BiomeOf(Map map, ABBandMap bands, IntVec3 cell)
         {
             if (map == null)
             {
                 return null;
             }
-
             if (bands == null || !bands.Banded)
             {
                 return map.Biome;
             }
+            return BiomeOverride(map, bands, cell) ?? map.Biome;
+        }
 
-            int num = bands.LevelOf(cell);
-            if (num == 0)
+        // Both prefixes leave the entire surface slot to vanilla or Geological Landforms.
+        // Read the saved layout once per lookup. Older maps can have wider seams.
+        internal static BiomeDef BiomeOverride(Map map, ABBandMap bands, IntVec3 cell)
+        {
+            int slot = bands.Slot;
+            int surfaceStart = bands.surfaceBand * slot;
+            // Match BandOf's clamping for BiomeOf callers outside the map.
+            bool below = cell.z < surfaceStart && bands.surfaceBand > 0;
+            bool above = cell.z >= surfaceStart + slot && bands.surfaceBand < bands.bandCount - 1;
+            if (!below && !above)
             {
-                return map.Biome;
+                return null;
             }
 
             if (ABOrbitRules.InVacuum(map))
             {
                 return map.Biome;
             }
-
-            if (num < 0)
+            if (below)
             {
                 return BasementBiomeOf(map, bands);
             }
-
             if (ABMod.Settings != null && ABMod.Settings.skyBiomeInherit)
             {
-                return SurfaceBiomeUnder(map, bands, cell) ?? map.Biome;
+                // Seam cells inherit the last playable row. Query the live surface grid.
+                cell.z = surfaceStart + Math.Min(cell.z % slot, bands.bandHeight - 1);
+                return (cell.InBounds(map) ? map.BiomeAt(cell) : null) ?? map.Biome;
             }
 
             return skyBiome ?? (skyBiome = DefDatabase<BiomeDef>.GetNamedSilentFail("AB_OpenSky")) ?? map.Biome;
@@ -267,22 +240,6 @@ namespace AsAboveSoBelow
         {
             return WindFactorForLevel(null, level);
         }
-        private static BiomeDef SurfaceBiomeUnder(Map map, ABBandMap bands, IntVec3 cell)
-        {
-            IntVec3 c = bands.Translate(cell, bands.surfaceBand);
-            if (bands.InGutter(c))
-            {
-                c.z = bands.RectOfBand(bands.surfaceBand).maxZ;
-            }
-
-            if (!c.InBounds(map))
-            {
-                return null;
-            }
-
-            return map.BiomeAt(c);
-        }
-
     }
 
     // REMOVED 2026-07-28: Patch_WildPlantSpawner_ABBandDensity.
