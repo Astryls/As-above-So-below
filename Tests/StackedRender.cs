@@ -4342,9 +4342,7 @@ public sealed class StackedRender : Rwtf.Scenario
                 IntVec3 g2 = CellRect.CenteredOn(Up(bug, -1), 3).Cells.OrderBy(q => Math.Min(q.x % 17, 16 - q.x % 17) + Math.Min(q.z % 17, 16 - q.z % 17)).First();
                 ZeroFlags();
                 m.terrainGrid.SetTerrain(g2, m.terrainGrid.TerrainAt(g2) == TerrainDefOf.Concrete ? TerrainDefOf.WoodPlankFloor : TerrainDefOf.Concrete);
-                var missing = new List<string>();
-                var rimFlagged = new List<string>();
-                var listeners = new HashSet<string>();
+                var dirty = new List<string>();
                 int sectionsChecked = 0;
                 for (int k = 1; k <= ups; k++)
                 {
@@ -4355,17 +4353,11 @@ public sealed class StackedRender : Rwtf.Scenario
                         Section sec = m.mapDrawer.SectionAt(q);
                         if (!seen.Add(sec)) continue;
                         sectionsChecked++;
-                        if (BelowFlag == 0 || (sec.dirtyFlags & BelowFlag) == 0) missing.Add("+" + k + " " + sec.botLeft);
-                        if ((sec.dirtyFlags & RimFlag) != 0) rimFlagged.Add("+" + k + " " + sec.botLeft);
-                        foreach (SectionLayer layer in (List<SectionLayer>)SectionLayers.GetValue(sec))
-                            if (((ulong)ChangeTypes.GetValue(layer) & sec.dirtyFlags) != 0) listeners.Add(layer.GetType().Name);
+                        if ((sec.dirtyFlags & (BelowFlag | RimFlag)) != 0) dirty.Add("+" + k + " " + sec.botLeft);
                     }
                 }
-                c.Event("rim-signal", new { cell = g2.ToString(), sectionsChecked, missing, rimFlagged, listeners });
-                Check("rim: every section within reach on every floor that can see the change gets the below-change signal and not the rim-art one",
-                    missing.Count == 0 && rimFlagged.Count == 0, new { cell = g2.ToString(), sectionsChecked, missing, rimFlagged });
-                Check("rim: of the layers above, only the root fill rebuilds for a change below",
-                    listeners.SetEquals(new[] { nameof(SectionLayer_ABRockRootFill) }), listeners.ToArray());
+                Check("rim: lower terrain changes do not dirty art on the upper floors under stacked rendering",
+                    sectionsChecked > 0 && dirty.Count == 0, new { cell = g2.ToString(), sectionsChecked, dirty });
             },
             post = () => DimOff(false),
         });

@@ -6,13 +6,9 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// Vanilla dirties only the sections of a changed cell and its neighbours. Two kinds of art
-    /// read further, so a terrain, building, fog or roof change is also sent:
-    ///  - on its own floor, to every section within <see cref="RimReach"/> of the cell, with
-    ///    AB_StackedRim (SectionLayer_ABMountainCap and SectionLayer_ABRockRootFill listen);
-    ///  - on every floor above that can see it, to the sections within reach of its column,
-    ///    with AB_StackedBelow. Only SectionLayer_ABRockRootFill reads a floor below: the ground
-    ///    under a rock wall's corners, seen through an open neighbour.
+    /// Terrain, building, fog and roof changes also dirty the same-floor rim and wall-corner
+    /// layers within <see cref="RimReach"/>. The legacy projected rock root fill additionally
+    /// needs AB_StackedBelow when its terrain sample changes on a lower floor.
     /// </summary>
     [HarmonyPatch(typeof(MapDrawer), nameof(MapDrawer.MapMeshDirty),
         new Type[] { typeof(IntVec3), typeof(ulong), typeof(bool), typeof(bool) })]
@@ -74,6 +70,11 @@ namespace AsAboveSoBelow
                 {
                     DirtyAround(map, bands, loc, fromBand, (ulong)ABDefOf.AB_StackedRim);
                 }
+                if (ABStackedWaylith.Check())
+                {
+                    return;
+                }
+
                 for (int b = fromBand + 1; b < bands.bandCount; b++)
                 {
                     IntVec3 above = bands.Translate(loc, b);
