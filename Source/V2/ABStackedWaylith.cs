@@ -39,8 +39,8 @@ namespace AsAboveSoBelow
 
     /// <summary>
     /// The Waylith side of stacked rendering: the mod's own render feature, inserted ahead of
-    /// the host's map feature, records one off-screen pass per visible lower region into the frame's
-    /// command buffer on the render thread, deepest first.
+    /// the host's map feature, draws visible lower regions into off-screen images on the render
+    /// thread, deepest first.
     ///
     /// Each floor's list is the draws captured while that floor's vanilla drawing ran, plus
     /// the frame's other draws (flecks, designations and other whole-map draws) whose bounds
@@ -850,18 +850,45 @@ namespace AsAboveSoBelow
             public List<FinalDrawItem> readers;
             public List<SceneGrabPoint> grabs;
 
+            public List<FinalDrawItem> waterReaders;
+            public MeshDrawFrame frame, waterFrame;
+            public MeshBatchRenderer waterRenderer;
+
+            private MeshDrawFrame WaterFrame()
+            {
+                return waterFrame ??= MeshDrawFrame.Rent(frame.FrameNumber, frame.View,
+                    MeshDrawFrame.RentList(), MeshDrawFrame.RentList(), frame.SunDirection);
+            }
+
+            public void AddKept(FinalDrawItem item)
+            {
+                if (item.PassId == RenderPassIds.WaterDepth)
+                    WaterFrame().PersistentDraws.Add(item);
+                else
+                    persistent.Add(item);
+            }
+
             public void Add(FinalDrawItem item)
             {
+                if (item.PassId == RenderPassIds.WaterDepth)
+                {
+                    WaterFrame().Draws.Add(item);
+                    return;
+                }
+
                 items.Add(item);
+                if (empty || (item.PassId != 0 && item.PassId != RenderPassIds.MapMain))
+                    return;
+                if (ReadsWater(item))
+                    (waterReaders ??= new()).Add(item);
                 SceneGrabPoint grab = item.Binding.Shader.SceneGrab;
-                if (grab == null || empty || (item.PassId != 0 && item.PassId != RenderPassIds.MapMain))
+                if (grab == null)
                     return;
                 (readers ??= new()).Add(item);
                 grabs ??= new();
                 if (!grabs.Contains(grab)) grabs.Add(grab);
             }
 
-            public MeshDrawFrame frame;
             public VkRenderPass clearPass;
             public VkFramebuffer framebuffer;
             public IRenderContext offscreen;
@@ -892,6 +919,7 @@ namespace AsAboveSoBelow
                 {
                     var floor = floors[i];
                     floor.frame?.Dispose();
+                    floor.waterFrame?.Dispose();
                     if (floor.scene != null) Interlocked.Decrement(ref floor.scene.users);
                 }
                 floors.Clear();
@@ -937,7 +965,7 @@ namespace AsAboveSoBelow
                 if (featurePayload is Payload p)
                 {
                     long start = Stopwatch.GetTimestamp();
-                    owner.RecordFloors(ctx.CommandBuffer, ctx.Resources, p);
+                    owner.RecordFloors(in ctx, p);
                     Interlocked.Add(ref RecordTicks, Stopwatch.GetTimestamp() - start);
                 }
             }
@@ -967,6 +995,11 @@ namespace AsAboveSoBelow
             // handed over; the array never grows or moves, and the render thread only reads
             // the renderer a payload names.
             private readonly MeshBatchRenderer[] renderers = new MeshBatchRenderer[MaxFloors];
+            // The water pass needs its own frame setup and draw scratch for each active band.
+            private readonly MeshBatchRenderer[] waterRenderers = new MeshBatchRenderer[MaxFloors];
+            // These belong to the render thread until the device is idle at shutdown.
+            private WaterDepthTargets waterDepth;
+            private GpuTextureAllocation waterPlaceholder;
 
             private static readonly Type offscreenType = AccessTools.TypeByName("RimWorldWaylith.Rendering.OffscreenRenderContext");
             private static readonly MethodInfo getTarget = AccessTools.Method(typeof(CameraTextureBaker), "GetOrCreateTarget");
@@ -1018,9 +1051,12 @@ namespace AsAboveSoBelow
                 Interlocked.Exchange(ref State.rebuildRequested, 1);
                 if (renderTarget is IRenderContext context)
                 {
+                    VkExtent2D extent = context.GetExtent();
+                    waterDepth?.EnsureSized(context.FramesInFlight, extent.Width, extent.Height);
                     for (int i = 0; i < renderers.Length; i++)
                     {
                         Volatile.Read(ref renderers[i])?.OnRenderContextRebuilt(context);
+                        Volatile.Read(ref waterRenderers[i])?.OnRenderContextRebuilt(context);
                     }
                 }
             }
@@ -1041,8 +1077,18 @@ namespace AsAboveSoBelow
                 {
                     foreach (var scene in scenes.Values) Cleanup(ref error, scene.Dispose);
                     scenes.Clear();
+                    if (waterDepth != null)
+                    {
+                        Cleanup(ref error, waterDepth.Dispose);
+                        Cleanup(ref error, waterDepth.Output.Dispose);
+                        waterDepth = null;
+                    }
+                    if (waterPlaceholder != null) Cleanup(ref error, waterPlaceholder.Dispose);
+                    waterPlaceholder = null;
                     for (int i = 0; i < renderers.Length; i++)
                     {
+                        if (waterRenderers[i] != null) Cleanup(ref error, waterRenderers[i].Dispose);
+                        waterRenderers[i] = null;
                         if (renderers[i] != null) Cleanup(ref error, renderers[i].Dispose);
                         renderers[i] = null;
                     }
@@ -1280,7 +1326,6 @@ namespace AsAboveSoBelow
                 }
 
                 string keywords = UnityEngine.Shader.GlobalKeywordKey;
-                byte water = RenderPassIds.WaterDepth;
                 DrawPropertyArena arena = snap.PropertyArena;
                 int made = 0, captured = 0, instanced = 0, strays = 0, dropped = 0, kept = 0;
                 long tFloors = Stopwatch.GetTimestamp();
@@ -1301,10 +1346,6 @@ namespace AsAboveSoBelow
                     void Add(int at, int queueOrder)
                     {
                         MeshDrawCommand c = list[at];
-                        if (c.PassId == water)
-                        {
-                            return;
-                        }
                         FinalDrawItem item = maker.TryMake(in c, arena, keywords, queueOrder, null, Rank(in c));
                         if (item != null)
                         {
@@ -1329,7 +1370,7 @@ namespace AsAboveSoBelow
                             {
                                 // Readers need a frame-owned descriptor override. Never
                                 // mutate a kept item shared with other payloads.
-                                if (its[i].Binding.Shader.SceneGrab != null)
+                                if (its[i].Binding.Shader.SceneGrab != null || ReadsWater(its[i]))
                                 {
                                     MeshDrawCommand cmd = entry.cmds[i];
                                     var reader = maker.TryMake(in cmd, arena, keywords, entry.orders[i], null, Rank(in cmd));
@@ -1340,7 +1381,7 @@ namespace AsAboveSoBelow
                                     }
                                     continue;
                                 }
-                                fp.persistent.Add(its[i]);
+                                fp.AddKept(its[i]);
                                 kept++;
                             }
                         }
@@ -1426,11 +1467,8 @@ namespace AsAboveSoBelow
                                         if (e.kept[li])
                                         {
                                             MeshDrawCommand cmd = list[q];
-                                            if (cmd.PassId != water)
-                                            {
-                                                e.cmds.Add(cmd);
-                                                e.orders.Add(o + (q - s0));
-                                            }
+                                            e.cmds.Add(cmd);
+                                            e.orders.Add(o + (q - s0));
                                         }
                                         else
                                         {
@@ -1517,10 +1555,6 @@ namespace AsAboveSoBelow
                 for (int i = 0; i < total; i++)
                 {
                     ref MeshDrawCommand c = ref commands[i];
-                    if (c.PassId == water)
-                    {
-                        continue;
-                    }
                     if (ViewOnlyDraw(in c))
                     {
                         dropped++;
@@ -1560,6 +1594,21 @@ namespace AsAboveSoBelow
                 {
                     FloorPass f = p.floors[k];
                     count2 += f.items.Count + f.persistent.Count;
+                    if (f.waterFrame != null)
+                    {
+                        count2 += f.waterFrame.Draws.Count + f.waterFrame.PersistentDraws.Count;
+                        if (f.waterReaders != null)
+                        {
+                            int band = Requests[k].band;
+                            var renderer = waterRenderers[band];
+                            if (renderer == null)
+                            {
+                                renderer = new MeshBatchRenderer(gd, rc);
+                                Volatile.Write(ref waterRenderers[band], renderer);
+                            }
+                            f.waterRenderer = renderer;
+                        }
+                    }
                     if (f.readers == null) continue;
                     var image = Requests[k].image;
                     var color = (GpuTextureAllocation)tColor.GetValue(image.target);
@@ -1704,8 +1753,9 @@ namespace AsAboveSoBelow
             /// <summary>Record nonempty floors deepest first. Stop before beginning an
             /// unusable pass. A short count prevents the map from sampling any of this stack.
             /// Failures inside a command buffer still propagate to the host.</summary>
-            public unsafe void RecordFloors(CommandBuffer cb, FrameResources resources, Payload p)
+            public unsafe void RecordFloors(in FrameContext ctx, Payload p)
             {
+                CommandBuffer cb = ctx.CommandBuffer;
                 VkExtent2D extent = rc.GetExtent();
                 VkClearValue* clear = stackalloc VkClearValue[2];
                 for (int i = 0; i < p.floors.Count; i++)
@@ -1720,7 +1770,9 @@ namespace AsAboveSoBelow
                     {
                         return;
                     }
-                    FrameContext fc = new FrameContext(f.offscreen, resources, cb);
+                    if (f.waterReaders != null)
+                        RecordWater(in ctx, f);
+                    FrameContext fc = new FrameContext(f.offscreen, ctx.Resources, cb);
                     clear[0] = new VkClearValue
                     {
                         Color = new VkClearColorValue { Float32 = new float4(f.clear.r, f.clear.g, f.clear.b, f.clear.a) },
@@ -1764,6 +1816,64 @@ namespace AsAboveSoBelow
                     }
                     p.recorded++;
                 }
+            }
+
+            private unsafe void RecordWater(in FrameContext ctx, FloorPass floor)
+            {
+                if (waterDepth == null)
+                {
+                    waterDepth = new WaterDepthTargets(gd);
+                    // EnsureSized replaces the constructor's 1x1 texture allocation.
+                    waterPlaceholder = waterDepth.Output.GpuResource;
+                    waterDepth.EnsureSized(ctx.RenderContext.FramesInFlight, floor.width, floor.height);
+                }
+                PassAttachment attachment = waterDepth.Attachment;
+                FrameContext fc = attachment.MakeFrameContext(in ctx);
+                CommandBuffer cb = fc.CommandBuffer;
+
+                // Order reuse after earlier sampling and writes on the same graphics queue.
+                // Vanilla's clear pass makes the new height field visible to fragment readers.
+                const VkPipelineStageFlags stages = VkPipelineStageFlags.FragmentShaderBit | VkPipelineStageFlags.ColorAttachmentOutputBit;
+                var barrier = new VkMemoryBarrier
+                {
+                    SrcAccessMask = VkAccessFlags.ShaderReadBit | VkAccessFlags.ColorAttachmentWriteBit,
+                    DstAccessMask = VkAccessFlags.ColorAttachmentWriteBit,
+                };
+                cb.PipelineBarrier(stages, stages, VkDependencyFlags.None,
+                    new ReadOnlySpan<VkMemoryBarrier>(in barrier), default, default);
+
+                VkRect2D area = new VkRect2D(fc.Extent);
+                var viewport = new VkViewport
+                {
+                    Width = floor.width,
+                    Height = floor.height,
+                    MaxDepth = 1f,
+                };
+                fixed (VkClearValue* clear = attachment.ClearValues)
+                {
+                    cb.BeginRenderPass(new VkRenderPassBeginInfo
+                    {
+                        RenderPass = fc.RenderPass,
+                        Framebuffer = fc.Framebuffer,
+                        RenderArea = area,
+                        ClearValueCount = attachment.ClearValues.Length,
+                        ClearValues = clear,
+                    }, VkSubpassContents.Inline);
+                }
+                cb.SetViewport(0, new ReadOnlySpan<VkViewport>(in viewport));
+                cb.SetScissor(0, new ReadOnlySpan<VkRect2D>(in area));
+                if (floor.waterFrame != null)
+                {
+                    if (floor.waterFrame.PersistentDraws.Count > 1)
+                        floor.waterFrame.PersistentDraws.Sort(DrawSortKeyComparer.Instance);
+                    floor.waterRenderer.RecordPass(in fc, floor.waterFrame, RenderPassIds.WaterDepth,
+                        colorAttachmentCount: 1, mergeBySortKey: true);
+                }
+                cb.EndRenderPass();
+                waterDepth.MarkSampleable();
+
+                foreach (FinalDrawItem draw in floor.waterReaders)
+                    BindTexture(draw, WaterOutputId, waterDepth.Output);
             }
 
             private static unsafe void RecordSlice(CommandBuffer cb, FloorPass f, in FrameContext fc,

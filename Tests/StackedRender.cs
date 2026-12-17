@@ -116,7 +116,7 @@ using Verse.AI.Group;
 //             that can see a change gets the below-change signal and not the rim-art one, and of their
 //             layers only the root fill listens to it.
 //   outer     Another caller's capture during the frame keeps its draws and the frame's lower passes.
-//   water     Deep, shallow and moving water and a shore below an opening, against the direct view (reported).
+//   water     Deep, shallow and moving water and a shore below an opening, compared with the direct view at noon and night. Two wet lower floors share a view.
 //   corners   A mountain top block on +1 over a painted wood floor: the transparent margin of its atlas edge
 //             tiles shows the floor below exactly as the same view with the block taken away, on an edge cell
 //             and a corner cell, and an interior cell of the block does not (SectionLayer_ABMountainCap's
@@ -380,6 +380,26 @@ public static class StackedPixels
                 s += 0.299 * p.r + 0.587 * p.g + 0.114 * p.b; n++;
             }
         return n == 0 ? -1 : s / n;
+    }
+
+    public static double LocalLumaContrast(Image image, RectInt area)
+    {
+        float sx = image.w / (float)Screen.width, sy = image.h / (float)Screen.height;
+        int x0 = Math.Max(0, (int)(area.xMin * sx)), x1 = Math.Min(image.w, (int)(area.xMax * sx));
+        int y0 = Math.Max(0, (int)(area.yMin * sy)), y1 = Math.Min(image.h, (int)(area.yMax * sy));
+        static double Luma(Color32 p) => 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+        double sum = 0;
+        int count = 0;
+        for (int y = y0; y < y1 - 1; y++)
+            for (int x = x0; x < x1 - 1; x++)
+            {
+                int i = y * image.w + x;
+                double centre = Luma(image.px[i]);
+                sum += Math.Abs(centre - Luma(image.px[i + 1]));
+                sum += Math.Abs(centre - Luma(image.px[i + image.w]));
+                count += 2;
+            }
+        return count == 0 ? 0 : sum / count;
     }
 
     /// <summary>Standard deviation of luminance in an area, 0..255.</summary>
@@ -5171,12 +5191,11 @@ public sealed class StackedRender : Rwtf.Scenario
         });
     }
 
-    // water: deep, shallow and moving water and a shore below an opening against the direct view (the
-    // owner's check of the missing WaterDepth pass; reported, not asserted).
+    // Water ripple contrast through openings compared with the directly viewed floor.
     void AddWater()
     {
         IntVec3 g = Up(bug, -1);
-        TerrainDef moving = DefDatabase<TerrainDef>.GetNamedSilentFail("WaterMovingShallow") ?? TerrainDefOf.WaterShallow;
+        TerrainDef moving = c.Def<TerrainDef>("WaterMovingShallow");
         TerrainDef Band(IntVec3 o) => o.x <= -3 ? TerrainDefOf.WaterDeep : o.x <= -1 ? TerrainDefOf.WaterShallow : o.x <= 1 ? moving : TerrainDefOf.Soil;
         var regions = new (string name, CellRect r)[]
         {
@@ -5185,37 +5204,94 @@ public sealed class StackedRender : Rwtf.Scenario
             ("moving", CellRect.FromLimits(g.x, g.z - 3, g.x + 1, g.z + 3)),
             ("shore", CellRect.FromLimits(g.x + 1, g.z - 3, g.x + 2, g.z + 3)),
         };
-        foreach (int hour in new[] { 12, 22 })
+        double Contrast(StackedPixels.Image image, CellRect region, int up) =>
+            StackedPixels.LocalLumaContrast(image, StackedPixels.Cells(region.MovedBy(step.ToIntVec2 * up)));
+
+        void Match(string label, double actual, double direct)
         {
-            int h = hour;
+            // Adjacent pixels measure ripples within one terrain, with room for a different
+            // animation frame. A flat height field leaves only the fine terrain noise.
+            Check(label, direct > 0.2 && actual >= direct * 0.70 && actual <= direct * 1.40,
+                new { actual, direct });
+        }
+
+        double noonDeep = 0;
+        foreach (int h in new[] { 12, 22 })
+        {
             var direct = new Dictionary<string, double>();
             foreach (int k in new[] { 0, 1, 3 })
             {
-                int kk = k;
-                if (kk > ups) continue;
+                if (k > ups) continue;
                 Add(new StackedStep
                 {
-                    name = "water-h" + h + "-k" + k, band = s0 + kk, centre = Up(bug, kk - 1), size = 11f, settle = kk == 0 && h == 12 ? 60 : 30,
+                    name = "water-h" + h + "-k" + k, band = s0 + k, centre = Up(bug, k - 1), size = 11f, settle = k == 0 && h == 12 ? 60 : 30,
                     pre = () =>
                     {
                         DimOff(true);
-                        if (kk == 0 && h == 12) { Lay((o, lvl) => lvl == 0 ? Band(o) : ABDefOf.AB_OpenAir); m.mapDrawer.RegenerateEverythingNow(); }
+                        if (k == 0 && h == 12)
+                        {
+                            Lay((o, lvl) => lvl == 0 ? Band(o) : ABDefOf.AB_OpenAir);
+                            m.mapDrawer.RegenerateEverythingNow();
+                            Check("water fixture has moving terrain with a depth material",
+                                moving.IsRiver && moving.waterDepthMaterial != null && g.GetTerrain(m) == moving);
+                        }
                         Hour(h);
                     },
                     check = img =>
                     {
-                        var means = new Dictionary<string, double>();
-                        foreach (var (name, r) in regions)
-                            means[name] = Math.Round(StackedPixels.LumaMean(img, StackedPixels.Cells(r.MovedBy(step.ToIntVec2 * kk), 0.2f)), 2);
-                        if (kk == 0) foreach (var kv in means) direct[kv.Key] = kv.Value;
-                        c.Event("water", new { hour = h, up = kk, means, direct = kk == 0 ? null : direct });
+                        var contrast = regions.ToDictionary(region => region.name, region => Contrast(img, region.r, k));
+                        c.Event("water", new { hour = h, up = k, contrast, flowMap = m.waterInfo.riverFlowMap?.Count ?? 0 });
+                        foreach (string name in new[] { "deep", "shallow", "moving" })
+                        {
+                            if (k == 0)
+                                direct[name] = contrast[name];
+                            else
+                                Match($"water h{h} k{k} {name} ripple contrast", contrast[name], direct[name]);
+                        }
+                        if (k == 0 && h == 12) noonDeep = direct["deep"];
                     },
                     post = () => DimOff(false),
                 });
             }
         }
-    }
 
+        if (ups < 3) return;
+        CellRect deep = regions[0].r, right = regions[2].r;
+        double nearDirect = 0;
+        Add(new StackedStep
+        {
+            name = "water-mixed-viewed", band = s0 + 1, centre = bug, size = 11f, settle = 45,
+            pre = () =>
+            {
+                DimOff(true);
+                Hour(12);
+                // The water patches occupy different floors and screen positions.
+                Lay((o, lvl) => lvl == 0 ? (o.x < 0 ? Band(o) : TerrainDefOf.Soil)
+                    : lvl == 1 && o.x >= 0 ? Band(o) : ABDefOf.AB_OpenAir);
+                m.mapDrawer.RegenerateEverythingNow();
+                Check("mixed water fixture has dry ground beneath near moving water",
+                    g.GetTerrain(m) == TerrainDefOf.Soil && Up(g, 1).GetTerrain(m) == moving);
+            },
+            check = img =>
+            {
+                nearDirect = Contrast(img, right, 1);
+                Check("viewed water retains its ripples with lower water onscreen", nearDirect > 0.8, nearDirect);
+                Match("deep water beside viewed moving water", Contrast(img, deep, 1), noonDeep);
+            },
+            post = () => DimOff(false),
+        });
+        Add(new StackedStep
+        {
+            name = "water-mixed-stacked", band = s0 + 3, centre = Up(bug, 2), size = 11f, settle = 45,
+            pre = () => DimOff(true),
+            check = img =>
+            {
+                Match("mixed stack deepest water", Contrast(img, deep, 3), noonDeep);
+                Match("mixed stack nearer moving water", Contrast(img, right, 3), nearDirect);
+            },
+            post = () => DimOff(false),
+        });
+    }
 
     // corners: see the header.
     void AddCorners()
