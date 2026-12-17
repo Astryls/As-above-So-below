@@ -45,14 +45,7 @@ namespace AsAboveSoBelow
             return bands.Translate(c, toBand);
         }
 
-        /// <summary>
-        /// Force a cell onto <paramref name="band"/>'s playable rows.
-        ///
-        /// ONE copy, used by both scatter paths, because they are the same transform and
-        /// §14 has the receipt for what happens otherwise (THREE COPIES OF ONE TRANSFORM, TWO
-        /// RIGHT). Translate first so the in-band offset is preserved when the scatter merely
-        /// crossed the seam; clamp second for a scatter big enough to overshoot the band.
-        /// </summary>
+        /// <summary>Translate the beam endpoint into the band, then clip it to playable rows.</summary>
         public static IntVec3 ClampIntoBand(Map map, ABBandMap bands, IntVec3 cell, int band)
         {
             IntVec3 moved = bands.Translate(cell, band);
@@ -60,6 +53,13 @@ namespace AsAboveSoBelow
             moved = new IntVec3(Mathf.Clamp(moved.x, rect.minX, rect.maxX), 0,
                 Mathf.Clamp(moved.z, rect.minZ, rect.maxZ));
             return moved.InBounds(map) ? moved : cell;
+        }
+
+        internal static IntVec3 ClampScatterToBand(ABBandMap bands, IntVec3 cell, int band)
+        {
+            CellRect rect = bands.RectOfBand(band);
+            return new IntVec3(Mathf.Clamp(cell.x, rect.minX, rect.maxX), 0,
+                Mathf.Clamp(cell.z, rect.minZ, rect.maxZ));
         }
 
         /// <summary>
@@ -1351,7 +1351,7 @@ namespace AsAboveSoBelow
                 if (bands.BandOf(dest) != __state.band || bands.InGutter(dest))
                 {
                     __instance = new ShootLine(__instance.Source,
-                        ABCombatV2.ClampIntoBand(map, bands, dest, __state.band));
+                        ABCombatV2.ClampScatterToBand(bands, dest, __state.band));
                 }
             }
             catch (Exception e)
@@ -1361,34 +1361,7 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>
-    /// THE SECOND SCATTER PATH, and it is a different method from the first.
-    ///
-    /// A wild miss (accuracy roll failed) goes through ShootLine.ChangeDestToMissWild; a
-    /// FORCED miss - the inherent inaccuracy of a mortar or a rocket - goes through
-    /// Verb_LaunchProjectile.GetForcedMissTarget, which offsets currentTarget.Cell by a
-    /// RadialPattern entry. Mortar forced-miss radii reach ten cells or more, so a shell aimed
-    /// near the top of a band scatters straight over the seam and detonates in the gutter:
-    /// impassable dead air that belongs to no level and that the player cannot see.
-    ///
-    /// ⚠ TWO METHODS, ONE RULE, ONE HELPER. Patching only the wild-miss path (which is what
-    /// "a miss" means to a reader) would have left mortars - the weapon class this window is
-    /// about - scattering into the seam, and the two paths do not share a line of code.
-    /// COUNT THE EMITTERS.
-    ///
-    /// ⚠ A KNOWN, BOUNDED DEVIATION LIVES NEXT DOOR AND IS DELIBERATELY NOT FIXED.
-    /// TryCastShot sizes the forced miss with
-    /// <c>VerbUtility.CalculateAdjustedForcedMiss(radius, currentTarget.Cell - caster.Position)</c>,
-    /// a RAW offset that measures a Slot across bands - §1's anisotropy trap again. It is left
-    /// alone because the function only ever REDUCES the radius, and only below 7 cells: every
-    /// mortar has a 29-cell minimum range, which the map-coordinate rule now enforces
-    /// horizontally, so no accepted mortar shot can ever be in the reduced band and the patch
-    /// would be a no-op. It would bite only a close cross-band shot from a non-overhead
-    /// forced-miss weapon (a doomsday rocket through a hole), which scatters slightly wider
-    /// than it should. Fixing it needs a latch keyed on nothing reliable, which is a worse
-    /// trade than a documented rounding error. Recorded so the next window does not rediscover
-    /// it as a bug.
-    /// </summary>
+    /// <summary>Clip a forced miss around the aimed cell to the same floor as a wild miss.</summary>
     [HarmonyPatch(typeof(Verb_LaunchProjectile), "GetForcedMissTarget")]
     public static class Patch_VerbLaunchProjectile_ABForcedMissStaysInBand
     {
@@ -1413,16 +1386,13 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                // The band the shell was AIMED at, which is the one it must land in - not the
-                // caster's, because the whole point of the map-coordinate rule is that a
-                // mortar can shell another level.
                 int band = bands.BandOf(__instance.CurrentTarget.Cell);
                 if (bands.BandOf(__result) == band && !bands.InGutter(__result))
                 {
                     return;
                 }
                 IntVec3 before = __result;
-                __result = ABCombatV2.ClampIntoBand(map, bands, __result, band);
+                __result = ABCombatV2.ClampScatterToBand(bands, __result, band);
                 ABV2Debug.Combat("forced-miss target " + before + " left band " + band
                     + ", clamped to " + __result);
             }

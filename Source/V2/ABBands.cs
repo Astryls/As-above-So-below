@@ -121,7 +121,12 @@ namespace AsAboveSoBelow
             memo = new CompMemo(map, comp);
         }
 
-        public static ABBandMap CompOf(Map map)
+        public static ABBandMap CompOf(Map map) => FindComp(map, updateMemo: true);
+
+        // Projectile ticks can switch maps without replacing the shared memo on every lookup.
+        internal static ABBandMap CompOfWithoutMemoUpdate(Map map) => FindComp(map, updateMemo: false);
+
+        private static ABBandMap FindComp(Map map, bool updateMemo)
         {
             if (map == null)
             {
@@ -147,7 +152,10 @@ namespace AsAboveSoBelow
             }
             if (cache.TryGetValue(map, out ABBandMap comp))
             {
-                memo = new CompMemo(map, comp);
+                if (updateMemo)
+                {
+                    memo = new CompMemo(map, comp);
+                }
                 return comp;
             }
             comp = map.GetComponent<ABBandMap>();
@@ -161,7 +169,10 @@ namespace AsAboveSoBelow
                 {
                     // Benign race.
                 }
-                memo = new CompMemo(map, comp);
+                if (updateMemo)
+                {
+                    memo = new CompMemo(map, comp);
+                }
             }
             return comp;
         }
