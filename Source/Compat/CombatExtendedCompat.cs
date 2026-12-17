@@ -35,7 +35,7 @@ namespace AsAboveSoBelow
     ///   3. FLIGHT across floors (ABCEFlight): the round leaves from the real shooter on
     ///      CE's own arc, aimed at the target's real height, and moves one band where that
     ///      arc crosses a floor over open air - collisions, suppression and impact happen on
-    ///      whichever level the round is on at the time. Overhead fire keeps the
+    ///      whichever level the round is on at the time. Shells and guided rounds keep the
     ///      map-coordinate remap at ProjectileCE.Launch, and instant ray casts keep the
     ///      launch-time remap to the solved crossing. The relay draws every cross-band round
     ///      from whichever band is viewed.
@@ -1351,8 +1351,9 @@ namespace AsAboveSoBelow
     ///     bands includes a whole Slot, so nearby bystanders could never be hit; it is
     ///     recomputed from the band-local distance;
     ///   * the relay registration, which draws the round from whichever band is viewed.
-    /// OVERHEAD FIRE keeps the map-coordinate rule: the shell's origin moves to its own
-    /// column on the target's level (TryRemap), exactly as before.
+    /// SHELLS keep the map-coordinate rule: the shell's origin moves to its own column on
+    /// the target's level (TryRemap). A verb that needs no line of sight is targeted by map
+    /// coordinates, but its ordinary round flies for real (ABCEFlight.FliesByMapCoordinates).
     /// </summary>
     [HarmonyPatch]
     public static class Patch_CE_ProjectileLaunch_ABCrossBand
@@ -1421,7 +1422,7 @@ namespace AsAboveSoBelow
                 }
 
                 Verb verb = ABCombatV2.LaunchVerb(__0, __2);
-                if (ABCombatV2.LaunchIsOverhead(__instance.def, verb, verb?.verbProps) || !ABCEFlight.Armed
+                if (ABCEFlight.FliesByMapCoordinates(__instance.def, verb, verb?.verbProps) || !ABCEFlight.Armed
                     || ABCEFlight.IsGuided(__instance))
                 {
                     LaunchByMapCoordinates(__instance, __0, map, bands, ref __1, verb);
@@ -1458,8 +1459,8 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Overhead fire: the phase 1 remap, which for a shell is its own column on
-        /// the target's level.</summary>
+        /// <summary>Shells, guided rounds and rounds whose flight seams are not armed: the
+        /// phase 1 remap, which for a shell is its own column on the target's level.</summary>
         private static void LaunchByMapCoordinates(Thing proj, Thing launcher, Map map, ABBandMap bands,
             ref Vector2 origin, Verb verb)
         {
@@ -1470,9 +1471,9 @@ namespace AsAboveSoBelow
             float shotSpeed = (float)ABCECompat.fShotSpeed.GetValue(proj);
             if (!(proj.def?.projectile?.flyOverhead ?? false))
             {
-                // Verb-overhead and guided rounds: placed by map coordinates, never crossing -
-                // marked BEFORE the remap, so that an unsolved one (no remap) does not fly
-                // from the shooter's band and cross floors on its own.
+                // Guided rounds: placed by map coordinates, never crossing - marked BEFORE the
+                // remap, so that an unsolved one (no remap) does not fly from the shooter's
+                // band and cross floors on its own.
                 ABCEFlight.MarkMapCoordinates(proj);
             }
             if (!ABCECompat.TryRemap(proj, map, bands, ref origin, ref shotAngle, ref shotRotation, ref shotHeight, shotSpeed, instant: false, verb, verb?.verbProps, out var r))

@@ -122,8 +122,7 @@ namespace AsAboveSoBelow
                 + (Armed ? "" : " | ⚠ flight seams NOT ARMED (rounds stop at the floor)");
         }
 
-        /// <summary>Rounds launched as overhead fire by a verb whose projectile does not fly
-        /// overhead itself: they were placed by map coordinates and must not cross.</summary>
+        /// <summary>Guided rounds placed by map coordinates: they must not cross.</summary>
         private static readonly ConditionalWeakTable<Thing, object> mapCoordinateRounds =
             new ConditionalWeakTable<Thing, object>();
 
@@ -260,6 +259,40 @@ namespace AsAboveSoBelow
                 }
             }
             return false;
+        }
+
+        private static readonly Dictionary<Type, FieldInfo> instantFields = new Dictionary<Type, FieldInfo>();
+
+        /// <summary>
+        /// Does this CE round fly by map coordinates instead of crossing floors? A shell
+        /// (flyOverhead) does, and so does an instant round from a verb that needs no line of
+        /// sight. requireLineOfSight=false otherwise decides only targeting: an ordinary round
+        /// from such a verb (Local's Javelin) leaves from the shooter and crosses floors where
+        /// its arc does, so solid floors and ceilings stop it. Guided rounds are checked
+        /// separately.
+        /// </summary>
+        internal static bool FliesByMapCoordinates(ThingDef proj, Verb verb, VerbProperties props)
+        {
+            object projectile = proj?.projectile;
+            if (projectile == null || proj.projectile.flyOverhead)
+            {
+                return ABCombatV2.LaunchIsOverhead(proj, verb, props);
+            }
+            Type t = projectile.GetType();
+            if (!instantFields.TryGetValue(t, out FieldInfo f))
+            {
+                f = AccessTools.Field(t, "isInstant");
+                if (f != null && f.FieldType != typeof(bool))
+                {
+                    f = null;
+                }
+                instantFields[t] = f;
+            }
+            if (f == null)
+            {
+                return ABCombatV2.LaunchIsOverhead(proj, verb, props);
+            }
+            return (bool)f.GetValue(projectile) && ABCombatV2.LaunchIsOverhead(proj, verb, props);
         }
 
         /// <summary>Same, from a projectile def, for the aim (before the round exists).</summary>
@@ -1024,7 +1057,8 @@ namespace AsAboveSoBelow
     /// target into the shooter's band. Lowering (or raising) the target by one storey per
     /// band makes <c>TryFindShotAngle</c> aim at where the target really is, so the round's
     /// own arc crosses the floor between them. Instant shots use a straight ray at the same
-    /// height difference. Overhead and guided shots keep their map-coordinate aim.
+    /// height difference. Shells, instant no-line-of-sight shots and guided shots keep their
+    /// map-coordinate aim (<see cref="ABCEFlight.FliesByMapCoordinates"/>).
     /// </summary>
     [HarmonyPatch]
     public static class Patch_CE_ShotAngle_ABStoreyHeight
@@ -1090,7 +1124,7 @@ namespace AsAboveSoBelow
                 }
                 ThingDef proj = pProjectile.GetValue(__instance) as ThingDef;
                 if (proj?.projectile == null
-                    || ABCombatV2.LaunchIsOverhead(proj, __instance, __instance.verbProps)
+                    || ABCEFlight.FliesByMapCoordinates(proj, __instance, __instance.verbProps)
                     || ABCEFlight.IsGuidedDef(proj) || ABCEFlight.HasHomingTrait(__instance))
                 {
                     return true;
