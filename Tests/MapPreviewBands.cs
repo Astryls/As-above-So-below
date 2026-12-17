@@ -19,21 +19,23 @@ using Verse;
 // save screenshots.
 //
 // The scenario opens the world view in play and selects tiles, so Map Preview opens its own window:
-//   capped-stack     3 up + 3 down inside the cell budget: an empty tile previews as 126x896, cropped to rows 384-509.
-//   capped-regular   Another faction's settlement previews as an ordinary 250x250 map, uncropped. Hover cells
+//   seven-floor-stack     3 up + 3 down at the standard floor limit: an empty tile previews as 126x896, cropped to rows 384-509.
+//   regular-settlement   Another faction's settlement previews as an ordinary 250x250 map, uncropped. Hover cells
 //                    must stay on the map and the tooltip must not throw (#113).
-//   tall-stack       Budget lifted, 254 per level: 254x1792, cropped to rows 768-1021 (#12).
+//   tall-stack       254 per level with the standard floor limit: 254x1792, cropped to rows 768-1021 (#12).
 //   tall-regular     The settlement again at 254x254.
+//   asymmetric-opt-in  Seven floors below the surface at vanilla size 200. The preview is 200x1616,
+//                     cropped to the top floor at rows 1414–1613.
 //   tall-stack-100, tall-stack-800, tall-regular-800
 //                    The same previews at both ends of Map Preview's window size slider.
 //   premise-plain    Levels off, 126 wide: the same empty tile previews as an ordinary 126x126 map.
 //   nonsquare-tall, nonsquare-wide
-//                    Three levels, budget lifted, and a test MapSizeTransform asking for 160x220, then 220x160. The
+//                    Three levels and a test MapSizeTransform asking for 160x220, then 220x160. The
 //                    preview must be 160x666 (220x486), cropped to the middle level at its true width, in a 181x250
 //                    (250x181) window with the level's proportions. The real colony is then generated at the same size and must be
 //                    the same size as the preview, with the same surface terrain.
 //   failsafe-stack, failsafe-regular
-//                    The capped previews again with the window patch's size lookup made to throw. Nothing throws,
+//                    The smaller previews again with the window patch's size lookup made to throw. Nothing throws,
 //                    the stack is still cropped, and the window is still squared from the queued request's size.
 //   fresh-unarmed, fresh-growth-fails
 //                    The cap is put back to its startup value and Map Preview builds a new window with a 1,024-row
@@ -45,7 +47,7 @@ using Verse;
 // delegate calls. The mouse itself is not moved.
 //
 // Premise check: the preview generates the whole stack and crops it because terrain noise depends on the cell's
-// position in the map. After the capped previews, the scenario settles the empty tile and generates two real colony
+// position in the map. After the seven-floor preview, the scenario settles the empty tile and generates two real colony
 // maps there with MapGenerator: an ordinary 126x126 one (levels off) and the 126x896 stack. It compares terrain cell
 // by cell: the cropped stacked preview against the real stack's surface rows, the plain preview against the real
 // plain map, and the real plain map against the real stack's surface rows.
@@ -105,7 +107,7 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
     public override void Assert(Context c)
     {
         c.Check("the preview script ran to the end", failure == null, new { failure });
-        c.Check("every preview was shown", previewed.Count == 14, new { previewed });
+        c.Check("every preview was shown", previewed.Count == 15, new { previewed });
         c.Check("every preview was opened by world selection", directCalls.Count == 0, new { directCalls });
         c.Check("every screenshot was written", missingShots.Count == 0, new { missingShots });
     }
@@ -124,7 +126,7 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
         Traverse windowSize = Traverse.Create(previewSettings).Field("PreviewWindowSize").Field("Value");
 
         int upper = settings.upperLevels, lower = settings.lowerLevels;
-        bool multi = settings.multiLevel, unclamp = settings.unclampMapSize;
+        bool allowMore = settings.allowMoreFloors;
         IntVec3 initialMapSize = world.info.initialMapSize;
         float previousWindowSize = windowSize.GetValue<float>();
 
@@ -154,8 +156,7 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
         {
             settings.upperLevels = upper;
             settings.lowerLevels = lower;
-            settings.multiLevel = multi;
-            settings.unclampMapSize = unclamp;
+            settings.allowMoreFloors = allowMore;
             world.info.initialMapSize = initialMapSize;
             windowSize.SetValue(previousWindowSize);
             Find.WorldSelector.ClearSelection();
@@ -165,28 +166,25 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
 
         settings.upperLevels = 3;
         settings.lowerLevels = 3;
-        settings.multiLevel = true;
-        settings.unclampMapSize = false;
-        world.info.initialMapSize = new IntVec3(250, 1, 250);
+        settings.allowMoreFloors = false;
+        world.info.initialMapSize = new IntVec3(126, 1, 126);
         windowSize.SetValue(250f);
         CameraJumper.TryShowWorld();
         for (int i = 0; i < 30; i++) yield return null;
 
-        foreach (var _ in Preview(c, "capped-stack", emptyTile, 126, 896, 384, 126, 250f)) yield return null;
-        foreach (var _ in Preview(c, "capped-regular", settlementTile, 250, 250, 0, 250, 250f)) yield return null;
+        foreach (var _ in Preview(c, "seven-floor-stack", emptyTile, 126, 896, 384, 126, 250f)) yield return null;
+        world.info.initialMapSize = new IntVec3(250, 1, 250);
+        foreach (var _ in Preview(c, "regular-settlement", settlementTile, 250, 250, 0, 250, 250f)) yield return null;
 
-        settings.multiLevel = false;
+        settings.upperLevels = settings.lowerLevels = 0;
         world.info.initialMapSize = new IntVec3(126, 1, 126);
         foreach (var _ in Preview(c, "premise-plain", emptyTile, 126, 126, 0, 126, 250f)) yield return null;
-        settings.multiLevel = true;
-        world.info.initialMapSize = new IntVec3(250, 1, 250);
+        settings.upperLevels = settings.lowerLevels = 3;
         foreach (var _ in Premise(c, emptyTile)) yield return null;
 
-        // Non-square levels: another mod's MapSizeTransform asks for a non-square map on the empty tile. Three
-        // levels, budget lifted so the size is kept.
+        // Another mod's transform requests rectangular floors on the empty tile.
         settings.upperLevels = 1;
         settings.lowerLevels = 1;
-        settings.unclampMapSize = true;
         var transforms = (System.Collections.IList)AccessTools.Field(SizeType, "MapSizeTransforms").GetValue(null);
         Delegate force = Delegate.CreateDelegate(SizeType.GetNestedType("MapSizeTransform"),
             AccessTools.Method(typeof(MapPreviewBandsScenario), nameof(ForceSize)));
@@ -203,10 +201,8 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
             forcedSize = default;
             settings.upperLevels = 3;
             settings.lowerLevels = 3;
-            settings.unclampMapSize = false;
         }
 
-        settings.unclampMapSize = true;
         world.info.initialMapSize = new IntVec3(254, 1, 254);
         foreach (var _ in Preview(c, "tall-stack", emptyTile, 254, 1792, 768, 254, 250f)) yield return null;
         foreach (var _ in Preview(c, "tall-regular", settlementTile, 254, 254, 0, 254, 250f)) yield return null;
@@ -217,12 +213,18 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
         foreach (var _ in Preview(c, "tall-stack-800", emptyTile, 254, 1792, 768, 254, 800f)) yield return null;
         foreach (var _ in Preview(c, "tall-regular-800", settlementTile, 254, 254, 0, 254, 800f)) yield return null;
 
+        windowSize.SetValue(250f);
+        settings.upperLevels = 0;
+        settings.lowerLevels = 7;
+        settings.allowMoreFloors = true;
+        world.info.initialMapSize = new IntVec3(200, 1, 200);
+        foreach (var _ in Preview(c, "asymmetric-opt-in", emptyTile, 200, 1616, 1414, 200, 250f)) yield return null;
+        settings.upperLevels = settings.lowerLevels = 3;
+        settings.allowMoreFloors = false;
+
         // Fail-safe: make the window patch's size lookup throw. The preview must still work, the window is still
         // squared from the queued request's size, and the failure is logged once (see game.log with verbose logging
         // on).
-        settings.unclampMapSize = false;
-        world.info.initialMapSize = new IntVec3(250, 1, 250);
-        windowSize.SetValue(250f);
         FieldInfo lookup = AccessTools.Field(typeof(MapPreviewCompat), "sizeForTile");
         FieldInfo logged = AccessTools.Field(typeof(MapPreviewCompat), "sizeLookupFailureLogged");
         object realLookup = lookup.GetValue(null);
@@ -233,7 +235,9 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
         settings.verboseLogging = true;
         try
         {
+            world.info.initialMapSize = new IntVec3(126, 1, 126);
             foreach (var _ in Preview(c, "failsafe-stack", emptyTile, 126, 896, 384, 126, 250f)) yield return null;
+            world.info.initialMapSize = new IntVec3(250, 1, 250);
             foreach (var _ in Preview(c, "failsafe-regular", settlementTile, 250, 250, 0, 250, 250f)) yield return null;
             c.Check("failsafe: the lookup failure was recorded", (bool)logged.GetValue(null));
         }
@@ -245,7 +249,6 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
         }
 
         // Fresh windows at the startup cap, with the 254x1792 stack and texture growth unavailable.
-        settings.unclampMapSize = true;
         world.info.initialMapSize = new IntVec3(254, 1, 254);
         FieldInfo widgetTexture = AccessTools.Field(typeof(MapPreviewCompat), "widgetTexture");
         object realWidgetTexture = widgetTexture.GetValue(null);
@@ -319,7 +322,7 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
     {
         forcedSize = new IntVec2(x, z);
         int slot = ABBandMap.SlotFor(z);
-        int bands = ABMapSizeLimit.BandCountFor(tile), surface = ABMapSizeLimit.SurfaceBandFor(tile);
+        int bands = ABV2.BandCount, surface = ABV2.SurfaceBand;
         // GenUI.Rounded truncates, as it does for Map Preview's own window.
         float scale = 250f / Math.Max(x, z);
         foreach (var _ in Preview(c, name, tile, x, bands * slot, surface * slot, z,
@@ -381,7 +384,7 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
         int stackZ = 0;
         try
         {
-            settings.multiLevel = false;
+            settings.upperLevels = settings.lowerLevels = 0;
             plain = MapGenerator.GenerateMap(new IntVec3(126, 1, 126), home, home.MapGeneratorDef);
             realPlain = Terrain(plain, 0, 126);
             Current.Game.DeinitAndRemoveMap(plain, false);
@@ -389,7 +392,7 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
         }
         finally
         {
-            settings.multiLevel = true;
+            settings.upperLevels = settings.lowerLevels = 3;
         }
         yield return null;
 
@@ -554,7 +557,7 @@ public sealed class MapPreviewBandsScenario : Rwtf.Scenario
         // The widget disposes this map on the next preview, so copy the drawn rows now.
         lastPreviewSize = map.Size;
         lastSurface = map.Size.z >= firstRow + rows ? Terrain(map, firstRow, rows) : null;
-        if (name == "capped-stack" && map.Size.z == sizeZ)
+        if (name == "seven-floor-stack" && map.Size.z == sizeZ)
             previewStackSurface = Terrain(map, firstRow, rows);
         if (name == "premise-plain" && map.Size.z == sizeZ)
             previewPlain = Terrain(map, firstRow, rows);

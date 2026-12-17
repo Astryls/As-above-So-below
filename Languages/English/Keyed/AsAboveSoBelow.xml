@@ -58,11 +58,6 @@
   <AB_GoDownElevator>Ride the elevator down</AB_GoDownElevator>
   <AB_GoUpElevator>Ride the elevator up</AB_GoUpElevator>
   <AB_LevelNotDug>Nothing has dug into that level yet. Build stairs down to reach it.</AB_LevelNotDug>
-  <AB_MapSizeBanded>{0}x{0} ({1} cells per level, {2} stacked)</AB_MapSizeBanded>
-  <AB_MapSizeBandedTip>As above, So below stacks {0} playable levels into a single map, so this colony costs the stacked cell count shown. That is the figure RimWorld's pathfinder works over, not the per-level size. These sizes are chosen to sit just under a 64-row boundary, where the dead space between levels shrinks to its 2-row minimum. Sizes in between waste up to a fifth of the map on empty seam.</AB_MapSizeBandedTip>
-
-  <AB_MapSizeLocked>{0}  [locked]</AB_MapSizeLocked>
-  <AB_MapSizeLockedTip>Locked by the multiple levels setting: this size across {1} stacked levels would exceed the {0} cell budget. RimWorld's pathfinder works over every cell of the whole stack, so the budget is what keeps a tall colony affordable. Either choose fewer levels, a smaller per-level size, or lift the budget in the As above, So below mod settings.</AB_MapSizeLockedTip>
 
   <!-- Settings tabs -->
   <AB_TabPerformance>Performance</AB_TabPerformance>
@@ -71,18 +66,6 @@
   <AB_TabBasement>Basement</AB_TabBasement>
   <AB_TabDiagnostics>Diagnostics</AB_TabDiagnostics>
 
-  <!-- Unlock gate -->
-  <AB_UnclampConfirmTitle>Unsupported map sizes</AB_UnclampConfirmTitle>
-  <AB_UnclampConfirm>You are about to remove the {0}-cell limit on stacked colony maps.
-
-RimWorld rebuilds its pathfinding grid across EVERY cell of the map. A stacked colony is every level plus its gutters tall, so the cost is paid on the whole tower at once, not on the level you are looking at. Going past the limit can mean long freezes when pawns repath, multi-minute map generation, and save files that grow very large.
-
-If you continue, you accept that colonies generated above the limit are UNSUPPORTED. Performance reports from these maps cannot be acted on, and the recommended fix will always be to start a colony within the limit.
-
-You can turn this back off at any time; existing colonies keep the size they were generated at.</AB_UnclampConfirm>
-  <AB_UnclampBannerTitle>Unsupported configuration enabled</AB_UnclampBannerTitle>
-  <AB_BudgetExplain>The {0}-cell budget is fixed. It is chosen so the largest sensible layouts fit and the ones that cause freezes do not. Levels and per-level size are traded against each other on the colony creation screen.</AB_BudgetExplain>
-  <AB_LevelsOverBudget>{0}x over the supported budget. Unsupported.</AB_LevelsOverBudget>
   <AB_PathHeadingLabel>Pathfinding shortcutting</AB_PathHeadingLabel>
   <AB_PathHeuristicAmount>Search greed: {0}</AB_PathHeuristicAmount>
   <AB_PathHeuristicOff>Off (normal accuracy)</AB_PathHeuristicOff>
@@ -110,21 +93,15 @@ You can turn this back off at any time; existing colonies keep the size they wer
   <AB_WindAltitudeBonus>Exposed to altitude winds: +{0}% output</AB_WindAltitudeBonus>
   <AB_WindNoneUnderground>Underground: no wind</AB_WindNoneUnderground>
 
-  <!-- Level plan -->
-  <AB_LevelsHeading>Levels</AB_LevelsHeading>
-  <AB_LevelsEnable>Enable multiple levels</AB_LevelsEnable>
-  <AB_LevelsEnableTip>Off generates this colony as an ordinary single-level map, and RimWorld's own map sizes become available again. Your chosen number of levels is remembered, not discarded - switching this back on restores it. This is a per-colony choice; it does not affect colonies you have already started.</AB_LevelsEnableTip>
-  <AB_LevelsDisabledNote>Multiple levels are off for this colony: it generates as an ordinary single-level map, and the map sizes above are RimWorld's own.</AB_LevelsDisabledNote>
-  <AB_LevelsSuspendedNote>Multiple levels are currently switched off on the map size screen, so new colonies generate as ordinary single-level maps until it is switched back on.</AB_LevelsSuspendedNote>
+  <!-- Colony floors -->
+  <AB_FloorsHeading>Floors</AB_FloorsHeading>
+  <AB_FloorsTotal>Total floors (includes surface)</AB_FloorsTotal>
+  <AB_FloorsSurfaceOnly>Total floors (surface only)</AB_FloorsSurfaceOnly>
+  <AB_FloorsAllowMore>Allow more than {0} floors</AB_FloorsAllowMore>
+  <AB_FloorsPerformanceWarning>Extra floors can slow the game and use more memory.</AB_FloorsPerformanceWarning>
   <AB_LevelsAbove>Above surface</AB_LevelsAbove>
   <AB_LevelsBelow>Below surface</AB_LevelsBelow>
-  <AB_LevelsBelowOrbit>none (orbital colonies have no basement)</AB_LevelsBelowOrbit>
-  <AB_LevelsSummary>{0} levels, {1}x{1} each</AB_LevelsSummary>
-  <AB_LevelsCells>{0} cells (budget {1})</AB_LevelsCells>
-  <AB_LevelsHeadroom>This size affords up to {0} levels</AB_LevelsHeadroom>
-  <AB_LevelsPerLevelSize>Size of each level</AB_LevelsPerLevelSize>
-  <AB_LevelsNoneNote>No extra levels: this colony generates as an ordinary single-level map.</AB_LevelsNoneNote>
-  <AB_LevelsDefault>New colonies: {0} above, {1} below ({2} levels). Choose per colony on the map size screen when starting one.</AB_LevelsDefault>
+  <AB_LevelsBelowOrbit>Orbital colonies have no basement floors.</AB_LevelsBelowOrbit>
   <AB_NaturalPeaks>Naturalistic mountain peaks on new sky levels</AB_NaturalPeaks>
   <AB_NaturalPeaksTip>Mountain tops on newly generated sky levels come out as walkable highland plateaus: natural terrain with patches of soil and vegetation, rocky outcrops, and a cliff rim of solid rock whose depth wanders naturally. Off restores the classic fully solid peak. Existing sky levels are unchanged either way.</AB_NaturalPeaksTip>
   <AB_PeakMeadowCutoff>Meadow threshold: {0}</AB_PeakMeadowCutoff>
@@ -137,9 +114,6 @@ You can turn this back off at any time; existing colonies keep the size they wer
   <AB_SkyHeading>Sky band</AB_SkyHeading>
   <AB_SubsystemDown>As above, so below: the '{0}' subsystem hit an error and shut itself down to protect your game. Other features keep running. You can re-arm it from the mod settings; details are in the log.</AB_SubsystemDown>
   <AB_SubsystemDownBecause>As above, so below: the '{0}' subsystem hit an error (likely cause: {1}) and shut itself down to protect your game. Other features keep running. You can re-arm it from the mod settings; details are in the log.</AB_SubsystemDownBecause>
-  <AB_UnclampMapSize>Allow colony maps beyond the {0} cell budget</AB_UnclampMapSize>
-  <AB_UnclampMapSizeTip>As above, So below stacks every level of a colony into one map, and RimWorld's pathfinder works over every cell of that whole stack. Layouts are therefore budgeted by total cells rather than by per-level size: more levels means a smaller affordable footprint each. {0} cells covers seven levels at 126x126, four at 190x190, or two at 254x254. Every offered layout costs roughly the same to run, so the choice is about the shape of your colony rather than its speed. Combinations that exceed the budget are locked unless you enable this.</AB_UnclampMapSizeTip>
-  <AB_UnclampMapSizeWarning>WARNING: large maps will hurt performance badly. Unlocking this restores RimWorld's full size list, including sizes that fall badly on the 64-row boundary and spend up to a fifth of the map on empty space between levels. A 325x325 banded colony is roughly 300,000 cells for 317,000 of pathfinding work. Expect slowdowns and long map generation.</AB_UnclampMapSizeWarning>
   <AB_TabVisuals>Visuals</AB_TabVisuals>
   <AB_VisualsNote>How looking down through a level at the ones beneath it is drawn. Purely visual and can be changed at any time; it does not affect generation, pathing or what your colonists can reach.</AB_VisualsNote>
   <AB_StackedCheckFailed>As Above, So Below cannot draw the floors below on this game build.\n\nRimWorld {0} ({1}) reported {2} renderer setup problem(s), including:\n{3}\n\nOpen-air cells will show nothing below them. If installed, Progress Renderer will use ordinary exports. Check the mod installation and game version. The full list is in the log.</AB_StackedCheckFailed>

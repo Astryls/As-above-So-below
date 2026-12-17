@@ -27,11 +27,10 @@ public sealed class UpperFloorFixture : MountainRimFixture
     {
         string mode = c.Parameter("mode", "natural");
         var settings = ABMod.Settings;
-        settings.upperLevels = mode == "upper3" ? 3 : mode == "late" ? 2 : 1;
-        settings.lowerLevels = 1;
-        settings.multiLevel = mode != "single";
+        settings.upperLevels = mode == "single" ? 0 : mode == "upper3" ? 3 : mode == "late" ? 2 : 1;
+        settings.lowerLevels = mode == "single" ? 0 : 1;
         settings.bandFeatures = settings.bandLandmarks = settings.bandVegetationParity = mode != "plain";
-        c.Event("level-settings", new { mode, settings.upperLevels, settings.lowerLevels, settings.multiLevel,
+        c.Event("level-settings", new { mode, settings.upperLevels, settings.lowerLevels,
             settings.bandFeatures, settings.bandLandmarks, settings.bandVegetationParity });
     }
 

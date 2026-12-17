@@ -367,8 +367,7 @@ namespace AsAboveSoBelow
             // ⚠ UNCONDITIONAL ASSERTION (§57d). The two partitions share one id space, split
             // at ForbidIdOffset; a band bigger than the offset would let a forbid-aware id
             // land on top of an optimistic one from the SAME band and read as "same island".
-            // Cannot fire at any legal map size (ABMapSizeLimit caps the footprint long
-            // before 500k cells per band) - it is the precondition the split rests on.
+            // Vanilla sizes fit; a custom floor can exceed the component ID range.
             if (cells >= ForbidIdOffset)
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: band " + band + " has " + cells

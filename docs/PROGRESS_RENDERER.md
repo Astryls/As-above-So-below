@@ -88,7 +88,7 @@ fresh processes for the additional controls.
 | --- | --- |
 | `foreground=owner`, `selectedReader=1` | Include the test-only StackedGrab1 definition and shader from `Tests/TestDefs`. Check the direct red, green and restored red signal against the half-bright reader and opaque blue control on the second tile of each scheduled PNG. |
 | `foreground=owner` | Capture mixed-home crops while viewing the capture colony. |
-| `foreground=unbanded` | Start with `multiLevel=false` in the disposable profile so the framework's initial map is unbanded. The fixture generates the banded home, returns to an unbanded foreground before rendering it, and checks the first background edit without the gameplay renderer installed. |
+| `foreground=unbanded` | Set `upperLevels` and `lowerLevels` to zero in the disposable profile so the framework's initial map is unbanded. The fixture generates the banded home, returns to an unbanded foreground before rendering it, and checks the first background edit without the gameplay renderer installed. |
 | `mixedComparison=1` | Record two mixed crops and report native and upper pixels for an older build or startup refusal. |
 | `foreground=unbanded`, `smoothedEdge=1` | Exercise both intermediate 4,032-wide frames when the 126-cell map crop grows by one row. Check bounds, dimensions, the lower edit and upper strip. |
 | `foreground=unbanded`, `atlasRim=1` | Compare the first scheduled PNG with a repeat after actual gameplay installs coverage, then disable each shadow flag in turn. Check the rim pixels, an unaffected neighbor, live material alpha and coverage hook counts. |

@@ -56,8 +56,8 @@ public sealed class LinkLinesFixture : FixtureProvider
     public override void Setup(Context c)
     {
         var settings = ABMod.Settings;
-        var old = settings.multiLevel;
-        settings.multiLevel = false;
+        var old = (settings.upperLevels, settings.lowerLevels);
+        settings.upperLevels = settings.lowerLevels = 0;
         try
         {
             new MapRecipe { Size = 192, Seed = 11010, Biome = "TemperateForest", Weather = "Clear", Temperature = 21 }
@@ -65,7 +65,7 @@ public sealed class LinkLinesFixture : FixtureProvider
         }
         finally
         {
-            settings.multiLevel = old;
+            (settings.upperLevels, settings.lowerLevels) = old;
         }
 
         foreach (var extra in Find.Maps.Where(m => m != c.Map).ToList())
@@ -139,8 +139,8 @@ public sealed class LinkLinesPlainFixture : FixtureProvider
     public override void Setup(Context c)
     {
         var settings = ABMod.Settings;
-        var old = settings.multiLevel;
-        settings.multiLevel = false;
+        var old = (settings.upperLevels, settings.lowerLevels);
+        settings.upperLevels = settings.lowerLevels = 0;
         try
         {
             new MapRecipe { Size = 80, Seed = 11011, Biome = "TemperateForest", Weather = "Clear", Temperature = 21 }
@@ -148,7 +148,7 @@ public sealed class LinkLinesPlainFixture : FixtureProvider
         }
         finally
         {
-            settings.multiLevel = old;
+            (settings.upperLevels, settings.lowerLevels) = old;
         }
 
         c.ConfigureEnvironment(new EnvironmentPolicy

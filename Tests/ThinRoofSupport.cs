@@ -27,14 +27,19 @@ public sealed class RoofFixture : FixtureProvider
         p.ownership?.UnclaimAll(); p.jobs?.StopAll(); p.DeSpawn(); Find.WorldPawns.PassToWorld(p,PawnDiscardDecideMode.KeepForever);
     }
     public override void Setup(Context c) {
-        FieldInfo multi=null; object settings=null, old=null;
+        FieldInfo aboveField=null, belowField=null; object settings=null, savedAbove=null, savedBelow=null;
         if(Banded(c)) {
             var type=c.OptionalType("AsAboveSoBelow.ABMod");
             settings=type.GetProperty("Settings",Flags)?.GetValue(null)??type.GetField("Settings",Flags).GetValue(null);
-            multi=settings.GetType().GetField("multiLevel",Flags);old=multi.GetValue(settings);multi.SetValue(settings,false);
+            aboveField=settings.GetType().GetField("upperLevels",Flags);
+            belowField=settings.GetType().GetField("lowerLevels",Flags);
+            savedAbove=aboveField.GetValue(settings);
+            savedBelow=belowField.GetValue(settings);
+            aboveField.SetValue(settings,0);
+            belowField.SetValue(settings,0);
         }
         try { new MapRecipe { Size=192,Seed=62391,Biome="Desert",Weather="Clear",Temperature=21 }.Generate(c); }
-        finally { if(multi!=null)multi.SetValue(settings,old); }
+        finally { aboveField?.SetValue(settings,savedAbove); belowField?.SetValue(settings,savedBelow); }
         foreach(var extra in Find.Maps.Where(m=>m!=c.Map).ToList()) {
             foreach(var p in extra.mapPawns.AllPawnsSpawned.ToList()) Retire(p);
             Current.Game.DeinitAndRemoveMap(extra,false);

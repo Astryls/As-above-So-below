@@ -2,7 +2,7 @@
 // (finite-no-pawn-v2, width 126, seed 71001). The runner's native checkpoint reload
 // crosses MemoryUtility on the loader thread. Assert on the main thread before another
 // game can mask a missed release. Use singleMap=1 to test individual removal. For
-// uninstalled=1, start the disposable profile with multiLevel off before launch.
+// uninstalled=1, start the disposable profile with both floor counts set to zero before launch.
 public sealed class MapLifetimeFixture : MountainRimFixture
 {
     internal static readonly Harmony Observer = new("aasb.tests.map-lifetime");
@@ -26,7 +26,6 @@ public sealed class MapLifetimeFixture : MountainRimFixture
 
     protected override void ConfigureLevels(Context c)
     {
-        if (c.Parameter("uninstalled") == "1") ABMod.Settings.multiLevel = true;
         base.ConfigureLevels(c);
         ABMod.Settings.bandVegetationParity = true;
     }

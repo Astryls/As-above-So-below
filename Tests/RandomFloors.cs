@@ -941,15 +941,15 @@ public abstract class RandomFloorsGenFixture : FixtureProvider
     public override void Setup(Context c)
     {
         var settings = ABMod.Settings;
-        bool old = settings.multiLevel;
-        settings.multiLevel = false;
+        var old = (settings.upperLevels, settings.lowerLevels);
+        settings.upperLevels = settings.lowerLevels = 0;
         try
         {
             new MapRecipe { Size = 75, Seed = 65000, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
         }
         finally
         {
-            settings.multiLevel = old;
+            (settings.upperLevels, settings.lowerLevels) = old;
         }
         Map placeholder = c.Map;
         settings.upperLevels = 1;
