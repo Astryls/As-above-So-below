@@ -13,7 +13,8 @@ namespace AsAboveSoBelow
     /// cells and cells whose terrain shows the floor below (ABBands.ShowsBelow) get nothing,
     /// so what overhangs them keeps its own coverage. Nor do the cells the mountain cap clears
     /// under its atlas edge tiles (SectionLayer_ABMountainCap.IsAtlasRimCell): their tiles'
-    /// corners show the floor below.
+    /// corners show the floor below. Natural rock walls keep coverage only on the
+    /// portions the rock root fill leaves opaque.
     ///
     /// One quad per run of solid cells in a row. Built from this floor only.
     /// </summary>
@@ -21,10 +22,8 @@ namespace AsAboveSoBelow
     {
         public SectionLayer_ABStackedSolid(Section section) : base(section)
         {
-            // IsAtlasRimCell reads only the cell and cells next to it, and vanilla dirties a
-            // changed cell's neighbouring sections for these flags.
             relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.Buildings
-                | (ulong)MapMeshFlagDefOf.FogOfWar;
+                | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)ABDefOf.AB_StackedRim;
         }
 
         public override bool Visible => ABStacked.On;
@@ -54,13 +53,22 @@ namespace AsAboveSoBelow
                     for (int x = rect.minX; x <= rect.maxX + 1; x++)
                     {
                         bool solid = false;
+                        byte cleared = 0;
                         if (x <= rect.maxX)
                         {
                             IntVec3 c = new IntVec3(x, 0, z);
                             solid = ABBands.IsSolid(bands, grid, c)
                                 && !SectionLayer_ABMountainCap.IsAtlasRimCell(map, bands, c);
+                            if (solid && bands.BandOf(c) > bands.surfaceBand)
+                                cleared = SectionLayer_ABRockRootFill.ClearedSectors(map, bands, c);
                         }
-                        if (solid)
+                        if (cleared != 0 && cleared != SectionLayer_ABRockRootFill.AllSectors)
+                        {
+                            sub ??= GetSubMesh(ABStacked.SolidMat);
+                            SectionLayer_ABRockRootFill.AddSectors(sub, new IntVec3(x, 0, z), y,
+                                (byte)(SectionLayer_ABRockRootFill.AllSectors ^ cleared));
+                        }
+                        if (solid && cleared == 0)
                         {
                             if (start < 0)
                             {

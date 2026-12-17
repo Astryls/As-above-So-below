@@ -265,7 +265,8 @@ namespace AsAboveSoBelow
         /// <summary>
         /// Atlas rim cells clear their tiles' corners to the floor below
         /// (SectionLayer_ABMountainCap.IsAtlasRimCell), so the floor below must be drawn under
-        /// them. A rim cell inside the view with its drop inside the view and the band is
+        /// them. The rock root fill similarly clears the drop-facing portions of wall corners.
+        /// A rim or wall cell inside the view with its drop inside the view and the band is
         /// reached through that drop's bit. The others lie on the edge of the clipped view: their
         /// drop is a gutter row (a seam) or outside the view. Only those edge cells are tested.
         /// </summary>
@@ -291,7 +292,9 @@ namespace AsAboveSoBelow
 
         private static void SeedRim(Map m, ABBandMap bands, int bandMinZ, int x, int z)
         {
-            if (SectionLayer_ABMountainCap.IsAtlasRimCell(m, bands, new IntVec3(x, 0, bandMinZ + z)))
+            IntVec3 cell = new IntVec3(x, 0, bandMinZ + z);
+            if (SectionLayer_ABMountainCap.IsAtlasRimCell(m, bands, cell)
+                || SectionLayer_ABRockRootFill.ClearedSectors(m, bands, cell) != 0)
             {
                 cur[z * words + (x >> 6)] |= 1UL << (x & 63);
                 RimSeeds++;

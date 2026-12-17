@@ -563,11 +563,11 @@ namespace AsAboveSoBelow
         /// through the tile's corners. Outside the scope it draws nothing and the corners show
         /// the cell's terrain.
         /// </summary>
-        private static Material ClearMat => clearMat ?? (clearMat =
+        internal static Material ClearMat => clearMat ?? (clearMat =
             new Material(DefDatabase<ShaderDef>.GetNamed(ABStacked.ClearCornerShaderName).Shader)
             {
                 name = ABStackedWaylith.ClearCornerMaterialName,
-                renderQueue = lowQueue,
+                renderQueue = LowQueue,
                 color = new Color(0f, 0f, 0f, clearShade),
             });
 

@@ -22,6 +22,15 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
         IntVec3.South + IntVec3.West,
         IntVec3.North + IntVec3.West
     };
+    // Clockwise from southwest, alternating corner and edge midpoint.
+    private static readonly IntVec3[] Perimeter =
+    {
+        IntVec3.SouthWest, IntVec3.West, IntVec3.NorthWest, IntVec3.North,
+        IntVec3.NorthEast, IntVec3.East, IntVec3.SouthEast, IntVec3.South
+    };
+
+    internal const byte AllSectors = byte.MaxValue;
+
     private LayerSubMesh shadeSub;
     private Color32 lastShade;
     private bool shadeDirty;
@@ -63,7 +72,7 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
         }
     }
 
-    /// <summary>The tone of ground drawn from a floor below.</summary>
+    /// <summary>The legacy projected ground tone on builds without stacked compositing.</summary>
     private static readonly Color32 DropTone = new Color32(195, 195, 195, byte.MaxValue);
 
     public SectionLayer_ABRockRootFill(Section section) : base(section)
@@ -122,6 +131,7 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
 
             bool flag2 = (byte)num != 0;
             bool shadowFixActive = ShadowFixActive;
+            bool stacked = flag && ABStackedWaylith.Check();
             Building[] innerArray = map.edificeGrid.InnerArray;
             CellIndices cellIndices = map.cellIndices;
             RoofGrid roofGrid = map.roofGrid;
@@ -131,6 +141,7 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
             float y2 = AltitudeLayer.Shadows.AltitudeFor();
             Color32 color = CurrentShade();
             bool flag3 = false;
+            Span<byte> ledgeSectors = stackalloc byte[8];
             CellRect cellRect = new CellRect(section.botLeft.x, section.botLeft.z, 17, 17);
             cellRect.ClipInsideMap(map);
             for (int i = cellRect.minX; i <= cellRect.maxX; i++)
@@ -151,22 +162,49 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
 
                     bool mineable = building.def.mineable;
                     bool flag5 = roofGrid.Roofed(intVec);
-                    if ((mineable & flag) && aBBandMap.LevelOf(intVec) > 0 && ABRockTops.IsMountainTop(terrainGrid.TerrainAt(intVec)) && IsExposedEdge(map, aBBandMap, flag, innerArray, cellIndices, roofGrid, intVec) && TryPickGround(map, aBBandMap, terrainGrid, intVec, out var def2, out var sample2, out int dropBelowRoot))
+                    byte open = 0;
+                    if (mineable && flag && aBBandMap.LevelOf(intVec) > 0
+                        && ABRockTops.IsMountainTop(terrainGrid.TerrainAt(intVec))
+                        && IsExposedEdge(map, aBBandMap, true, innerArray, cellIndices, roofGrid, intVec))
                     {
-                        // The wall's rounded corners show the ground beside it, as vanilla draws
-                        // that ground: an open ledge in its own rock, clean or polluted.
-                        bool polluted2 = sample2.IsValid && SectionLayer_ABMountainCap.DrawsPolluted(map, sample2);
-                        Material material4 = terrainGrid.GetMaterial(def2, polluted2 && def2.graphicPolluted != BaseContent.BadGraphic, sample2.IsValid ? terrainGrid.ColorAt(sample2) : null);
-                        Material material5 = GroundClone(material4);
-                        if (material5 != null)
+                        if (stacked)
                         {
-                            AddQuad(ProjectedSubMesh(material5, dropBelowRoot), intVec - new IntVec3(0, 0, dropBelowRoot),
-                                y, dropBelowRoot > 0 ? DropTone : White);
+                            ledgeSectors.Clear();
+                            open = DropSectors(map, aBBandMap, intVec, ledgeSectors);
+                        }
+
+                        byte groundSectors = (byte)(AllSectors ^ open);
+                        if (open != 0)
+                        {
+                            AddSectors(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), intVec, y, open, White);
                             flag3 = true;
+
+                            // Where a mixed corner still faces land, use the terrain on that side.
+                            for (int side = 0; side < Perimeter.Length; side++)
+                            {
+                                byte sectors = ledgeSectors[side];
+                                if (sectors == 0)
+                                    continue;
+
+                                IntVec3 neighbour = intVec + Perimeter[side];
+                                TerrainDef ground = terrainGrid.TerrainAt(neighbour);
+                                IntVec3 sample = neighbour.Fogged(map) ? IntVec3.Invalid : neighbour;
+                                if (ground != null && !ground.dontRender && !ground.IsWater
+                                    && DrawGround(map, intVec, y, ground, sample, 0, sectors))
+                                {
+                                    groundSectors ^= sectors;
+                                }
+                            }
+                        }
+
+                        if (groundSectors != 0 && TryPickGround(map, aBBandMap, terrainGrid, intVec,
+                            out TerrainDef fallback, out IntVec3 fallbackSample, out int drop))
+                        {
+                            flag3 |= DrawGround(map, intVec, y, fallback, fallbackSample, drop, groundSectors);
                         }
                     }
 
-                    if (!flag2 || !(building.def.staticSunShadowHeight > 0f) || building.def.Fillage != FillCategory.Full || building.def.IsDoor)
+                    if (open == AllSectors || !flag2 || !(building.def.staticSunShadowHeight > 0f) || building.def.Fillage != FillCategory.Full || building.def.IsDoor)
                     {
                         continue;
                     }
@@ -185,7 +223,7 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
                             shadeSub = GetSubMesh(material6);
                         }
 
-                        AddQuad(shadeSub, intVec, y2, color);
+                        AddSectors(shadeSub, intVec, y2, (byte)(AllSectors ^ open), color);
                         flag3 = true;
                     }
                 }
@@ -201,10 +239,10 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
         catch (Exception ex)
         {
             broken = true;
+            ABGuard.Disable(ABGuard.Rendering, ex, "rock root fill");
             ClearProjectedMeshes();
             ClearSubMeshes(MeshParts.All);
             shadeSub = null;
-            Log.Error("[As above, So below] Rock root fill failed and is off for this session (rock corners fall back to vanilla). Details: " + ex);
         }
     }
 
@@ -287,12 +325,27 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
         return value;
     }
 
+    private bool DrawGround(Map map, IntVec3 cell, float y, TerrainDef ground, IntVec3 sample, int drop, byte sectors)
+    {
+        TerrainGrid grid = map.terrainGrid;
+        bool polluted = sample.IsValid && SectionLayer_ABMountainCap.DrawsPolluted(map, sample);
+        Material material = GroundClone(grid.GetMaterial(ground, polluted && ground.graphicPolluted != BaseContent.BadGraphic,
+            sample.IsValid ? grid.ColorAt(sample) : null));
+        if (material == null)
+            return false;
+
+        AddSectors(ProjectedSubMesh(material, drop), cell - new IntVec3(0, 0, drop),
+            y, sectors, drop > 0 ? DropTone : White);
+        return true;
+    }
+
     internal static bool TryPickGround(Map map, ABBandMap bands, TerrainGrid terrain, IntVec3 c, out TerrainDef def, out IntVec3 sample, out int drop)
     {
         def = null;
         sample = IntVec3.Invalid;
         drop = 0;
         int num = bands.BandOf(c);
+        bool stacked = ABStackedWaylith.Check();
         for (int i = 0; i < Search.Length; i++)
         {
             IntVec3 intVec = c + Search[i];
@@ -315,7 +368,7 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
 
             if (ABBands.ShowsBelow(terrainDef2))
             {
-                if (TryGroundSeenThrough(map, bands, terrain, c, intVec, out def, out sample, out drop))
+                if (!stacked && TryGroundSeenThrough(map, bands, terrain, c, intVec, out def, out sample, out drop))
                 {
                     return true;
                 }
@@ -371,6 +424,104 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
         }
 
         return false;
+    }
+
+    // Reach and coverage must agree with the clear geometry. Check the edifice first so
+    // ordinary terrain cells don't need any neighbour reads.
+    internal static byte ClearedSectors(Map map, ABBandMap bands, IntVec3 cell)
+    {
+        if (!Enabled || broken || cell.GetEdifice(map)?.def.mineable != true
+            || bands.LevelOf(cell) <= 0 || bands.InGutter(cell)
+            || !ABRockTops.IsMountainTop(map.terrainGrid.TerrainAt(cell)) || cell.Fogged(map)
+            || !IsExposedEdge(map, bands, true, map.edificeGrid.InnerArray, map.cellIndices, map.roofGrid, cell))
+        {
+            return 0;
+        }
+
+        return DropSectors(map, bands, cell);
+    }
+
+    private enum Beside : byte { Rock, Land, Drop }
+
+    private static byte DropSectors(Map map, ABBandMap bands, IntVec3 cell, Span<byte> ledgeSectors = default)
+    {
+        Span<Beside> neighbours = stackalloc Beside[8];
+        bool anyDrop = false;
+        int band = bands.BandOf(cell);
+        for (int i = 0; i < Perimeter.Length; i++)
+        {
+            IntVec3 n = cell + Perimeter[i];
+            if (!n.InBounds(map) || bands.InGutter(n) || bands.BandOf(n) != band
+                || n.GetEdifice(map)?.def.mineable == true)
+            {
+                neighbours[i] = Beside.Rock;
+                continue;
+            }
+
+            bool drop = ABBands.ShowsBelow(map.terrainGrid.TerrainAt(n));
+            neighbours[i] = drop ? Beside.Drop : Beside.Land;
+            anyDrop |= drop;
+        }
+
+        if (!anyDrop)
+            return 0;
+
+        // Each corner has two triangles. A triangle follows its own side, then the
+        // shared diagonal if that side meets rock, then the other side of the corner.
+        byte mask = 0;
+        for (int corner = 0; corner < Perimeter.Length; corner += 2)
+        {
+            int before = (corner + 7) & 7;
+            int after = corner + 1;
+            mask |= ClassifySector(neighbours, before, corner, after, before, ledgeSectors);
+            mask |= ClassifySector(neighbours, after, corner, before, corner, ledgeSectors);
+        }
+
+        return mask;
+    }
+
+    private static byte ClassifySector(ReadOnlySpan<Beside> neighbours, int side, int diagonal,
+        int otherSide, int sector, Span<byte> ledgeSectors)
+    {
+        int sample = neighbours[side] != Beside.Rock ? side
+            : neighbours[diagonal] != Beside.Rock ? diagonal : otherSide;
+        byte bit = (byte)(1 << sector);
+        if (neighbours[sample] == Beside.Drop)
+            return bit;
+
+        if (!ledgeSectors.IsEmpty && neighbours[sample] == Beside.Land)
+            ledgeSectors[sample] |= bit;
+        return 0;
+    }
+
+    internal static void AddSectors(LayerSubMesh sub, IntVec3 cell, float y, byte sectors, Color32? color = null)
+    {
+        if (sectors == AllSectors && color.HasValue)
+        {
+            AddQuad(sub, cell, y, color.Value);
+            return;
+        }
+
+        Vector3 centre = new Vector3(cell.x + .5f, y, cell.z + .5f);
+        int start = sub.verts.Count;
+        sub.verts.Add(centre);
+        foreach (IntVec3 offset in Perimeter)
+            sub.verts.Add(centre + new Vector3(offset.x * .5f, 0f, offset.z * .5f));
+
+        if (color.HasValue)
+        {
+            for (int i = 0; i < 9; i++)
+                sub.colors.Add(color.Value);
+        }
+
+        for (int i = 0; i < Perimeter.Length; i++)
+        {
+            if ((sectors & (1 << i)) == 0)
+                continue;
+            sub.tris.Add(start);
+            sub.tris.Add(start + 1 + i);
+            sub.tris.Add(start + 1 + ((i + 1) & 7));
+        }
     }
 
     internal static bool LitAsOpenEdge(Map map, ABBandMap bands, int idx)
