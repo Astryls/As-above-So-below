@@ -109,6 +109,7 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
 
     // The issue #11 interleave: run another shooter's shoot-line probe INSIDE a real
     // TryCastShot, after the cast has solved its shot and before the round is launched.
+    private Harmony interleaveObserver;
     private static Func<bool> interleave;
     private static bool interleaveRan;
     private static bool interleaveResult;
@@ -259,6 +260,17 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
         c.Check("the ceiling shooter stands under the room's roof",
             CeilingShooterCell.Roofed(c.Map) && c.Map.terrainGrid.TerrainAt(CeilingTargetCell).defName == "AB_RoofSurface");
         CeRecorder.Install();
+
+        var shiftTarget = AccessTools.GetDeclaredMethods(VerbCE)
+            .First(m => m.Name == "ShiftTarget" && m.GetParameters().Length == 5);
+        interleaveObserver = new Harmony("aasb.test.cross-level-fire-ce");
+        interleaveObserver.Patch(shiftTarget, prefix: new HarmonyMethod(typeof(CrossLevelFireCEScenario), nameof(ShiftTargetPrefix)));
+    }
+
+    public override void Teardown(Context c)
+    {
+        interleave = null;
+        interleaveObserver?.UnpatchAll(interleaveObserver.Id);
     }
 
     private Verb MortarVerb => mortar == null ? null : (Verb)AccessTools.Property(mortar.GetType(), "AttackVerb").GetValue(mortar);
@@ -1198,13 +1210,11 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
 
     private Thing InterleavedCast(Context c)
     {
-        var harmony = new Harmony("aasb.test.cross-level-fire-ce");
-        var shiftTarget = AccessTools.GetDeclaredMethods(VerbCE).FirstOrDefault(m => m.Name == "ShiftTarget" && m.GetParameters().Length == 5);
-        harmony.Patch(shiftTarget, prefix: new HarmonyMethod(typeof(CrossLevelFireCEScenario), nameof(ShiftTargetPrefix)));
         var decoyVerb = decoyShooter.equipment.PrimaryEq.PrimaryVerb;
         var probe = AccessTools.GetDeclaredMethods(VerbCE).First(m => m.Name == "TryFindCEShootLineFromTo" && m.GetParameters().Length == 3);
         interleave = () => (bool)probe.Invoke(decoyVerb, new object[] { decoyShooter.Position, new LocalTargetInfo(decoyTarget), null });
         interleaveRan = false;
+        interleaveResult = false;
         try
         {
             return Cast(c.Map, edgeShooter.equipment.PrimaryEq.PrimaryVerb, interleaveTarget, true);
@@ -1212,11 +1222,10 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
         finally
         {
             interleave = null;
-            harmony.Unpatch(shiftTarget, HarmonyPatchType.Prefix, harmony.Id);
         }
     }
 
-    private static void ShiftTargetPrefix(Verb __instance)
+    private static void ShiftTargetPrefix()
     {
         var run = interleave;
         if (run == null)

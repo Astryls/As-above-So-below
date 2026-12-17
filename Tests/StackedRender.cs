@@ -2722,6 +2722,7 @@ public sealed class StackedRender : Rwtf.Scenario
 
     HashSet<string> selectedSets;
     bool previousPauseOnLoad;
+    Action restoreShadowFarPrefix;
 
     public override void Setup(Context c)
     {
@@ -2928,6 +2929,7 @@ public sealed class StackedRender : Rwtf.Scenario
     public override void Teardown(Context c)
     {
         if (selectedSets == null) return;
+        restoreShadowFarPrefix?.Invoke();
         if (selectedSets.Contains("scenestorage")) SceneStorageProbe.Stop();
         if (selectedSets.Contains("shade-stop")) ShadeStopObserver.UnpatchAll(ShadeStopObserver.Id);
         if (selectedSets.Contains("view-setup-stop")) ViewSetupFault.Hooks.UnpatchAll(ViewSetupFault.Hooks.Id);
@@ -4542,10 +4544,20 @@ public sealed class StackedRender : Rwtf.Scenario
         bool reaches = false;
         MethodInfo sunRect = AccessTools.Method(AccessTools.TypeByName("Verse.SectionLayer_SunShadows"), "GetSunShadowsViewRect");
         int rectQueries = 0, rectWrong = 0; string lastWrong = null;
+        void ObserveShadowRect()
+        {
+            if (!ABStacked.InPassNow) return;
+            CellRect asked = ABStacked.PassRectNow.ExpandedBy(1).ClipInsideMap(m);
+            CellRect got = (CellRect)sunRect.Invoke(null, new object[] { m, asked });
+            rectQueries++;
+            if (!got.Contains(asked.CenterCell)) { rectWrong++; lastWrong = asked + " -> " + got; }
+        }
+
         // Pixels at the hour where the walls' shade reaches the opening most, through it with the rect fix and
         // with the fix taken out for one step.
         int bestHour = -1; double bestShade = 0, shadeHole = 0, shadeClear = 0, fixedHole = 0;
         MethodInfo fixPrefix = AccessTools.Method(typeof(Patch_SunShadows_ABStackedRect), "Prefix");
+        bool expectPrefix = c.Parameter("nosunpatch", "0") != "1";
         foreach (int hour in new[] { 12, 5, 6, 18, 19 })
         {
             int h = hour;
@@ -4580,18 +4592,7 @@ public sealed class StackedRender : Rwtf.Scenario
                     c.Event("shadowfar", new { hour = h, changed = n, exact, total, upHole, holeDirect, clearDirect, pass = ABStacked.PassRectNow.ToString() });
                     Check("shadowfar-h" + h + ": the opening shows the floor below as its direct view does", total > 0 && n <= total / 50, new { changed = n, exact, total });
                 },
-                pre = () =>
-                {
-                    StackedDraws.inDynamic = () =>
-                    {
-                        if (!ABStacked.InPassNow) return;
-                        // The query DrawSections makes for the sections outside the pass's area.
-                        CellRect asked = ABStacked.PassRectNow.ExpandedBy(1).ClipInsideMap(m);
-                        CellRect got = (CellRect)sunRect.Invoke(null, new object[] { m, asked });
-                        rectQueries++;
-                        if (!got.Contains(asked.CenterCell)) { rectWrong++; lastWrong = asked + " -> " + got; }
-                    };
-                },
+                pre = () => StackedDraws.inDynamic = ObserveShadowRect,
                 post = () =>
                 {
                     StackedDraws.inDynamic = null;
@@ -4613,6 +4614,19 @@ public sealed class StackedRender : Rwtf.Scenario
             {
                 Hour(bestHour < 0 ? 6 : bestHour);
                 DimOff(true);
+                rectQueries = rectWrong = 0;
+                lastWrong = null;
+                StackedDraws.inDynamic = ObserveShadowRect;
+                var prefix = Harmony.GetPatchInfo(sunRect)?.Prefixes.FirstOrDefault(p =>
+                    p.owner == HarmonyBoot.Harmony.Id && p.PatchMethod == fixPrefix);
+                if (expectPrefix)
+                    Check("shadowfar: the prefix is installed before the negative control", prefix != null);
+                if (prefix == null) return;
+                restoreShadowFarPrefix = () =>
+                {
+                    HarmonyBoot.Harmony.Patch(sunRect, prefix: new HarmonyMethod(fixPrefix, prefix.priority, prefix.before, prefix.after));
+                    restoreShadowFarPrefix = null;
+                };
                 HarmonyBoot.Harmony.Unpatch(sunRect, fixPrefix);
             },
             check = img =>
@@ -4621,16 +4635,29 @@ public sealed class StackedRender : Rwtf.Scenario
                 c.Event("shadowfar-pixels", new { bestHour, bestShade, shadeHole, shadeClear, fixedHole, noFix });
                 Check("shadowfar: through the opening the shade is as in the direct view", Math.Abs(fixedHole - shadeHole) <= 0.5,
                     new { fixedHole, shadeHole, bestShade });
-                // Reported, not checked: no vanilla sun shadow reaches past the whole sections the pass
-                // draws around what it shows (six cells), so the pixels are the same without the fix. The
-                // fix is checked by its query above.
+                Check("shadowfar: without the prefix a lower pass gets the wrong shadow rect",
+                    rectQueries > 0 && rectWrong > 0, new { rectQueries, rectWrong, lastWrong });
                 c.Event("shadowfar-nofix", new { noFix, fixedHole, same = Math.Abs(noFix - fixedHole) < 0.01 });
+            },
+        });
+        Add(new StackedStep
+        {
+            name = "shadowfar-restored", band = s0 + top, centre = Up(hole, top), size = 11f, shot = false,
+            pre = () =>
+            {
+                restoreShadowFarPrefix?.Invoke();
+                DimOff(false);
+                Hour(12);
+                rectQueries = rectWrong = 0;
+                lastWrong = null;
+                StackedDraws.inDynamic = expectPrefix ? ObserveShadowRect : null;
             },
             post = () =>
             {
-                HarmonyBoot.Harmony.Patch(sunRect, prefix: new HarmonyMethod(fixPrefix));
-                DimOff(false);
-                Hour(12);
+                StackedDraws.inDynamic = null;
+                if (expectPrefix)
+                    Check("shadowfar: the restored prefix uses the lower pass's shadow rect",
+                        rectQueries > 0 && rectWrong == 0, new { rectQueries, rectWrong, lastWrong });
             },
         });
     }
