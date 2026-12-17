@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "fa1471c2a4efdac75d0a3cebb626f066ce5e31114889535641e4450a98e9fc96",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "e48e492f66394a6a2a4ec6dcf2ef31ec78ff1653a7c5d7042f29bd96e4a66935",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -32,6 +32,7 @@
     "Source/Compat/Patch_CE_FireArc_ABBandLocalBearing.cs": "537ac58ab9b76b41222e224ea8767db6fd13eb27a2c04cd0e6f2280804998974",
     "Source/Compat/Patch_CE_HuntRange_ABBandLocal.cs": "011ac28c0ba5d3135c1e55b062a3b6e818ad949c52b62823e2618bcd9f0898b7",
     "Source/Compat/Patch_CE_ProjectileRayCast_ABCrossBand.cs": "88727b1c4de17d7de31862871e23d7729450df717dd4b391235b4fb0a9af0c9b",
+    "Source/Compat/Patch_CE_Tick_ABFloorBounds.cs": "38ffd5ae1accb383e59eb7b4d0bf7be1036fae84e7fe7d9b70ce99a87487a956",
     "Source/Compat/Patch_CE_TurretOrderAttack_ABBandLocalRange.cs": "3c9c10f3b9b7c5956b4649458bac01b978895c37f59972fd5b5bbaf9f3fddf01",
     "Source/Compat/Patch_CommonSense_ABHaulOverBillDistance.cs": "6fadab0f2a4c70fe2bbe8182d2c0abf7512c78b3c8e451ff6ef7fbdd5bfa7803",
     "Source/Compat/Patch_DesignationManager_ABCaptureArea.cs": "375c69d0ba274cb6be06bd83c5aacf2fefd277e6b5ab97508c2528660d2e235b",
@@ -105,7 +106,7 @@
     "Source/V2/ABBandWander.cs": "33442e8d304f568e5fe2974ca7fb52eeeb89e1650cefd2b9025d1ec923e602ed",
     "Source/V2/ABBandWeather.cs": "d0787e43432f30a9a9f8b7d64fe82ce6c3186919217da7d98de80443d0cee767",
     "Source/V2/ABBandedGeneration.cs": "29acd7aabb098e94f6ce6ae55f3c615ef89ed8096291623fcd6431a8414d893b",
-    "Source/V2/ABBands.cs": "7a13b5b6594b8a9a7ab74c86791e4ca05dcab74d582a8fb530fc68c21bedd375",
+    "Source/V2/ABBands.cs": "39c00a2b1f3aacef59b67d276579551b4cfa705adab37d92349567d66c95e9cb",
     "Source/V2/ABBasementBiomeDef.cs": "add0279b18b3a5c34c0b50e988195b0e208475522d153851858ccf7757b87f85",
     "Source/V2/ABBeamRay.cs": "72ec59785562275f31511cacaaf83f2e01151fac96da8794d3970a31b138516e",
     "Source/V2/ABBeamShot.cs": "163e5266ae68f09819029a96bdfe73326b96e0ef8a75c1cdf75e26f4982b5d7c",
@@ -130,7 +131,7 @@
     "Source/V2/ABCombatPosition.cs": "0599fe4000d31928457e45b7d860e973e0a0dcacea49657e090fe5018dde400c",
     "Source/V2/ABCombatRelay.cs": "6e74a830c6d911d803c7be4280af9f3e5ed6bad69501f2f10b78c5245f6d987a",
     "Source/V2/ABCombatTargeting.cs": "0621cd4aa46b4114df635eeef66fea0095ded7da892ef5af1cf5a4350b099893",
-    "Source/V2/ABCombatV2.cs": "dcd40deda9589c0aec22fb654ac35b242272a547cd0ed9ac7951c922a3dde1d3",
+    "Source/V2/ABCombatV2.cs": "8ca4602659b917e25d05ca0e933caa7e6a7b168bf944c2c99986f59581520c6a",
     "Source/V2/ABDesignatorClamp.cs": "72fc1422e39d6a99d4b111cc9007ec6d5d8abbb2aa13c5d40540473a0038e571",
     "Source/V2/ABDevTools.V2.cs": "ef2be327c5d4dcfe2b1dcc9723cc76ab329f4d59f8435fc2d922ca6eae4c782d",
     "Source/V2/ABDevTools.V2Biome.cs": "08b92c92ce167f2397968bb2614212f31425602bcfb13ca0fa9d8cb3ded90c78",
