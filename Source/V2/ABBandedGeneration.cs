@@ -18,14 +18,17 @@ namespace AsAboveSoBelow
         /// <summary>When on, newly generated player colony maps are banded.</summary>
         public static bool Enabled = true;
 
-        /// <summary>Bands per column, from the player's level plan. 3 (one below, one
-        /// above) is the default; 1 means an ordinary unbanded map. Was a const until the
-        /// level plan made it a per-colony choice - every consumer already looped on
-        /// `bands.bandCount`, so this const was the only thing pinning it to 3.</summary>
-        public static int BandCount => ABMapSizeLimit.BandCount;
+        /// <summary>Configured floor count, including the surface.</summary>
+        public static int BandCount => BandCountFor(PlanetTile.Invalid);
 
-        /// <summary>Index of the surface band = however many levels sit below it.</summary>
-        public static int SurfaceBand => ABMapSizeLimit.SurfaceBand;
+        /// <summary>Surface index for a ground colony.</summary>
+        public static int SurfaceBand => ABFloorPlan.CountsFor(PlanetTile.Invalid).below;
+
+        private static int BandCountFor(PlanetTile tile)
+        {
+            var (above, below) = ABFloorPlan.CountsFor(tile);
+            return above + below + 1;
+        }
     }
 
     /// <summary>The band layout of a colony map: the per-level size and how the levels
@@ -144,8 +147,8 @@ namespace AsAboveSoBelow
                 surface = new CellRect(0, previewed.SurfaceMinZ, previewed.width, previewed.bandHeight);
                 return true;
             }
-            int num = ABMapSizeLimit.BandCountFor(map.Tile);
-            int num2 = ABMapSizeLimit.SurfaceBandFor(map.Tile);
+            var (above, num2) = ABFloorPlan.CountsFor(map.Tile);
+            int num = above + num2 + 1;
             bool flag = inferLoggedFor != map;
             if (flag)
             {
@@ -184,18 +187,12 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        /// <summary>
-        /// The layout <see cref="Patch_MapGenerator_GenerateMap"/> gives a colony map that
-        /// is asked for at <paramref name="x"/> by <paramref name="z"/> on this tile. Each axis
-        /// is clamped to the level plan on its own, and the levels are <paramref name="z"/>
-        /// rows tall. Map Preview uses this too, so its preview has the same shape.
-        /// </summary>
+        /// <summary>Uses the requested dimensions for each floor. Preview and generation
+        /// share this plan so they use the same height and surface offset.</summary>
         internal static ABBandPlan PlanLayout(PlanetTile tile, int x, int z)
         {
-            int bandCount = tile.Valid ? ABMapSizeLimit.BandCountFor(tile) : ABMapSizeLimit.BandCount;
-            int surfaceBand = tile.Valid ? ABMapSizeLimit.SurfaceBandFor(tile) : ABMapSizeLimit.SurfaceBand;
-            return new ABBandPlan(ABMapSizeLimit.Clamp(x, bandCount), ABMapSizeLimit.Clamp(z, bandCount),
-                bandCount, surfaceBand);
+            var (above, below) = ABFloorPlan.CountsFor(tile);
+            return new ABBandPlan(x, z, above + below + 1, below);
         }
 
         private static bool ShouldBand(MapParent parent, bool isPocketMap)
@@ -221,63 +218,21 @@ namespace AsAboveSoBelow
                     if (ShouldBand(parent, isPocketMap))
                     {
                         ABBandPlan layout = PlanLayout(parent.Tile, mapSize.x, mapSize.z);
-                        int num = layout.bandHeight;
-                        int num2 = layout.width;
-                        if (num != mapSize.z || num2 != mapSize.x)
+                        if (!layout.Banded)
                         {
-                            ABLog.Dev("V2: clamped colony map from " + mapSize.x + "x" + mapSize.z + " to " + num2 + "x" + num + " (unclamp in mod settings).");
-                            mapSize = new IntVec3(num2, mapSize.y, num);
-                        }
-
-                        int num3 = layout.bandCount;
-                        int surfaceBand = layout.surfaceBand;
-                        if (num3 <= 1)
-                        {
-                            ABLog.Dev("V2: level plan is a single level - generating an ordinary map.");
+                            ABLog.Dev("V2: generating an ordinary single-floor map.");
                             return;
                         }
 
-                        int z = mapSize.z;
                         pending = new PendingLayout
                         {
-                            bandCount = num3,
-                            bandHeight = z,
-                            surfaceBand = surfaceBand
+                            bandCount = layout.bandCount,
+                            bandHeight = layout.bandHeight,
+                            surfaceBand = layout.surfaceBand
                         };
-                        int num4 = ABBandMap.SlotFor(z);
-                        mapSize = new IntVec3(mapSize.x, mapSize.y, num3 * num4);
-                        string[] array = new string[14]
-                        {
-                            "V2: banding new colony map -> ",
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null
-                        };
-                        IntVec3 intVec = mapSize;
-                        array[1] = intVec.ToString();
-                        array[2] = " (";
-                        array[3] = num3.ToString();
-                        array[4] = " bands of ";
-                        array[5] = z.ToString();
-                        array[6] = " + ";
-                        array[7] = (num4 - z).ToString();
-                        array[8] = " gutter, slot ";
-                        array[9] = num4.ToString();
-                        array[10] = ", surface band ";
-                        array[11] = surfaceBand.ToString();
-                        array[12] = (ABOrbitRules.IsSpaceTile(parent.Tile) ? ", orbit: no basement" : "");
-                        array[13] = ").";
-                        ABLog.Dev(string.Concat(array));
+                        mapSize = new IntVec3(layout.width, mapSize.y, layout.StackedZ);
+                        ABLog.Dev($"V2: banding new colony map -> {mapSize} ({layout.bandCount} floors of "
+                            + $"{layout.bandHeight} rows, slot {layout.Slot}, surface band {layout.surfaceBand}).");
                     }
                 }
                 catch (Exception ex)

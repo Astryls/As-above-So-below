@@ -69,21 +69,23 @@ namespace AsAboveSoBelow
 
         private const float RerollHeaderStrip = 70f;
 
-        /// <summary>Starting height for Map Preview's size cap, which is 500 by default.
-        ///
-        /// <c>DetermineMapSize</c> clamps to <c>MaxMapSize</c> after the size transforms, and
-        /// the preview window builds its widget texture at <c>MaxMapSize</c>. 1024 covers
-        /// every plan inside the cell budget (the tallest is 7 x 128 = 896 rows). With the
-        /// budget lifted a stack can be any height, so <see cref="RaiseMaxMapSize"/> and
-        /// <see cref="PrepareWindow"/> grow the cap and the texture when a taller one is
-        /// asked for.</summary>
-        private const int MaxStackedZ = 1024;
+        // Initial texture height. Larger previews grow the texture when requested.
+        private const int InitialTextureHeight = 1024;
 
         private static bool resolved;
 
         private static Type sizeUtilType;
 
         private static MethodInfo determineMapSize;
+
+        private static Action refreshPreview;
+
+        internal static void RefreshFloorPlan()
+        {
+            // Map Preview refreshes on a size change. Moving a floor across the surface
+            // changes the crop even if the total height of the stack stays the same.
+            refreshPreview?.Invoke();
+        }
 
         private static MethodInfo texCoordsGetter;
 
@@ -238,6 +240,16 @@ namespace AsAboveSoBelow
             }
 
             Step("DetermineMapSize", () => determineMapSize = FindDetermineMapSize());
+            Step("RefreshPreview", () =>
+            {
+                Type manager = AccessTools.TypeByName("MapPreview.WorldInterfaceManager");
+                if (manager != null)
+                {
+                    MethodInfo refresh = AccessTools.Method(manager, "RefreshPreview", Type.EmptyTypes);
+                    if (refresh != null)
+                        refreshPreview = (Action)Delegate.CreateDelegate(typeof(Action), refresh, false);
+                }
+            });
 
             Step("MapPreviewResult", () =>
             {
@@ -387,19 +399,13 @@ namespace AsAboveSoBelow
             return best;
         }
 
-        /// <summary>
-        /// The no-Harmony half, using their own public integration points.
-        ///
-        /// The preview window's widget is a field initialiser, so its texture is built at
-        /// whatever MaxMapSize is when the window is constructed. Raising the cap at startup
-        /// means that texture already fits every plan inside the cell budget.
-        /// </summary>
+        // Map Preview sizes new window textures from its cap. Larger requests grow it on demand.
         private static void RaiseSizeCaps()
         {
             maxMapSizeField = AccessTools.Field(sizeUtilType, "MaxMapSize");
             if (maxMapSizeField != null && maxMapSizeField.GetValue(null) is IntVec2 max)
             {
-                RaiseMaxMapSize(new IntVec2(max.x, MaxStackedZ));
+                RaiseMaxMapSize(new IntVec2(max.x, InitialTextureHeight));
                 startupCap = (IntVec2)maxMapSizeField.GetValue(null);
             }
 
@@ -668,20 +674,9 @@ namespace AsAboveSoBelow
         {
             try
             {
-                // ⚠ TEMPORARY DIAGNOSTIC (w18). Everything upstream of this method checks
-                // out on paper, so the only unanswered question is whether the transform is
-                // REACHED and what it decides. Behind verboseLogging like every other compat
-                // line, i.e. off for players.
-                bool inflate = ShouldInflateForTile(world, tile);
-                bool already = AlreadyStacked(size);
-                if (!inflate || already)
-                {
-                    ABLog.Dev("Map Preview transform CALLED: in=" + size.x + "x" + size.z
-                        + " banding=" + Banding + " bands=" + ABV2.BandCount
-                        + " inflate=" + inflate + " alreadyStacked=" + already
-                        + " -> UNCHANGED");
+                if (!ShouldInflateForTile(world, tile))
                     return size;
-                }
+
                 IntVec2 stacked = Stacked(tile, size.x, size.z);
                 // Their clamp runs straight after the transforms. Only raise the cap when an
                 // open window's texture can be grown to match: a window's texture may be
@@ -766,13 +761,6 @@ namespace AsAboveSoBelow
         {
             ABBandPlan layout = previewLayout;
             return Banding && layout != null && layout.IsStack(x, z) ? layout : null;
-        }
-
-        /// <summary>Is this size already the stack we last produced? Stops a size that has
-        /// been through our transform once from being stacked again.</summary>
-        private static bool AlreadyStacked(IntVec2 size)
-        {
-            return PreviewLayoutFor(size.x, size.z) != null;
         }
 
         /// <summary>Only PLAYER COLONY maps are banded, mirroring

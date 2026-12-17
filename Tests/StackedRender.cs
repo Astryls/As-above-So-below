@@ -70,7 +70,7 @@ using Verse.AI.Group;
 //             the band curtain or an image quad.
 //   shadows   Sun shadows on a lower floor seen through an opening match its direct view at 07, 12 and 17 h,
 //             with walls just outside the opening as casters.
-//   sunseam   Run alone at width 192 and 1280x800 with unclamp=1. Compare both caster bands
+//   sunseam   Run alone at width 192 and 1280x800. Compare both caster bands
 //             across the seam at local 07 and 12 h. Run with keep=0 and wideGutter=1 as controls.
 //   switch    (Odyssey) Torrential rain, then a settings save: the lower floor still shows.
 //   life      Images are released with no opening in view, in planet view, on another map and when the
@@ -97,7 +97,7 @@ using Verse.AI.Group;
 //             lower floors are kept again.
 //   uiseam    Designations on the floor below's top playable row (a hauled chunk, floor paint, building paint),
 //             which vanilla's view rect grown by 3 cells reaches across the 2-row gutter: not drawn past +1's
-//             south edge at close zoom, nor (when the whole band fits on screen, e.g. width=110 unclamp=1)
+//             south edge at close zoom, nor (when the whole band fits on screen, e.g. width=110)
 //             through an opening over that row; shown when floor 0 is viewed.
 //   glow      Campfires (day and night), sun lamps (day) and standing lamps (night) below an opening are as
 //             bright through it as directly.
@@ -201,22 +201,20 @@ public sealed class StackedFixture : FixtureProvider
     public override void Setup(Context c)
     {
         var settings = ABMod.Settings;
-        // Bands smaller than the map size chooser allows (uiseam's small band).
-        if (c.Parameter("unclamp", "0") == "1") settings.unclampMapSize = true;
-        bool old = settings.multiLevel;
-        settings.multiLevel = false;
+        var old = (settings.upperLevels, settings.lowerLevels);
+        settings.upperLevels = settings.lowerLevels = 0;
         try
         {
             new MapRecipe { Size = 75, Seed = 65000, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
         }
         finally
         {
-            settings.multiLevel = old;
+            (settings.upperLevels, settings.lowerLevels) = old;
         }
         Map placeholder = c.Map;
-        settings.multiLevel = true;
         settings.upperLevels = Upper(c);
         settings.lowerLevels = Lower(c);
+        settings.allowMoreFloors = settings.upperLevels + settings.lowerLevels + 1 > 7;
         var biome = c.Def<BiomeDef>(c.Parameter("biome", "TemperateForest"));
         var wanted = (Hilliness)Enum.Parse(typeof(Hilliness), c.Parameter("hilliness", "Mountainous"));
         int tile = int.Parse(c.Parameter("tile", "-1"));

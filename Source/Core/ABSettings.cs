@@ -28,21 +28,6 @@ namespace AsAboveSoBelow
 
         // ---- performance ---------------------------------------------------
 
-        /// <summary>Lift the total-cell budget on colony maps. See ABMapSizeLimit for why
-        /// the budget exists: a banded map is every level plus gutters tall, and the
-        /// pathfinder allocates and CLEARS map-sized arrays per request, so the stacked
-        /// total is what it pays. (⚠ The old wording here said "the path grid is an
-        /// IJobParallelFor over EVERY cell, on a hot per-request path". That is wrong on
-        /// the second half and sent optimisation work to the wrong place twice: PathGridJob
-        /// is deduped per variant per tick. The genuinely per-request map-sized cost is
-        /// calcGrid.Clear() inside PathFinderJob.)
-        ///
-        /// ONLY EVER SET TRUE THROUGH THE CONFIRMATION DIALOG. The checkbox writes to a
-        /// local, so the state itself encodes "the player read the warning and accepted it"
-        /// and no separate acknowledgement flag is needed. Turning it back OFF is immediate -
-        /// there is never a reason to make returning to a supported configuration harder.</summary>
-        public bool unclampMapSize;
-
         /// <summary>Multiplier on the A* heuristic for pawns on a banded map. 1.0 is vanilla
         /// accuracy; higher searches greedily, expanding far fewer cells for a path that may
         /// be slightly longer. See ABPathBandScope for the heuristic policy.</summary>
@@ -128,26 +113,9 @@ namespace AsAboveSoBelow
         // persists as the default for the next colony. The GENERATED layout is scribed on
         // ABBandMap, so an existing save never depends on these.
 
-        /// <summary>
-        /// The master switch for the whole level plan, toggled by the "Enable multiple
-        /// levels" checkbox on the advanced-config screen.
-        ///
-        /// ⚠ IT IS NOT THE SAME THING AS upperLevels = lowerLevels = 0, even though both
-        /// end at BandCount 1. Zeroing the spinners DESTROYS the player's level plan; this
-        /// suspends it, so re-checking the box restores whatever they had chosen. It also
-        /// switches off <c>ABMapSizeLimit.Active</c>, which is what hands the map-size
-        /// radio buttons back to vanilla - a single-level colony has no stacked cell cost
-        /// to budget, so there is nothing left for us to lock.
-        /// </summary>
-        public bool multiLevel = true;
-
-        /// <summary>Levels above the surface (0-3). Read through
-        /// <c>ABMapSizeLimit.UpperLevels</c>, which returns 0 while multiLevel is off -
-        /// this field is the stored plan, not the effective one.</summary>
         public int upperLevels = 1;
-
-        /// <summary>Levels below the surface (0-3). See upperLevels.</summary>
         public int lowerLevels = 1;
+        public bool allowMoreFloors;
 
         // ---- camera ---------------------------------------------------------
         //
@@ -332,11 +300,19 @@ namespace AsAboveSoBelow
         {
             base.ExposeData();
             Scribe_Values.Look(ref verboseLogging, "verboseLogging", false);
-            Scribe_Values.Look(ref unclampMapSize, "unclampMapSize", false);
             Scribe_Values.Look(ref pathHeuristic, "pathHeuristic", 1f);
-            Scribe_Values.Look(ref multiLevel, "multiLevel", true);
             Scribe_Values.Look(ref upperLevels, "upperLevels", 1);
             Scribe_Values.Look(ref lowerLevels, "lowerLevels", 1);
+            Scribe_Values.Look(ref allowMoreFloors, "allowMoreFloors", false);
+            if (Scribe.mode == LoadSaveMode.LoadingVars)
+            {
+                bool legacyEnabled = true;
+                Scribe_Values.Look(ref legacyEnabled, "multiLevel", true);
+                if (!legacyEnabled)
+                    upperLevels = lowerLevels = 0;
+
+                (upperLevels, lowerLevels) = ABFloorPlan.Normalize(upperLevels, lowerLevels, allowMoreFloors);
+            }
             Scribe_Values.Look(ref naturalPeaks, "naturalPeaks", true);
             Scribe_Values.Look(ref skyBiomeInherit, "skyBiomeInherit", true);
             Scribe_Values.Look(ref peakSoilFraction, "peakSoilFraction", 0.15f);
@@ -509,83 +485,13 @@ namespace AsAboveSoBelow
 
         // ---- performance tab -------------------------------------------------
 
-        /// <summary>
-        /// The cap, and the one place this mod tells a player it will not help them.
-        ///
-        /// The budget is deliberately NOT a slider. A number a player can nudge invites
-        /// nudging, and every nudge lands them a little further into a configuration that
-        /// cannot be supported without ever showing them a warning. One locked value and one
-        /// gated escape hatch means anyone running an unsupported map made an explicit,
-        /// dated decision to do so.
-        /// </summary>
         private void DoPerformance(Listing_Standard list)
         {
             Text.Font = GameFont.Medium;
             list.Label("AB_TabPerformance".Translate());
             Text.Font = GameFont.Small;
 
-            string budget = ABMapSizeLimit.CellBudget.ToString("N0");
-
-            if (unclampMapSize)
-            {
-                Color old = GUI.color;
-                GUI.color = WarnRed;
-                Text.Font = GameFont.Medium;
-                list.Label("AB_UnclampBannerTitle".Translate());
-                Text.Font = GameFont.Small;
-                list.Label("AB_UnclampMapSizeWarning".Translate());
-                GUI.color = old;
-                list.Gap(6f);
-            }
-
-            // The checkbox writes to a LOCAL. unclampMapSize itself only ever becomes true
-            // inside the confirmation callback, so the tick cannot latch on a misclick and
-            // the stored value always means "warning read and accepted".
-            bool want = unclampMapSize;
-            list.CheckboxLabeled("AB_UnclampMapSize".Translate(budget), ref want,
-                "AB_UnclampMapSizeTip".Translate(budget));
-            if (want != unclampMapSize)
-            {
-                if (want)
-                {
-                    Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation(
-                        "AB_UnclampConfirm".Translate(budget),
-                        delegate
-                        {
-                            unclampMapSize = true;
-                            Write();
-                        },
-                        destructive: true,
-                        "AB_UnclampConfirmTitle".Translate()));
-                }
-                else
-                {
-                    // Going back to a supported configuration is never gated.
-                    unclampMapSize = false;
-                    Write();
-                }
-            }
-
-            list.Gap(8f);
-            // ⚠ Reports the STORED plan and its band count, not ABMapSizeLimit.BandCount:
-            // with the level plan suspended that property returns 1, and this line would
-            // then read "1 above, 1 below (1 levels)", which is nonsense.
-            list.Label("AB_LevelsDefault".Translate(upperLevels, lowerLevels,
-                upperLevels + lowerLevels + 1));
-            if (!multiLevel)
-            {
-                Color off = GUI.color;
-                GUI.color = NoteDim;
-                list.Label("AB_LevelsSuspendedNote".Translate());
-                GUI.color = off;
-            }
-
             Color dim = GUI.color;
-            GUI.color = NoteDim;
-            list.Label("AB_BudgetExplain".Translate(budget));
-            GUI.color = dim;
-
-            list.Gap(12f);
             list.Label("AB_PathHeadingLabel".Translate());
             list.Label("AB_PathHeuristicAmount".Translate(
                 Mathf.Approximately(pathHeuristic, 1f)

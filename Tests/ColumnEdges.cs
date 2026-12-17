@@ -60,15 +60,15 @@ public sealed class ColumnEdgesFixture : FixtureProvider
     public override void Setup(Context c)
     {
         var settings = ABMod.Settings;
-        var previous = settings.multiLevel;
-        settings.multiLevel = false;
+        var previous = (settings.upperLevels, settings.lowerLevels);
+        settings.upperLevels = settings.lowerLevels = 0;
         try
         {
             new MapRecipe { Size = 64 * Floors, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
         }
         finally
         {
-            settings.multiLevel = previous;
+            (settings.upperLevels, settings.lowerLevels) = previous;
         }
         c.ConfigureEnvironment(new EnvironmentPolicy
         {

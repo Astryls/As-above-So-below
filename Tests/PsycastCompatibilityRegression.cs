@@ -62,12 +62,12 @@ namespace AsAboveSoBelow.Tests
                 parent.SetFaction(Faction.OfPlayer);
                 Find.WorldObjects.Add(parent);
                 var settings = ABMod.Settings;
-                bool multiLevel = settings.multiLevel;
+                var floorPlan = (settings.upperLevels, settings.lowerLevels);
                 try
                 {
-                    settings.multiLevel = false;
+                    settings.upperLevels = settings.lowerLevels = 0;
                     Map foreignMap = MapGenerator.GenerateMap(map.Size, parent, parent.MapGeneratorDef);
-                    settings.multiLevel = multiLevel;
+                    (settings.upperLevels, settings.lowerLevels) = floorPlan;
                     var foreignThing = ThingMaker.MakeThing(ThingDefOf.Steel);
                     GenSpawn.Spawn(foreignThing, lower, foreignMap);
                     c.Check("foreign thing uses the lower coordinate on a different map",
@@ -85,7 +85,7 @@ namespace AsAboveSoBelow.Tests
                 }
                 finally
                 {
-                    settings.multiLevel = multiLevel;
+                    (settings.upperLevels, settings.lowerLevels) = floorPlan;
                     if (parent.HasMap)
                     {
                         foreach (var pawn in parent.Map.mapPawns.AllPawnsSpawned.ToArray())
