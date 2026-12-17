@@ -31,10 +31,29 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
     }
 
     private static readonly MethodInfo CloneProperties = AccessTools.Method(typeof(object), "MemberwiseClone");
-    private static MethodInfo spawnBeam, impact;
-    private static FieldInfo destination, lastPosition, landed;
+    private static MethodInfo spawnBeam, impact, suppression, pawnsNearSegment, pawnsInRange, applySuppression;
+    private static FieldInfo destination, lastPosition, landed, suppressionFactor, airborneSuppressionFactor;
     private static PropertyInfo exactPosition;
     private static bool terminalSeam;
+
+    /// <summary>True when CE's sample loop carries the cross-floor hooks. Otherwise lasers
+    /// fall back to the older single-leg clip.</summary>
+    internal static bool integrated;
+
+    [ThreadStatic]
+    private static ABCERayPath active;
+    [ThreadStatic]
+    private static ABCERayPath spare;
+    [ThreadStatic]
+    private static Vector3 stashedEnd;
+    [ThreadStatic]
+    private static HashSet<Pawn> suppressed;
+
+    internal struct State
+    {
+        public FloorImpact legacy;
+        public ABCERayPath path;
+    }
 
     internal struct FloorImpact
     {
@@ -58,6 +77,22 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
         {
             spawnBeam = AccessTools.Method(laser, "SpawnBeam", new[] { typeof(Vector3), typeof(Vector3) });
             impact = AccessTools.Method(laser, "Impact", new[] { typeof(Thing), typeof(Vector3) });
+            ABCEBeamSegments.Resolve(projectile, AccessTools.TypeByName("CombatExtended.Lasers.LaserBeamDefCE"));
+        }
+        suppression = AccessTools.Method(projectile, "RayCastSuppression", new[] { typeof(IntVec3), typeof(IntVec3), typeof(Map) });
+        applySuppression = AccessTools.Method(projectile, "ApplySuppression", new[] { typeof(Pawn), typeof(float) });
+        Type closest = AccessTools.TypeByName("CombatExtended.Utilities.GenClosest");
+        if (closest != null)
+        {
+            pawnsNearSegment = AccessTools.Method(closest, "PawnsNearSegment",
+                new[] { typeof(IntVec3), typeof(IntVec3), typeof(Map), typeof(float), typeof(bool), typeof(bool) });
+            pawnsInRange = AccessTools.Method(closest, "PawnsInRange", new[] { typeof(IntVec3), typeof(Map), typeof(float) });
+        }
+        Type props = AccessTools.TypeByName("CombatExtended.ProjectilePropertiesCE");
+        if (props != null)
+        {
+            suppressionFactor = AccessTools.Field(props, "suppressionFactor");
+            airborneSuppressionFactor = AccessTools.Field(props, "airborneSuppressionFactor");
         }
         destination = AccessTools.Field(projectile, "Destination");
         lastPosition = AccessTools.Field(projectile, "LastPos");
@@ -66,13 +101,30 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
         return true;
     }
 
-    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> input)
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> input, ILGenerator generator)
     {
         var code = new List<CodeInstruction>(ABCEForwardLeanBounds.ReplaceBoundsReads(input));
+        integrated = false;
+        terminalSeam = false;
         if (spawnBeam == null || impact == null || destination?.FieldType != typeof(Vector2)
             || lastPosition?.FieldType != typeof(Vector3) || landed?.FieldType != typeof(bool)
             || exactPosition?.PropertyType != typeof(Vector3) || !exactPosition.CanWrite)
             return code;
+
+        try
+        {
+            List<CodeInstruction> hooked = Integrate(code, generator);
+            if (hooked != null)
+            {
+                integrated = true;
+                return hooked;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Warning(ABLog.Tag + " CE ray loop hooks not applied: " + e.Message);
+        }
+        Log.Warning(ABLog.Tag + " CE's laser RayCast changed shape; cross-floor lasers use the single-floor clip.");
 
         MethodInfo destroy = AccessTools.Method(typeof(Thing), nameof(Thing.Destroy), new[] { typeof(DestroyMode) });
         int draw = code.FindLastIndex(i => i.Calls(spawnBeam));
@@ -86,6 +138,212 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
             code[finish].operand = AccessTools.Method(typeof(Patch_CE_ProjectileRayCast_ABCrossBand), nameof(FinishMiss));
         }
         return code;
+    }
+
+    private static MethodInfo Hook(string name) => AccessTools.Method(typeof(Patch_CE_ProjectileRayCast_ABCrossBand), name);
+
+    /// <summary>Hooks CE's sample loop, or returns null if its shape is not the one these
+    /// hooks were written against. Every call keeps its place, so other patches on the
+    /// loop (VMF reads the sampled cell after ThingsListAtFast) still find their anchors.</summary>
+    private static List<CodeInstruction> Integrate(List<CodeInstruction> source, ILGenerator generator)
+    {
+        if (suppression == null || pawnsNearSegment == null || pawnsInRange == null || applySuppression == null
+            || suppressionFactor?.FieldType != typeof(float) || airborneSuppressionFactor?.FieldType != typeof(float))
+            return null;
+        var code = new List<CodeInstruction>(source);
+        MethodInfo getPoint = AccessTools.Method(typeof(Ray), nameof(Ray.GetPoint), new[] { typeof(float) });
+        MethodInfo intersect = AccessTools.Method(typeof(Bounds), nameof(Bounds.IntersectRay),
+            new[] { typeof(Ray), typeof(float).MakeByRefType() });
+        MethodInfo leanBounds = AccessTools.Method(typeof(ABCEForwardLeanBounds), nameof(ABCEForwardLeanBounds.BoundsFor));
+        MethodInfo destroy = AccessTools.Method(typeof(Thing), nameof(Thing.Destroy), new[] { typeof(DestroyMode) });
+
+        List<int> Find(MethodInfo m)
+        {
+            var found = new List<int>();
+            for (int i = 0; i < code.Count; i++)
+                if (code[i].Calls(m))
+                    found.Add(i);
+            return found;
+        }
+
+        List<int> points = Find(getPoint), intersects = Find(intersect), bounds = Find(leanBounds),
+            beams = Find(spawnBeam), suppressions = Find(suppression), impacts = Find(impact), destroys = Find(destroy);
+        if (points.Count != 3 || intersects.Count != 1 || bounds.Count < 1 || beams.Count != 3
+            || suppressions.Count != 3 || impacts.Count != 2 || destroys.Count != 1)
+            return null;
+        int last = beams[2];
+        if (last < 3 || !code[last - 1].IsLdloc() || !code[last - 2].IsLdloc() || !code[last - 3].IsLdloc()
+            || destroys[0] < last || intersects[0] < points[1] || points[0] > points[1])
+            return null;
+        int end = code[last - 1].LocalIndex();
+
+        // Samples in the loop (not the barrel point) and the ray-box test.
+        code[points[1]] = new CodeInstruction(OpCodes.Call, Hook(nameof(Sample))).MoveLabelsFrom(code[points[1]]).MoveBlocksFrom(code[points[1]]);
+        code[points[2]] = new CodeInstruction(OpCodes.Call, Hook(nameof(Sample))).MoveLabelsFrom(code[points[2]]).MoveBlocksFrom(code[points[2]]);
+        code[intersects[0]] = new CodeInstruction(OpCodes.Call, Hook(nameof(Intersect))).MoveLabelsFrom(code[intersects[0]]).MoveBlocksFrom(code[intersects[0]]);
+        foreach (int i in bounds)
+            code[i].operand = Hook(nameof(RayBounds));
+        code[destroys[0]] = new CodeInstruction(OpCodes.Call, Hook(nameof(FinishPath))).MoveLabelsFrom(code[destroys[0]]).MoveBlocksFrom(code[destroys[0]]);
+
+        // Insert from the back so earlier indices stay valid.
+        var inserts = new List<(int at, CodeInstruction[] code, bool takeLabels)>();
+        foreach (int i in beams)
+            inserts.Add((i, new[]
+            {
+                new CodeInstruction(OpCodes.Call, Hook(nameof(StashEnd))),
+                new CodeInstruction(OpCodes.Call, Hook(nameof(BeamStart))),
+                new CodeInstruction(OpCodes.Call, Hook(nameof(StashedEnd)))
+            }, false));
+        foreach (int i in impacts)
+            inserts.Add((i, new[] { new CodeInstruction(OpCodes.Call, Hook(nameof(ImpactMuzzle))) }, false));
+        inserts.Add((last - 3, new[]
+        {
+            CodeInstruction.LoadLocal(end),
+            new CodeInstruction(OpCodes.Ldarg_0),
+            new CodeInstruction(OpCodes.Ldfld, landed),
+            new CodeInstruction(OpCodes.Call, Hook(nameof(LoopEnd))),
+            CodeInstruction.StoreLocal(end)
+        }, true));
+        foreach (int i in suppressions)
+        {
+            Label native = generator.DefineLabel(), done = generator.DefineLabel();
+            if (i + 1 >= code.Count)
+                return null;
+            code[i + 1].labels.Add(done);
+            code[i].labels.Add(native);
+            inserts.Add((i, new[]
+            {
+                new CodeInstruction(OpCodes.Call, Hook(nameof(NativeSuppression))),
+                new CodeInstruction(OpCodes.Brtrue, native),
+                new CodeInstruction(OpCodes.Call, Hook(nameof(SuppressPath))),
+                new CodeInstruction(OpCodes.Br, done)
+            }, false));
+        }
+        inserts.Sort((a, b) => b.at.CompareTo(a.at));
+        foreach (var (at, add, takeLabels) in inserts)
+        {
+            if (takeLabels)
+            {
+                add[0].MoveLabelsFrom(code[at]);
+            }
+            code.InsertRange(at, add);
+        }
+        return code;
+    }
+
+    private static Vector3 Sample(ref Ray ray, float distance)
+    {
+        ABCERayPath path = active;
+        return path == null ? ray.GetPoint(distance) : path.Sample(ray.GetPoint(distance), distance);
+    }
+
+    private static Bounds RayBounds(Thing thing, Thing projectile)
+    {
+        ABCERayPath path = active;
+        if (path != null)
+            path.current = thing;
+        return ABCEForwardLeanBounds.BoundsFor(thing, projectile);
+    }
+
+    private static bool Intersect(ref Bounds bounds, Ray ray, ref float distance)
+    {
+        ABCERayPath path = active;
+        return path == null ? bounds.IntersectRay(ray, out distance) : path.Intersect(bounds, ref distance);
+    }
+
+    private static Vector3 LoopEnd(Vector3 end, bool landedNow)
+    {
+        ABCERayPath path = active;
+        return path == null ? end : path.LoopEnd(end, landedNow);
+    }
+
+    private static void StashEnd(Vector3 end) => stashedEnd = end;
+
+    private static Vector3 StashedEnd() => stashedEnd;
+
+    private static Vector3 BeamStart(Vector3 muzzle)
+    {
+        ABCERayPath path = active;
+        return path == null ? muzzle : path.VisualStart(muzzle, stashedEnd);
+    }
+
+    private static Vector3 ImpactMuzzle(Vector3 muzzle)
+    {
+        ABCERayPath path = active;
+        return path == null ? muzzle : path.ImpactMuzzle(muzzle);
+    }
+
+    private static bool NativeSuppression() => active == null;
+
+    /// <summary>CE's ray suppression along every floor the ray traversed: CE's own segment
+    /// query on each floor's segment, keeping pawns on that floor, each suppressed once. Only
+    /// the real muzzle gets CE's three-cell exemption.</summary>
+    private static void SuppressPath(Thing beam, IntVec3 muzzleCell, IntVec3 end, Map map)
+    {
+        ABCERayPath path = active;
+        try
+        {
+            object props = beam.def.projectile;
+            if (path == null || !(suppressionFactor.DeclaringType.IsInstanceOfType(props))
+                || (float)suppressionFactor.GetValue(props) <= 0f || (float)airborneSuppressionFactor.GetValue(props) <= 0f)
+                return;
+            map ??= beam.Map;
+            int last = path.lastSpan;
+            int first = Math.Min(path.muzzleSpan, last);
+            IntVec3 muzzle = (path.muzzle + path.OffsetOf(path.muzzleSpan)).ToIntVec3();
+            if (first == last && muzzle == end)
+                return;
+            ABBandMap bands = ABBands.CompOf(map);
+            HashSet<Pawn> done = suppressed ??= new HashSet<Pawn>();
+            done.Clear();
+            var args = new object[2];
+            for (int span = first; span <= last; span++)
+            {
+                IntVec3 from = span == path.muzzleSpan ? muzzle : path.CellAt(span, exit: false);
+                IntVec3 to = span == last ? end : path.CellAt(span, exit: true);
+                if (from == to && span != last)
+                    continue;
+                int floor = path.BandOfSpan(span);
+                if (span == path.muzzleSpan)
+                {
+                    foreach (Pawn near in (IEnumerable<Pawn>)pawnsInRange.Invoke(null, new object[] { muzzle, map, 3f }))
+                        done.Add(near);
+                }
+                var nearSegment = (IEnumerable<Thing>)pawnsNearSegment.Invoke(null, new object[] { from, to, map, 3f, false, true });
+                foreach (Thing thing in nearSegment)
+                {
+                    if (!(thing is Pawn pawn) || !pawn.Spawned || bands.BandOf(pawn.Position) != floor || !done.Add(pawn))
+                        continue;
+                    args[0] = pawn;
+                    args[1] = 1f;
+                    applySuppression.Invoke(beam, args);
+                }
+            }
+            done.Clear();
+        }
+        catch (Exception e)
+        {
+            Log.ErrorOnce(ABLog.Tag + " could not apply cross-floor CE ray suppression: " + e, 0x2D8CBD);
+        }
+    }
+
+    /// <summary>CE ends a landed or spent ray with Destroy. A ray stopped by a closed floor
+    /// impacts that floor once instead.</summary>
+    private static void FinishPath(Thing beam, DestroyMode mode)
+    {
+        ABCERayPath path = active;
+        if (path == null || path.beam != beam || !path.stopped || path.stopKind != ABCERayPath.FloorStop)
+        {
+            beam.Destroy(mode);
+            return;
+        }
+        Vector3 end = path.stopEnd;
+        exactPosition.SetValue(beam, end);
+        beam.Position = path.stopCell;
+        lastPosition.SetValue(beam, end);
+        destination.SetValue(beam, new Vector2(end.x, end.z));
+        landed.SetValue(beam, true);
+        impact.Invoke(beam, new object[] { null, path.ImpactMuzzle(path.muzzle) });
     }
 
     private static void DrawMiss(Thing beam, Vector3 muzzle, Vector3 end)
@@ -118,10 +376,11 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
 
     private static bool Prefix(Thing __instance, Thing __0, ref VerbProperties __1,
         ref Vector2 __2, ref float __3, ref float __4, ref float __5, Thing __9,
-        out FloorImpact __state)
+        out State __state)
     {
-        __state = terminal;
+        __state = new State { legacy = terminal, path = active };
         terminal = default;
+        active = null;
         if (__instance == null || __0 == null || !__0.Spawned || !ABCombatV2.Enabled)
             return true;
 
@@ -149,6 +408,25 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
                 if (ABCECompat.TryRemap(__instance, map, bands, ref __2, ref __3, ref __4, ref __5,
                         0f, instant: true, verb, __1, out _))
                     ABCECompat.ceRayCastsRemapped++;
+                return true;
+            }
+
+            if (integrated && spawnBeam.DeclaringType.IsInstanceOfType(__instance))
+            {
+                ABCERayPath path = spare ?? new ABCERayPath();
+                spare = null;
+                active = path;
+                // A ray that never leaves the shooter's floor keeps the path, so CE's samples
+                // stop at that floor's band edge instead of running into the next band.
+                if (!path.Build(__instance, map, bands, fromBand, __1, __2, __3, __4, __5))
+                    return true;
+                if (ABCombatV2.TryCastingLine(verb, out _, out ABShotSolution solved)
+                    && solved.exposedTarget && target == verb.CurrentTarget)
+                    ABCEFlight.MarkReturnRound(__instance, true);
+                ABCECompat.fIgnoreRoof?.SetValue(__instance, true);
+                if (path.Spans > 1)
+                    ABCECompat.ceOpeningEmergences++;
+                ABCECompat.ceRayCastsRemapped++;
                 return true;
             }
 
@@ -241,7 +519,16 @@ public static class Patch_CE_ProjectileRayCast_ABCrossBand
         height = entryHeight;
     }
 
-    private static void Finalizer(FloorImpact __state) => terminal = __state;
+    private static void Finalizer(State __state)
+    {
+        if (active != null && active != __state.path)
+        {
+            active.Reset();
+            spare = active;
+        }
+        terminal = __state.legacy;
+        active = __state.path;
+    }
 
     private static bool Stop(Thing beam)
     {

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using Verse;
 
@@ -26,8 +27,11 @@ namespace AsAboveSoBelow
 
         // Instant beams need the last segment even when a ray stops before the aimed band.
         // A continuous beam also asks for the segment on the currently viewed floor.
+        // segments, when given, receives every floor's segment in firing order, including
+        // zero-length ones. Points are in each floor's own map coordinates.
         public static ABBeamRay Trace(Map map, ABBandMap bands, IntVec3 source, Vector2 muzzle,
-            Vector2 aim, int targetBand, int viewBand = -1, bool checkWalls = true, Thing markFor = null)
+            Vector2 aim, int targetBand, int viewBand = -1, bool checkWalls = true, Thing markFor = null,
+            List<Segment> segments = null)
         {
             ABBeamRay result = default;
             int sourceBand = bands.BandOf(source);
@@ -72,6 +76,7 @@ namespace AsAboveSoBelow
                     end = cell == startCell ? start : ABShaft.Center(cell);
                 }
                 result.terminal = new Segment(start, end, band);
+                segments?.Add(result.terminal);
                 if (band == viewBand)
                     result.viewed = result.terminal;
                 result.hitCell = cell;

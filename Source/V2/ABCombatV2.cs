@@ -946,6 +946,7 @@ namespace AsAboveSoBelow
             public bool beam;
             public Vector2 beamAim;
             public IntVec3 beamCell;
+            internal List<ABBeamRay.Segment> beamSegments;
             public ABShotSolution sol;
             public Thing launcher;
         }
@@ -1033,7 +1034,9 @@ namespace AsAboveSoBelow
                         Vector2 muzzle = new Vector2(origin.x, origin.z);
                         Vector3 destination = usedTarget.CenterVector3;
                         Vector2 beamAim = __state.useAim ? sol.aim : new Vector2(destination.x, destination.z);
-                        ABBeamRay ray = ABBeamRay.Trace(map, bands, root, muzzle, beamAim, bandTo, markFor: launcher);
+                        __state.beamSegments = ABBeamShot.Rent();
+                        ABBeamRay ray = ABBeamRay.Trace(map, bands, root, muzzle, beamAim, bandTo, markFor: launcher,
+                            segments: __state.beamSegments);
                         origin = ABBeamRay.ToWorld(ray.terminal.Start);
                         __state.beam = true;
                         __state.beamAim = ray.terminal.End;
@@ -1079,8 +1082,9 @@ namespace AsAboveSoBelow
         /// branch the prefix took, instead of costing another run of theorising. §10's rule:
         /// a diagnostic must print the intermediate values, not the verdict.
         /// </summary>
-        private static void Postfix(Projectile __instance, LaunchState __state)
+        private static void Postfix(Projectile __instance, LaunchState __state, bool __runOriginal)
         {
+            List<ABBeamRay.Segment> beamSegments = __state?.beamSegments;
             try
             {
                 if (__instance == null || !__instance.Spawned)
@@ -1092,6 +1096,12 @@ namespace AsAboveSoBelow
                     Vector2 aim = __state.beamAim;
                     DestinationRef(__instance) = new Vector3(aim.x, 0f, aim.y);
                     __instance.Position = __state.beamCell;
+                    // A launch another mod's prefix cancelled draws nothing.
+                    if (__runOriginal && beamSegments != null)
+                    {
+                        ABBeamShot.Publish(__instance, beamSegments);
+                        beamSegments = null;
+                    }
                 }
                 if (__state != null && __state.flight)
                 {
@@ -1154,6 +1164,10 @@ namespace AsAboveSoBelow
             }
             catch
             {
+            }
+            finally
+            {
+                ABBeamShot.Release(beamSegments);
             }
         }
     }
@@ -1259,6 +1273,8 @@ namespace AsAboveSoBelow
             }
         }
 
+        // A cross-floor beam draws one mote per floor it crossed. A cross-floor beam with
+        // no recorded segments (its launch was not traced or did not go ahead) draws nothing.
         private static MoteDualAttached DrawBeam(ThingDef def, TargetInfo source, TargetInfo target,
             Vector3 offsetA, Vector3 offsetB, Beam beam)
         {
@@ -1268,17 +1284,10 @@ namespace AsAboveSoBelow
             {
                 return MoteMaker.MakeInteractionOverlay(def, source, target, offsetA, offsetB);
             }
-            Vector3 entry = ABVanillaFlight.OriginRef(beam);
-            Vector3 aim = ABVanillaFlight.DestinationRef(beam);
-            var entryCell = entry.ToIntVec3();
-            if (bands.BandOf(entryCell) != bands.BandOf(beam.Position))
-            {
-                return null;
-            }
-            return MoteMaker.MakeInteractionOverlay(def, new TargetInfo(entryCell, source.Map),
-                new TargetInfo(beam.Position, source.Map), entry - entryCell.ToVector3Shifted(),
-                aim - beam.Position.ToVector3Shifted());
+            return ABBeamShot.Draw(beam, def);
         }
+
+        private static void Finalizer(Beam __instance) => ABBeamShot.End(__instance);
     }
 
     [HarmonyPatch(typeof(ShootLine), nameof(ShootLine.ChangeDestToMissWild))]
