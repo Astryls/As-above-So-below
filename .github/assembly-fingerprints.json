@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "540faa1ebbbce78603482975f855d72cf1c32ead75b0dce8c000b3e381f19585",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "3c061f72dc775f2e707710e149f902007416342f8e65d76328e05326a0ca1e1f",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -57,7 +57,7 @@
     "Source/Compat/RimIOTCompat.cs": "1e2bb3deeb5b368ccf531da3e890d7add3d805b1085d643ecad9c5479ca0dce7",
     "Source/Compat/SimpleFXCompat.cs": "362df538fd8017382e5d810ed04101ab72967e8bc5da81ab284a5700f38af747",
     "Source/Compat/SkyFXCompat.cs": "4dce62481ff8a9a0bf950cc05621616a56e103889ff2672b70c2820777694c20",
-    "Source/Compat/SmarterConstructionCompat.cs": "f5fc32e9fcfd000c7b6131d00b6ae4d43cc34191d42ac92351068759e9ee830c",
+    "Source/Compat/SmarterConstructionCompat.cs": "a8885995290a8f9f9859c9c674045d9e50091a648fc579f9a4ac7d20f0b67827",
     "Source/Compat/SmarterDeconstructionCompat.cs": "75da85eecc70586f4bf0bee4bb32488a649a09b4cae65e0955511d042e7b7f88",
     "Source/Compat/ToggleableOverlaysCompat.cs": "96aba6cdd6c728da7950968435ef1a2e8126f6effcbef0b3e6748d14fd8d43cc",
     "Source/Compat/VEFAbilityCompat.cs": "7ba3b29dd89a4c40ddbe7ec1ecef1a472935ab4141eb40de499092ff4c3a68b1",
