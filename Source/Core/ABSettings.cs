@@ -311,7 +311,10 @@ namespace AsAboveSoBelow
                 if (!legacyEnabled)
                     upperLevels = lowerLevels = 0;
 
-                (upperLevels, lowerLevels) = ABFloorPlan.Normalize(upperLevels, lowerLevels, allowMoreFloors);
+                // Orbit can change the upper count independently of the saved ground basements.
+                // Apply the shared limit when deriving the active plan.
+                upperLevels = Math.Clamp(upperLevels, 0, ABFloorPlan.Limit(allowMoreFloors) - 1);
+                lowerLevels = Math.Clamp(lowerLevels, 0, ABFloorPlan.TechnicalLimit - 1);
             }
             Scribe_Values.Look(ref naturalPeaks, "naturalPeaks", true);
             Scribe_Values.Look(ref skyBiomeInherit, "skyBiomeInherit", true);

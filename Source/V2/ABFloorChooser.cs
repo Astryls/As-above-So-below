@@ -62,8 +62,8 @@ internal static class ABFloorChooser
 
         bool orbit = ABOrbitRules.OrbitStartExpected();
         bool allowMore = settings.allowMoreFloors;
-        var (above, storedBelow) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
-        int below = orbit ? 0 : storedBelow;
+        var (above, below) = ABFloorPlan.Normalize(settings.upperLevels, orbit ? 0 : settings.lowerLevels, allowMore);
+        var initial = (above, below, allowMore);
         int limit = ABFloorPlan.Limit(allowMore);
         float width = inRect.width;
         float columnWidth = (width - ColumnGap) / 2f;
@@ -95,13 +95,14 @@ internal static class ABFloorChooser
         float summaryHeight = SummaryHeight(columnWidth);
         Widgets.CheckboxLabeled(new Rect(rightColumn, y, columnWidth, summaryHeight), checkbox, ref allowMore,
             placeCheckboxNearText: true);
-        if (allowMore != settings.allowMoreFloors || above != settings.upperLevels
-            || (!orbit && below != settings.lowerLevels))
+        if ((above, below, allowMore) != initial)
         {
-            (settings.upperLevels, settings.lowerLevels) = ABFloorPlan.Normalize(
-                above, orbit ? storedBelow : below, allowMore);
+            (above, below) = ABFloorPlan.Normalize(above, below, allowMore);
+            settings.upperLevels = above;
+            if (!orbit)
+                settings.lowerLevels = below;
             settings.allowMoreFloors = allowMore;
-            total = settings.upperLevels + (orbit ? 0 : settings.lowerLevels) + 1;
+            total = above + below + 1;
             settings.Write();
             MapPreviewCompat.RefreshFloorPlan();
         }
