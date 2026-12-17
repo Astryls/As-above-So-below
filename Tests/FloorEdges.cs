@@ -111,16 +111,20 @@ public sealed class FloorEdgesFixture : FixtureProvider
     public override void Setup(Context c)
     {
         var settings = AccessTools.Property(AccessTools.TypeByName("AsAboveSoBelow.ABMod"), "Settings").GetValue(null);
-        var multiLevel = AccessTools.Field(settings.GetType(), "multiLevel");
-        var old = multiLevel.GetValue(settings);
-        multiLevel.SetValue(settings, false);
+        var aboveField = AccessTools.Field(settings.GetType(), "upperLevels");
+        var belowField = AccessTools.Field(settings.GetType(), "lowerLevels");
+        var savedAbove = aboveField.GetValue(settings);
+        var savedBelow = belowField.GetValue(settings);
+        aboveField.SetValue(settings, 0);
+        belowField.SetValue(settings, 0);
         try
         {
             new MapRecipe { Size = bandCount * 64, Seed = 44044, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
         }
         finally
         {
-            multiLevel.SetValue(settings, old);
+            aboveField.SetValue(settings, savedAbove);
+            belowField.SetValue(settings, savedBelow);
         }
 
         foreach (var extra in Find.Maps.Where(m => m != c.Map).ToList())
@@ -283,16 +287,20 @@ public sealed class VanillaEdgesFixture : FixtureProvider
     public override void Setup(Context c)
     {
         var settings = AccessTools.Property(AccessTools.TypeByName("AsAboveSoBelow.ABMod"), "Settings").GetValue(null);
-        var multiLevel = AccessTools.Field(settings.GetType(), "multiLevel");
-        var old = multiLevel.GetValue(settings);
-        multiLevel.SetValue(settings, false);
+        var aboveField = AccessTools.Field(settings.GetType(), "upperLevels");
+        var belowField = AccessTools.Field(settings.GetType(), "lowerLevels");
+        var savedAbove = aboveField.GetValue(settings);
+        var savedBelow = belowField.GetValue(settings);
+        aboveField.SetValue(settings, 0);
+        belowField.SetValue(settings, 0);
         try
         {
             new MapRecipe { Size = 100, Seed = 44045, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
         }
         finally
         {
-            multiLevel.SetValue(settings, old);
+            aboveField.SetValue(settings, savedAbove);
+            belowField.SetValue(settings, savedBelow);
         }
 
         foreach (var extra in Find.Maps.Where(m => m != c.Map).ToList())

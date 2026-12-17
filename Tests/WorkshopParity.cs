@@ -33,16 +33,20 @@ public sealed class WorkshopParityFixture : FixtureProvider
     {
         var mod = AccessTools.TypeByName("AsAboveSoBelow.ABMod");
         var settings = AccessTools.Property(mod, "Settings").GetValue(null);
-        var multiLevel = AccessTools.Field(settings.GetType(), "multiLevel");
-        var previous = multiLevel.GetValue(settings);
-        multiLevel.SetValue(settings, false);
+        var aboveField = AccessTools.Field(settings.GetType(), "upperLevels");
+        var belowField = AccessTools.Field(settings.GetType(), "lowerLevels");
+        var savedAbove = aboveField.GetValue(settings);
+        var savedBelow = belowField.GetValue(settings);
+        aboveField.SetValue(settings, 0);
+        belowField.SetValue(settings, 0);
         try
         {
             new MapRecipe { Size = 128, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
         }
         finally
         {
-            multiLevel.SetValue(settings, previous);
+            aboveField.SetValue(settings, savedAbove);
+            belowField.SetValue(settings, savedBelow);
         }
         c.ConfigureEnvironment(new EnvironmentPolicy
         {

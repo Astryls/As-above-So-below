@@ -96,7 +96,7 @@
   <!-- Colony floors -->
   <AB_FloorsHeading>Floors</AB_FloorsHeading>
   <AB_FloorsTotal>Total floors {0} / {1} (includes surface)</AB_FloorsTotal>
-  <AB_FloorsTotalUncapped>Total floors {0} (includes surface)</AB_FloorsTotalUncapped>
+  <AB_FloorsSurfaceOnly>Total floors 1 (surface only)</AB_FloorsSurfaceOnly>
   <AB_FloorsAllowMore>Allow more than {0} floors</AB_FloorsAllowMore>
   <AB_FloorsPerformanceWarning>Extra floors can slow the game and use more memory.</AB_FloorsPerformanceWarning>
   <AB_LevelsAbove>Above surface</AB_LevelsAbove>

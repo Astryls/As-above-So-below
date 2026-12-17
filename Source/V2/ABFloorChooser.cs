@@ -10,7 +10,7 @@ namespace AsAboveSoBelow;
 [HarmonyPatch(typeof(Dialog_AdvancedGameConfig), nameof(Dialog_AdvancedGameConfig.DoWindowContents))]
 internal static class ABFloorChooser
 {
-    internal const float ExtraWindowHeight = 152f;
+    internal const float ExtraWindowHeight = 124f;
 
     private const float VanillaContentHeight = 500f - 2f * Window.StandardMargin;
     private const float FloorsTop = VanillaContentHeight - 45f;
@@ -92,10 +92,8 @@ internal static class ABFloorChooser
         int total = above + below + 1;
         // Turning the cap back on keeps above-surface floors first, then reduces basements.
         string checkbox = "AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit);
-        float totalY = y;
-        y += TotalHeight(width) + 2f;
-        float checkboxHeight = Mathf.Max(RowHeight, Text.CalcHeight(checkbox, width - 28f));
-        Widgets.CheckboxLabeled(new Rect(0f, y, width, checkboxHeight), checkbox, ref allowMore,
+        float summaryHeight = SummaryHeight(columnWidth);
+        Widgets.CheckboxLabeled(new Rect(rightColumn, y, columnWidth, summaryHeight), checkbox, ref allowMore,
             placeCheckboxNearText: true);
         if (allowMore != settings.allowMoreFloors || above != settings.upperLevels
             || (!orbit && below != settings.lowerLevels))
@@ -108,9 +106,14 @@ internal static class ABFloorChooser
             MapPreviewCompat.RefreshFloorPlan();
         }
 
-        DrawLabel(0f, totalY, width, TotalLabel(total, allowMore));
+        DrawLabel(0f, y, columnWidth, TotalLabel(total, allowMore));
         if (allowMore)
-            DrawLabel(0f, y + checkboxHeight + 2f, width, "AB_FloorsPerformanceWarning".Translate());
+        {
+            Color original = GUI.color;
+            GUI.color = new Color(1f, 0.78f, 0.47f);
+            DrawLabel(0f, y + summaryHeight + 2f, width, "AB_FloorsPerformanceWarning".Translate());
+            GUI.color = original;
+        }
 
         Text.Font = font;
     }
@@ -128,8 +131,7 @@ internal static class ABFloorChooser
         GameFont font = Text.Font;
         Text.Font = GameFont.Small;
         float height = FloorsTop + 38f + CountsHeight((width - ColumnGap) / 2f) + 4f
-            + TotalHeight(width) + 2f
-            + Mathf.Max(RowHeight, Text.CalcHeight("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), width - 28f))
+            + SummaryHeight((width - ColumnGap) / 2f)
             + 2f + Text.CalcHeight("AB_FloorsPerformanceWarning".Translate(), width);
         Text.Font = font;
         return height;
@@ -143,26 +145,38 @@ internal static class ABFloorChooser
         return Mathf.Max(RowHeight, Mathf.Max(above, below));
     }
 
-    private static string TotalLabel(int total, bool allowMore) => allowMore
-        ? "AB_FloorsTotalUncapped".Translate(total)
-        : "AB_FloorsTotal".Translate(total, ABFloorPlan.StandardLimit);
+    private static string TotalLabel(int total, bool allowMore) => total == 1
+        ? "AB_FloorsSurfaceOnly".Translate()
+        : "AB_FloorsTotal".Translate(total, ABFloorPlan.Limit(allowMore));
 
-    private static float TotalHeight(float width) => Mathf.Max(
-        Text.CalcHeight(TotalLabel(ABFloorPlan.StandardLimit, false), width),
-        Text.CalcHeight(TotalLabel(ABFloorPlan.TechnicalLimit, true), width));
+    private static float SummaryHeight(float width) => Mathf.Max(RowHeight,
+        Text.CalcHeight(TotalLabel(1, false), width),
+        Text.CalcHeight(TotalLabel(ABFloorPlan.TechnicalLimit, true), width),
+        Text.CalcHeight("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), width - 28f));
 
     private static void DrawLabel(float x, float y, float width, string label)
     {
         Widgets.Label(new Rect(x, y, width, Text.CalcHeight(label, width)), label);
     }
 
+    private static bool StepButton(float x, float y, string label, bool enabled)
+    {
+        Color original = GUI.color;
+        if (!enabled)
+            GUI.color = original * new Color(1f, 1f, 1f, 0.4f);
+        bool pressed = Widgets.ButtonText(new Rect(x, y, RowHeight, RowHeight), label,
+            doMouseoverSound: enabled, active: enabled);
+        GUI.color = original;
+        return pressed;
+    }
+
     private static int DrawCount(float x, float y, float width, float height, string label, int count, int max)
     {
         Widgets.Label(new Rect(x, y, width - ControlsWidth, height), label);
         x += width - ControlsWidth;
-        if (Widgets.ButtonText(new Rect(x, y, RowHeight, RowHeight), "−", active: count > 0))
+        if (StepButton(x, y, "−", count > 0))
             count--;
-        if (Widgets.ButtonText(new Rect(x + ControlsWidth - RowHeight, y, RowHeight, RowHeight), "+", active: count < max))
+        if (StepButton(x + ControlsWidth - RowHeight, y, "+", count < max))
             count++;
 
         TextAnchor anchor = Text.Anchor;
