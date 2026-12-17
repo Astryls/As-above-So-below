@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "a9564789d4796650d41b5e5817bb01ac365d3344442a0abab164b1a9ebf139f1",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "0814c243ac1ad6e6f47ebd5599f215de76938dc69cb262d263ab7198834a946c",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -105,7 +105,8 @@
     "Source/V2/ABBandedGeneration.cs": "29acd7aabb098e94f6ce6ae55f3c615ef89ed8096291623fcd6431a8414d893b",
     "Source/V2/ABBands.cs": "7a13b5b6594b8a9a7ab74c86791e4ca05dcab74d582a8fb530fc68c21bedd375",
     "Source/V2/ABBasementBiomeDef.cs": "add0279b18b3a5c34c0b50e988195b0e208475522d153851858ccf7757b87f85",
-    "Source/V2/ABBeamRay.cs": "cb7115f5812456d5369e526e273c25a667588e4b522bf154522707303be1b3f8",
+    "Source/V2/ABBeamRay.cs": "72ec59785562275f31511cacaaf83f2e01151fac96da8794d3970a31b138516e",
+    "Source/V2/ABBeamShot.cs": "163e5266ae68f09819029a96bdfe73326b96e0ef8a75c1cdf75e26f4982b5d7c",
     "Source/V2/ABBeamSweep.cs": "495bd40c783c13c89cbf20ecb91c97308422bdda75048babefabb8e4332b6d40",
     "Source/V2/ABBelowClickThrough.cs": "5376f3ff6bd26f156f7e85f97b7a9e41923e7f720c5a11c0ff2227df391c5d66",
     "Source/V2/ABBelowFlecks.cs": "7c034b8e11c6c284ddf7bf7f39b7d67315a3926859a006f0e83daffdead2c0f9",
@@ -127,7 +128,7 @@
     "Source/V2/ABCombatPosition.cs": "0599fe4000d31928457e45b7d860e973e0a0dcacea49657e090fe5018dde400c",
     "Source/V2/ABCombatRelay.cs": "6e74a830c6d911d803c7be4280af9f3e5ed6bad69501f2f10b78c5245f6d987a",
     "Source/V2/ABCombatTargeting.cs": "0621cd4aa46b4114df635eeef66fea0095ded7da892ef5af1cf5a4350b099893",
-    "Source/V2/ABCombatV2.cs": "b4179d17d861637b36e963bdf6d1bde705ace60db71c153903f77b1f7879d194",
+    "Source/V2/ABCombatV2.cs": "dcd40deda9589c0aec22fb654ac35b242272a547cd0ed9ac7951c922a3dde1d3",
     "Source/V2/ABDesignatorClamp.cs": "72fc1422e39d6a99d4b111cc9007ec6d5d8abbb2aa13c5d40540473a0038e571",
     "Source/V2/ABDevTools.V2.cs": "ef2be327c5d4dcfe2b1dcc9723cc76ab329f4d59f8435fc2d922ca6eae4c782d",
     "Source/V2/ABDevTools.V2Biome.cs": "08b92c92ce167f2397968bb2614212f31425602bcfb13ca0fa9d8cb3ded90c78",

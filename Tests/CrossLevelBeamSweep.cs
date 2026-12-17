@@ -197,7 +197,7 @@ public abstract class CrossLevelBeamSweep : Rwtf.Scenario
         var trace = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBeamRay"), "Trace");
         var root = new IntVec3(64, 0, 58);
         object ray = trace.Invoke(null, new object[]
-            { c.Map, bands, root, new Vector2(64.5f, 58.5f), new Vector2(64.5f, 63.5f), 0, 0, false, null });
+            { c.Map, bands, root, new Vector2(64.5f, 58.5f), new Vector2(64.5f, 63.5f), 0, 0, false, null, null });
         Type rayType = ray.GetType();
         IntVec3 hit = (IntVec3)AccessTools.Field(rayType, "hitCell").GetValue(ray);
         bool reached = (bool)AccessTools.Field(rayType, "reachedAim").GetValue(ray);
@@ -214,7 +214,7 @@ public abstract class CrossLevelBeamSweep : Rwtf.Scenario
         object bands = AccessTools.Method(bandsType, "CompOf").Invoke(null, new object[] { c.Map });
         var trace = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBeamRay"), "Trace");
         object[] args = { c.Map, bands, root, new Vector2(64.5f, 86.5f), new Vector2(64.5f, 12.5f),
-            0, 0, true, null };
+            0, 0, true, null, null };
         object before = trace.Invoke(null, args);
         Type rayType = before.GetType();
         var reachedAim = AccessTools.Field(rayType, "reachedAim");
