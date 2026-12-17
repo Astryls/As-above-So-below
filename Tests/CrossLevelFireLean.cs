@@ -40,6 +40,9 @@ public abstract class CrossLevelFireLeanScenario : Rwtf.Scenario
     private IntVec3 beamImpactCell;
     private Vector3 beamVisualEnd;
     private bool beamVisualSeen;
+    private bool recordBeam;
+    private readonly List<(Vector3 start, Vector3 end)> beamVisuals = new List<(Vector3, Vector3)>();
+    private readonly List<IntVec3> beamImpacts = new List<IntVec3>();
     private Verb verb;
     private PawnLeaner leaner;
     private int stage, frames, startedAt;
@@ -206,12 +209,18 @@ public abstract class CrossLevelFireLeanScenario : Rwtf.Scenario
         }
     }
 
-    private static void VanillaVisual(TargetInfo B, Vector3 offsetB)
+    private static void VanillaVisual(TargetInfo A, Vector3 offsetA, TargetInfo B, Vector3 offsetB)
     {
         if (active?.scatterBeam == true)
         {
             active.beamVisualEnd = B.Cell.ToVector3Shifted() + offsetB;
             active.beamVisualSeen = true;
+        }
+        if (active?.recordBeam == true)
+        {
+            Vector3 a = A.HasThing ? A.Thing.DrawPos : A.Cell.ToVector3Shifted();
+            Vector3 b = B.HasThing ? B.Thing.DrawPos : B.Cell.ToVector3Shifted();
+            active.beamVisuals.Add(((a + offsetA).Yto0(), (b + offsetB).Yto0()));
         }
     }
 
@@ -219,6 +228,44 @@ public abstract class CrossLevelFireLeanScenario : Rwtf.Scenario
     {
         if (active?.scatterBeam == true)
             active.beamImpactCell = __instance.Position;
+        if (active?.recordBeam == true && __instance is Beam)
+            active.beamImpacts.Add(__instance.Position);
+    }
+
+    private void BeginBeamRecord()
+    {
+        beamVisuals.Clear();
+        beamImpacts.Clear();
+        recordBeam = !CombatExtended;
+    }
+
+    // Each visual stays inside one floor, none is empty, and each starts where the previous
+    // one met its floor, one storey away. The beam impacts once, where the last visual ends.
+    private void CheckBeamVisuals(Context c, string name, int lastBand)
+    {
+        recordBeam = false;
+        if (CombatExtended)
+            return;
+        bool ok = beamVisuals.Count > 0 && beamImpacts.Count == 1;
+        for (int i = 0; ok && i < beamVisuals.Count; i++)
+        {
+            var (a, b) = beamVisuals[i];
+            int band = Mathf.FloorToInt(a.z) / Slot;
+            ok &= Mathf.FloorToInt(b.z) / Slot == band && Mathf.FloorToInt(a.z) % Slot < 62
+                && Mathf.FloorToInt(b.z) % Slot < 62 && (b - a).magnitude > 0.05f;
+            if (i > 0)
+            {
+                var prev = beamVisuals[i - 1].end;
+                ok &= Mathf.Abs(a.x - prev.x) < 0.002f && Mathf.Abs(Mathf.Abs(a.z - prev.z) - Slot) < 0.002f;
+            }
+        }
+        if (ok)
+        {
+            var end = beamVisuals[beamVisuals.Count - 1].end;
+            ok = Mathf.FloorToInt(end.z) / Slot == lastBand && Mathf.FloorToInt(beamImpacts[0].z) / Slot == lastBand;
+        }
+        c.Check(name, ok, new { visuals = beamVisuals.Select(v => v.start.ToString("F3") + " -> " + v.end.ToString("F3")).ToArray(),
+            impacts = beamImpacts.Select(x => x.ToString()).ToArray() });
     }
 
     private static void Launched(Thing __instance, Thing __0)
@@ -701,8 +748,10 @@ public abstract class CrossLevelFireLeanScenario : Rwtf.Scenario
         try
         {
             scatterBeam = true;
+            BeginBeamRecord();
             bool scattered = CrossLevelFireShow.CastShot(beam, beamTarget);
             scatterBeam = false;
+            CheckBeamVisuals(c, "the scattered beam draws only on the upper floor and impacts once", 1);
             float expectedZ = CombatExtended ? 87.25f : 87.2505f;
             c.Check("a deterministic scattered beam impacts and renders at the first solid tile",
                 scattered && beamImpactCell == new IntVec3(61, 0, 87) && beamVisualSeen
@@ -710,7 +759,9 @@ public abstract class CrossLevelFireLeanScenario : Rwtf.Scenario
                 new { scattered, impact = beamImpactCell.ToString(), visual = beamVisualEnd.ToString("F4"), beamVisualSeen });
             c.Check("the target stays unharmed when the scattered beam hits the upper floor",
                 beamTarget.health.hediffSet.hediffs.Count == before);
+            BeginBeamRecord();
             bool fired = CrossLevelFireShow.CastShot(beam, beamTarget);
+            CheckBeamVisuals(c, "the lean beam draws joined visuals on each floor it crosses and impacts once below", 0);
             int after = beamTarget.health.hediffSet.hediffs.Count;
             c.Check("the actual beam repeater ray passes the lean opening and hits immediately",
                 fired && after > before, new { fired, before, after });
@@ -718,6 +769,7 @@ public abstract class CrossLevelFireLeanScenario : Rwtf.Scenario
         finally
         {
             scatterBeam = false;
+            recordBeam = false;
             CeRecorder.ZeroDispersion = false;
             beam.verbProps.canGoWild = canGoWild;
         }
