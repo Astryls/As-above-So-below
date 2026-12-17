@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "79dce9e8efcbc9c9aa8b4c937361532079b20fccd7d0bfc1ae79b057df3e2de0",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "375fe23c53e3ae8cceb58b8f933c69226497e0776f0a1bc6711d4760e7bed7b2",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -148,7 +148,7 @@
     "Source/V2/ABDevTools.V2Support.cs": "dab200ef8703f20802c8ffbcb00e27cf921af28d4afb3dc9bad78cd319789c40",
     "Source/V2/ABDevTools.V2Water.cs": "d26f3030570b053a6f091c8287e00f307e51593ce3e2c75ea1911f6b35d69a54",
     "Source/V2/ABDoomedBands.cs": "10254e5ed8bed761f138b41d96a410272db1451b60074ad972c750cf19e731a8",
-    "Source/V2/ABFloorChooser.cs": "4ae1a8814b4c4fc8211bb3a06b92a1481d7d8bfb76034c55df20eac12f6d96bc",
+    "Source/V2/ABFloorChooser.cs": "be1c220c6103f769515fd9b57e7a1febec2ffb9de904223abc4c7461baade6ac",
     "Source/V2/ABFloorEdgeCells.cs": "080e95a8704644d5013ac9e00f5e4d106a52e68b120b40fc5f0b34ddb6fb710b",
     "Source/V2/ABFloorEdges.cs": "555370f8be0c490bdbe0bc6a9c1560b7020ac0399e75e529d13a7c783b019a18",
     "Source/V2/ABFloorExitGrid.cs": "a14582ecb270bb167808b5da6d0f04ee39da945e804cf183b7e427c94c68f6e6",
