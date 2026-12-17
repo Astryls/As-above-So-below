@@ -22,6 +22,28 @@ namespace AsAboveSoBelow
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "hasOverride")]
         private static extern ref bool HasOverride(FinalDrawItem draw);
 
+        private static readonly int WaterOutputId = ShaderPropertyId.GetOrCreate("_WaterOutputTex");
+
+        private static bool ReadsWater(FinalDrawItem draw)
+        {
+            foreach (var field in draw.Binding.Shader.MaterialLayout.TextureSlots)
+                if (field.PropertyId == WaterOutputId)
+                    return true;
+            return false;
+        }
+
+        private static void BindTexture(FinalDrawItem draw, int propertyId, Texture texture)
+        {
+            // Preserve property blocks and any other texture override on this frame's item.
+            var textures = draw.Resources;
+            foreach (var field in draw.Binding.Shader.MaterialLayout.TextureSlots)
+                if (field.PropertyId == propertyId)
+                    textures.Set(field.ResourceSlot, texture);
+            Uniforms(draw) = draw.Uniforms;
+            Overrides(draw) = textures;
+            HasOverride(draw) = true;
+        }
+
         // The render thread submits all floor copies and fragment readers to one graphics queue.
         // RecordGrab barriers order the next overwrite after previous fragment reads.
         private sealed class FloorScene : IDisposable
@@ -73,14 +95,7 @@ namespace AsAboveSoBelow
                         points.Add(source, point);
                     }
 
-                    // Force a frame descriptor, preserving property blocks and the host binding.
-                    var textures = draw.Resources;
-                    foreach (var field in draw.Binding.Shader.MaterialLayout.TextureSlots)
-                        if (field.PropertyId == source.TexturePropertyId)
-                            textures.Set(field.ResourceSlot, point.Texture);
-                    Uniforms(draw) = draw.Uniforms;
-                    Overrides(draw) = textures;
-                    HasOverride(draw) = true;
+                    BindTexture(draw, source.TexturePropertyId, point.Texture);
                 }
                 floor.grabs.Sort((a, b) => a.Queue.CompareTo(b.Queue));
             }
