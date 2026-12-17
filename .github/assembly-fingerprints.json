@@ -1,14 +1,15 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "0814c243ac1ad6e6f47ebd5599f215de76938dc69cb262d263ab7198834a946c",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "b9b39da8f4a5c1e72a6cbc57dd1e118e760fa469a1880395f40cf3eed3f2f3f1",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
   "schemaVersion": 1,
   "sources": {
     "Source/Compat/ABCEFlight.cs": "50481ede255fd7f706b9d60dd3ca5114cd702e4c5280522879b99bd30e7cdc68",
-    "Source/Compat/ABCEForwardLeanBounds.cs": "3af2b53a4f03f0594b2acdcf3a52f500d3dbd07fa7d648a3eabb4e50927628fb",
+    "Source/Compat/ABCEForwardLeanBounds.cs": "a63259008a79224eb3d3ee42f336e29fb420e2024f1e0570e65c5e506497334a",
     "Source/Compat/ABCEHuntCompat.cs": "11d873eb463185013d292fc3c6ecad2f2078fd560cc5ee127510a0290206c368",
+    "Source/Compat/ABCERayPath.cs": "692ec94b06989f4494798e0faf212f9ff9915b514f468752f4e57b595a16fe34",
     "Source/Compat/ABGLBiomeGridSync.cs": "65d00bf8021b4445790b437b3f98039c8a5c28b9a65ad83bacb0255ead96d0fc",
     "Source/Compat/ABProgressExport.cs": "44231c1e8567c9db779804de21105db5bd2aaa9987bc4bbb786623203f41b675",
     "Source/Compat/AdaptiveStorageCompat.cs": "78639151730cc1e961fff9c176d2bb3e5fe75ca807e347f496aa26ab14c1bae8",
@@ -29,7 +30,7 @@
     "Source/Compat/Patch_CE_CoverWalk_ABTargetLevel.cs": "54beb66346410d3477ed34944d3b3b674e945faadb1aa3177d1d2b17ab0e008d",
     "Source/Compat/Patch_CE_FireArc_ABBandLocalBearing.cs": "537ac58ab9b76b41222e224ea8767db6fd13eb27a2c04cd0e6f2280804998974",
     "Source/Compat/Patch_CE_HuntRange_ABBandLocal.cs": "011ac28c0ba5d3135c1e55b062a3b6e818ad949c52b62823e2618bcd9f0898b7",
-    "Source/Compat/Patch_CE_ProjectileRayCast_ABCrossBand.cs": "4b04fcf577f9547aa21bd84e70c8cea67c970a985c9b219f3d113f507f6c8e22",
+    "Source/Compat/Patch_CE_ProjectileRayCast_ABCrossBand.cs": "c38ecc2debb0b7fd2c6b169b9456f7457d2fde64cbcaa1e4e5c7d1d8a9a1b990",
     "Source/Compat/Patch_CE_TurretOrderAttack_ABBandLocalRange.cs": "3c9c10f3b9b7c5956b4649458bac01b978895c37f59972fd5b5bbaf9f3fddf01",
     "Source/Compat/Patch_CommonSense_ABHaulOverBillDistance.cs": "6fadab0f2a4c70fe2bbe8182d2c0abf7512c78b3c8e451ff6ef7fbdd5bfa7803",
     "Source/Compat/Patch_DesignationManager_ABCaptureArea.cs": "375c69d0ba274cb6be06bd83c5aacf2fefd277e6b5ab97508c2528660d2e235b",

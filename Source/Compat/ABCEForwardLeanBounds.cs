@@ -59,7 +59,7 @@ namespace AsAboveSoBelow
             return result;
         }
 
-        private static Bounds BoundsFor(Thing target, Thing projectile)
+        internal static Bounds BoundsFor(Thing target, Thing projectile)
         {
             Bounds bounds = nativeBounds(target);
             if (target is Pawn pawn && ABCEFlight.HasExposedTarget(projectile, pawn))
