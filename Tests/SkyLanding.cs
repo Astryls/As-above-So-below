@@ -56,6 +56,12 @@ using Verse.AI.Group;
 //                                 choices (flying animals, mechanoid signal chunks, large buildings).
 //   aasb.sky-landing.direct-vanilla / direct-legacy  The same backstop on an ordinary map (never moves) and on the legacy
 //                                 four-row gap layout.
+//   aasb.sky-landing.pod-permission  The roof permission each pod carries from its worker: group and specific-location
+//                                 drops (no-punch first search, punching retry, random fallback; searches scripted),
+//                                 trade, direct and transporter pods, independent pods created inside another pod's
+//                                 creation, a pod def without hitRoof and ground floor only. Named cargo and the room roof
+//                                 are read after release.
+//   aasb.sky-landing.pod-permission-vanilla  The same callers on an ordinary map: vanilla pods, no flight state.
 //
 // Map: FloorEdgesFixture, 192 x 192, three floors of 62 rows in 64-row slots. Floor 0 (z 0..61) is the basement, floor 1
 // (z 64..125) the ground floor, floor 2 (z 128..189) the sky. Gaps are rows 62-63, 126-127 and 190-191.
@@ -5117,5 +5123,537 @@ public sealed class SkyLandingDirectLegacyControl : SkyLandingDirectControl
             c.Check("legacy gaps: no skyfaller is left in a gap row; a covered cell takes its column's fall end; open air is kept",
                 AllOk && bands.GutterRows == 4 && Rows.Count(r => r.ToString().Contains("gap row")) >= 4, Rows);
         });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// #163 phase 2f: the roof permission each incoming pod carries from the worker that created it.
+
+/// <summary>Test hooks: scripted drop-spot searches and random fallback cells for the worker under test, a record of
+/// each marked pod (asked cell, spawn cell, carried permission), and an independent arrival nested inside a marked
+/// pod's creation, either before its spawn (SkyfallerMaker) or after it (GenSpawn postfix).</summary>
+public static class PodPerm
+{
+    public static Queue<(bool found, IntVec3 cell)> Finds;
+    public static readonly List<string> FindCalls = new List<string>();
+    public static IntVec3? Fallback;
+    public static readonly List<bool> FallbackAccepted = new List<bool>();
+    public static int NestBefore = -1, NestAfter = -1;
+    public static Action Nested;
+    public static readonly Dictionary<int, string> Asked = new Dictionary<int, string>();
+    public static readonly Dictionary<int, (IntVec3 cell, string perm, string def)> Spawned = new Dictionary<int, (IntVec3, string, string)>();
+
+    public static void Reset()
+    {
+        Finds = null;
+        FindCalls.Clear();
+        Fallback = null;
+        FallbackAccepted.Clear();
+        NestBefore = NestAfter = -1;
+        Nested = null;
+    }
+
+    public static Thing Steel(int n)
+    {
+        var t = ThingMaker.MakeThing(ThingDefOf.Steel);
+        t.stackCount = n;
+        return t;
+    }
+
+    public static ActiveTransporterInfo Info(int n)
+    {
+        var info = new ActiveTransporterInfo();
+        info.innerContainer.TryAdd(Steel(n));
+        return info;
+    }
+
+    private static int MarkerOf(ActiveTransporterInfo info) =>
+        info != null && info.innerContainer.Count > 0 && info.innerContainer[0].def == ThingDefOf.Steel ? info.innerContainer[0].stackCount : -1;
+
+    public static int MarkerOf(Thing pod) =>
+        pod is Skyfaller s && s.innerContainer.Count > 0 && s.innerContainer[0] is ActiveTransporter t ? MarkerOf(t.Contents) : -1;
+
+    /// <summary>The permission ABPodDescent recorded for this pod: punch, no-punch or none (no flight).</summary>
+    public static string Permission(Thing pod)
+    {
+        var table = AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABPodDescent"), "flights").GetValue(null);
+        var args = new object[] { pod, null };
+        if (!(bool)table.GetType().GetMethod("TryGetValue").Invoke(table, args))
+            return "none";
+        return (bool)AccessTools.Field(args[1].GetType(), "canRoofPunch").GetValue(args[1]) ? "punch" : "no-punch";
+    }
+
+    /// <summary>Static permission state ABPodDescent holds outside any pod creation (should be at rest).</summary>
+    public static string Ambient()
+    {
+        var t = AccessTools.TypeByName("AsAboveSoBelow.ABPodDescent");
+        var parts = new List<string>();
+        foreach (var f in t.GetFields(BindingFlags.Static | BindingFlags.NonPublic))
+            if (f.GetCustomAttributes(typeof(ThreadStaticAttribute), false).Length > 0)
+                parts.Add(f.Name + "=" + (f.GetValue(null) ?? "null"));
+        return string.Join(",", parts);
+    }
+
+    public static bool FindPrefix(bool canRoofPunch, int maxRadius, ref IntVec3 result, ref bool __result)
+    {
+        if (Finds == null)
+            return true;
+        var (found, cell) = Finds.Count > 0 ? Finds.Dequeue() : (false, IntVec3.Invalid);
+        FindCalls.Add((canRoofPunch ? "punch" : "no-punch") + " r" + maxRadius + (found ? " found" : " failed"));
+        result = cell;
+        __result = found;
+        return false;
+    }
+
+    public static bool RandomPrefix(Predicate<IntVec3> validator, ref IntVec3 __result)
+    {
+        if (Fallback == null)
+            return true;
+        __result = Fallback.Value;
+        Fallback = null;
+        FallbackAccepted.Add(validator(__result));
+        return false;
+    }
+
+    public static void MakerPrefix(Thing innerThing)
+    {
+        if (Nested != null && innerThing is ActiveTransporter t && MarkerOf(t.Contents) == NestBefore)
+            Fire();
+    }
+
+    public static void SpawnPrefix(Thing newThing, IntVec3 loc)
+    {
+        int m = MarkerOf(newThing);
+        if (m >= 0 && newThing is DropPodIncoming && !Asked.ContainsKey(m))
+            Asked[m] = loc.ToString();
+    }
+
+    public static void SpawnPostfix(Thing __result)
+    {
+        int m = MarkerOf(__result);
+        if (m < 0 || !(__result is DropPodIncoming))
+            return;
+        Spawned[m] = (__result.Position, Permission(__result), __result.def.defName);
+        if (Nested != null && m == NestAfter)
+            Fire();
+    }
+
+    private static void Fire()
+    {
+        var n = Nested;
+        Nested = null;
+        n();
+    }
+
+    public static Harmony Patch(string id)
+    {
+        var h = new Harmony(id);
+        h.Patch(AccessTools.Method(typeof(DropCellFinder), nameof(DropCellFinder.TryFindDropSpotNear), new[]
+            {
+                typeof(IntVec3), typeof(Map), typeof(IntVec3).MakeByRefType(), typeof(bool), typeof(bool), typeof(int),
+                typeof(bool), typeof(IntVec2?), typeof(bool)
+            }),
+            prefix: new HarmonyMethod(typeof(PodPerm), nameof(FindPrefix)) { priority = Priority.First });
+        h.Patch(AccessTools.Method(typeof(CellFinderLoose), nameof(CellFinderLoose.RandomCellWith)),
+            prefix: new HarmonyMethod(typeof(PodPerm), nameof(RandomPrefix)) { priority = Priority.First });
+        h.Patch(AccessTools.Method(typeof(SkyfallerMaker), nameof(SkyfallerMaker.SpawnSkyfaller),
+                new[] { typeof(ThingDef), typeof(Thing), typeof(IntVec3), typeof(Map) }),
+            prefix: new HarmonyMethod(typeof(PodPerm), nameof(MakerPrefix)));
+        var spawn = AccessTools.Method(typeof(GenSpawn), nameof(GenSpawn.Spawn), new[]
+            { typeof(Thing), typeof(IntVec3), typeof(Map), typeof(Rot4), typeof(WipeMode), typeof(bool), typeof(bool) });
+        h.Patch(spawn, prefix: new HarmonyMethod(typeof(PodPerm), nameof(SpawnPrefix)) { priority = Priority.First },
+            postfix: new HarmonyMethod(typeof(PodPerm), nameof(SpawnPostfix)) { priority = Priority.Last });
+        return h;
+    }
+}
+
+/// <summary>Rows of real pod workers aimed at a thin-roofed room; each row's pods, cargo and roof outcome.</summary>
+public abstract class PodPermissionCase : SkyLandingCase
+{
+    protected sealed class Pod
+    {
+        public int Marker;
+        public IntVec3 Aim;
+        public bool Punch;
+        public string Role;
+    }
+
+    protected sealed class Row
+    {
+        public string Name, Mode;
+        public Action Run;
+        public Pod[] Pods;
+        public string[] FindCalls;
+        public int Fallbacks = -1;
+        public object Result;
+        public bool Ok;
+    }
+
+    protected readonly List<Row> Rows = new List<Row>();
+    private Harmony hooks;
+    private int nextMarker = 51;
+
+    public override string[] RequiredDefs => new[] { "AB2_LadderUp", "Granite", "Wall", "Door", "Steel", "PowerConduit" };
+
+    protected abstract CellRect RoomCells { get; }
+
+    public override void Setup(Context c)
+    {
+        PodPerm.Reset();
+        PodPerm.Asked.Clear();
+        PodPerm.Spawned.Clear();
+        hooks = PodPerm.Patch("aasb.test.pod-permission." + Id);
+        base.Setup(c);
+    }
+
+    public override void Teardown(Context c)
+    {
+        PodPerm.Reset();
+        hooks?.UnpatchAll(hooks.Id);
+        base.Teardown(c);
+    }
+
+    protected Pod P(IntVec3 aim, bool punch, string role = "pod") => new Pod { Marker = nextMarker++, Aim = aim, Punch = punch, Role = role };
+
+    protected void Reroof()
+    {
+        foreach (var cell in RoomCells)
+            if (!cell.Roofed(Map))
+                Map.roofGrid.SetRoof(cell, RoofDefOf.RoofConstructed);
+    }
+
+    private List<Thing> Cargo(int marker) =>
+        Map.listerThings.ThingsOfDef(ThingDefOf.Steel).Where(t => t.Spawned && t.stackCount == marker).ToList();
+
+    protected void AddRow(Row row)
+    {
+        Rows.Add(row);
+        int roomRoofsBefore = 0;
+        Do(() =>
+        {
+            RF.SetMode(row.Mode);
+            Reroof();
+            roomRoofsBefore = RoomCells.Cells.Count(x => x.Roofed(Map));
+            PodPerm.Reset();
+            var pre = row.Pods.Select(p => new { p.Marker, aim = p.Aim.ToString(), roofed = p.Aim.Roofed(Map), clash = Cargo(p.Marker).Count }).ToArray();
+            Ctx.Event("pod-permission-pre", new { row = row.Name, row.Mode, pre, ambient = PodPerm.Ambient() });
+            if (pre.Any(p => !p.roofed || p.clash > 0))
+            {
+                Ctx.Check(row.Name + ": every aim is under the room's thin roof and no cargo marker is in use", false, pre);
+                return;
+            }
+            try
+            {
+                row.Run();
+            }
+            finally
+            {
+                row.FindCalls = PodPerm.FindCalls.ToArray();
+                row.Fallbacks = PodPerm.FallbackAccepted.Count(a => a);
+                PodPerm.Reset();
+            }
+        });
+        UntilLanded(row.Name + ": pods land", 4000);
+        Until(row.Name + ": cargo released", () => row.Pods.All(p => Cargo(p.Marker).Count > 0), 2000);
+        Do(() =>
+        {
+            var pods = row.Pods.Select(p =>
+            {
+                var cargo = Cargo(p.Marker);
+                PodPerm.Spawned.TryGetValue(p.Marker, out var s);
+                PodPerm.Asked.TryGetValue(p.Marker, out var asked);
+                bool inRoom = cargo.Count == 1 && RoomCells.Contains(cargo[0].Position);
+                bool aimRoofed = p.Aim.Roofed(Map);
+                bool ok = cargo.Count == 1 && (p.Punch ? inRoom && !aimRoofed : !inRoom && aimRoofed);
+                return new
+                {
+                    p.Marker, p.Role, aim = p.Aim.ToString(), want = p.Punch ? "punch" : "no-punch", asked, spawned = s.cell.ToString(),
+                    carried = s.perm, def = s.def, cargo = cargo.Select(t => t.Position + " " + SL.Where(Map, t.Position)).ToArray(),
+                    inRoom, aimRoofed, ok,
+                };
+            }).ToArray();
+            int roomRoofsAfter = RoomCells.Cells.Count(x => x.Roofed(Map));
+            bool roofsOk = row.Pods.Any(p => p.Punch) ? roomRoofsAfter < roomRoofsBefore : roomRoofsAfter == roomRoofsBefore;
+            row.Ok = pods.All(p => p.ok) && roofsOk;
+            row.Result = new { row = row.Name, row.Mode, finds = row.FindCalls, fallbacksAccepted = row.Fallbacks, pods,
+                roomRoofsBefore, roomRoofsAfter, ambient = PodPerm.Ambient() };
+            Ctx.Event("pod-permission-row", row.Result);
+            foreach (var p in row.Pods)
+                foreach (var t in Cargo(p.Marker))
+                    t.Destroy();
+        });
+    }
+
+    protected void CheckRow(string name, string claim, Func<Row, bool> extra = null)
+    {
+        var row = Rows.First(r => r.Name == name);
+        Ctx.Check(name + ": " + claim, row.Result != null && row.Ok && (extra == null || extra(row)), row.Result);
+    }
+
+    protected static readonly MethodInfo SpecificDrop =
+        AccessTools.Method(typeof(PawnsArrivalModeWorker_SpecificLocationDrop), "DropThingGroupsNear");
+
+    protected void Specific(IntVec3 centre, Thing thing, int radius, bool canRoofPunch) =>
+        SpecificDrop.Invoke(null, new object[] { centre, Map, new List<List<Thing>> { new List<Thing> { thing } }, radius, 110,
+            false, false, canRoofPunch, true, true, false, null });
+
+    protected static string Finds(Row r) => string.Join("; ", r.FindCalls ?? new string[0]);
+}
+
+public sealed class SkyLandingPodPermissionScenario : PodPermissionCase
+{
+    public override string Id => "aasb.sky-landing.pod-permission";
+    public override string Intent =>
+        "Each incoming pod carries the roof permission of the vanilla branch that chose its cell, and nothing else's";
+
+    protected override CellRect RoomCells => SL.Room;
+
+    private static readonly IntVec3 A = new IntVec3(129, 0, 87), B = new IntVec3(124, 0, 87);
+    private ThingDef noRoofPod;
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c, false);
+            c.Event("layout", new { a = SL.Where(Map, A), aRoof = A.GetRoof(Map)?.defName, b = SL.Where(Map, B), bRoof = B.GetRoof(Map)?.defName,
+                aAbove = (A + new IntVec3(0, 0, SL.Slot)).GetTerrain(Map).defName, bAbove = (B + new IntVec3(0, 0, SL.Slot)).GetTerrain(Map).defName });
+        });
+
+        // Group drops (DropPodUtility.DropThingGroupsNear through DropThingsNear) with scripted searches.
+        Pod g1 = P(A, false), g2 = P(A, true), g3 = P(A, true), g4 = P(A, true), g5 = P(A, true);
+        AddRow(new Row { Name = "group no-punch first search", Mode = "AllFloors", Pods = new[] { g1 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (true, A) });
+            DropPodUtility.DropThingsNear(A, Map, new[] { PodPerm.Steel(g1.Marker) }, canRoofPunch: false);
+        } });
+        AddRow(new Row { Name = "group punch retry", Mode = "AllFloors", Pods = new[] { g2 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (false, IntVec3.Invalid), (true, A) });
+            DropPodUtility.DropThingsNear(A, Map, new[] { PodPerm.Steel(g2.Marker) }, canRoofPunch: false);
+        } });
+        AddRow(new Row { Name = "group random fallback", Mode = "AllFloors", Pods = new[] { g3 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (false, IntVec3.Invalid), (false, IntVec3.Invalid) });
+            PodPerm.Fallback = A;
+            DropPodUtility.DropThingsNear(A, Map, new[] { PodPerm.Steel(g3.Marker) }, canRoofPunch: false);
+        } });
+        AddRow(new Row { Name = "group caller punch", Mode = "AllFloors", Pods = new[] { g4 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (true, A) });
+            DropPodUtility.DropThingsNear(A, Map, new[] { PodPerm.Steel(g4.Marker) }, canRoofPunch: true);
+        } });
+        AddRow(new Row { Name = "group caller punch fallback", Mode = "AllFloors", Pods = new[] { g5 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (false, IntVec3.Invalid) });
+            PodPerm.Fallback = A;
+            DropPodUtility.DropThingsNear(A, Map, new[] { PodPerm.Steel(g5.Marker) }, canRoofPunch: true);
+        } });
+
+        // Specific-location drops (the raid worker's own DropThingGroupsNear, with its radius).
+        Pod s1 = P(A, false), s2 = P(A, true), s3 = P(A, true);
+        AddRow(new Row { Name = "specific no-punch first search", Mode = "AllFloors", Pods = new[] { s1 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (true, A) });
+            Specific(A, PodPerm.Steel(s1.Marker), 7, false);
+        } });
+        AddRow(new Row { Name = "specific punch retry", Mode = "AllFloors", Pods = new[] { s2 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (false, IntVec3.Invalid), (true, A) });
+            Specific(A, PodPerm.Steel(s2.Marker), 7, false);
+        } });
+        AddRow(new Row { Name = "specific random fallback", Mode = "AllFloors", Pods = new[] { s3 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (false, IntVec3.Invalid), (false, IntVec3.Invalid) });
+            PodPerm.Fallback = A;
+            Specific(A, PodPerm.Steel(s3.Marker), 7, false);
+        } });
+
+        // Trade, direct and transporter callers.
+        Pod t1 = P(A, false), d1 = P(A, true), tr1 = P(A, true);
+        AddRow(new Row { Name = "trade pod", Mode = "AllFloors", Pods = new[] { t1 }, Run = () =>
+            TradeUtility.SpawnDropPod(A, Map, PodPerm.Steel(t1.Marker)) });
+        AddRow(new Row { Name = "direct pod", Mode = "AllFloors", Pods = new[] { d1 }, Run = () =>
+            DropPodUtility.MakeDropPodAt(A, Map, PodPerm.Info(d1.Marker)) });
+        AddRow(new Row { Name = "transporter arrival", Mode = "AllFloors", Pods = new[] { tr1 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (true, A) });
+            TransportersArrivalActionUtility.DropTravellingDropPods(new List<ActiveTransporterInfo> { PodPerm.Info(tr1.Marker) }, A, Map);
+        } });
+
+        // An independent arrival created inside another pod's creation keeps its own permission.
+        Pod n1o = P(A, false, "outer trade"), n1i = P(B, true, "nested direct after spawn");
+        AddRow(new Row { Name = "direct nested in trade", Mode = "AllFloors", Pods = new[] { n1o, n1i }, Run = () =>
+        {
+            PodPerm.NestAfter = n1o.Marker;
+            PodPerm.Nested = () => DropPodUtility.MakeDropPodAt(B, Map, PodPerm.Info(n1i.Marker));
+            TradeUtility.SpawnDropPod(A, Map, PodPerm.Steel(n1o.Marker));
+        } });
+        Pod n2o = P(A, false, "outer trade"), n2i = P(B, true, "nested direct before spawn");
+        AddRow(new Row { Name = "direct nested before trade spawn", Mode = "AllFloors", Pods = new[] { n2o, n2i }, Run = () =>
+        {
+            PodPerm.NestBefore = n2o.Marker;
+            PodPerm.Nested = () => DropPodUtility.MakeDropPodAt(B, Map, PodPerm.Info(n2i.Marker));
+            TradeUtility.SpawnDropPod(A, Map, PodPerm.Steel(n2o.Marker));
+        } });
+        Pod n3o = P(A, false, "outer group no-punch"), n3i = P(B, true, "nested direct after spawn");
+        AddRow(new Row { Name = "direct nested in group", Mode = "AllFloors", Pods = new[] { n3o, n3i }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (true, A) });
+            PodPerm.NestAfter = n3o.Marker;
+            PodPerm.Nested = () => DropPodUtility.MakeDropPodAt(B, Map, PodPerm.Info(n3i.Marker));
+            DropPodUtility.DropThingsNear(A, Map, new[] { PodPerm.Steel(n3o.Marker) }, canRoofPunch: false);
+        } });
+        Pod n4o = P(A, true, "outer direct"), n4i = P(B, false, "nested trade before spawn");
+        AddRow(new Row { Name = "trade nested before direct spawn", Mode = "AllFloors", Pods = new[] { n4o, n4i }, Run = () =>
+        {
+            PodPerm.NestBefore = n4o.Marker;
+            PodPerm.Nested = () => TradeUtility.SpawnDropPod(B, Map, PodPerm.Steel(n4i.Marker));
+            DropPodUtility.MakeDropPodAt(A, Map, PodPerm.Info(n4o.Marker));
+        } });
+        Pod n5o = P(A, true, "outer group retry"), n5i = P(B, false, "nested trade before spawn");
+        AddRow(new Row { Name = "trade nested before group retry spawn", Mode = "AllFloors", Pods = new[] { n5o, n5i }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (false, IntVec3.Invalid), (true, A) });
+            PodPerm.NestBefore = n5o.Marker;
+            PodPerm.Nested = () => TradeUtility.SpawnDropPod(B, Map, PodPerm.Steel(n5i.Marker));
+            DropPodUtility.DropThingsNear(A, Map, new[] { PodPerm.Steel(n5o.Marker) }, canRoofPunch: false);
+        } });
+
+        // A pod def that does not hit roofs never breaks one.
+        Pod h1 = P(A, false, "hitRoof false");
+        AddRow(new Row { Name = "pod def without hitRoof", Mode = "AllFloors", Pods = new[] { h1 }, Run = () =>
+        {
+            noRoofPod = NoRoofPod();
+            var transporter = (ActiveTransporter)ThingMaker.MakeThing(ThingDefOf.ActiveDropPod);
+            transporter.Contents = PodPerm.Info(h1.Marker);
+            SkyfallerMaker.SpawnSkyfaller(noRoofPod, transporter, A, Map);
+        } });
+
+        // Ground floor only: vanilla's pods on the ground floor, which break the thin roof whatever the search.
+        Pod o1 = P(A, true, "trade, ground only"), o2 = P(A, true, "group no-punch first search, ground only");
+        AddRow(new Row { Name = "ground-only trade pod", Mode = "GroundFloorOnly", Pods = new[] { o1 }, Run = () =>
+            TradeUtility.SpawnDropPod(A, Map, PodPerm.Steel(o1.Marker)) });
+        AddRow(new Row { Name = "ground-only group no-punch first search", Mode = "GroundFloorOnly", Pods = new[] { o2 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (true, A) });
+            DropPodUtility.DropThingsNear(A, Map, new[] { PodPerm.Steel(o2.Marker) }, canRoofPunch: false);
+        } });
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            Reroof();
+        });
+    }
+
+    /// <summary>A copy of the vanilla incoming pod def with hitRoof off (not registered; destroyed by its impact).</summary>
+    private static ThingDef NoRoofPod()
+    {
+        var clone = AccessTools.Method(typeof(object), "MemberwiseClone");
+        var def = (ThingDef)clone.Invoke(ThingDefOf.DropPodIncoming, null);
+        def.skyfaller = (SkyfallerProperties)clone.Invoke(ThingDefOf.DropPodIncoming.skyfaller, null);
+        def.skyfaller.hitRoof = false;
+        def.defName = "AASBTest_DropPodIncomingNoRoof";
+        return def;
+    }
+
+    protected override void Verify(Context c)
+    {
+        CheckRow("group no-punch first search", "a no-punch caller's first search keeps the no-punch permission (roof intact, cargo outside the room)",
+            r => Finds(r) == "no-punch r16 found");
+        CheckRow("group punch retry", "vanilla's punching retry confers punching (roof broken, cargo in the room)",
+            r => Finds(r) == "no-punch r16 failed; punch r16 found");
+        CheckRow("group random fallback", "vanilla's random fallback admits thin roofs, so the pod breaks one",
+            r => Finds(r) == "no-punch r16 failed; punch r16 failed" && r.Fallbacks == 1);
+        CheckRow("group caller punch", "a punching caller's pod breaks the roof", r => Finds(r) == "punch r16 found");
+        CheckRow("group caller punch fallback", "a punching caller's fallback (no retry) breaks the roof",
+            r => Finds(r) == "punch r16 failed" && r.Fallbacks == 1);
+        CheckRow("specific no-punch first search", "the specific-location worker's no-punch first search keeps no-punch, with its radius",
+            r => Finds(r) == "no-punch r7 found");
+        CheckRow("specific punch retry", "the specific-location worker's punching retry confers punching",
+            r => Finds(r) == "no-punch r7 failed; punch r7 found");
+        CheckRow("specific random fallback", "the specific-location worker's random fallback breaks the thin roof",
+            r => Finds(r) == "no-punch r7 failed; punch r7 failed" && r.Fallbacks == 1);
+        CheckRow("trade pod", "a trade pod keeps the no-punch permission");
+        CheckRow("direct pod", "a direct MakeDropPodAt pod breaks the roof");
+        CheckRow("transporter arrival", "a transport pod arrival breaks the roof", r => Finds(r) == "punch r16 found");
+        CheckRow("direct nested in trade", "a direct pod created after a trade pod's spawn, inside its creation, breaks its own roof; the trade pod does not");
+        CheckRow("direct nested before trade spawn", "a direct pod created before a trade pod's spawn, inside its creation, breaks its own roof; the trade pod does not");
+        CheckRow("direct nested in group", "a direct pod created inside a no-punch group pod's creation breaks its own roof; the group pod does not",
+            r => Finds(r) == "no-punch r16 found");
+        CheckRow("trade nested before direct spawn", "a trade pod created inside a direct pod's creation keeps no-punch; the direct pod breaks its roof");
+        CheckRow("trade nested before group retry spawn", "a trade pod nested in a retried group pod's creation keeps no-punch; the group pod breaks its roof",
+            r => Finds(r) == "no-punch r16 failed; punch r16 found");
+        CheckRow("pod def without hitRoof", "a pod whose def does not hit roofs leaves the roof whole and releases its cargo");
+        CheckRow("ground-only trade pod", "ground floor only: vanilla breaks the thin roof for a trade pod");
+        CheckRow("ground-only group no-punch first search", "ground floor only: vanilla breaks the thin roof after a no-punch search",
+            r => Finds(r) == "no-punch r16 found");
+        string ambient = PodPerm.Ambient();
+        c.Check("no permission state is left behind once creation returns",
+            ambient.Split(',').Where(p => p.Length > 0).All(p => p.EndsWith("=null") || p.EndsWith("=False")), ambient);
+    }
+}
+
+/// <summary>Control on an ordinary map: pods are vanilla's (no flight state), and every thin roof they meet is broken.</summary>
+public sealed class SkyLandingPodPermissionVanillaControl : PodPermissionCase
+{
+    public override string Id => "aasb.sky-landing.pod-permission-vanilla";
+    public override string Intent => "Control on an ordinary map: trade, group and nested pods are vanilla's and break the thin roof";
+    public override FixtureProvider Fixture => new VanillaEdgesFixture();
+
+    private CellRect room;
+    protected override CellRect RoomCells => room;
+
+    protected override void Arrange(Context c)
+    {
+        Pod t1 = P(IntVec3.Invalid, true, "trade"), g1 = P(IntVec3.Invalid, true, "group no-punch first search"),
+            n1o = P(IntVec3.Invalid, true, "outer trade"), n1i = P(IntVec3.Invalid, true, "nested direct");
+        Do(() =>
+        {
+            var bands = ABBands.CompOf(Map);
+            c.Event("banded", bands != null && bands.Banded);
+            RF.SetMode("AllFloors");
+            CellRect walls = CellRect.CenteredOn(Map.Center, 5);
+            if (!walls.Cells.All(x => x.Standable(Map) && !x.Roofed(Map)))
+                walls = CellRect.CenteredOn(Map.AllCells.First(x => CellRect.CenteredOn(x, 5).InBounds(Map)
+                    && CellRect.CenteredOn(x, 5).Cells.All(y => y.Standable(Map) && !y.Roofed(Map) && !y.GetTerrain(Map).IsWater)), 5);
+            room = walls.ContractedBy(1);
+            foreach (var cell in walls.EdgeCells)
+            {
+                FloorEdgesFixture.Clear(Map, cell);
+                RF.Spawn(c, "Wall", cell);
+            }
+            foreach (var cell in room)
+            {
+                FloorEdgesFixture.Clear(Map, cell);
+                Map.fogGrid.Unfog(cell);
+            }
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            IntVec3 a = room.CenterCell + new IntVec3(-2, 0, 0), b = room.CenterCell + new IntVec3(2, 0, 0);
+            t1.Aim = g1.Aim = n1o.Aim = a;
+            n1i.Aim = b;
+            c.Event("layout", new { room = room.ToString(), a = a.ToString(), b = b.ToString() });
+        });
+        AddRow(new Row { Name = "vanilla trade pod", Mode = "AllFloors", Pods = new[] { t1 }, Run = () =>
+            TradeUtility.SpawnDropPod(t1.Aim, Map, PodPerm.Steel(t1.Marker)) });
+        AddRow(new Row { Name = "vanilla group no-punch first search", Mode = "AllFloors", Pods = new[] { g1 }, Run = () =>
+        {
+            PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (true, g1.Aim) });
+            DropPodUtility.DropThingsNear(g1.Aim, Map, new[] { PodPerm.Steel(g1.Marker) }, canRoofPunch: false);
+        } });
+        AddRow(new Row { Name = "vanilla direct nested in trade", Mode = "AllFloors", Pods = new[] { n1o, n1i }, Run = () =>
+        {
+            PodPerm.NestAfter = n1o.Marker;
+            PodPerm.Nested = () => DropPodUtility.MakeDropPodAt(n1i.Aim, Map, PodPerm.Info(n1i.Marker));
+            TradeUtility.SpawnDropPod(n1o.Aim, Map, PodPerm.Steel(n1o.Marker));
+        } });
+    }
+
+    protected override void Verify(Context c)
+    {
+        foreach (var name in new[] { "vanilla trade pod", "vanilla group no-punch first search", "vanilla direct nested in trade" })
+            CheckRow(name, "vanilla breaks the thin roof; the pod has no flight state",
+                r => ((IEnumerable<object>)r.Result.GetType().GetProperty("pods").GetValue(r.Result)).All(p => p.ToString().Contains("carried = none")));
     }
 }

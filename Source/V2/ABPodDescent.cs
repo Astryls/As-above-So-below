@@ -108,8 +108,11 @@ namespace AsAboveSoBelow
             return CellFinder.TryFindRandomCell(map, IsOpen, out IntVec3 fallback) ? fallback : IntVec3.Invalid;
         }
 
+        // The contents of the pod being created without roof punching. Only the pod that
+        // carries these contents takes the restriction, so a pod another mod creates in
+        // the meantime keeps its own.
         [ThreadStatic]
-        private static bool forbidRoofPunch;
+        private static ActiveTransporterInfo noPunchContents;
 
         private sealed class Flight
         {
@@ -121,23 +124,63 @@ namespace AsAboveSoBelow
         private static readonly ConditionalWeakTable<DropPodIncoming, Flight> flights =
             new ConditionalWeakTable<DropPodIncoming, Flight>();
 
-        // Orbital purchases and ransom returns both use the no-punch TradeDropSpot
-        // finder before calling this helper, including its emergency random-cell path.
-        [HarmonyPatch(typeof(TradeUtility), nameof(TradeUtility.SpawnDropPod))]
-        private static class CarryTradePermission
+        private static void MakeDropPodAt(IntVec3 c, Map map, ActiveTransporterInfo info, Faction faction, bool canRoofPunch)
         {
-            private static void Prefix(out bool __state)
+            if (canRoofPunch || info == null)
             {
-                __state = forbidRoofPunch;
-                forbidRoofPunch = true;
+                DropPodUtility.MakeDropPodAt(c, map, info, faction);
+                return;
             }
-
-            private static void Finalizer(bool __state)
+            ActiveTransporterInfo previous = noPunchContents;
+            noPunchContents = info;
+            try
             {
-                forbidRoofPunch = __state;
+                DropPodUtility.MakeDropPodAt(c, map, info, faction);
+            }
+            finally
+            {
+                noPunchContents = previous;
             }
         }
 
+        private static bool ForbidsRoofPunch(DropPodIncoming pod) =>
+            noPunchContents != null && pod.innerContainer.Count > 0
+            && pod.innerContainer[0] is ActiveTransporter transporter && transporter.Contents == noPunchContents;
+
+        private static readonly MethodInfo VanillaMakeDropPodAt =
+            AccessTools.Method(typeof(DropPodUtility), nameof(DropPodUtility.MakeDropPodAt));
+
+        private static readonly MethodInfo MakeDropPodWithPermission =
+            AccessTools.Method(typeof(ABPodDescent), nameof(MakeDropPodAt));
+
+        // Trade ships and ransom returns pick their cell with TradeDropSpot, whose usual
+        // branches refuse roofed cells.
+        [HarmonyPatch(typeof(TradeUtility), nameof(TradeUtility.SpawnDropPod))]
+        private static class CarryTradePermission
+        {
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                int spawns = 0;
+                foreach (CodeInstruction instruction in instructions)
+                {
+                    if (instruction.Calls(VanillaMakeDropPodAt))
+                    {
+                        spawns++;
+                        yield return new CodeInstruction(OpCodes.Ldc_I4_0).MoveLabelsFrom(instruction);
+                        instruction.operand = MakeDropPodWithPermission;
+                    }
+                    yield return instruction;
+                }
+                if (spawns != 1)
+                {
+                    throw new InvalidOperationException("Unexpected drop-pod spawn path in TradeUtility.SpawnDropPod");
+                }
+            }
+        }
+
+        // Vanilla searches with the caller's permission, then, for a no-punch caller,
+        // retries with punching, then takes a random walkable cell without a thick roof.
+        // Only a successful first no-punch search keeps its pod from breaking a roof.
         [HarmonyPatch]
         private static class CarryGroupPermission
         {
@@ -151,9 +194,7 @@ namespace AsAboveSoBelow
                 ILGenerator generator, MethodBase original)
             {
                 int permissionArgument = Array.FindIndex(original.GetParameters(), parameter => parameter.Name == "canRoofPunch");
-                LocalBuilder retryFound = generator.DeclareLocal(typeof(bool));
-                MethodInfo spawn = AccessTools.Method(typeof(DropPodUtility), nameof(DropPodUtility.MakeDropPodAt));
-                MethodInfo spawnWithPermission = AccessTools.Method(typeof(CarryGroupPermission), nameof(SpawnWithPermission));
+                LocalBuilder firstFound = generator.DeclareLocal(typeof(bool));
                 int searches = 0;
                 int spawns = 0;
                 foreach (CodeInstruction instruction in instructions)
@@ -162,28 +203,23 @@ namespace AsAboveSoBelow
                         && search.Name == nameof(DropCellFinder.TryFindDropSpotNear))
                     {
                         searches++;
+                        yield return instruction;
                         if (searches == 1)
                         {
-                            // Clear the result for each group, including when its first search succeeds.
-                            yield return new CodeInstruction(OpCodes.Ldc_I4_0).MoveLabelsFrom(instruction);
-                            yield return new CodeInstruction(OpCodes.Stloc, retryFound);
-                        }
-                        yield return instruction;
-                        if (searches == 2)
-                        {
-                            // Vanilla explicitly retries with punching enabled. Only a successful
-                            // retry confers that permission; random fallback keeps the caller's.
                             yield return new CodeInstruction(OpCodes.Dup);
-                            yield return new CodeInstruction(OpCodes.Stloc, retryFound);
+                            yield return new CodeInstruction(OpCodes.Stloc, firstFound);
                         }
                     }
-                    else if (instruction.Calls(spawn))
+                    else if (instruction.Calls(VanillaMakeDropPodAt))
                     {
                         spawns++;
+                        // canRoofPunch || !firstFound
                         yield return new CodeInstruction(OpCodes.Ldarg, permissionArgument).MoveLabelsFrom(instruction);
-                        yield return new CodeInstruction(OpCodes.Ldloc, retryFound);
+                        yield return new CodeInstruction(OpCodes.Ldloc, firstFound);
+                        yield return new CodeInstruction(OpCodes.Ldc_I4_0);
+                        yield return new CodeInstruction(OpCodes.Ceq);
                         yield return new CodeInstruction(OpCodes.Or);
-                        instruction.operand = spawnWithPermission;
+                        instruction.operand = MakeDropPodWithPermission;
                         yield return instruction;
                     }
                     else
@@ -194,21 +230,6 @@ namespace AsAboveSoBelow
                 if (permissionArgument < 0 || searches != 2 || spawns != 1)
                 {
                     throw new InvalidOperationException($"Unexpected drop-pod search or spawn path in {original.DeclaringType}.{original.Name}");
-                }
-            }
-
-            private static void SpawnWithPermission(IntVec3 c, Map map, ActiveTransporterInfo info, Faction faction,
-                bool canRoofPunch)
-            {
-                bool previous = forbidRoofPunch;
-                forbidRoofPunch |= !canRoofPunch;
-                try
-                {
-                    DropPodUtility.MakeDropPodAt(c, map, info, faction);
-                }
-                finally
-                {
-                    forbidRoofPunch = previous;
                 }
             }
         }
@@ -233,7 +254,7 @@ namespace AsAboveSoBelow
 
                 Rot4 landingRotation = ABSkyTrace.EffectiveRotation(pod, rot);
                 Flight flight = flights.GetOrCreateValue(pod);
-                flight.canRoofPunch = pod.def.skyfaller.hitRoof && !forbidRoofPunch;
+                flight.canRoofPunch = pod.def.skyfaller.hitRoof && !ForbidsRoofPunch(pod);
                 flight.nextUpperBand = bands.bandCount - 1;
                 IntVec3 resolved = Resolve(map, bands, loc, landingRotation, pod.def.size, flight.canRoofPunch);
                 if (!LandingFits(map, bands, resolved, landingRotation, pod.def.size, flight.canRoofPunch))
