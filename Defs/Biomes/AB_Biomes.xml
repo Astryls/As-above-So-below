@@ -11,7 +11,8 @@
          LevelComp), which is what framed it last time. -->
     <label>deep underground</label>
     <description>Solid rock beneath the surface, untouched by sun or wind.</description>
-    <plantDensity>0</plantDensity>
+    <!-- plantDensity is inherited from Biome_Underground, so cave plants can grow on
+         basement gravel like they do in vanilla caves. Rough stone has no fertility. -->
     <maxFishPopulation>0</maxFishPopulation>
   </BiomeDef>
 
