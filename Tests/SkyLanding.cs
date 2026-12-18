@@ -38,7 +38,7 @@ using Verse.AI.Group;
 //                                 floor: a pod aimed at it lands on it.
 //   aasb.sky-landing.incidents    Real meteorite, ship chunk, resource pod and random-drop raid incidents: every skyfaller
 //                                 lands on a landing. One meteorite on the plateau (media).
-//   aasb.sky-landing.ground-only  "Ground floor only": every finder and every re-base answers the ground floor, with
+//   aasb.sky-landing.ground-only  "Ground floor only": every finder answers the ground floor, with
 //                                 vanilla's rules there (#163).
 //   aasb.sky-landing.vanilla      Control on an ordinary map: every patched finder gives the same results for a fixed
 //                                 seed with and without the arrival patches.
@@ -490,9 +490,7 @@ public sealed class SkyLandingNeverBelowScenario : SkyLandingCase
         Finder("RandomDropSpot", 5000, 40, i => DropCellFinder.RandomDropSpot(Map));
         Finder("TryFindDropSpotNear basement/gap/under-plateau centres", 5000, 40, i =>
             DropCellFinder.TryFindDropSpotNear(centres[i % centres.Length], Map, out IntVec3 r, false, i % 2 == 0) ? r : IntVec3.Invalid);
-        // A failed search returns its re-based centre (vanilla). Successes must be landings; a failure's centre must be the
-        // ground cell in the aimed column, never the basement or a gap. The gap centres' column is blocked by the
-        // fixture's sealed top row (#163), so those calls fail on every build and return that wall cell.
+        // Vanilla returns the original centre on failure. It is not a landing.
         var failedOuts = new List<(IntVec3 aim, IntVec3 got)>();
         Finder("TryFindDropSpotNear basement/gap/under-plateau centres, failure fallback included", 2000, 20, i =>
         {
@@ -504,11 +502,9 @@ public sealed class SkyLandingNeverBelowScenario : SkyLandingCase
         });
         Do(() =>
         {
-            var bands = SL.Bands(Map);
-            var wrong = failedOuts.Where(f => f.got != ABSkyTrace.OnBand(bands, f.aim, bands.surfaceBand)
-                || ABSkyTrace.Column(Map, bands, f.aim, true).Lands).Select(f => f.aim + " -> " + f.got).Distinct().ToArray();
+            var wrong = failedOuts.Where(f => f.got != f.aim).Select(f => f.aim + " -> " + f.got).Distinct().ToArray();
             Ctx.Event("failed-near-outs", new { count = failedOuts.Count, cells = failedOuts.Select(f => f.got.ToString()).Distinct().ToArray(), wrong });
-            Ctx.Check("failed near searches only come from blocked columns and return that column's ground cell", wrong.Length == 0, wrong);
+            Ctx.Check("failed near searches return the original centre", failedOuts.Count > 0 && wrong.Length == 0, wrong);
         });
         Finder("FindRaidDropCenterDistant", 5000, 60, i => DropCellFinder.FindRaidDropCenterDistant(Map, i % 2 == 0));
         Finder("TryFindSkyfallerCell meteorite", 5000, 40, i =>
@@ -954,7 +950,7 @@ public sealed class SkyLandingGroundOnlyScenario : SkyLandingCase
     private int podFrom;
 
     public override string Id => "aasb.sky-landing.ground-only";
-    public override string Intent => "Ground floor only: every finder, re-base and backstop answers the ground floor";
+    public override string Intent => "Ground floor only: every finder and backstop answers the ground floor";
 
     private static readonly MethodInfo MeteorFind = AccessTools.Method(typeof(IncidentWorker_MeteoriteImpact), "TryFindCell");
 
@@ -974,7 +970,7 @@ public sealed class SkyLandingGroundOnlyScenario : SkyLandingCase
             for (int i = 0; i < 2000; i++)
                 t["RandomDropSpot"].Add(Map, DropCellFinder.RandomDropSpot(Map));
             for (int i = 0; i < 500; i++)
-                t["TryFindDropSpotNear under plateau"].Add(Map, DropCellFinder.TryFindDropSpotNear(new IntVec3(24, 0, 159), Map, out IntVec3 r, false, true) ? r : IntVec3.Invalid);
+                t["TryFindDropSpotNear under plateau"].Add(Map, DropCellFinder.TryFindDropSpotNear(new IntVec3(24, 0, 159), Map, out IntVec3 r, false, true, mustBeReachableFromCenter: false) ? r : IntVec3.Invalid);
             for (int i = 0; i < 500; i++)
             {
                 var args = new object[] { null, Map };
@@ -1207,7 +1203,7 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
         "Patch_CellFinderLoose_ABSkyfallerCell", "Patch_CallShuttle_ABShuttleCanLandHere", "Patch_DropCellFinder_ABDropSpotNear",
         "Patch_DropCellFinder_ABRandomDropSpot", "Patch_GenSpawn_ABSkyfallerLanding",
         "Patch_DropCellFinder_ABTradeDropSpot", "Patch_QuestPart_DropPods_ABDropSpot", "Patch_QuestNode_GetDropSpot_ABDropSpot",
-        "Patch_DropCellFinder_ABRaidDropCenterClose",
+        "Patch_DropCellFinder_ABRaidDropCenterClose", "Patch_DropCellFinder_ABDistant",
     };
 
     private static readonly MethodInfo QuestPodSpot = AccessTools.Method(typeof(QuestPart_DropPods), "GetRandomDropSpot");
@@ -1552,13 +1548,13 @@ public sealed class SkyLandingQuestDropSpotScenario : SkyLandingCase
 public sealed class SkyLandingTradeReachScenario : SkyLandingCase
 {
     // On the ground floor at the plateau's last column; the cell east of it is open ground, so vanilla picks this beacon
-    // and searches around it - which the drop re-base moves up onto the plateau.
+    // and checks reach from this ground cell.
     public static readonly IntVec3 Beacon = new IntVec3(70, 0, 100);
     private int tradeFrom, questFrom;
     private TradeShip ship;
 
     public override string Id => "aasb.sky-landing.trade-reach";
-    public override string Intent => "Trade drops and quest reward drops land where the colony can reach them; a real orbital trade delivers reachable silver";
+    public override string Intent => "Beacon drops respect the original beacon path and quest callers keep their own reach rules";
     public override string[] RequiredDefs =>
         new[] { "AB2_LadderUp", "Granite", "Wall", "Door", "Steel", "PowerConduit", "Silver", "OrbitalTradeBeacon" };
 
@@ -1613,11 +1609,14 @@ public sealed class SkyLandingTradeReachScenario : SkyLandingCase
             Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
             c.Event("beacon", new { at = Beacon.ToString(), where = SL.Where(Map, Beacon), landingAbove = ABSkyLanding.Resolve(Map, SL.Bands(Map), Beacon).ToString() });
 
-            // Without the reach rule (the P2 build's behaviour): trade drops by the beacon land on the plateau.
-            var before = SL2.Without(new[] { "Patch_DropCellFinder_ABTradeDropSpot" }, () => Measure("TradeDropSpot, reach rule removed", 100, () => DropCellFinder.TradeDropSpot(Map)));
-            c.Check("control: without the reach rule, trade drops by a beacon under the plateau's edge land on the unreachable plateau",
-                before.t.Get("plateau") > 0, before.t.Report());
-
+            // The same physical origin permits an overhead landing only when the caller relaxes reach.
+            var under = new IntVec3(45, 0, 95);
+            bool strict = DropCellFinder.TryFindDropSpotNear(under, Map, out var refused, false, false, 6);
+            bool relaxed = DropCellFinder.TryFindDropSpotNear(under, Map, out var above, false, false, 6,
+                mustBeReachableFromCenter: false);
+            c.Check("disconnected plateau respects the caller's reach switch and original failure centre",
+                !strict && refused == under && relaxed && SL.Plateau.Contains(above) && SL.Landing(Map, above),
+                new { strict, refused = refused.ToString(), relaxed, above = above.ToString() });
             var trade = Measure("TradeDropSpot, no way up", 500, () => DropCellFinder.TradeDropSpot(Map));
             var near = last.Where(x => x.IsValid).Select(x => SL2.ColumnDistance(x, Beacon)).OrderBy(d => d).ToList();
             var nearReport = new { median = near[near.Count / 2], p90 = near[near.Count * 9 / 10], max = near[near.Count - 1] };
@@ -3560,8 +3559,7 @@ public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
 
 /// <summary>
 /// #163 phase 2b: each delivery caller keeps its own vanilla contract. Quest reward pods take a reachable landing first,
-/// then vanilla's relaxed random drop. Trade drops keep the beacon and console priorities, prefer a reachable landing
-/// when one exists and otherwise keep vanilla's spot. Hostile and aid centre drops that borrow the trade spot are
+/// then vanilla's relaxed random drop. Only the open beacon branch requires a path from the beacon. Hostile and aid centre drops that borrow the trade spot are
 /// recorded through the real arrival worker. Real trade and reward cargo is counted on the map.
 /// </summary>
 public sealed class SkyLandingDeliveryCallersScenario : SkyLandingCase
@@ -3770,18 +3768,17 @@ public sealed class SkyLandingDeliveryCallersScenario : SkyLandingCase
                 new { p90 = conDist.Count > 180 ? conDist[180] : -1, max = conDist.LastOrDefault(), t = con.t.Report() });
             console.Destroy();
 
-            // Trade: a powered beacon under the plateau's last column, whose vanilla spot lands on the plateau.
+            // The open beacon's east neighbor is reachable on ground.
             beacon = RF.Spawn(c, "OrbitalTradeBeacon", Beacon);
             Power(beacon);
             Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
             var edge = Measure("trade, beacon under the plateau edge", 200, 5000, () => DropCellFinder.TradeDropSpot(Map));
-            var edgeRaw = SL2.Without(new[] { TradePatch }, () => Measure("trade, beacon under the plateau edge, trade patch removed", 200, 5000, () => DropCellFinder.TradeDropSpot(Map)));
             var edgeDist = edge.cells.Where(x => x.IsValid).Select(x => SL2.ColumnDistance(x, Beacon)).OrderBy(d => d).ToList();
             c.Check("trade drops by the edge beacon: reachable landings near it (90% within 20 columns)",
                 edge.t.Invalid == 0 && edge.t.Bad == 0 && edge.unreachable == 0 && edgeDist[180] <= 20,
                 new { p90 = edgeDist[180], t = edge.t.Report() });
-            c.Check("control: without the trade patch the edge beacon's spot is on the unreachable plateau",
-                edgeRaw.t.Get("plateau") > 0 && edgeRaw.unreachable > 0, edgeRaw.t.Report());
+            c.Check("the open beacon's actual cell can reach every selected trade spot",
+                edge.cells.All(x => x.IsValid && Map.reachability.CanReach(Beacon, x, PathEndMode.OnCell, TraverseMode.PassDoors, Danger.Deadly)));
 
             // Hostile and aid centre drops through the real arrival worker, which uses the trade spot 40% of the time.
             var probe = new Harmony("aasb.test.delivery-callers.trade-probe");
@@ -3801,14 +3798,10 @@ public sealed class SkyLandingDeliveryCallersScenario : SkyLandingCase
                         continue;
                     }
                     var got = CentreDrops(f, aid, 60);
-                    var bare = SL2.Without(new[] { TradePatch }, () => CentreDrops(f, aid, 60));
-                    c.Event("centre-drop", new { label, got.trade, got.other, got.tradeOk, got.tradePlateau, got.tradeUnreachable, got.sample,
-                        control = new { bare.trade, bare.tradePlateau, bare.tradeUnreachable, bare.sample } });
+                    c.Event("centre-drop", new { label, got.trade, got.other, got.tradeOk, got.tradePlateau, got.tradeUnreachable, got.sample });
                     c.Check(label + " centre drop: the real worker used the trade spot and got a reachable landing each time",
                         got.trade > 0 && got.tradeOk == got.trade && got.tradeUnreachable == 0,
                         new { got.trade, got.other, got.tradeOk, got.sample });
-                    c.Check(label + " centre drop control: without the trade patch its trade-spot centres are on the plateau",
-                        bare.trade > 0 && bare.tradePlateau > 0, new { bare.trade, bare.tradePlateau, bare.sample });
                 }
             }
             finally
@@ -3861,33 +3854,29 @@ public sealed class SkyLandingDeliveryCallersScenario : SkyLandingCase
                 fogOk.t.Invalid == 0 && fogOk.t.Bad == 0 && fogOk.unreachable == 0, new { fogOk.msAvg, t = fogOk.t.Report() });
 
             // Trade with no reachable alternative keeps vanilla's choice.
-            int same = 0, kept = 0, pocket = 0;
+            int plateau = 0, kept = 0, pocket = 0;
             var pairs = new List<string>();
             double ms = 0;
             for (int i = 0; i < 20; i++)
             {
-                Rand.PushState(8000 + i);
-                IntVec3 vanilla;
-                try { vanilla = SL2.Without(new[] { TradePatch }, () => DropCellFinder.TradeDropSpot(Map)); }
-                finally { Rand.PopState(); }
                 var sw = Stopwatch.StartNew();
                 Rand.PushState(8000 + i);
                 IntVec3 got;
                 try { got = DropCellFinder.TradeDropSpot(Map); }
                 finally { Rand.PopState(); }
                 ms += sw.Elapsed.TotalMilliseconds;
-                if (got == vanilla)
-                    same++;
+                if (SL.Plateau.Contains(got))
+                    plateau++;
                 if (got.IsValid && SL.Landing(Map, got))
                     kept++;
                 if (Pocket.Contains(got))
                     pocket++;
                 if (pairs.Count < 6)
-                    pairs.Add(vanilla + " " + SL.Where(Map, vanilla) + " -> " + got + " " + SL.Where(Map, got));
+                    pairs.Add(got + " " + SL.Where(Map, got));
             }
-            c.Event("trade-no-reach", new { same, kept, pocket, msAvg = ms / 20, pairs });
+            c.Event("trade-no-reach", new { plateau, kept, pocket, msAvg = ms / 20, pairs });
             c.Check("trade with no reachable landing keeps vanilla's spot by the beacon priority, not a random disconnected pocket",
-                same == 20 && kept == 20 && pocket == 0, new { same, kept, pocket, pairs });
+                plateau == 20 && kept == 20 && pocket == 0, new { plateau, kept, pocket, pairs });
 
             sparseFrom = Rec.Spawns.Count;
             Reward(ThingDefOf.Gold, GoldSparse);
@@ -3906,6 +3895,16 @@ public sealed class SkyLandingDeliveryCallersScenario : SkyLandingCase
 
             // No fit: everything fogged. Vanilla returns Invalid and drops nothing.
             FogAllBut();
+            foreach (string mode in new[] { "AllFloors", "GroundFloorOnly" })
+            {
+                RF.SetMode(mode);
+                var fallback = new SL.Places();
+                for (int i = 0; i < 32; i++)
+                    fallback.Add(Map, DropCellFinder.FindRaidDropCenterDistant(Map));
+                c.Check(mode + " distant raid fallback ignores fog but stays on physical landings",
+                    fallback.Total == 32 && fallback.Invalid == 0 && fallback.Bad == 0, fallback.Report());
+            }
+            RF.SetMode("AllFloors");
             var none = Measure("quest pods, fully fogged", 20, 9000, () => QuestPod());
             c.Check("fully fogged: quest pods find nothing (vanilla's Invalid)", none.t.Invalid == none.t.Total, none.t.Report());
             foggedFrom = Rec.Spawns.Count;
