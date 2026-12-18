@@ -1,0 +1,323 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using AsAboveSoBelow;
+using HarmonyLib;
+using RimWorld;
+using Rwtf;
+using Verse;
+
+// Issue #163 phase 1: one vertical trace for falling things. Joined with SkyLanding.cs, RandomFloors.cs and FloorEdges.cs
+// into one adapter (see SkyLanding.cs). Pod and trace helpers are called by reflection, so the same adapter runs against
+// the build before the change and records how it behaved.
+//
+//   aasb.sky-landing.geometry         All floors: an exposed wall top is neither a landing nor a path; a roof over a wall
+//                                     is a landing and is not punched; bare, built-on, floored and item-covered rooftops;
+//                                     top-floor thin, thick and wall-held roofs with and without punching; a rotated
+//                                     non-square footprint at a plateau edge; footprints that cross a gap row. A pod in
+//                                     flight whose target gains a finished floor above it does not land under it.
+//   aasb.sky-landing.ground-only-punch Ground floor only: drops target the ground as vanilla does, ignoring the floors above
+//                                     and below. Pods aimed at a roofed ground cell under a floored rooftop and under the
+//                                     plateau keep their cell and vanilla punches the ground roof. A no-punch drop avoids
+//                                     roofed ground.
+
+public static class SG
+{
+    private static readonly Type Pod = AccessTools.TypeByName("AsAboveSoBelow.ABPodDescent");
+    private static readonly Type Trace = AccessTools.TypeByName("AsAboveSoBelow.ABSkyTrace");
+
+    public static IntVec3 PodResolve(Map map, IntVec3 c, Rot4 rot, IntVec2 size, bool punch) =>
+        (IntVec3)AccessTools.Method(Pod, "Resolve").Invoke(null, new object[] { map, SL.Bands(map), c, rot, size, punch });
+
+    public static bool PodCanLandAt(Map map, IntVec3 c, Rot4 rot, IntVec2 size, bool punch) =>
+        (bool)AccessTools.Method(Pod, "CanLandAt").Invoke(null, new object[] { map, SL.Bands(map), c, rot, size, punch });
+
+    /// <summary>The new trace's answer for a column, or "absent" on a build without it.</summary>
+    public static string Column(Map map, IntVec3 c, bool punch)
+    {
+        var m = Trace == null ? null : AccessTools.Method(Trace, "Column", new[] { typeof(Map), typeof(ABBandMap), typeof(IntVec3), typeof(bool) });
+        return m == null ? "absent" : m.Invoke(null, new object[] { map, SL.Bands(map), c, punch }).ToString();
+    }
+
+    public static string Footprint(Map map, IntVec3 c, Rot4 rot, IntVec2 size, bool punch)
+    {
+        var m = Trace == null ? null : AccessTools.Method(Trace, "Footprint");
+        return m == null ? "absent" : m.Invoke(null, new object[] { map, SL.Bands(map), c, rot, size, punch }).ToString();
+    }
+
+    /// <summary>Set sky terrain and roofs directly, with the roof sync suspended.</summary>
+    public static void Raw(Action action)
+    {
+        var roofSync = AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABSkySync"), "Suspended");
+        var prior = roofSync.GetValue(null);
+        roofSync.SetValue(null, true);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            roofSync.SetValue(null, prior);
+        }
+    }
+}
+
+public sealed class SkyGeometryScenario : SkyLandingCase
+{
+    // Fixture cells beyond SL.Build.
+    private static readonly IntVec3 RoofedWall = new IntVec3(132, 0, 85), RoofedWallTop = new IntVec3(132, 0, 149);
+    private static readonly IntVec3 ItemTop = new IntVec3(127, 0, 150);
+    private static readonly IntVec3 TopThin = new IntVec3(100, 0, 160), TopThick = new IntVec3(104, 0, 160),
+        TopWall = new IntVec3(108, 0, 160);
+    private static readonly IntVec3 LiveAim = new IntVec3(129, 0, 86), LiveTop = new IntVec3(129, 0, 150);
+
+    private DropPodIncoming livePod;
+    private IntVec3 liveLast = IntVec3.Invalid;
+    private int liveFrom;
+
+    public override string Id => "aasb.sky-landing.geometry";
+    public override string Intent => "One vertical trace: wall tops, roofs over walls, rooftops, top-floor roofs, rotated and gap footprints, live geometry";
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            Colonist(SL.ColonistAt);
+            SG.Raw(() =>
+            {
+                Map.roofGrid.SetRoof(RoofedWall, RoofDefOf.RoofConstructed);
+                Map.terrainGrid.SetTerrain(RoofedWallTop, c.Def<TerrainDef>("AB_RoofSurface"));
+                Map.roofGrid.SetRoof(TopThin, RoofDefOf.RoofConstructed);
+                Map.roofGrid.SetRoof(TopThick, RoofDefOf.RoofRockThick);
+                FloorEdgesFixture.Clear(Map, TopWall);
+                RF.Spawn(c, "Wall", TopWall);
+                Map.roofGrid.SetRoof(TopWall, RoofDefOf.RoofConstructed);
+            });
+            var steel = ThingMaker.MakeThing(ThingDefOf.Steel);
+            GenSpawn.Spawn(steel, ItemTop, Map);
+            Map.roofCollapseBuffer.Clear();
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            c.Event("fixture", new
+            {
+                roofedWall = new { roof = RoofedWall.GetRoof(Map)?.defName, edifice = RoofedWall.GetEdifice(Map)?.def.defName, top = RoofedWallTop.GetTerrain(Map).defName },
+                wallTop = new IntVec3(122, 0, 149).GetTerrain(Map).defName,
+                topThin = TopThin.GetRoof(Map)?.defName, topThick = TopThick.GetRoof(Map)?.defName,
+                topWall = new { roof = TopWall.GetRoof(Map)?.defName, edifice = TopWall.GetEdifice(Map)?.def.defName },
+            });
+
+            var bands = SL.Bands(Map);
+            var one = IntVec2.One;
+            var rows = new List<object>();
+            int wrong = 0;
+            void Probe(string name, object got, object want)
+            {
+                bool ok = Equals(got, want);
+                if (!ok)
+                    wrong++;
+                rows.Add(new { name, got = got?.ToString(), want = want?.ToString(), ok });
+            }
+            IntVec3 wall = new IntVec3(122, 0, 85), wallTop = new IntVec3(122, 0, 149);
+
+            // Exposed wall top: neither a landing nor a path.
+            Probe("wall top: IsLanding(wall top)", ABSkyLanding.IsLanding(Map, bands, wallTop), false);
+            Probe("wall top: IsLanding(wall below)", ABSkyLanding.IsLanding(Map, bands, wall), false);
+            Probe("wall top: pod Resolve, punch", SG.PodResolve(Map, wall, Rot4.North, one, true), IntVec3.Invalid);
+            Probe("wall top: pod Resolve, no punch", SG.PodResolve(Map, wallTop, Rot4.North, one, false), IntVec3.Invalid);
+            Probe("wall top: CanPhysicallyDropInto(wall top, punch)", DropCellFinder.CanPhysicallyDropInto(wallTop, Map, true), false);
+            Probe("wall top: CanPhysicallyDropInto(wall, punch)", DropCellFinder.CanPhysicallyDropInto(wall, Map, true), false);
+
+            // A real roof over a wall: an upper landing, never punched.
+            Probe("roof over wall: IsLanding(rooftop)", ABSkyLanding.IsLanding(Map, bands, RoofedWallTop), true);
+            Probe("roof over wall: IsLanding(wall)", ABSkyLanding.IsLanding(Map, bands, RoofedWall), false);
+            Probe("roof over wall: Resolve(wall)", ABSkyLanding.Resolve(Map, bands, RoofedWall), RoofedWallTop);
+            Probe("roof over wall: pod Resolve, punch", SG.PodResolve(Map, RoofedWall, Rot4.North, one, true), RoofedWallTop);
+            Probe("roof over wall: CanPhysicallyDropInto(rooftop, punch)", DropCellFinder.CanPhysicallyDropInto(RoofedWallTop, Map, true), true);
+
+            // Rooftops over the room.
+            Probe("bare rooftop: pod Resolve, punch", SG.PodResolve(Map, new IntVec3(129, 0, 86), Rot4.North, one, true), new IntVec3(129, 0, 86));
+            Probe("bare rooftop: pod Resolve, no punch", SG.PodResolve(Map, new IntVec3(129, 0, 86), Rot4.North, one, false), new IntVec3(129, 0, 150));
+            Probe("item on rooftop: pod Resolve, punch", SG.PodResolve(Map, new IntVec3(127, 0, 86), Rot4.North, one, true), new IntVec3(127, 0, 86));
+            Probe("built-on rooftop: pod Resolve, punch", SG.PodResolve(Map, SL.BuiltOn - new IntVec3(0, 0, SL.Slot), Rot4.North, one, true), SL.BuiltOn);
+            Probe("floored rooftop: pod Resolve, punch", SG.PodResolve(Map, new IntVec3(124, 0, 82), Rot4.North, one, true), new IntVec3(124, 0, 146));
+            Probe("mountaintop: pod Resolve, punch", SG.PodResolve(Map, new IntVec3(160, 0, 108), Rot4.North, one, true), new IntVec3(160, 0, 172));
+
+            // The top floor's own roof has no surface above it.
+            IntVec3 thinGround = TopThin - new IntVec3(0, 0, SL.Slot);
+            Probe("top thin roof: pod Resolve, punch", SG.PodResolve(Map, thinGround, Rot4.North, one, true), thinGround);
+            Probe("top thin roof: pod Resolve, no punch", SG.PodResolve(Map, thinGround, Rot4.North, one, false), IntVec3.Invalid);
+            Probe("top thin roof: CanPhysicallyDropInto(ground, no punch)", DropCellFinder.CanPhysicallyDropInto(thinGround, Map, false), false);
+            Probe("top thick roof: pod Resolve, punch", SG.PodResolve(Map, TopThick - new IntVec3(0, 0, SL.Slot), Rot4.North, one, true), IntVec3.Invalid);
+            Probe("top roof over wall: pod Resolve, punch", SG.PodResolve(Map, TopWall - new IntVec3(0, 0, SL.Slot), Rot4.North, one, true), IntVec3.Invalid);
+            Probe("top roof over wall: IsLanding(ground)", ABSkyLanding.IsLanding(Map, bands, TopWall - new IntVec3(0, 0, SL.Slot)), false);
+
+            // A rotated non-square footprint at the plateau's east edge (x 70), and footprints crossing a gap row.
+            var tall = new IntVec2(1, 3);
+            IntVec3 edge = new IntVec3(70, 0, 150), inside = new IntVec3(69, 0, 150);
+            Probe("plateau edge 1x3 north: pod Resolve", SG.PodResolve(Map, edge, Rot4.North, tall, true), edge);
+            Probe("plateau edge 1x3 north: CanLandAt", SG.PodCanLandAt(Map, edge, Rot4.North, tall, true), true);
+            Probe("plateau edge 1x3 east (half over open air): pod Resolve", SG.PodResolve(Map, edge, Rot4.East, tall, true), IntVec3.Invalid);
+            Probe("plateau edge 1x3 east: CanLandAt", SG.PodCanLandAt(Map, edge, Rot4.East, tall, true), false);
+            Probe("plateau inside 1x3 east: pod Resolve", SG.PodResolve(Map, inside, Rot4.East, tall, true), inside);
+            Probe("plateau inside 1x3 east: CanLandAt", SG.PodCanLandAt(Map, inside, Rot4.East, tall, true), true);
+            Probe("ground 1x3 north into the gap row: pod Resolve", SG.PodResolve(Map, new IntVec3(100, 0, 125), Rot4.North, tall, true), IntVec3.Invalid);
+            // The fixture seals the ground floor's top row (z 125) with rock, so stay clear of it.
+            Probe("ground 1x3 north below the gap: pod Resolve", SG.PodResolve(Map, new IntVec3(100, 0, 122), Rot4.North, tall, true), new IntVec3(100, 0, 122));
+            Probe("ground 1x3 north across the floor's bottom row: pod Resolve", SG.PodResolve(Map, new IntVec3(100, 0, 64), Rot4.North, tall, true), IntVec3.Invalid);
+            Probe("gap cell: CanPhysicallyDropInto", DropCellFinder.CanPhysicallyDropInto(new IntVec3(100, 0, 126), Map, true), false);
+
+            var trace = new Dictionary<string, string>
+            {
+                ["wall"] = SG.Column(Map, wall, true),
+                ["roofedWall"] = SG.Column(Map, RoofedWall, true),
+                ["room punch"] = SG.Column(Map, new IntVec3(129, 0, 86), true),
+                ["room no punch"] = SG.Column(Map, new IntVec3(129, 0, 86), false),
+                ["top thin punch"] = SG.Column(Map, thinGround, true),
+                ["top thin no punch"] = SG.Column(Map, thinGround, false),
+                ["top wall"] = SG.Column(Map, TopWall, true),
+                ["edge east"] = SG.Footprint(Map, edge, Rot4.East, tall, true),
+            };
+            c.Event("trace", trace);
+            c.Event("geometry-probes", rows);
+            c.Check("every geometry probe gives the expected answer", wrong == 0, rows.Where(r => !(bool)r.GetType().GetProperty("ok").GetValue(r)).ToArray());
+
+            // Live geometry: a punching pod aimed into the room; a floor is laid on the rooftop above it mid-flight.
+            liveFrom = Rec.Spawns.Count;
+            DropPodUtility.MakeDropPodAt(LiveAim, Map, SL.Pod(c, 7));
+            livePod = Rec.Spawns.Skip(liveFrom).Select(s => s.thing).OfType<DropPodIncoming>().FirstOrDefault();
+            c.Check("the live pod spawned at its aimed room cell", livePod != null && livePod.Position == LiveAim,
+                livePod?.Position.ToString());
+            if (livePod != null)
+            {
+                c.Event("live-pod", new { at = livePod.Position.ToString(), ticksToImpact = livePod.ticksToImpact });
+                Map.terrainGrid.SetTerrain(LiveTop, c.Def<TerrainDef>("Concrete"));
+                c.Event("live-change", new { top = LiveTop.GetTerrain(Map).defName, roof = LiveAim.GetRoof(Map)?.defName });
+            }
+        });
+        Until("the live pod lands", () =>
+        {
+            if (livePod != null && livePod.Spawned)
+                liveLast = livePod.Position;
+            return livePod == null || !livePod.Spawned;
+        }, 3000);
+        Until("its pod has opened", () => !Map.listerThings.AllThings.Any(t => t is ActiveTransporter), 3000);
+        Hold(30);
+    }
+
+    protected override void Verify(Context c)
+    {
+        var steel = Map.listerThings.ThingsOfDef(ThingDefOf.Steel).Where(t => t.stackCount == 7).Select(t => t.Position).ToList();
+        c.Event("live-result", new
+        {
+            last = liveLast.ToString(), where = SL.Where(Map, liveLast), steel = steel.Select(p => p + " " + SL.Where(Map, p)).ToArray(),
+            roof = LiveAim.GetRoof(Map)?.defName, top = LiveTop.GetTerrain(Map).defName,
+        });
+        c.Check("the pod did not land under the newly finished floor, and the roof under it is intact",
+            liveLast.IsValid && liveLast != LiveAim && LiveAim.GetRoof(Map) != null && LiveTop.GetTerrain(Map).defName == "Concrete"
+            && !SL.Bands(Map).InGutter(liveLast) && SL.BandOf(Map, liveLast) >= 1 && liveLast.GetTerrain(Map).defName != "AB_OpenAir",
+            liveLast + " " + SL.Where(Map, liveLast));
+        c.Check("the pod's steel arrived once, at its final landing",
+            steel.Count == 1 && steel[0].DistanceTo(liveLast) <= 2f, steel.Select(p => p.ToString()).ToArray());
+    }
+}
+
+public sealed class SkyGroundOnlyPunchScenario : SkyLandingCase
+{
+    private static readonly IntVec3 UnderFloored = new IntVec3(124, 0, 82), Floored = new IntVec3(124, 0, 146);
+    private static readonly IntVec3 UnderPlateau = new IntVec3(45, 0, 95), PlateauAbove = new IntVec3(45, 0, 159);
+    private static readonly IntVec3 Room = new IntVec3(129, 0, 86);
+    private readonly Dictionary<string, DropPodIncoming> pods = new Dictionary<string, DropPodIncoming>();
+    private readonly Dictionary<string, IntVec3> last = new Dictionary<string, IntVec3>();
+    private int noPunchFrom, noPunchEnd;
+
+    public override string Id => "aasb.sky-landing.ground-only-punch";
+    public override string Intent => "Ground floor only: vanilla ground targeting and roof punching, ignoring the floors above";
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            SL.Build(c);
+            Colonist(SL.ColonistAt);
+            SG.Raw(() => Map.roofGrid.SetRoof(UnderPlateau, RoofDefOf.RoofConstructed));
+            Map.roofCollapseBuffer.Clear();
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            RF.SetMode("GroundFloorOnly");
+            var bands = SL.Bands(Map);
+            c.Event("fixture", new
+            {
+                underFloored = UnderFloored.GetRoof(Map)?.defName, floored = Floored.GetTerrain(Map).defName,
+                underPlateau = UnderPlateau.GetRoof(Map)?.defName, plateau = PlateauAbove.GetTerrain(Map).defName,
+            });
+            var gate = new
+            {
+                underFlooredPunch = DropCellFinder.CanPhysicallyDropInto(UnderFloored, Map, true),
+                underFlooredNoPunch = DropCellFinder.CanPhysicallyDropInto(UnderFloored, Map, false),
+                underPlateauPunch = DropCellFinder.CanPhysicallyDropInto(UnderPlateau, Map, true),
+                plateau = DropCellFinder.CanPhysicallyDropInto(PlateauAbove, Map, true),
+                basement = DropCellFinder.CanPhysicallyDropInto(new IntVec3(150, 0, 30), Map, true),
+                landingUnderPlateau = ABSkyLanding.IsLanding(Map, bands, UnderPlateau),
+                resolvePlateau = ABSkyLanding.Resolve(Map, bands, PlateauAbove).ToString(),
+                traceUnderFloored = SG.Column(Map, UnderFloored, true),
+            };
+            c.Event("gate", gate);
+            c.Check("ground only: vanilla's roof rule decides ground cells under upper floors; upper floors and the basement refuse",
+                gate.underFlooredPunch && !gate.underFlooredNoPunch && gate.underPlateauPunch && !gate.plateau && !gate.basement
+                && gate.landingUnderPlateau && gate.resolvePlateau == UnderPlateau.ToString(), gate);
+
+            foreach (var (name, aim) in new[] { ("under-floored", UnderFloored), ("under-plateau", UnderPlateau) })
+            {
+                int from = Rec.Spawns.Count;
+                DropPodUtility.MakeDropPodAt(aim, Map, SL.Pod(c, name == "under-floored" ? 11 : 13));
+                var pod = Rec.Spawns.Skip(from).Select(s => s.thing).OfType<DropPodIncoming>().FirstOrDefault();
+                pods[name] = pod;
+                c.Event("pod-spawn", new { name, aim = aim.ToString(), at = pod?.Position.ToString() });
+                c.Check("ground only: the pod aimed at " + name + " ground keeps its cell", pod != null && pod.Position == aim,
+                    pod?.Position.ToString());
+            }
+            noPunchFrom = Rec.Spawns.Count;
+            for (int i = 0; i < 4; i++)
+                DropPodUtility.DropThingsNear(Room, Map, new[] { ThingMaker.MakeThing(ThingDefOf.Steel) }, canRoofPunch: false);
+            noPunchEnd = Rec.Spawns.Count;
+            c.Event("no-punch", Spawned(noPunchFrom));
+        });
+        Until("the pods land", () =>
+        {
+            foreach (var kv in pods)
+                if (kv.Value != null && kv.Value.Spawned)
+                    last[kv.Key] = kv.Value.Position;
+            return pods.Values.All(p => p == null || !p.Spawned) && Rec.Spawns.All(s => s.thing == null || !s.thing.Spawned);
+        }, 3000);
+        Until("the pods have opened", () => !Map.listerThings.AllThings.Any(t => t is ActiveTransporter), 3000);
+        Hold(30);
+        Do(() => RF.SetMode("AllFloors"));
+    }
+
+    protected override void Verify(Context c)
+    {
+        var result = new
+        {
+            last = last.ToDictionary(kv => kv.Key, kv => kv.Value.ToString()),
+            underFlooredRoof = UnderFloored.GetRoof(Map)?.defName, flooredTop = Floored.GetTerrain(Map).defName,
+            underPlateauRoof = UnderPlateau.GetRoof(Map)?.defName, plateauTop = PlateauAbove.GetTerrain(Map).defName,
+            steel11 = Map.listerThings.ThingsOfDef(ThingDefOf.Steel).Where(t => t.stackCount == 11).Select(t => t.Position.ToString()).ToArray(),
+            steel13 = Map.listerThings.ThingsOfDef(ThingDefOf.Steel).Where(t => t.stackCount == 13).Select(t => t.Position.ToString()).ToArray(),
+        };
+        c.Event("result", result);
+        c.Check("ground only: both pods landed on their aimed ground cells",
+            last.TryGetValue("under-floored", out var a) && a == UnderFloored && last.TryGetValue("under-plateau", out var b) && b == UnderPlateau,
+            result.last);
+        c.Check("ground only: vanilla punched both ground roofs, despite the floors above them",
+            result.underFlooredRoof == null && result.underPlateauRoof == null, result);
+        c.Check("ground only: the cargo is on the ground floor at the aimed cells",
+            result.steel11.Length == 1 && Map.listerThings.ThingsOfDef(ThingDefOf.Steel).Where(t => t.stackCount == 11).All(t => t.Position.DistanceTo(UnderFloored) <= 2f)
+            && result.steel13.Length == 1 && Map.listerThings.ThingsOfDef(ThingDefOf.Steel).Where(t => t.stackCount == 13).All(t => t.Position.DistanceTo(UnderPlateau) <= 2f),
+            result);
+        var noPunch = Rec.Spawns.Skip(noPunchFrom).Take(noPunchEnd - noPunchFrom).ToList();
+        c.Check("ground only: no-punch drops aimed at the room land on unroofed ground-floor cells",
+            noPunch.Count == 4 && noPunch.All(s => SL.BandOf(Map, s.cell) == 1 && !s.cell.Roofed(Map)),
+            noPunch.Select(s => s.cell + " " + SL.Where(Map, s.cell)).ToArray());
+    }
+}
