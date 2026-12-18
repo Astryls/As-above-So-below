@@ -433,7 +433,7 @@ namespace AsAboveSoBelow
             "Vehicle", "Quarry", "Lumps", "Ore"
         };
 
-        private static bool Eligible(GenStepDef def, GenStep step)
+        internal static bool Eligible(GenStepDef def, GenStep step)
         {
             if (def == null || step == null)
             {

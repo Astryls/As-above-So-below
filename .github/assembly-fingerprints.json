@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "a8727425686e35fd9b7415fa60207a6efa75a2a540eb0072174d7f0a0c9e21a7",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "fcdd9ca6194cea3a89138242e97254f5ccd805fddbcdfa6ffe8ffdc9826e9afb",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -85,7 +85,7 @@
     "Source/V2/ABBandComponents.cs": "f83d9df33baae3ea70164c6b84ae8a0b43280999d097fb211c72e7b681a26c82",
     "Source/V2/ABBandCurtain.cs": "107b89c92d13b4260ad66667d8a585a71487f642b6f8bfd285203a5a2c010e1d",
     "Source/V2/ABBandDistance.cs": "e46de56eb4a0f36c8dfa77afc4408724419c5016ade37d3993b0beb7fbf5642a",
-    "Source/V2/ABBandDressing.cs": "24a132e02ed13cb6077927d36f4ad6a4e90edc02e082b7cf02664fe966cdafa1",
+    "Source/V2/ABBandDressing.cs": "f4a8c0e1882222825f065544613877be91eb204c41f64a7dc29fe947c11cffdf",
     "Source/V2/ABBandEnv.cs": "83ebbac75f184ada934ba093cc3f8a272329b34f6b1ec3fdb9493063fa2904db",
     "Source/V2/ABBandFauna.cs": "9b9da71afdda1bf68fababbb022ac3a5d741eaf4f2cdbd02814c49d96b08ccb6",
     "Source/V2/ABBandFlora.cs": "4a1475774cc8887872f79cf5c3f8cd248cdfc931f51fa7491d4b14ba4d3b61d4",
@@ -186,7 +186,7 @@
     "Source/V2/ABSeeBelowDirty.cs": "f3b5107bce0f0c204596f6752c0395070778d052a73cd491950c80eaf54bdf39",
     "Source/V2/ABShaft.cs": "e164209a9308f09c03ba9372ab1dfca38303d477105a8257c9f7fee75638f5b5",
     "Source/V2/ABShamblerCrossLevel.cs": "e5700958b0c7e4cc5ea4f74956e51859cdb0e82a9e4e574c90217afa82efd1c4",
-    "Source/V2/ABSharedGeysers.cs": "5132da0b36c1bccdebf4cbae91b1b0b582ae39019c4e913fde58e0ae60da59b7",
+    "Source/V2/ABSharedGeysers.cs": "e546beea33161fcccafae14d4e6eac8363960a155b3125732458f3782520f2b8",
     "Source/V2/ABSkyBandGen.cs": "d1a93c697227f20e4a67476a55fe5fbe9ded5502cfec484fb3cead34f992dad3",
     "Source/V2/ABSkyLanding.cs": "81ce4765722c86ce2433fb0a00cc350984291e1815146448cb422f7261e890b2",
     "Source/V2/ABSkySync.cs": "0b58431e1006753adcaddafe8148dabd3adf1c82567069d1e21fef553e302f17",
