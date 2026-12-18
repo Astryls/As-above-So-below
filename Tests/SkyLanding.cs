@@ -488,14 +488,22 @@ public sealed class SkyLandingNeverBelowScenario : SkyLandingCase
         });
         IntVec3[] centres = { new IntVec3(150, 0, 30), new IntVec3(100, 0, 126), new IntVec3(45, 0, 95), new IntVec3(100, 0, 62) };
         Finder("RandomDropSpot", 5000, 40, i => DropCellFinder.RandomDropSpot(Map));
-        Finder("TryFindDropSpotNear basement/gap/under-plateau centres", 5000, 40, i =>
-            DropCellFinder.TryFindDropSpotNear(centres[i % centres.Length], Map, out IntVec3 r, false, i % 2 == 0) ? r : IntVec3.Invalid);
+        const string near = "TryFindDropSpotNear basement/gap/under-plateau centres";
+        Finder(near, 5000, 40, i =>
+            DropCellFinder.TryFindDropSpotNear(centres[i % centres.Length], Map, out IntVec3 r, false,
+                (i & 4) == 0, mustBeReachableFromCenter: false) ? r : IntVec3.Invalid);
+        Do(() =>
+        {
+            var found = T(near);
+            Ctx.Check("with reach relaxed, underground and covered aims produce physical ground and plateau landings",
+                found.Get("plateau") > 0 && found.Get("ground") > 0 && found.Bad == 0, found.Report());
+        });
         // Vanilla returns the original centre on failure. It is not a landing.
         var failedOuts = new List<(IntVec3 aim, IntVec3 got)>();
         Finder("TryFindDropSpotNear basement/gap/under-plateau centres, failure fallback included", 2000, 20, i =>
         {
             IntVec3 aim = centres[i % centres.Length];
-            if (DropCellFinder.TryFindDropSpotNear(aim, Map, out IntVec3 r, false, i % 2 == 0))
+            if (DropCellFinder.TryFindDropSpotNear(aim, Map, out IntVec3 r, false, (i & 4) == 0))
                 return r;
             failedOuts.Add((aim, r));
             return IntVec3.Invalid;
@@ -969,8 +977,18 @@ public sealed class SkyLandingGroundOnlyScenario : SkyLandingCase
             };
             for (int i = 0; i < 2000; i++)
                 t["RandomDropSpot"].Add(Map, DropCellFinder.RandomDropSpot(Map));
+            var upper = new IntVec3(24, 0, 159);
+            var groundOrigin = new IntVec3(24, 0, 95);
+            c.Check("a disconnected upper origin cannot claim a path to ground in ground-only mode",
+                !DropCellFinder.TryFindDropSpotNear(upper, Map, out var refused, false, true) && refused == upper);
             for (int i = 0; i < 500; i++)
-                t["TryFindDropSpotNear under plateau"].Add(Map, DropCellFinder.TryFindDropSpotNear(new IntVec3(24, 0, 159), Map, out IntVec3 r, false, true, mustBeReachableFromCenter: false) ? r : IntVec3.Invalid);
+            {
+                bool requirePath = i % 2 == 0;
+                bool ok = DropCellFinder.TryFindDropSpotNear(requirePath ? groundOrigin : upper, Map, out var landed,
+                    false, true, mustBeReachableFromCenter: requirePath);
+                t["TryFindDropSpotNear under plateau"].Add(Map, ok ? landed : IntVec3.Invalid);
+            }
+            c.Check("both ground-origin and relaxed upper-origin searches found ground", t["TryFindDropSpotNear under plateau"].Invalid == 0);
             for (int i = 0; i < 500; i++)
             {
                 var args = new object[] { null, Map };
