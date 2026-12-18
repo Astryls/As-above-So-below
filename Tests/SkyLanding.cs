@@ -844,10 +844,9 @@ public sealed class SkyLandingRoofsScenario : SkyLandingCase
 
 public sealed class SkyLandingIncidentsScenario : SkyLandingCase
 {
-    private int raidFrom;
+    private int raidPods;
     private readonly List<Pawn> raiders = new List<Pawn>();
     private IntVec3 plateauMeteor = IntVec3.Invalid;
-    private int meteorFrom;
 
     public override string Id => "aasb.sky-landing.incidents";
     public override string Intent => "Real meteorite, ship chunk, resource pod and random-drop raid incidents: every skyfaller lands on a landing";
@@ -859,9 +858,19 @@ public sealed class SkyLandingIncidentsScenario : SkyLandingCase
         var def = DefDatabase<IncidentDef>.GetNamed(defName);
         parms.target = Map;
         parms.forced = true;
+        int start = Rec.Spawns.Count;
         bool ok = def.Worker.TryExecute(parms);
-        Ctx.Event("incident", new { defName, ok });
-        return ok;
+        Ctx.Event("incident", new { defName, ok, spawns = Spawned(start) });
+        return ok && Rec.Spawns.Count > start;
+    }
+
+    private void Wave(string defName, int count)
+    {
+        int successes = 0;
+        for (int i = 0; i < count; i++)
+            if (Fire(defName, new IncidentParms()))
+                successes++;
+        Ctx.Check(defName + " launched its own skyfallers", successes > 0, new { successes, count });
     }
 
     protected override void Arrange(Context c)
@@ -871,33 +880,43 @@ public sealed class SkyLandingIncidentsScenario : SkyLandingCase
             RF.SetMode("AllFloors");
             SL.Build(c);
             colonist = Colonist(SL.ColonistAt);
-            for (int i = 0; i < 8; i++)
-                Fire("MeteoriteImpact", new IncidentParms());
-            for (int i = 0; i < 4; i++)
-                Fire("ShipChunkDrop", new IncidentParms());
-            for (int i = 0; i < 6; i++)
-                Fire("ResourcePodCrash", new IncidentParms());
-            raidFrom = Rec.Spawns.Count;
-            var before = new HashSet<Pawn>(Map.mapPawns.AllPawnsSpawned);
-            Fire("RaidEnemy", new IncidentParms
+            Wave("MeteoriteImpact", 8);
+            Wave("ShipChunkDrop", 4);
+            Wave("ResourcePodCrash", 6);
+            ClearLetters();
+        });
+        UntilLanded("the pre-raid wave lands", 4000);
+        Do(() =>
+        {
+            // At 300 points a random Pirate group can have no affordable pawn kinds.
+            // Fix only the group choice. Vanilla still picks the drop sites and generates the pawns.
+            int start = Rec.Spawns.Count;
+            var raid = new IncidentParms
             {
-                faction = Hostile(), points = 300f, raidArrivalMode = PawnsArrivalModeDefOf.RandomDrop,
+                faction = Hostile(), points = 300f, pawnGroupMakerSeed = 1, raidArrivalMode = PawnsArrivalModeDefOf.RandomDrop,
                 raidStrategy = RaidStrategyDefOf.ImmediateAttack, podOpenDelay = 30,
-            });
+            };
+            bool ok = Fire("RaidEnemy", raid);
+            foreach (var pod in Rec.Spawns.Skip(start).Select(s => s.thing).OfType<DropPodIncoming>())
+            {
+                raidPods++;
+                raiders.AddRange(pod.Contents.innerContainer.OfType<Pawn>());
+            }
+            c.Check("random drop launched hostile raiders in their own pods",
+                ok && raid.raidArrivalMode == PawnsArrivalModeDefOf.RandomDrop && raidPods > 0
+                && raiders.Count > 0 && raiders.All(p => p.Faction == raid.faction),
+                new { ok, mode = raid.raidArrivalMode?.defName, raidPods, pawns = raiders.Select(p => p.ThingID).ToArray() });
             c.Event("skyfallers", Spawned());
             ClearLetters();
         });
         UntilLanded("all incident skyfallers land", 4000);
-        Until("the raiders leave their pods", () => Map.mapPawns.AllPawnsSpawned.Any(p => p.Faction == Hostile())
-            && !Map.listerThings.ThingsOfDef(ThingDefOf.ActiveDropPod).Any(t => t is ActiveTransporter a
-                && a.Contents?.innerContainer.Any(x => x is Pawn) == true), 4000);
+        Until("the raid passengers emerge", () => raiders.All(p => p.Spawned || p.Dead || p.Destroyed), 4000);
         Do(() =>
         {
-            foreach (var p in Map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Hostile()).ToList())
-            {
-                raiders.Add(p);
+            c.Check("every raid passenger emerged on this map", raiders.Count > 0 && raiders.All(p => p.Spawned && p.Map == Map && !p.Dead),
+                new { raidPods, pawns = raiders.Select(p => new { p.ThingID, p.Spawned, p.Dead }).ToArray() });
+            foreach (var p in raiders)
                 Track(p);
-            }
             c.Event("raiders", new { raiders = raiders.Select(p => p.Position.ToString() + " " + SL.Where(Map, p.Position)).ToArray(),
                 pods = Map.listerThings.ThingsOfDef(ThingDefOf.ActiveDropPod).Select(t => t.Position.ToString()).ToArray(),
                 allPawns = Map.mapPawns.AllPawnsSpawned.Select(p => p.LabelShort + "/" + p.Faction?.Name + "/" + p.Position).ToArray(),
@@ -907,19 +926,23 @@ public sealed class SkyLandingIncidentsScenario : SkyLandingCase
 
             // One meteorite on the plateau, for the record: find a seed whose meteorite search picks the plateau, then
             // fire the real incident under that seed.
-            meteorFrom = Rec.Spawns.Count;
             for (int seed = 1; seed < 400 && !plateauMeteor.IsValid; seed++)
             {
-                Rand.PushState(seed);
                 var args = new object[] { null, Map };
-                bool found = (bool)MeteorFind.Invoke(null, args);
-                Rand.PopState();
+                bool found;
+                Rand.PushState(seed);
+                try { found = (bool)MeteorFind.Invoke(null, args); }
+                finally { Rand.PopState(); }
                 if (!found || !SL.Plateau.Contains((IntVec3)args[0]))
                     continue;
                 int from = Rec.Spawns.Count;
                 Rand.PushState(seed);
-                Fire("MeteoriteImpact", new IncidentParms());
-                Rand.PopState();
+                try
+                {
+                    if (!Fire("MeteoriteImpact", new IncidentParms()))
+                        continue;
+                }
+                finally { Rand.PopState(); }
                 var s = Rec.Spawns.Skip(from).FirstOrDefault();
                 if (s.thing != null && SL.Plateau.Contains(s.cell))
                     plateauMeteor = s.cell;
@@ -947,8 +970,6 @@ public sealed class SkyLandingIncidentsScenario : SkyLandingCase
         c.Check("meteorites, ship chunks, resource pods and raid pods all fired",
             byDef.Keys.Any(k => k.Contains("Meteorite")) && byDef.Keys.Any(k => k.Contains("ShipChunk")) && byDef.Keys.Any(k => k.Contains("DropPod")),
             byDef);
-        c.Check("the random-drop raid's pods landed (" + (all.Count - raidFrom) + " skyfallers after the raid)", raiders.Count > 0,
-            raiders.Count);
         c.Check("a real meteorite landed on the plateau", plateauMeteor.IsValid, plateauMeteor.ToString());
     }
 }

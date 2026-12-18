@@ -1563,7 +1563,14 @@ public sealed class LandingConstruction : LandingCase
         _casketFrame = SuppliedFrame(At(60, Surface));
         _geyserFrame = SuppliedFrame(At(90, Surface));
         _casketFrameMaterials = _casketFrame.resourceContainer.TotalStackCount;
-        _builder = SpawnBuilder(c, At(45, Surface));
+        // Even at skill 12 some generated builders can botch a frame and leave an unsupplied blueprint.
+        // Pin only the builder. All three jobs still run through vanilla construction.
+        Rand.PushState(163);
+        try { _builder = SpawnBuilder(c, At(45, Surface)); }
+        finally { Rand.PopState(); }
+        float chance = _builder.GetStatValue(StatDefOf.ConstructSuccessChance);
+        c.Check("the builder can finish the supplied frames without a random failure", chance >= 1f,
+            new { _builder.ThingID, chance });
         ABLinkLanding.RefusedCompletions = 0;
 
         // One frame at a time, so the video follows each event: all three stay forbidden through the runner's warm-up
@@ -1581,7 +1588,21 @@ public sealed class LandingConstruction : LandingCase
             _first.SetForbidden(false, false);
             Speed(TimeSpeed.Fast);
         });
-        Until("the first ladder is finished", () => _first.Destroyed && LinkAt(At(30, Surface)) != null, 6000);
+        bool worked = false;
+        Until("the builder finishes the first frame", () =>
+        {
+            var job = _builder.CurJob;
+            if (!worked && job?.def == JobDefOf.FinishFrame && job.targetA.Thing == _first
+                && map.reservationManager.ReservedBy(_first, _builder, job))
+            {
+                worked = true;
+                c.Event("first-frame-reserved", new { _builder.ThingID, _first.workDone, tick = Find.TickManager.TicksGame });
+            }
+            return _first.Destroyed;
+        }, 6000);
+        Do(() => c.Check("the builder finished the first frame as a ladder", worked && LinkAt(At(30, Surface)) != null,
+            new { worked, _first.Destroyed, _first.workDone, job = _builder.CurJob?.def.defName,
+                blueprint = At(30, Surface).GetThingList(map).Any(t => t is Blueprint) }));
         Do(() => Speed(TimeSpeed.Normal));
         Hold(30);
         Do(() => { View(At(30, Basement), 6f, false); Select(LinkAt(At(30, Basement))); });
