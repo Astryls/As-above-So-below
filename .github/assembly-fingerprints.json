@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "2f8125153bc2b6d48e2094fe529b516f47f56332a70c180f93b001131c8562d9",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "6a9c46cef5352ca7bc36185b1571ceb9612f390f1e108fc33d4c35eb5c0032b7",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -188,9 +188,9 @@
     "Source/V2/ABShamblerCrossLevel.cs": "e5700958b0c7e4cc5ea4f74956e51859cdb0e82a9e4e574c90217afa82efd1c4",
     "Source/V2/ABSharedGeysers.cs": "e546beea33161fcccafae14d4e6eac8363960a155b3125732458f3782520f2b8",
     "Source/V2/ABSkyBandGen.cs": "d1a93c697227f20e4a67476a55fe5fbe9ded5502cfec484fb3cead34f992dad3",
-    "Source/V2/ABSkyLanding.cs": "e7a32d6e4482a9b76fa2ad3a39de8938049c176705441bb09ac564187b76d369",
+    "Source/V2/ABSkyLanding.cs": "82ea9549dfec02564a0c9d82f29e2f4cd5f4fb6c93f39b421b44b31067533358",
     "Source/V2/ABSkySync.cs": "0b58431e1006753adcaddafe8148dabd3adf1c82567069d1e21fef553e302f17",
-    "Source/V2/ABSkyTrace.cs": "9eb4acc5f4a6bbede74eae2164a00c448ba078a501538284d9069ea5217d8cc3",
+    "Source/V2/ABSkyTrace.cs": "67678403c884acabaf0450806e501ee9f9b6d3aab4d07e5ce53dd2fd6e432bc2",
     "Source/V2/ABSkyfallerRelay.cs": "37ffd29587f8d5de000d92e53f3a04758de013f2571ff1fe57ec2e814542f78e",
     "Source/V2/ABSpaceBackdrop.cs": "0899ac3ac96fdecd531a6fbf2303feb5e00c881f3f6df0943b6a3845f70d53a1",
     "Source/V2/ABStacked.cs": "a5563fe0e0480acc22551e6b9359ee33f884b9a32f5ca1c3d3ac08dafbe16601",

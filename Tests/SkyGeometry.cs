@@ -15,7 +15,8 @@ using Verse;
 //   aasb.sky-landing.geometry         All floors: an exposed wall top is neither a landing nor a path; a roof over a wall
 //                                     is a landing and is not punched; bare, built-on, floored and item-covered rooftops;
 //                                     top-floor thin, thick and wall-held roofs with and without punching; a rotated
-//                                     non-square footprint at a plateau edge; footprints that cross a gap row. A pod in
+//                                     non-square footprint at a plateau edge; footprints that cross a gap row. Forced ship chunks on blocked
+//                                     columns stay where asked; a pawn on open air or a wall top makes no surface. A pod in
 //                                     flight whose target gains a finished floor above it does not land under it.
 //   aasb.sky-landing.ground-only-punch Ground floor only: drops target the ground as vanilla does, ignoring the floors above
 //                                     and below. Pods aimed at a roofed ground cell under a floored rooftop and under the
@@ -182,6 +183,50 @@ public sealed class SkyGeometryScenario : SkyLandingCase
             c.Event("trace", trace);
             c.Event("geometry-probes", rows);
             c.Check("every geometry probe gives the expected answer", wrong == 0, rows.Where(r => !(bool)r.GetType().GetProperty("ok").GetValue(r)).ToArray());
+
+            // Forced non-pod skyfallers: a ship chunk spawned deliberately where ordinary finders refuse stays where it was
+            // asked (no landing is invented for a blocked column). Each is removed before impact.
+            var forced = new List<object>();
+            int forcedWrong = 0;
+            foreach (var (name, at) in new[]
+            {
+                ("ground under top thick roof", TopThick - new IntVec3(0, 0, SL.Slot)),
+                ("ground under top roof over wall", TopWall - new IntVec3(0, 0, SL.Slot)),
+                ("bare wall top", wallTop),
+            })
+            {
+                bool refused = !ABSkyLanding.IsLanding(Map, bands, at) && !DropCellFinder.CanPhysicallyDropInto(at, Map, true);
+                var chunk = SkyfallerMaker.SpawnSkyfaller(ThingDefOf.ShipChunkIncoming, ThingDefOf.ShipChunk, at, Map);
+                IntVec3 got = chunk.Position;
+                bool ok = refused && got == at && chunk.Spawned;
+                chunk.Destroy(DestroyMode.Vanish);
+                if (!ok)
+                    forcedWrong++;
+                forced.Add(new { name, asked = at.ToString(), got = got.ToString(), refused, removed = chunk.Destroyed, ok });
+            }
+            c.Event("forced-skyfallers", forced);
+            c.Check("forced ship chunks stay where asked; ordinary geometry refuses those cells", forcedWrong == 0, forced.ToArray());
+
+            // A transient pawn on open air or a bare wall top does not make a surface; one on a rooftop does.
+            IntVec3 openAir = CellRect.WholeMap(Map).Cells.First(x => SL.BandOf(Map, x) == 2 && !SL.Bands(Map).InGutter(x)
+                && x.GetTerrain(Map).defName == "AB_OpenAir" && SG.Column(Map, x, true).StartsWith("Ground"));
+            var pawnRows = new List<object>();
+            int pawnWrong = 0;
+            foreach (var (name, top) in new[] { ("open air", openAir), ("bare wall top", wallTop), ("bare rooftop", new IntVec3(129, 0, 150)) })
+            {
+                IntVec3 below = top - new IntVec3(0, 0, SL.Slot);
+                string before = SG.Column(Map, below, true);
+                var pawn = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
+                GenSpawn.Spawn(pawn, top, Map);
+                string with = SG.Column(Map, below, true);
+                pawn.Destroy(DestroyMode.Vanish);
+                bool ok = name == "bare rooftop" ? with.StartsWith("Surface@2") && before.StartsWith("Ground") : with == before;
+                if (!ok)
+                    pawnWrong++;
+                pawnRows.Add(new { name, top = top.ToString(), before, with, ok });
+            }
+            c.Event("pawn-surface-probes", pawnRows);
+            c.Check("a pawn makes a surface only on a rooftop, not on open air or a wall top", pawnWrong == 0, pawnRows.ToArray());
 
             // Live geometry: a punching pod aimed into the room; a floor is laid on the rooftop above it mid-flight.
             liveFrom = Rec.Spawns.Count;

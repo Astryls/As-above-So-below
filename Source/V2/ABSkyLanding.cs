@@ -540,8 +540,8 @@ namespace AsAboveSoBelow
 
         /// <summary>
         /// The backstop's test: true when an incoming skyfaller at <paramref name="c"/> could
-        /// not have fallen there. That is a cell in the basement or a gap, on open air or a wall
-        /// top, under a floor that stops drops, or (with sky floors off) on any floor but the
+        /// not have fallen there. That is a cell in the basement or a gap, on open air, under a
+        /// surface that stops drops, or (with sky floors off) on any floor but the
         /// ground. A cell with open sky above is kept even where the gates would not have chosen
         /// it, such as a ship landing beacon zone on a bare rooftop.
         /// </summary>
@@ -567,8 +567,11 @@ namespace AsAboveSoBelow
                     return true;
                 }
             }
+            // Only a real surface above refuses the cell. A blocked column (a wall top, or a top
+            // floor roof that cannot be crossed) has no landing to move to, so a deliberately
+            // placed skyfaller stays where it was asked.
             ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, true);
-            return r.Band > band || (!r.Lands && r.Band == band);
+            return r.Lands && r.Band > band;
         }
 
         /// <summary>The landing in this cell's column, or a standable landing near it on the

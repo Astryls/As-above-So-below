@@ -88,12 +88,11 @@ namespace AsAboveSoBelow
             if (!top)
             {
                 IntVec3 above = c + new IntVec3(0, 0, bands.Slot);
-                if (ABSkySync.RooftopOccupant(map, above) != null)
-                {
-                    return ABSkyLayer.Surface;
-                }
+                // Open air and a wall top stay non-surfaces even with a pawn on them; only a
+                // rooftop is held up by something standing on it.
                 TerrainDef terrain = above.GetTerrain(map);
-                if (terrain != ABDefOf.AB_OpenAir && terrain != ABDefOf.AB_WallTop && !ABBands.IsRooftop(terrain))
+                if (terrain != ABDefOf.AB_OpenAir && terrain != ABDefOf.AB_WallTop
+                    && (!ABBands.IsRooftop(terrain) || ABSkySync.RooftopOccupant(map, above) != null))
                 {
                     return ABSkyLayer.Surface;
                 }
