@@ -26,16 +26,16 @@ namespace AsAboveSoBelow
     ///
     /// Patches: gates make vanilla's validators accept only landings
     /// (`CanPhysicallyDropInto`, `SkyfallerCanLandAt`, `TryFindSkyfallerCell`,
-    /// `ShuttleCanLandHere`); re-bases move a requested cell to its column's landing
-    /// (`TryFindDropSpotNear`, `RandomDropSpot`); a spawn-time backstop moves an incoming
+    /// `ShuttleCanLandHere`); a re-base moves a requested cell to its column's landing
+    /// (`TryFindDropSpotNear`); `RandomDropSpot` draws landed columns; a spawn-time backstop moves an incoming
     /// skyfaller that skipped them. Reach rules keep trade drops and quest rewards where the
     /// colony can reach them; a centre-drop raid on a colony with no landing near it drops on
     /// the landing above it; a mech cluster lands whole on one floor.
     /// </summary>
     public static class ABSkyLanding
     {
-        /// <summary>How many random-drop candidates are checked for a route to the colony
-        /// before any landing is accepted. `CanReachColony` is slow when it fails.</summary>
+        /// <summary>How many random candidates a colony-reach search checks for a route to the
+        /// colony before any landing is accepted. `CanReachColony` is slow when it fails.</summary>
         public const int ReachChecks = 50;
 
         /// <summary>Rooftop terrain: the top side of a roof on the floor below, built or thin
@@ -81,6 +81,15 @@ namespace AsAboveSoBelow
         }
 
         private static int LocalZ(ABBandMap bands, IntVec3 c) => ABSkyTrace.LocalZ(bands, c);
+
+        /// <summary>The landing of column (x, <paramref name="localZ"/>) for a drop that can break
+        /// thin roofs. False for a blocked column, whose stop is not a landing.</summary>
+        internal static bool TryLandColumn(Map map, ABBandMap bands, int x, int localZ, out IntVec3 cell)
+        {
+            ABSkyTraceResult r = ABSkyTrace.Column(map, bands, x, localZ, true);
+            cell = r.Lands ? r.Cell : IntVec3.Invalid;
+            return r.Lands;
+        }
 
         /// <summary>True when a drop at this cell's column lands on this cell. Never true in the
         /// basement or a gap. Always true on a map that is not banded.</summary>
@@ -159,7 +168,7 @@ namespace AsAboveSoBelow
 
         /// <summary>
         /// A random landing that passes <paramref name="validator"/>: a uniform column, then the
-        /// floor it lands on. The first <paramref name="reachChecks"/> candidates that pass are
+        /// floor it lands on. A blocked column is skipped. The first <paramref name="reachChecks"/> candidates that pass are
         /// also asked for a route to the colony, and the first reachable one wins; after that
         /// the first candidate that passed is taken, reachable or not.
         /// </summary>
@@ -178,13 +187,11 @@ namespace AsAboveSoBelow
             IntVec3 fallback = IntVec3.Invalid;
             int width = map.Size.x;
             int height = bands.bandHeight;
-            int slot = bands.Slot;
             for (int i = 0; i < tries; i++)
             {
                 int x = Rand.Range(0, width);
                 int localZ = Rand.Range(0, height);
-                IntVec3 c = new IntVec3(x, 0, HitBand(map, bands, x, localZ) * slot + localZ);
-                if (validator != null && !validator(c))
+                if (!TryLandColumn(map, bands, x, localZ, out IntVec3 c) || (validator != null && !validator(c)))
                 {
                     continue;
                 }
@@ -216,16 +223,14 @@ namespace AsAboveSoBelow
         {
             int width = map.Size.x;
             int height = bands.bandHeight;
-            int baseZ = bands.surfaceBand * bands.Slot;
             for (int i = 0; i < tries; i++)
             {
                 int x = Rand.Range(0, width);
                 int localZ = Rand.Range(0, height);
-                if (HitBand(map, bands, x, localZ) != bands.surfaceBand)
+                if (!TryLandColumn(map, bands, x, localZ, out IntVec3 c) || bands.BandOf(c) != bands.surfaceBand)
                 {
                     continue;
                 }
-                IntVec3 c = new IntVec3(x, 0, baseZ + localZ);
                 if (validator == null || validator(c))
                 {
                     cell = c;
@@ -240,7 +245,7 @@ namespace AsAboveSoBelow
         /// A landing in a column near <paramref name="anchor"/>'s column. Each round draws up to
         /// 20 columns within the round's radius (<paramref name="radius"/> plus
         /// <paramref name="grow"/> per round) of the anchor's column, lands each by the ray
-        /// cast, and takes the first that passes <paramref name="validator"/>. In the first
+        /// cast, skips blocked columns, and takes the first that passes <paramref name="validator"/>. In the first
         /// <paramref name="reachRounds"/> rounds that cell must also reach the colony; after
         /// that the first cell that passed is taken. Measured in columns, so a colony in the
         /// basement or under a plateau gets the landing above it, then landings around that.
@@ -252,7 +257,6 @@ namespace AsAboveSoBelow
             IntVec3 fallback = IntVec3.Invalid;
             int width = map.Size.x;
             int height = bands.bandHeight;
-            int slot = bands.Slot;
             int ax = anchor.x;
             int az = LocalZ(bands, anchor);
             for (int round = 0; round < rounds; round++)
@@ -270,8 +274,7 @@ namespace AsAboveSoBelow
                     {
                         continue;
                     }
-                    IntVec3 c = new IntVec3(x, 0, HitBand(map, bands, x, localZ) * slot + localZ);
-                    if (validator == null || validator(c))
+                    if (TryLandColumn(map, bands, x, localZ, out IntVec3 c) && (validator == null || validator(c)))
                     {
                         found = c;
                         break;
@@ -802,168 +805,72 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>R2: random drops pick a column and land where it lands, with vanilla's two
-    /// conditions in vanilla's order (unroofed first, then roofed allowed). Candidates that
-    /// can reach the colony are tried first. Scan the remaining columns before relaxing
-    /// the roof rule, so sparse legal open cells still win.</summary>
+    /// <summary>
+    /// R2: vanilla's `RandomDropSpot` keeps its two passes, predicates, 1000-draw budgets and
+    /// Invalid on failure. Only the candidate source of each pass changes: on a banded map with
+    /// sky floors in play a draw is a uniform column, and the predicate sees the cell where a drop
+    /// that can break thin roofs ends in it. A blocked column fails the draw. `FindSafeLandingSpot`
+    /// and the other callers take these cells unchanged.
+    /// </summary>
     [HarmonyPatch(typeof(DropCellFinder), nameof(DropCellFinder.RandomDropSpot))]
     internal static class Patch_DropCellFinder_ABRandomDropSpot
     {
-        private static bool Prefix(Map map, bool standableOnly, ref IntVec3 __result)
+        private static readonly MethodInfo RandomCellWith = AccessTools.Method(typeof(CellFinderLoose),
+            nameof(CellFinderLoose.RandomCellWith), new[] { typeof(Predicate<IntVec3>), typeof(Map), typeof(int) });
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var codes = new List<CodeInstruction>(instructions);
+            MethodInfo landed = AccessTools.Method(typeof(Patch_DropCellFinder_ABRandomDropSpot), nameof(LandedCellWith));
+            var calls = new List<CodeInstruction>();
+            foreach (CodeInstruction code in codes)
+            {
+                if (code.Calls(RandomCellWith))
+                {
+                    calls.Add(code);
+                }
+            }
+            if (calls.Count != 2)
+            {
+                Log.Error(ABLog.Tag + " V2: RandomDropSpot has " + calls.Count
+                    + " random cell searches, expected 2; random drops use vanilla's cells.");
+                return codes;
+            }
+            foreach (CodeInstruction code in calls)
+            {
+                code.operand = landed;
+            }
+            return codes;
+        }
+
+        /// <summary>`CellFinderLoose.RandomCellWith` with landed columns as its candidates.</summary>
+        internal static IntVec3 LandedCellWith(Predicate<IntVec3> validator, Map map, int maxTries)
         {
             try
             {
                 ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map))
+                if (bands == null || !bands.Banded || !ABRandomFloors.AnyFloor(map))
                 {
-                    return true;
+                    return CellFinderLoose.RandomCellWith(validator, map, maxTries);
                 }
-                bool hasSky = ABPodDescent.BandsWithSky(map) != null;
-                bool Legal(IntVec3 c) => IsLegal(map, bands, c, standableOnly, hasSky);
-                bool Unroofed(IntVec3 c) => Legal(c) && !c.Roofed(map);
-                var columns = bands.RectOfBand(bands.surfaceBand).Cells;
-                _ = ABSkyLanding.TryRandomLanding(map, bands, Unroofed, 1000, ABSkyLanding.ReachChecks, out IntVec3 cell)
-                    || TryFindLanding(columns, map, bands, Unroofed, out cell)
-                    || ABSkyLanding.TryRandomLanding(map, bands, Legal, 1000, ABSkyLanding.ReachChecks, out cell)
-                    || TryFindLanding(columns, map, bands, Legal, out cell);
-                __result = cell;
-                return false;
+                int width = map.Size.x;
+                int height = bands.bandHeight;
+                for (int i = 0; i < maxTries; i++)
+                {
+                    int x = Rand.Range(0, width);
+                    int localZ = Rand.Range(0, height);
+                    if (ABSkyLanding.TryLandColumn(map, bands, x, localZ, out IntVec3 cell) && validator(cell))
+                    {
+                        return cell;
+                    }
+                }
             }
             catch (Exception e)
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: random drop spot threw; using vanilla's: " + e, 661120406);
-                return true;
+                return CellFinderLoose.RandomCellWith(validator, map, maxTries);
             }
-        }
-
-        internal static bool IsLegal(Map map, ABBandMap bands, IntVec3 cell, bool standableOnly, bool hasSky) =>
-            (!standableOnly || cell.Standable(map)) && !cell.GetTerrain(map).IsWater && !cell.Fogged(map)
-                && (!hasSky || ABPodDescent.IsLanding(map, bands, cell, true));
-
-        private static bool TryFindLanding(IEnumerable<IntVec3> columns, Map map, ABBandMap bands,
-            Predicate<IntVec3> validator, out IntVec3 cell)
-        {
-            foreach (IntVec3 column in columns)
-            {
-                IntVec3 landing = ABSkyLanding.Resolve(map, bands, column);
-                if (validator(landing))
-                {
-                    cell = landing;
-                    return true;
-                }
-            }
-            cell = IntVec3.Invalid;
-            return false;
-        }
-    }
-
-    [HarmonyPatch(typeof(DropCellFinder), nameof(DropCellFinder.FindSafeLandingSpot))]
-    internal static class Patch_DropCellFinder_ABSafeLandingCandidates
-    {
-        private sealed class Candidates
-        {
-            private readonly Map map;
-            private readonly ABBandMap bands;
-            private readonly bool standableOnly;
-            private readonly bool hasSky;
-            private readonly int columnCount;
-            private readonly int stride;
-            private readonly List<IntVec3> roofed = new List<IntVec3>();
-            private int index;
-            private int remaining;
-
-            internal Candidates(Map map, ABBandMap bands, bool standableOnly)
-            {
-                this.map = map;
-                this.bands = bands;
-                this.standableOnly = standableOnly;
-                hasSky = ABPodDescent.BandsWithSky(map) != null;
-                columnCount = remaining = map.Size.x * bands.bandHeight;
-                index = Rand.Range(0, columnCount);
-
-                // A coprime stride visits each column once, in a different order for each request.
-                stride = Rand.Range(1, columnCount);
-                while (Gcd(stride, columnCount) != 1)
-                {
-                    stride--;
-                }
-            }
-
-            private static int Gcd(int a, int b)
-            {
-                while (b != 0)
-                {
-                    (a, b) = (b, a % b);
-                }
-                return a;
-            }
-
-            internal IntVec3 Next()
-            {
-                while (remaining > 0)
-                {
-                    int width = map.Size.x;
-                    IntVec3 column = new IntVec3(index % width, 0, index / width);
-                    index = (index + stride) % columnCount;
-                    remaining--;
-                    IntVec3 cell = ABSkyLanding.Resolve(map, bands, column);
-                    if (!Patch_DropCellFinder_ABRandomDropSpot.IsLegal(map, bands, cell, standableOnly, hasSky))
-                    {
-                        continue;
-                    }
-                    if (!cell.Roofed(map))
-                    {
-                        return cell;
-                    }
-                    roofed.Add(cell);
-                }
-
-                if (roofed.Count == 0)
-                {
-                    return IntVec3.Invalid;
-                }
-                int last = roofed.Count - 1;
-                IntVec3 fallback = roofed[last];
-                roofed.RemoveAt(last);
-                return fallback;
-            }
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
-        {
-            // Store the traversal in a vanilla loop local so nested calls have separate searches.
-            LocalBuilder candidates = generator.DeclareLocal(typeof(Candidates));
-            MethodInfo random = AccessTools.Method(typeof(DropCellFinder), nameof(DropCellFinder.RandomDropSpot));
-            MethodInfo next = AccessTools.Method(typeof(Patch_DropCellFinder_ABSafeLandingCandidates), nameof(Next));
-            int calls = 0;
-            foreach (CodeInstruction instruction in instructions)
-            {
-                if (instruction.Calls(random))
-                {
-                    calls++;
-                    yield return new CodeInstruction(OpCodes.Ldloca, candidates).MoveLabelsFrom(instruction);
-                    instruction.operand = next;
-                }
-                yield return instruction;
-            }
-            if (calls != 1)
-            {
-                throw new InvalidOperationException("Unexpected safe landing candidate loop");
-            }
-        }
-
-        private static IntVec3 Next(Map map, bool standableOnly, ref Candidates candidates)
-        {
-            if (candidates == null)
-            {
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map))
-                {
-                    return DropCellFinder.RandomDropSpot(map, standableOnly);
-                }
-                candidates = new Candidates(map, bands, standableOnly);
-            }
-            return candidates.Next();
+            return IntVec3.Invalid;
         }
     }
 
