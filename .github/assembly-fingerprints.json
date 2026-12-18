@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "ab6e9443e681ff1f1bafde5ceb3ea0780ef647cd7081b8a7ff17f6a8bf338ee8",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "934dfca58cc438e56479f43248ee3114a83dc3ba0c2f6e69f5e9beae586dbaf1",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -80,13 +80,13 @@
     "Source/Core/HarmonyBoot.cs": "552aa1a25146c1f5e3d92078f8e3237830f89b3eb59ad1fe3cb3cd7ca7430e3a",
     "Source/ModSource.csproj": "da02646050b05f8534c0a9502ce159df9d4343610c6588e13967679a09d718a7",
     "Source/V2/ABAirSpawnGuard.cs": "125d1e4475b506b2704bfe73a67ae23eb84d637b3246628987162e18f501ab24",
-    "Source/V2/ABBandBiome.cs": "3ab7e8ee12fe1353cb6543aa7cd174591ae54f78de840fe9376ce5de39218c7c",
+    "Source/V2/ABBandBiome.cs": "47933dc5bc436cc2a65041f8aba723cefcdf942cdfd6c4682d2af8293f6c5404",
     "Source/V2/ABBandBiomeTerrain.cs": "4948bee334f6936a0fbf2f72d2ca098380a76a32a1171f21f4665ba1629213fb",
     "Source/V2/ABBandComponents.cs": "f83d9df33baae3ea70164c6b84ae8a0b43280999d097fb211c72e7b681a26c82",
     "Source/V2/ABBandCurtain.cs": "107b89c92d13b4260ad66667d8a585a71487f642b6f8bfd285203a5a2c010e1d",
     "Source/V2/ABBandDistance.cs": "e46de56eb4a0f36c8dfa77afc4408724419c5016ade37d3993b0beb7fbf5642a",
     "Source/V2/ABBandDressing.cs": "e071d201694871f344c9874682ddba8d09a076718e97e04dad76d45d7653130b",
-    "Source/V2/ABBandEnv.cs": "98fb55955508f6d4b1b8d31b3bfe9a39dcd25f77514e3eb4b30de25c3b44c10e",
+    "Source/V2/ABBandEnv.cs": "83ebbac75f184ada934ba093cc3f8a272329b34f6b1ec3fdb9493063fa2904db",
     "Source/V2/ABBandFauna.cs": "9b9da71afdda1bf68fababbb022ac3a5d741eaf4f2cdbd02814c49d96b08ccb6",
     "Source/V2/ABBandFlora.cs": "4a1475774cc8887872f79cf5c3f8cd248cdfc931f51fa7491d4b14ba4d3b61d4",
     "Source/V2/ABBandInput.cs": "2362ac867deb3f576107a01f9245e5fb8cc6d8e8a231c9470cfd05e605041251",
@@ -235,7 +235,7 @@
     "Source/V2/Patch_GenDraw_ABLiftTargetHighlightThing.cs": "bbda64dbc8fbc8d69d5d1115b52a9c2a29c2678ea9c863166713c172cfa16fcc",
     "Source/V2/Patch_LinkLines_ABLiftToView.cs": "c7fb550fadd662b23aae92bd768d1210e28fee4b7ac370437d8bf65d235a7960",
     "Source/V2/Patch_LordMaker_ABDefendBaseAnchor.cs": "520b44cc4ba1cb178814455eb0c919140424539498103f7576b3e257040a3854",
-    "Source/V2/Patch_MapGenUtility_ABBandBiomeAt.cs": "812c2f07dcea57719cbbfc7470de8bc72858b307d71f073f1bbd7715d8dc7f13",
+    "Source/V2/Patch_MapGenUtility_ABBandBiomeAt.cs": "569b7eb09ab57a3129590b48c52afb8fc02eda81abc03783ffc1132e3069eb1d",
     "Source/V2/Patch_SelectionBrackets_ABBelow.cs": "a61d6946a8b6c91aa5bbcd1472cca3ff1c3dcf199edc24aaa56a1dc6b4a56e2f",
     "Source/V2/Patch_ShamblerFight_ABCrossLevelMelee.cs": "96f8b50b8be6bbcd1d71d445c795e5eefbca479acec1617d54a964b4af1231af",
     "Source/V2/Patch_ShotReport_ABBandLocalDistance.cs": "9a1c355fa6c6bdb530de92994559d471aaa65ae536e6f05c467e393cebe4817d",

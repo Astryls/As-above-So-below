@@ -5,6 +5,7 @@ using Verse;
 
 namespace AsAboveSoBelow;
 [HarmonyPatch(typeof(MapGenUtility), "BiomeAt")]
+// Run before Geological Landforms (600), which can skip the component lookup.
 [HarmonyPriority(700)]
 public static class Patch_MapGenUtility_ABBandBiomeAt
 {
@@ -17,18 +18,13 @@ public static class Patch_MapGenUtility_ABBandBiomeAt
                 return true;
             }
 
-            ABBandMap aBBandMap = ABBands.CompOf(map);
-            if (aBBandMap == null || !aBBandMap.Banded || !c.InBounds(map))
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands == null || !bands.Banded || !c.InBounds(map))
             {
                 return true;
             }
 
-            if (aBBandMap.LevelOf(c) == 0)
-            {
-                return true;
-            }
-
-            BiomeDef biomeDef = ABBandEnv.BiomeOf(map, aBBandMap, c);
+            BiomeDef biomeDef = ABBandEnv.BiomeOverride(map, bands, c);
             if (biomeDef == null)
             {
                 return true;
