@@ -47,11 +47,13 @@ using Verse.AI.Group;
 //                                 searches see no projection; real meteorite and ship chunk incidents, and no fit.
 //   aasb.sky-landing.delivery-callers  Trade, quest reward, hostile and aid centre-drop callers keep their own drop rules;
 //                                 real trade and reward cargo on a disconnected and a connected plateau, scarce and no fit.
-//   aasb.sky-landing.direct-skyfallers  Skyfallers other than pods spawned directly: a covered, basement or open-air cell takes
-//                                 its column's fall end with no neighbour, a blocked column is kept, ground only and gaps
-//                                 keep the older rule. Real crashed ship parts, shuttle arrivals (chosen, explicit, beacon
-//                                 zones with Royalty) and quest skyfallers, with named contents through impact; samples of
-//                                 the ungated cell choices (flying animals, mechanoid signal chunks, large buildings).
+//   aasb.sky-landing.direct-skyfallers  Skyfallers other than pods spawned directly: a covered or basement cell takes its
+//                                 column's fall end with no neighbour, open air and blocked columns are kept, ground only
+//                                 and gaps keep the older rule. Real crashed ship parts, shuttle arrivals (chosen,
+//                                 explicit, open air, beacon zones with Royalty; the cell is settled before passengers
+//                                 leave the world) and quest skyfallers, with named contents through impact; projected
+//                                 shuttle footprints at a cliff edge and a blocked corner; samples of the ungated cell
+//                                 choices (flying animals, mechanoid signal chunks, large buildings).
 //   aasb.sky-landing.direct-vanilla / direct-legacy  The same backstop on an ordinary map (never moves) and on the legacy
 //                                 four-row gap layout.
 //
@@ -4519,24 +4521,58 @@ public static class DirectAsk
     }
 }
 
+/// <summary>The shuttle arrival being started, the cell vanilla's landing spot search gave, and the arrival's cell when
+/// each passenger left the world.</summary>
+public static class ArriveWatch
+{
+    public static ShipJob_Arrive Current;
+    public static readonly Dictionary<ShipJob_Arrive, (IntVec3 start, IntVec3 chosen, IntVec3 atTransfer)> Jobs =
+        new Dictionary<ShipJob_Arrive, (IntVec3, IntVec3, IntVec3)>();
+
+    public static void StartPrefix(ShipJob_Arrive __instance)
+    {
+        Current = __instance;
+        Jobs[__instance] = (__instance.cell, IntVec3.Invalid, IntVec3.Invalid);
+    }
+
+    public static void StartFinalizer() => Current = null;
+
+    public static void BestPostfix(IntVec3 __result)
+    {
+        if (Current != null && Jobs.TryGetValue(Current, out var j))
+            Jobs[Current] = (j.start, __result, j.atTransfer);
+    }
+
+    public static void RemovePawnPrefix()
+    {
+        if (Current != null && Jobs.TryGetValue(Current, out var j) && !j.atTransfer.IsValid)
+            Jobs[Current] = (j.start, j.chosen, Current.cell);
+    }
+}
+
 /// <summary>
-/// #163 phase 2e: the spawn backstop for skyfallers other than pods. Forced direct spawns keep open air and blocked
-/// columns as asked, a surface above stops the fall in the same column, "Ground floor only" drops a higher cell to the
-/// ground floor in its column, a gap is left, and no neighbour is substituted for a cell that is not standable. Real
-/// callers (crashed ship part, shuttle arrival chosen and explicit, quest skyfaller spawn, Royalty landing beacons) are
-/// observed from the cell they asked for to the cell they spawned at and through impact with named contents. Callers
-/// that choose cells without the gates (beacon zones, the flying-animal cell, the mechanoid signal chunk cell, the large
-/// building cell finder) are sampled to show which of them can ask for a covered cell.
+/// #163 phase 2e: the spawn backstop for skyfallers other than pods, and the shuttle arrival cell. With all floors, a
+/// forced direct spawn (dev tools, other mods) under a surface or in the basement takes the surface above in the same
+/// column; open air and blocked columns are kept exactly as asked (removed before impact); a gap is left; no neighbour
+/// is substituted for a column end that is not standable. "Ground floor only" keeps the older rule. Shuttle arrivals
+/// (ShipJob_Arrive: chosen, explicit plateau, covered, open air, Royalty beacon zones) take their column's fall end
+/// before the passengers leave the world, and are followed through impact with a named passenger and silver. Projected
+/// shuttle footprints at the plateau's cliff edges (north and east rotations), a blocked corner and a beacon zone across
+/// the plateau's edge are recorded. Crashed ship parts and quest skyfallers keep their gated cells. Callers that choose
+/// cells without the gates (the flying-animal cell, the mechanoid signal chunk cell, the large building cell finder) are
+/// sampled for covered cells and open air.
 /// </summary>
 public sealed class SkyLandingDirectScenario : SkyLandingCase
 {
     public override string Id => "aasb.sky-landing.direct-skyfallers";
-    public override string Intent => "Non-pod skyfallers spawned directly: only a cell the fall cannot stop at changes, to its column's fall end; real callers keep theirs";
+    public override string Intent => "Non-pod skyfallers spawned directly: only a covered cell changes, to its column's fall end; shuttle arrivals take the fall end before passengers transfer; real callers keep theirs";
 
     private Harmony ask;
     private readonly List<(string name, Skyfaller s, List<Thing> contents, Func<IntVec3, bool> placeOk)> tracked =
         new List<(string, Skyfaller, List<Thing>, Func<IntVec3, bool>)>();
     private readonly List<(string name, int from, int to)> realGroups = new List<(string, int, int)>();
+    private readonly Dictionary<string, ShipJob_Arrive> arrivals = new Dictionary<string, ShipJob_Arrive>();
+    private readonly HashSet<string> footprintRows = new HashSet<string>();
     private readonly List<Thing> cleanup = new List<Thing>();
     private readonly List<object> forcedRows = new List<object>();
     private bool forcedOk = true;
@@ -4553,6 +4589,16 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 typeof(Thing), typeof(IntVec3), typeof(Map), typeof(Rot4), typeof(WipeMode), typeof(bool), typeof(bool)
             }),
             prefix: new HarmonyMethod(typeof(DirectAsk), nameof(DirectAsk.Prefix)) { priority = Priority.First });
+        ArriveWatch.Jobs.Clear();
+        ArriveWatch.Current = null;
+        ask.Patch(AccessTools.Method(typeof(ShipJob_Arrive), nameof(ShipJob_Arrive.TryStart)),
+            prefix: new HarmonyMethod(typeof(ArriveWatch), nameof(ArriveWatch.StartPrefix)) { priority = Priority.First },
+            finalizer: new HarmonyMethod(typeof(ArriveWatch), nameof(ArriveWatch.StartFinalizer)));
+        ask.Patch(AccessTools.Method(typeof(DropCellFinder), nameof(DropCellFinder.GetBestShuttleLandingSpot),
+                new[] { typeof(Map), typeof(Faction), typeof(Thing).MakeByRefType() }),
+            postfix: new HarmonyMethod(typeof(ArriveWatch), nameof(ArriveWatch.BestPostfix)) { priority = Priority.Last });
+        ask.Patch(AccessTools.Method(typeof(WorldPawns), nameof(WorldPawns.RemovePawn)),
+            prefix: new HarmonyMethod(typeof(ArriveWatch), nameof(ArriveWatch.RemovePawnPrefix)) { priority = Priority.First });
         base.Setup(c);
     }
 
@@ -4560,6 +4606,8 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
     {
         ask?.UnpatchAll(ask.Id);
         DirectAsk.Asked.Clear();
+        ArriveWatch.Jobs.Clear();
+        ArriveWatch.Current = null;
         base.Teardown(c);
     }
 
@@ -4608,8 +4656,11 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
         return ok;
     }
 
+    private string realGroupsPending;
+
     private void Real(string name, Action act)
     {
+        realGroupsPending = name;
         int from = Rec.Spawns.Count;
         try
         {
@@ -4623,7 +4674,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
         realGroups.Add((name, from, Rec.Spawns.Count));
     }
 
-    private TransportShip Shuttle(string name, IntVec3 cell, out List<Thing> contents)
+    private TransportShip Shuttle(string name, IntVec3 cell, out List<Thing> contents, Rot4? rot = null)
     {
         var passenger = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
             forceGenerateNewPawn: true, canGeneratePawnRelations: false));
@@ -4632,9 +4683,17 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
         Find.WorldPawns.PassToWorld(passenger);
         var silver = Named(ThingDefOf.Silver, 77);
         contents = new List<Thing> { passenger, silver };
-        var ship = TransportShipMaker.MakeTransportShip(TransportShipDefOf.Ship_Shuttle, contents, ThingMaker.MakeThing(ThingDefOf.Shuttle));
+        var shuttle = ThingMaker.MakeThing(ThingDefOf.Shuttle);
+        if (rot.HasValue)
+            shuttle.Rotation = rot.Value;
+        var ship = TransportShipMaker.MakeTransportShip(TransportShipDefOf.Ship_Shuttle, contents, shuttle);
+        contents = new List<Thing>(contents) { shuttle };
         Ctx.Event("shuttle-made", new { name, passenger = passenger.ThingID, world = passenger.IsWorldPawn(), silver = silver.ThingID });
+        var before = new HashSet<ShipJob_Arrive>(ArriveWatch.Jobs.Keys);
         ship.ArriveAt(cell, Map.Parent);
+        var job = ArriveWatch.Jobs.Keys.FirstOrDefault(j => !before.Contains(j));
+        if (job != null)
+            arrivals[realGroupsPending] = job;
         return ship;
     }
 
@@ -4692,7 +4751,8 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
 
             // All floors, forced direct spawns.
             string m = "all-floors";
-            Force(m, "open air", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(100, 0, 160), x => x == new IntVec3(100, 0, 96), "ground below, same column", true);
+            Force(m, "open air (dev or third-party raw spawn)", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(100, 0, 160), x => x == new IntVec3(100, 0, 160), "kept, removed before impact", false);
+            Force(m, "open air beside the plateau's top edge", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(45, 0, 184), x => x == new IntVec3(45, 0, 184), "kept, removed before impact", false);
             Force(m, "under the plateau", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(45, 0, 95), x => x == new IntVec3(45, 0, 159), "plateau above", true);
             IntVec3 basement = new IntVec3(150, 0, 30);
             IntVec3 basementEnd = Col(basement);
@@ -4714,7 +4774,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 Force(m, "east shuttle under the plateau", ThingDefOf.ShuttleIncoming, eastShuttle, new IntVec3(60, 0, 95), x => x == new IntVec3(60, 0, 159), "plateau above, same column", true);
                 var eastShuttle2 = Named(ThingDefOf.Shuttle);
                 eastShuttle2.Rotation = Rot4.East;
-                Force(m, "east shuttle on open air past the plateau", ThingDefOf.ShuttleIncoming, eastShuttle2, new IntVec3(100, 0, 170), x => x == new IntVec3(100, 0, 106), "ground below, same column", true);
+                Force(m, "east shuttle raw spawn on open air (third-party bypass of the arrival)", ThingDefOf.ShuttleIncoming, eastShuttle2, new IntVec3(100, 0, 170), x => x == new IntVec3(100, 0, 170), "kept, removed before impact", false);
             }
 
             // A rock chunk lying on the plateau: the fall under it ends on the chunk's cell, which is not standable.
@@ -4734,7 +4794,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
             Force(m, "gap", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(100, 0, 126), x => !bands.InGutter(x) && SL.BandOf(Map, x) == 1, "out of the gap", false);
             RF.SetMode("AllFloors");
             c.Event("forced", forcedRows);
-            c.Check("forced non-pod skyfallers: blocked columns kept; a surface above or open air takes the column's fall end with no neighbour; ground only and a gap keep the older rule",
+            c.Check("forced non-pod skyfallers: open air and blocked columns kept exactly; a surface above takes the column's fall end with no neighbour; ground only and a gap keep the older rule",
                 forcedOk, forcedRows);
 
             // Real callers, all floors.
@@ -4759,6 +4819,29 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 Real("shuttle arrival, explicit cell under the plateau", () => Shuttle("explicit under", new IntVec3(32, 0, 85), out contents));
                 TrackLast(contents);
                 Real("shuttle arrival, explicit open-air cell", () => Shuttle("explicit open air", new IntVec3(100, 0, 150), out contents));
+                TrackLast(contents);
+                Real("shuttle arrival, explicit open-air cell over the plateau's top edge", () => Shuttle("explicit open air top", new IntVec3(45, 0, 184), out contents));
+                TrackLast(contents);
+
+                // Projected footprints (Shuttle 5x3): anchors under the plateau whose footprint at the column end crosses
+                // the plateau's east cliff (north), its north cliff (east-rotated), or a blocked corner.
+                foreach (var (name, at, rot) in new[]
+                {
+                    ("footprint: explicit cell under the plateau, east cliff edge", new IntVec3(69, 0, 90), Rot4.North),
+                    ("footprint: explicit east-rotated cell under the plateau, north cliff edge", new IntVec3(40, 0, 115), Rot4.East),
+                })
+                {
+                    footprintRows.Add(name);
+                    Real(name, () => Shuttle(name, at, out contents, rot));
+                    TrackLast(contents);
+                }
+                FloorEdgesFixture.Clear(Map, new IntVec3(52, 0, 165));
+                RF.Spawn(c, "Wall", new IntVec3(52, 0, 165));
+                c.Event("corner-wall", new { landing = SL.Landing(Map, new IntVec3(52, 0, 165)),
+                    column = ABSkyTrace.Column(Map, bands, new IntVec3(52, 0, 101), true).ToString() });
+                const string corner = "footprint: explicit cell under the plateau, wall on a footprint corner";
+                footprintRows.Add(corner);
+                Real(corner, () => Shuttle(corner, new IntVec3(50, 0, 100), out contents));
                 TrackLast(contents);
             }
             foreach (var (name, safe, zone) in new[] { ("quest skyfaller, safe spot", true, false), ("quest skyfaller, random drop spot", false, false),
@@ -4810,6 +4893,16 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 TrackLast(contents);
                 under.ForEach(b => b.Destroy());
                 beaconUnder = zc;
+
+                // A beacon zone across the plateau's east edge: part of it is under the plateau, part has open sky.
+                var across = Beacons(new IntVec3(64, 0, 75), 12);
+                bool zone2 = DropCellFinder.TryFindShipLandingArea(Map, out IntVec3 zc2, out Thing blocking2);
+                c.Event("beacon-zone-across-the-edge", new { zone = zone2, centre = zc2.ToString(), where = SL.Where(Map, zc2), blocking = blocking2?.ToString() });
+                const string acrossName = "footprint: shuttle arrival, beacon zone across the plateau's east edge";
+                footprintRows.Add(acrossName);
+                Real(acrossName, () => Shuttle("beacon across", IntVec3.Invalid, out contents));
+                TrackLast(contents);
+                across.ForEach(b => b.Destroy());
             }
         });
         UntilLanded("every skyfaller lands", 4000);
@@ -4854,6 +4947,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
             bool explicitCovered = g.name.Contains("explicit cell under") || g.name.Contains("explicit open-air")
                 || g.name.Contains("beacon zone under") || g.name.Contains("beacon zone on the plateau");
             bool groundOnly = g.name.StartsWith("ground only");
+            bool footprint = footprintRows.Contains(g.name);
             if (spawns.Count == 0)
             {
                 realOk = false;
@@ -4871,18 +4965,37 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 IntVec3 end = asked.IsValid ? ABSkyTrace.Column(Map, bands, asked, true).Cell : IntVec3.Invalid;
                 RF.SetMode("AllFloors");
                 bool ok;
-                if (explicitCovered)
+                object arrival = null;
+                if (arrivals.TryGetValue(g.name, out var job) && !groundOnly)
+                {
+                    // A shuttle arrival's cell is settled before its passengers leave the world: the spawn is asked for
+                    // the fall end of the cell the arrival started with or vanilla chose, and nothing moves it after.
+                    ok = false;
+                    if (ArriveWatch.Jobs.TryGetValue(job, out var j))
+                    {
+                        IntVec3 requested = j.start.IsValid ? j.start : j.chosen;
+                        IntVec3 reqEnd = requested.IsValid ? ABSkyTrace.Column(Map, bands, requested, true).Cell : IntVec3.Invalid;
+                        bool reqLanding = requested.IsValid && SL.Landing(Map, requested);
+                        IntVec3 want = reqLanding ? requested : reqEnd;
+                        ok = requested.IsValid && j.atTransfer == want && !moved && s.cell == want && landing
+                            && (explicitCovered ? !reqLanding : footprint ? s.cell == reqEnd : reqLanding && foot.EndsWith(" landing"));
+                        arrival = new { start = j.start.ToString(), chosen = j.chosen.ToString(), requestedWhere = SL.Where(Map, requested),
+                            requestedLanding = reqLanding, requestedEnd = reqEnd.ToString(), atTransfer = j.atTransfer.ToString() };
+                    }
+                }
+                else if (explicitCovered)
                     ok = moved && landing && s.cell == end;
                 else
                     ok = !moved && landing && foot.EndsWith(" landing");
                 realOk &= ok;
                 rows.Add(new { g.name, s.def, asked = asked.ToString(), askedWhere = SL.Where(Map, asked), cell = s.cell.ToString(),
-                    where = SL.Where(Map, s.cell), columnEnd = end.ToString(), moved, landing, foot, ok });
+                    where = SL.Where(Map, s.cell), columnEnd = end.ToString(), moved, landing, foot, footprint, arrival, ok });
             }
         }
         c.Event("real-callers", rows);
-        c.Check("real callers: gated cells are kept (landing, whole footprint); an explicit cell on open air or covered, or a beacon cell, takes its column's fall end",
-            realOk && realGroups.Count >= (ThingDefOf.ShuttleIncoming != null ? 14 : 7), rows);
+        c.Event("footprints", rows.Where(r => r.ToString().Contains("footprint = True")).ToList());
+        c.Check("real callers: gated cells are kept (landing, whole footprint); a shuttle arrival's covered, open-air or beacon cell takes its column's fall end before its passengers leave the world; projected footprints keep the anchor at the column end",
+            realOk && realGroups.Count >= (ThingDefOf.ShuttleIncoming == null ? 7 : ModsConfig.RoyaltyActive ? 19 : 16), rows);
 
         var own = new List<object>();
         bool ownOk = true;
@@ -4897,8 +5010,14 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 string holder = x.ParentHolder?.ToString();
                 bool ok = alive && onMap && !world && t.placeOk(at) && !t.s.Spawned;
                 ownOk &= ok;
-                own.Add(new { t.name, thing = x.ThingID, alive, onMap, world, at = at.ToString(), where = SL.Where(Map, at), holder,
-                    skyfallerGone = !t.s.Spawned, ok });
+                string rect = null, rectWhere = null;
+                if (x.Spawned && x.def.size != IntVec2.One)
+                {
+                    rect = x.OccupiedRect().ToString();
+                    rectWhere = string.Join(",", x.OccupiedRect().Cells.Select(cell => SL.Where(Map, cell)).Distinct());
+                }
+                own.Add(new { t.name, thing = x.ThingID, alive, onMap, world, at = at.ToString(), where = SL.Where(Map, at), rect, rectWhere,
+                    holder, skyfallerGone = !t.s.Spawned, ok });
             }
         }
         c.Event("contents", own);
@@ -4966,7 +5085,7 @@ public sealed class SkyLandingDirectVanillaControl : SkyLandingDirectControl
 public sealed class SkyLandingDirectLegacyControl : SkyLandingDirectControl
 {
     public override string Id => "aasb.sky-landing.direct-legacy";
-    public override string Intent => "Legacy four-row gaps: the spawn backstop moves a skyfaller out of every gap row and to its column's fall end";
+    public override string Intent => "Legacy four-row gaps: the spawn backstop moves a skyfaller out of every gap row, and a covered one to its column's fall end";
     public override FixtureProvider Fixture => new FloorEdgesFixture(3, 60);
 
     protected override void Arrange(Context c)
@@ -4991,12 +5110,11 @@ public sealed class SkyLandingDirectLegacyControl : SkyLandingDirectControl
                     Spawn("top gap row " + z, at, x => !bands.InGutter(x) && x.InBounds(Map), "out of the gap");
             }
             IntVec3 air = new IntVec3(100, 0, 160);
-            IntVec3 airEnd = ABSkyTrace.Column(Map, bands, air, true).Cell;
-            Spawn("open air", air, x => x == airEnd && SL.BandOf(Map, x) == 1, "column end " + airEnd);
+            Spawn("open air", air, x => x == air, "kept");
             Spawn("under the plateau", new IntVec3(45, 0, 95), x => x == new IntVec3(45, 0, 159), "plateau above");
             Spawn("plateau", new IntVec3(30, 0, 170), x => x == new IntVec3(30, 0, 170), "kept");
             c.Event("forced", Rows);
-            c.Check("legacy gaps: no skyfaller is left in a gap row; open air and covered cells take their column's fall end",
+            c.Check("legacy gaps: no skyfaller is left in a gap row; a covered cell takes its column's fall end; open air is kept",
                 AllOk && bands.GutterRows == 4 && Rows.Count(r => r.ToString().Contains("gap row")) >= 4, Rows);
         });
     }

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
+using RimWorld.Planet;
 using RimWorld.QuestGen;
 using Verse;
 
@@ -560,13 +561,13 @@ namespace AsAboveSoBelow
 
         /// <summary>
         /// Where an incoming skyfaller other than a pod, spawned at <paramref name="c"/> with sky
-        /// floors on, lands: the end of the fall in its column when the fall cannot stop at
-        /// <paramref name="c"/>, otherwise <paramref name="c"/>. A surface above stops the fall
-        /// higher (this covers the basement) and open air does not stop it. A gap cell is moved
-        /// out of the gap. A blocked column has no end, so its cell is kept, and no neighbouring
-        /// cell is substituted for an end that is not standable.
+        /// floors on, lands: the end of the fall in its column when a surface above stops the fall
+        /// higher (this covers the basement), otherwise <paramref name="c"/>. With
+        /// <paramref name="throughOpenAir"/>, open air does not stop the fall either. A gap cell is
+        /// moved out of the gap. A blocked column has no end, so its cell is kept, and no
+        /// neighbouring cell is substituted for an end that is not standable.
         /// </summary>
-        public static IntVec3 FallEnd(Map map, ABBandMap bands, IntVec3 c)
+        public static IntVec3 FallEnd(Map map, ABBandMap bands, IntVec3 c, bool throughOpenAir)
         {
             if (!c.InBounds(map))
             {
@@ -586,7 +587,7 @@ namespace AsAboveSoBelow
             {
                 return r.Cell;
             }
-            if (band > bands.surfaceBand && map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
+            if (throughOpenAir && band > bands.surfaceBand && map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
             {
                 return r.Cell;
             }
@@ -1044,11 +1045,12 @@ namespace AsAboveSoBelow
 
     /// <summary>
     /// R3, the backstop. With sky floors on, an incoming skyfaller other than a pod is moved only
-    /// where its fall cannot stop at the cell (`FallEnd`), to the end of the fall in the same
-    /// column: the surface above, the floor below open air, or out of a gap. A blocked column is
-    /// kept as asked. Vanilla callers that pick cells without the gates rely on this: ship landing
-    /// beacon zones, flying animals, quest cells from walkable or buildable searches. Left on open
-    /// air, vanilla cannot place the contents. With "Ground floor only", and for pods, the older
+    /// where a surface above stops its fall (`FallEnd`), to that surface in the same column, or
+    /// out of a gap. Open air and blocked columns are kept as asked: a skyfaller spawned there on
+    /// purpose (dev tools, other mods) gets vanilla's result. Vanilla callers that pick cells
+    /// without the gates rely on the move: ship landing beacon zones, flying animals, quest cells
+    /// from walkable or buildable searches. Shuttle arrivals are settled earlier, open air
+    /// included (Patch_ShipJob_Arrive_ABCell). With "Ground floor only", and for pods, the older
     /// rule applies (`CannotFallTo`, `ResolveStandable`); with sky floors on, ABPodDescent places
     /// pods. Leaving skyfallers, gravship landings, loads and generation are left alone.
     /// </summary>
@@ -1092,7 +1094,7 @@ namespace AsAboveSoBelow
                 }
                 else
                 {
-                    moved = ABSkyLanding.FallEnd(map, bands, loc);
+                    moved = ABSkyLanding.FallEnd(map, bands, loc, throughOpenAir: false);
                     if (moved == loc)
                     {
                         return;
@@ -1105,6 +1107,64 @@ namespace AsAboveSoBelow
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: skyfaller landing backstop threw; spawning where asked: " + e,
                     661120407);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A transport ship arrival (quest shuttles, permits, the player's shuttles) whose cell is
+    /// under a surface, in the basement or on open air takes the end of the fall in that column,
+    /// before its passengers leave the world. Left on open air, vanilla cannot place the shuttle
+    /// or its contents. Sky floors on only; any other cell is kept.
+    /// </summary>
+    [HarmonyPatch(typeof(ShipJob_Arrive), nameof(ShipJob_Arrive.TryStart))]
+    internal static class Patch_ShipJob_Arrive_ABCell
+    {
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            FieldInfo cell = AccessTools.Field(typeof(ShipJob_Arrive), nameof(ShipJob_Arrive.cell));
+            MethodInfo best = AccessTools.Method(typeof(DropCellFinder), nameof(DropCellFinder.GetBestShuttleLandingSpot),
+                new[] { typeof(Map), typeof(Faction) });
+            MethodInfo getMap = AccessTools.PropertyGetter(typeof(MapParent), nameof(MapParent.Map));
+            int call = code.FindIndex(instruction => instruction.Calls(best));
+            int parent = code.FindLastIndex(call < 0 ? 0 : call, instruction => instruction.Calls(getMap)) - 1;
+            int after = call + 2;
+            if (call < 0 || parent < 0 || !code[parent].IsLdloc() || !code[call + 1].StoresField(cell)
+                || after >= code.Count || code[after].labels.Count == 0)
+            {
+                throw new InvalidOperationException("Unexpected shuttle arrival path");
+            }
+            code.InsertRange(after, new[]
+            {
+                new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[after]),
+                new CodeInstruction(code[parent].opcode, code[parent].operand),
+                new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Patch_ShipJob_Arrive_ABCell), nameof(Land)))
+            });
+            return code;
+        }
+
+        private static void Land(ShipJob_Arrive job, MapParent mapParent)
+        {
+            try
+            {
+                Map map = mapParent?.Map;
+                ABBandMap bands = map == null ? null : ABBands.CompOf(map);
+                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map) || !ABSkyLanding.SkyFloorsLand(map)
+                    || !job.cell.IsValid)
+                {
+                    return;
+                }
+                IntVec3 end = ABSkyLanding.FallEnd(map, bands, job.cell, throughOpenAir: true);
+                if (end != job.cell)
+                {
+                    ABLog.Dev("Shuttle arrival moved to a landing: " + job.cell + " -> " + end + ".");
+                    job.cell = end;
+                }
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce(ABLog.Tag + " V2: shuttle arrival landing threw; arriving where asked: " + e, 661120408);
             }
         }
     }
