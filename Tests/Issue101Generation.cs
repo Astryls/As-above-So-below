@@ -21,6 +21,11 @@ using Verse.AI.Group;
 //                        supported, and positions survive a save and reload. Also checks the count is unchanged on an
 //                        ordinary map and the split arithmetic.
 //
+//   aasb.native-basements Stock carved basements use vanilla's closed underground tunnel digger: one connected,
+//                        supported, thick-roofed network inside an eight-cell rock margin, with vanilla cave gravel
+//                        and water, and the inherited underground plant density. "fallback" = "1" makes the native
+//                        dig report failure so the worm carver runs instead; basement "None" keeps solid rock.
+//
 // Parameters: biome, hilliness, tile (world tile index in the pinned world), seed (map seed string), width (default 126),
 // upper and lower (floor counts, default 1 each).
 // Pinned cases used for #101: TemperateForest Mountainous tile 13 seed 71001 width 126; TemperateForest Flat tile 4
@@ -64,6 +69,24 @@ public class Issue101Fixture : FixtureProvider
         return true;
     }
 
+    internal static readonly List<int> nativeDigs = new List<int>();
+    internal static bool forceFallback;
+
+    private static bool BeforeDig(ref bool __result)
+    {
+        if (!forceFallback)
+            return true;
+        nativeDigs.Add(-1);
+        __result = false;
+        return false;
+    }
+
+    private static void AfterDig(bool __result, List<IntVec3> cells)
+    {
+        if (!forceFallback)
+            nativeDigs.Add(__result ? cells.Count : 0);
+    }
+
     internal static int Width(Context c) => int.Parse(c.Parameter("width", "126"));
     internal static int Upper(Context c) => int.Parse(c.Parameter("upper", "1"));
     internal static int Lower(Context c) => int.Parse(c.Parameter("lower", "1"));
@@ -84,6 +107,7 @@ public class Issue101Fixture : FixtureProvider
         Map placeholder = c.Map;
         settings.upperLevels = Upper(c);
         settings.lowerLevels = Lower(c);
+        settings.basementBiomeChoice = c.Parameter("basement", "Random");
 
         var biome = c.Def<BiomeDef>(c.Parameter("biome", "TemperateForest"));
         var wanted = (Hilliness)Enum.Parse(typeof(Hilliness), c.Parameter("hilliness", "Mountainous"));
@@ -116,12 +140,19 @@ public class Issue101Fixture : FixtureProvider
         string prior = Find.World.info.seedString;
         string seed = c.Parameter("seed", "71001");
         Find.World.info.seedString = seed;
+        c.Event("basement-setting", new { settings.basementBiomeChoice });
         Map map;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         block = c.Parameter("block", "");
         var probe = new Harmony("aasb.test.issue101");
         try
         {
+            nativeDigs.Clear();
+            forceFallback = c.Parameter("fallback", "0") == "1";
+            var dig = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABCavernGen"), "TryNativeTunnels");
+            if (dig != null)
+                probe.Patch(dig, prefix: new HarmonyMethod(typeof(Issue101Fixture), nameof(BeforeDig)),
+                    postfix: new HarmonyMethod(typeof(Issue101Fixture), nameof(AfterDig)));
             if (block != "")
                 probe.Patch(AccessTools.Method(typeof(GenStep_ScatterThings), "CanScatterAt"),
                     prefix: new HarmonyMethod(typeof(Issue101Fixture), nameof(BlockGeyserCell)));
@@ -138,6 +169,7 @@ public class Issue101Fixture : FixtureProvider
             generationMs = watch.Elapsed.TotalMilliseconds,
         });
         Current.Game.CurrentMap = map;
+        c.Event("native-digs", nativeDigs.ToArray());
         Issue101.RecordGeneration(c, map);
         c.Rebind(false);
         foreach (var pawn in placeholder.mapPawns.AllPawnsSpawned.ToList())
@@ -352,5 +384,93 @@ public sealed class SharedGeysersScenario : Rwtf.Scenario
         c.Check("geyser positions per floor survive reload",
             freshPositions != null && now.Count == freshPositions.Count
             && now.All(p => freshPositions.TryGetValue(p.Key, out var f) && f.SequenceEqual(p.Value)));
+    }
+}
+
+public sealed class NativeBasementsScenario : Rwtf.Scenario
+{
+    public override string Id => "aasb.native-basements";
+    public override string Intent => "Stock basements are dug by vanilla's closed underground tunnel digger";
+    public override string[] SupportedGameVersions => new[] { "1.7" };
+    public override FixtureProvider Fixture => new Issue101Fixture();
+    public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2" };
+
+    private const string Gen = "AsAboveSoBelow.ABCavernGen";
+
+    public override void Assert(Context c)
+    {
+        // Pure helpers.
+        c.Check("native target: default openness asks for vanilla's 2,000 cells",
+            (int)Issue101.Call(Gen, "NativeTarget", 110 * 110, 0.3f) == 2000);
+        c.Check("native target: deeper or more open floors ask for more",
+            (int)Issue101.Call(Gen, "NativeTarget", 110 * 110, 0.405f) == 2700);
+        c.Check("native target: a small floor is capped at 35% of its interior",
+            (int)Issue101.Call(Gen, "NativeTarget", 59 * 59, 0.3f) == 1218);
+        var two = new HashSet<IntVec3> { new IntVec3(0, 0, 0), new IntVec3(1, 0, 0), new IntVec3(5, 0, 5) };
+        c.Check("largest connected part", ((List<IntVec3>)Issue101.Call(Gen, "LargestConnected", two)).Count == 2);
+
+        Check(c, "fresh");
+    }
+
+    public override void AfterReload(Context c)
+    {
+        Issue101.Survey(c, c.Map, "reload");
+        Check(c, "reload");
+    }
+
+    private static void Check(Context c, string stage)
+    {
+        Map m = c.Map;
+        var b = ABBands.CompOf(m);
+        string basement = c.Parameter("basement", "Random");
+        bool fallback = c.Parameter("fallback", "0") == "1";
+        int lower = Issue101Fixture.Lower(c);
+        var digs = Issue101Fixture.nativeDigs;
+        if (stage == "fresh")
+        {
+            if (basement == "None")
+                c.Check("solid rock mode never digs", digs.Count == 0, digs);
+            else if (fallback)
+                c.Check("every basement asked for the native dig and fell back", digs.Count == lower && digs.All(d => d == -1), digs);
+            else
+                c.Check("every basement was dug natively", digs.Count == lower && digs.All(d => d > 0), digs);
+        }
+        for (int i = 0; i < b.surfaceBand; i++)
+        {
+            int floor = i - b.surfaceBand;
+            CellRect r = b.RectOfBand(i);
+            CellRect inner = r.ContractedBy(8);
+            var open = r.Cells.Where(x => x.Walkable(m)).ToList();
+            var set = new HashSet<IntVec3>(open);
+            var connected = (List<IntVec3>)Issue101.Call(Gen, "LargestConnected", set);
+            int gravel = open.Count(x => x.GetTerrain(m) == TerrainDefOf.Gravel);
+            int water = r.Cells.Count(x => x.GetTerrain(m).IsWater);
+            var biome = m.BiomeAt(r.CenterCell);
+            c.Check("basement " + floor + " uses the inherited underground plant density (" + stage + ")",
+                biome.defName == "AB_Underground" && Mathf.Approximately(biome.plantDensity, 0.2f), biome.plantDensity);
+            if (basement == "None")
+            {
+                c.Check("basement " + floor + " is solid rock (" + stage + ")", open.Count == 0, open.Count);
+                continue;
+            }
+            c.Check("basement " + floor + " is one connected network (" + stage + ")",
+                open.Count > 0 && connected.Count == open.Count, new { open = open.Count, connected = connected.Count });
+            // A geyser's clear-space lump (radius under five) may open rock next to it, so cells near one are exempt.
+            var vents = m.listerThings.ThingsOfDef(ThingDefOf.SteamGeyser).Where(v => r.Contains(v.Position)).ToList();
+            var outside = open.Where(x => !inner.Contains(x) && !vents.Any(v => v.Position.InHorDistOf(x, 5f))).ToList();
+            c.Check("basement " + floor + " keeps an eight-cell rock margin (" + stage + ")", outside.Count == 0,
+                outside.Take(5).Select(x => x.ToString()));
+            if (fallback)
+                c.Check("basement " + floor + " fallback keeps rock floors (" + stage + ")", gravel == 0 && water == 0,
+                    new { gravel, water });
+            else
+            {
+                int target = (int)Issue101.Call(Gen, "NativeTarget", inner.Area,
+                    Mathf.Min(0.3f * (1f + 0.35f * (-floor - 1)), 0.8f));
+                c.Check("basement " + floor + " natively reaches its target (" + stage + ")", open.Count >= target,
+                    new { open = open.Count, target });
+                c.Check("basement " + floor + " has vanilla cave gravel (" + stage + ")", gravel > 0, new { gravel, water });
+            }
+        }
     }
 }
