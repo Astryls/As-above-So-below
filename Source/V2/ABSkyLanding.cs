@@ -32,9 +32,9 @@ namespace AsAboveSoBelow
     /// landed columns; a spawn-time backstop moves an incoming skyfaller that skipped them. The trade
     /// spot prefers a landing the colony can reach, near its column and then anywhere, and keeps
     /// vanilla's spot when there is none. Quest rewards keep vanilla's reachable-first search with its
-    /// unreachable fallback, and the quest drop spot its hard reach rule. A centre-drop raid on a
-    /// colony with no landing near it drops on the landing above it; a mech cluster lands whole on one
-    /// floor.
+    /// unreachable fallback, and the quest drop spot its hard reach rule. The close raid centre search
+    /// keeps vanilla's anchors and rounds and lands each candidate's column; a mech cluster lands
+    /// whole on one floor.
     /// </summary>
     public static class ABSkyLanding
     {
@@ -1106,63 +1106,154 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Centre-drop raids (and mech clusters that drop close to the colony) aim at a random
-    /// colonist and drop near them. For a colony in the basement or under a plateau every
-    /// cell near the colonists fails the landing gate, and vanilla gives up after 300 rounds
-    /// (the raid then switches to an edge drop, or the pods fall at a random cell). When that
-    /// happens, retry from the landing above the colonist (or colony building): columns near
-    /// it, landed by the ray cast, reachable from the colony first, then any. Mech clusters
-    /// (no close walk) skip the reach checks.
+    /// Centre-drop raids, transport pods that arrive by centre drop and mech clusters that drop close
+    /// to the colony. Vanilla's search runs as written: its anchor (a random colonist, or a colony
+    /// building's drop spot, or the map centre), its close-walk or square candidate, its 300 rounds,
+    /// its roof, indoor and fog checks, and its failure with a random cell. On a banded map with
+    /// sky floors in play each candidate is moved to where a drop in its column lands, with the
+    /// caller's roof permission, before vanilla checks it. The square search draws rows of the
+    /// anchor's floor, so it never reaches across a seam into another floor's rows. A colony in the
+    /// basement or under a plateau therefore gets the landing above the cells near it. A blocked
+    /// column keeps its cell,
+    /// which the landing gate refuses. With "Ground floor only" the column ends on the ground floor.
     /// </summary>
     [HarmonyPatch(typeof(DropCellFinder), nameof(DropCellFinder.TryFindRaidDropCenterClose))]
     internal static class Patch_DropCellFinder_ABRaidDropCenterClose
     {
-        private const int Rounds = 100;
-        private const int ReachRounds = 50;
+        private static readonly MethodInfo Closewalk = AccessTools.Method(typeof(CellFinder),
+            nameof(CellFinder.RandomClosewalkCellNear));
+        private static readonly MethodInfo Near = AccessTools.Method(typeof(CellFinder), nameof(CellFinder.TryFindRandomCellNear));
 
-        private static void Postfix(ref IntVec3 spot, Map map, bool canRoofPunch, bool allowIndoors, bool closeWalk,
-            int maxRadius, ref bool __result)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
-            if (__result)
+            var codes = new List<CodeInstruction>(instructions);
+            MethodInfo closewalk = AccessTools.Method(typeof(Patch_DropCellFinder_ABRaidDropCenterClose), nameof(LandedClosewalk));
+            MethodInfo near = AccessTools.Method(typeof(Patch_DropCellFinder_ABRaidDropCenterClose), nameof(LandedNear));
+            if (Closewalk == null || Near == null || closewalk == null || near == null)
             {
-                return;
+                Log.Error(ABLog.Tag + " V2: raid drop centre search methods not found; raid centres use vanilla's cells.");
+                return codes;
             }
+            int closewalkAt = codes.FindIndex(code => code.Calls(Closewalk));
+            int nearAt = codes.FindIndex(code => code.Calls(Near));
+            int closewalkCount = codes.Count(code => code.Calls(Closewalk));
+            int nearCount = codes.Count(code => code.Calls(Near));
+            if (closewalkCount != 1 || nearCount != 1)
+            {
+                Log.Error(ABLog.Tag + " V2: TryFindRaidDropCenterClose has " + closewalkCount + " close-walk and " + nearCount
+                    + " near searches, expected 1 each; raid centres use vanilla's cells.");
+                return codes;
+            }
+            // Each replacement takes the caller's roof permission (argument 2) as an extra last argument.
+            codes[closewalkAt].operand = closewalk;
+            codes[nearAt].operand = near;
+            codes.Insert(Math.Max(closewalkAt, nearAt), new CodeInstruction(OpCodes.Ldarg_2));
+            codes.Insert(Math.Min(closewalkAt, nearAt), new CodeInstruction(OpCodes.Ldarg_2));
+            return codes;
+        }
+
+        internal static IntVec3 LandedClosewalk(IntVec3 root, Map map, int radius, Predicate<IntVec3> extraValidator,
+            bool canRoofPunch)
+        {
+            return Land(CellFinder.RandomClosewalkCellNear(root, map, radius, extraValidator), map, canRoofPunch);
+        }
+
+        /// <summary>`CellFinder.TryFindRandomCellNear` over the columns of the anchor's floor: vanilla's square,
+        /// clamps, budget and draws, with x and the row within a floor, so the square never crosses a seam into
+        /// another floor. Each candidate is its column's landing. Vanilla's one-past-the-end draws stay off the map.
+        /// Fails with <paramref name="root"/>, as vanilla.</summary>
+        internal static bool LandedNear(IntVec3 root, Map map, int squareRadius, Predicate<IntVec3> validator,
+            out IntVec3 result, int maxTries, bool canRoofPunch)
+        {
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands == null || !bands.Banded || !root.InBounds(map) || ABRandomFloors.Generating(map))
+            {
+                return CellFinder.TryFindRandomCellNear(root, map, squareRadius, validator, out result, maxTries);
+            }
+            int band = bands.BandOf(root);
+            int rz = ABSkyTrace.LocalZ(bands, root);
+            int minX = root.x - squareRadius;
+            int maxX = root.x + squareRadius;
+            int minZ = rz - squareRadius;
+            int maxZ = rz + squareRadius;
+            int area = unchecked((maxX - minX + 1) * (maxZ - minZ + 1));
+            minX = Math.Max(minX, 0);
+            minZ = Math.Max(minZ, 0);
+            maxX = Math.Min(maxX, map.Size.x);
+            maxZ = Math.Min(maxZ, bands.bandHeight);
+            bool bounded = maxTries >= 0 && maxTries < area;
+            int tries = bounded ? maxTries : 20;
+            for (int i = 0; i < tries; i++)
+            {
+                int x = Rand.RangeInclusive(minX, maxX);
+                int z = Rand.RangeInclusive(minZ, maxZ);
+                IntVec3 c = Candidate(map, bands, band, x, z, canRoofPunch);
+                if (validator == null || validator(c))
+                {
+                    result = c;
+                    return true;
+                }
+            }
+            if (!bounded)
+            {
+                var xs = new List<int>();
+                var zs = new List<int>();
+                for (int x = minX; x <= maxX; x++)
+                {
+                    xs.Add(x);
+                }
+                for (int z = minZ; z <= maxZ; z++)
+                {
+                    zs.Add(z);
+                }
+                xs.Shuffle();
+                zs.Shuffle();
+                foreach (int x in xs)
+                {
+                    foreach (int z in zs)
+                    {
+                        IntVec3 c = Candidate(map, bands, band, x, z, canRoofPunch);
+                        if (validator == null || validator(c))
+                        {
+                            result = c;
+                            return true;
+                        }
+                    }
+                }
+            }
+            result = root;
+            return false;
+        }
+
+        /// <summary>The landing of column (x, <paramref name="localZ"/>), or the cell on <paramref name="band"/> when
+        /// the column is blocked. A draw one past the last column or row is off the map, which the gate refuses.</summary>
+        private static IntVec3 Candidate(Map map, ABBandMap bands, int band, int x, int localZ, bool canRoofPunch)
+        {
+            if (x >= map.Size.x || localZ >= bands.bandHeight)
+            {
+                return new IntVec3(x, 0, map.Size.z);
+            }
+            return Land(new IntVec3(x, 0, band * bands.Slot + localZ), map, canRoofPunch);
+        }
+
+        /// <summary>Where a drop in <paramref name="c"/>'s column lands, or <paramref name="c"/> when the map is not
+        /// banded, is being generated, or the column is blocked.</summary>
+        internal static IntVec3 Land(IntVec3 c, Map map, bool canRoofPunch)
+        {
             try
             {
                 ABBandMap bands = ABBands.CompOf(map);
-                Faction faction = map?.ParentFaction;
-                if (bands == null || !bands.Banded || faction == null || ABRandomFloors.Generating(map))
+                if (bands == null || !bands.Banded || !c.IsValid || !c.InBounds(map) || ABRandomFloors.Generating(map))
                 {
-                    return;
+                    return c;
                 }
-                IntVec3 anchor;
-                List<Pawn> pawns = map.mapPawns.FreeHumanlikesSpawnedOfFaction(faction);
-                if (pawns.Count > 0)
-                {
-                    anchor = pawns.RandomElement().Position;
-                }
-                else if (faction == Faction.OfPlayer && map.listerBuildings.allBuildingsColonist.Count > 0)
-                {
-                    anchor = map.listerBuildings.allBuildingsColonist.RandomElement().Position;
-                }
-                else
-                {
-                    return;
-                }
-                Predicate<IntVec3> ok = c => DropCellFinder.CanPhysicallyDropInto(c, map, canRoofPunch, allowIndoors)
-                    && !c.Fogged(map) && c.Standable(map);
-                if (ABSkyLanding.TryLandingNearColumn(map, bands, anchor, maxRadius >= 0 ? maxRadius : 10, maxRadius >= 0 ? 0 : 1, Rounds,
-                        closeWalk ? ReachRounds : 0, ok, out IntVec3 found, out bool reached))
-                {
-                    ABLog.Dev("Raid drop centre above the colony: " + anchor + " -> " + found
-                        + (reached ? " (reachable)." : " (no reachable cell found)."));
-                    spot = found;
-                    __result = true;
-                }
+                ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, canRoofPunch);
+                return r.Lands ? r.Cell : c;
             }
             catch (Exception e)
             {
-                Log.ErrorOnce(ABLog.Tag + " V2: raid drop centre retry threw; using vanilla's answer: " + e, 661120411);
+                Log.ErrorOnce(ABLog.Tag + " V2: raid drop centre column threw; using vanilla's cell: " + e, 661120411);
+                return c;
             }
         }
     }
