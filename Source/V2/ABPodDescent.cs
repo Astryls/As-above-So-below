@@ -194,6 +194,16 @@ namespace AsAboveSoBelow
                 ILGenerator generator, MethodBase original)
             {
                 int permissionArgument = Array.FindIndex(original.GetParameters(), parameter => parameter.Name == "canRoofPunch");
+                // A specific raid points at a sky column. Its pods scatter around the
+                // physical target. Leave IncidentParms and real beacon origins alone.
+                if (original.DeclaringType == typeof(PawnsArrivalModeWorker_SpecificLocationDrop))
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Ldarg_1);
+                    yield return new CodeInstruction(OpCodes.Ldarg, permissionArgument);
+                    yield return CodeInstruction.Call(typeof(ABSkySearch), nameof(ABSkySearch.Land));
+                    yield return new CodeInstruction(OpCodes.Starg_S, (byte)0);
+                }
                 LocalBuilder firstFound = generator.DeclareLocal(typeof(bool));
                 int searches = 0;
                 int spawns = 0;
