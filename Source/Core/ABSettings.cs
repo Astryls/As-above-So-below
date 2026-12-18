@@ -788,7 +788,8 @@ namespace AsAboveSoBelow
                 list.Label("AB_CavernOpenness".Translate(cavernOpenness.ToString("0.00")));
                 cavernOpenness = list.Slider(cavernOpenness, 0.1f, 0.6f);
 
-                list.Label("AB_CavernChamberFreq".Translate(cavernChamberFreq.ToString("0.000")));
+                list.Label("AB_CavernChamberFreq".Translate(cavernChamberFreq.ToString("0.000")),
+                    tooltip: "AB_CavernChamberFreqDesc".Translate());
                 cavernChamberFreq = list.Slider(cavernChamberFreq, 0.01f, 0.05f);
 
                 if (ABBasementBiomes.HasAdjustableFormations

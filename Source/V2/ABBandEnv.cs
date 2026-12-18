@@ -255,8 +255,8 @@ namespace AsAboveSoBelow
     //    squared the density factor.
     //  - THE BASEMENT HARD-ZERO blocked the whole point of cavern support: flora would be
     //    seeded at generation and could then never regrow. Plain rock still yields no
-    //    plants without it, from two independent directions - rough stone terrain has zero
-    //    fertility, and AB_Underground has plantDensity 0.
+    //    plants without it, because rough stone terrain has zero fertility.
+    //    AB_Underground inherits vanilla's underground plant density.
     //
     // Net: one fewer patch, and the sky band's vegetation now regrows on its own.
 
