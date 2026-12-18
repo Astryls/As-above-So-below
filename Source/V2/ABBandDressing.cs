@@ -42,10 +42,16 @@ namespace AsAboveSoBelow
 
         internal static string lastSummary = "no banded map dressed yet";
 
+        // Each extra floor's used-rect reservations, kept for the shared geyser retry.
+        private static readonly Dictionary<int, List<CellRect>> floorReservations
+            = new Dictionary<int, List<CellRect>>();
+
         internal static void ClearGeneration()
         {
             ranSteps.Clear();
             floraFallbacks.Clear();
+            floorReservations.Clear();
+            ABSharedGeysers.ClearGeneration();
         }
 
         internal static void CaptureSteps(IEnumerable<GenStepWithParams> steps)
@@ -140,6 +146,11 @@ namespace AsAboveSoBelow
                     }
                 }
 
+                floorReservations.Clear();
+                if (FeaturesEnabled)
+                {
+                    ABSharedGeysers.BeginDressing(map, bands);
+                }
                 for (int i = 0; i < bands.bandCount; i++)
                 {
                     if (i != bands.surfaceBand)
@@ -159,6 +170,10 @@ namespace AsAboveSoBelow
 
                         ABGenProfile.Phase("BandDressing band " + i, stopwatch.Elapsed.TotalMilliseconds);
                     }
+                }
+                if (FeaturesEnabled)
+                {
+                    ABSharedGeysers.FinishDressing(map, bands, floorReservations);
                 }
 
                 lastSummary = stepsRun + " genstep run(s), " + ABBandMutators.workersRun + " mutator run(s), " + ABBandBiomeTerrain.cellsPainted + " biome terrain cell(s) on " + ABBandBiomeTerrain.bandsPainted + " band(s), " + thingsPlaced + " thing(s), " + plantsPlaced + " plant(s), " + ABBandScope.airRejections + " open-air cell(s) refused, " + ABBandScope.roofRejections + " rooftop spawn(s) refused, terrain writes refused: " + ABBandScope.terrainRefusedVoid + " void / " + ABBandScope.terrainRefusedOutOfBand + " out-of-band / " + ABBandScope.terrainRefusedWaterAtDrop + " water-at-drop / " + ABBandScope.terrainRefusedMountainTopOrRooftop + " mountain top, rooftop or wall top";
@@ -208,7 +223,9 @@ namespace AsAboveSoBelow
             // Native scatterers may reserve a rectangle. Reservations from the ground
             // must survive replay, and each floor needs its own list for step-to-step spacing.
             List<CellRect> groundReservations = MapGenerator.UsedRects;
-            MapGenerator.SetVar(MapGenerator.UsedRectsName, new List<CellRect>());
+            var reservations = new List<CellRect>();
+            floorReservations[band] = reservations;
+            MapGenerator.SetVar(MapGenerator.UsedRectsName, reservations);
             try
             {
                 ReplayScatters(map, band, rect, sky);
@@ -244,7 +261,14 @@ namespace AsAboveSoBelow
                         Gen.HashCombineInt(def.index, band * 7919));
                     try
                     {
-                        step.Generate(map, ranSteps[i].parms);
+                        if (ABSharedGeysers.Handles(step))
+                        {
+                            ABSharedGeysers.PlaceFloorShare(map, band, rect, step, ranSteps[i].parms);
+                        }
+                        else
+                        {
+                            step.Generate(map, ranSteps[i].parms);
+                        }
                     }
                     finally
                     {
@@ -459,8 +483,9 @@ namespace AsAboveSoBelow
     ///   * THE COUNT BECOMES RIGHT. <c>CountFromPer10kCells</c> issues a count derived from
     ///     <c>Size.x</c> squared - already exactly one band's worth - and vanilla was spraying
     ///     it over seven bands, six of which the carve then erased. The ground level was
-    ///     getting a seventh of its geysers and chunks. Confining the pass hands it the
-    ///     whole count it was always being issued.
+    ///     getting a seventh of its chunks. Confining the pass hands it the whole count it
+    ///     was always being issued. Steam geysers are the exception: the colony shares one
+    ///     count across floors (ABSharedGeysers).
     ///   * THE WASTE DISAPPEARS. Everything this pass used to place outside the surface band
     ///     was carve fodder, and every one of those spawns was paid for at generation prices.
     ///     This is the same argument <c>Patch_WildPlantSpawner_ABSkipDoomedBands</c> makes for
