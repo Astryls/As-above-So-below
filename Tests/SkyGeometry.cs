@@ -415,3 +415,115 @@ public sealed class SkyGroundOnlyPunchScenario : SkyLandingCase
             noPunch.Select(s => s.cell + " " + SL.Where(Map, s.cell)).ToArray());
     }
 }
+
+// Use the four-floor relay fixture so two live roofs can separate the sky from the room.
+public sealed class SkyFlightScenario : SkyLandingCase
+{
+    public override string Id => "aasb.sky-landing.flight";
+    public override FixtureProvider Fixture => new FloorEdgesFixture(4);
+    public override string Intent => "A pod crosses two roofs in order after reload and stays visible until each crossing";
+
+    private static readonly IntVec3 Room = new IntVec3(129, 0, 86);
+    private static readonly IntVec3 Up = new IntVec3(0, 0, SL.Slot);
+    private static readonly IntVec3 Trade = new IntVec3(124, 0, 87);
+    private string podId, tradeId;
+    private static readonly MethodInfo Visible = AccessTools.Method(typeof(ABSkyfallerRelay), "PassingThrough");
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            Colonist(SL.ColonistAt);
+            var air = c.Def<TerrainDef>("AB_OpenAir");
+            foreach (var cell in SL.Bands(Map).RectOfBand(3))
+            {
+                FloorEdgesFixture.Clear(Map, cell);
+                Map.terrainGrid.SetTerrain(cell, air);
+                Map.roofGrid.SetRoof(cell, null);
+            }
+            var middle = Room + Up;
+            RF.Spawn(c, "Wall", middle + IntVec3.East * 2);
+            Map.roofGrid.SetRoof(middle, RoofDefOf.RoofConstructed);
+            Map.roofCollapseBuffer.Clear();
+            c.Check("two constructed roofs and an exposed trade rooftop",
+                Room.Roofed(Map) && middle.Roofed(Map) && Trade.Roofed(Map) && !(Trade + Up).Roofed(Map));
+            DropPodUtility.MakeDropPodAt(Room, Map, SL.Pod(c, 17));
+            TradeUtility.SpawnDropPod(Trade, Map, PodPerm.Steel(21));
+            var pods = Rec.Spawns.Select(s => s.thing).OfType<DropPodIncoming>().ToList();
+            c.Check("direct pod aims through both roofs and trade stops on its rooftop",
+                pods.Count == 2 && pods[0].Position == Room && pods[1].Position == Trade + Up, Spawned());
+            podId = pods[0].ThingID;
+            tradeId = pods[1].ThingID;
+        });
+    }
+
+    protected override void Verify(Context c)
+    {
+        c.Check("save while both are flying", Rec.Spawns.All(s => s.thing.Spawned));
+    }
+
+    public override void AfterReload(Context c)
+    {
+        var map = c.Map;
+        var pods = map.listerThings.AllThings.OfType<DropPodIncoming>().ToList();
+        var pod = pods.Single(p => p.ThingID == podId);
+        var trade = pods.Single(p => p.ThingID == tradeId);
+        int first = -1, second = -1;
+        var mismatch = new List<string>();
+        for (int i = 0; i < 600 && (pod.Spawned || trade.Spawned); i++)
+        {
+            if (pod.Spawned)
+            {
+                bool upper = (Room + Up).Roofed(map), lower = Room.Roofed(map);
+                if (!upper && first < 0) first = pod.ticksToImpact;
+                if (!lower && second < 0) second = pod.ticksToImpact;
+                if (upper != (bool)Visible.Invoke(null, new object[] { pod, 2 })) mismatch.Add("upper " + pod.ticksToImpact);
+                if (lower != (bool)Visible.Invoke(null, new object[] { pod, 1 })) mismatch.Add("lower " + pod.ticksToImpact);
+            }
+            Find.TickManager.DoSingleTick();
+        }
+        c.Check("upper roof opens first and vanilla opens the room roof at 15 ticks", first > second && second == 15,
+            new { first, second });
+        c.Check("the viewed floor keeps the pod visible until its roof opens", mismatch.Count == 0, mismatch);
+        c.Check("both impact at the original endpoints and leave the trade roof intact",
+            !pod.Spawned && !trade.Spawned && Trade.Roofed(map)
+            && Room.GetThingList(map).Any(t => t is ActiveTransporter)
+            && (Trade + Up).GetThingList(map).Any(t => t is ActiveTransporter));
+
+        // A second arrival can share a column that the first pod opens during flight.
+        var shared = new IntVec3(127, 0, 83);
+        map.roofGrid.SetRoof(shared + Up, RoofDefOf.RoofConstructed);
+        map.roofCollapseBuffer.Clear();
+        DropPodUtility.MakeDropPodAt(shared, map, SL.Pod(c, 5));
+        DropPodUtility.MakeDropPodAt(shared, map, SL.Pod(c, 6));
+        var pair = map.listerThings.AllThings.OfType<DropPodIncoming>().ToArray();
+        c.Check("both pods start above the same two roofs", pair.Length == 2 && pair.All(p => p.Position == shared)
+            && shared.Roofed(map) && (shared + Up).Roofed(map));
+        for (int i = 0; i < 600 && pair.Any(p => p.Spawned); i++)
+            Find.TickManager.DoSingleTick();
+        c.Check("overlapping flights finish in their column after both roofs open",
+            pair.All(p => !p.Spawned && p.Position == shared) && !shared.Roofed(map) && !(shared + Up).Roofed(map));
+
+        // The selected ground cell gains a roof after a trade pod commits. Changing
+        // mode must leave that roof to the game's normal impact rule.
+        var ground = new IntVec3(110, 0, 96);
+        TradeUtility.SpawnDropPod(ground, map, PodPerm.Steel(13));
+        var last = map.listerThings.AllThings.OfType<DropPodIncoming>().Single();
+        c.Check("trade selected exposed ground before the mode change", last.Position == ground && !ground.Roofed(map));
+        RF.SetMode("GroundFloorOnly");
+        try
+        {
+            map.roofGrid.SetRoof(ground, RoofDefOf.RoofConstructed);
+            map.roofCollapseBuffer.Clear();
+            for (int i = 0; i < 600 && last.Spawned; i++)
+                Find.TickManager.DoSingleTick();
+            c.Check("ground-only lets vanilla punch the new ground roof", !last.Spawned && last.Position == ground && !ground.Roofed(map));
+        }
+        finally
+        {
+            RF.SetMode("AllFloors");
+        }
+    }
+}
