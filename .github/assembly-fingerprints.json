@@ -1,6 +1,6 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "7f73990544e828471121d2ea1c0423b42db9ac2d4e71e575612043e8b921f1bf",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "8c475e0d6a2dc6cdc6fd04b94ba98267e3afce45f9af6399666d82222e994942",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
@@ -119,7 +119,7 @@
     "Source/V2/ABBlueprintLook.cs": "0691bb2acdef07bd2b00c79e19e9b430232770ac5491d99c357e04bf5ad0d7b9",
     "Source/V2/ABCameraBounds.cs": "644d45e5800c518cab431a114b9c59dc3f086ab26ae7020bf64348214b7df38c",
     "Source/V2/ABCavernFormations.cs": "d991dfed9186d41e51c763d5fd28cb83e6e898a527f980d803ef8314041e5b8b",
-    "Source/V2/ABCavernGen.cs": "4e21e860af7547d5d97679337efaefe9b0a0d52ff6453984b92706d15a144fd9",
+    "Source/V2/ABCavernGen.cs": "62a709fbbe9a8e09b1bec5bc4a862d93afacd13d6bcb2935125cf321f34e75fc",
     "Source/V2/ABColumnLink.cs": "0df46527562af9e21df1008b4a3dec4814359585cb92f10a2fc4936163748dcf",
     "Source/V2/ABColumnNetworks.cs": "ce301dde4fc1a4a6c53b524b8cb2e6d169f850580ab1363ba0b214ac68e2cc08",
     "Source/V2/ABCombatAbilities.cs": "594be29d748c32f0f5c8dc4747e85a81d35ac2b9b0962587a62e1e3804231efe",

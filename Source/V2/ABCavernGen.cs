@@ -303,8 +303,7 @@ namespace AsAboveSoBelow
 
         /// <summary>Digs vanilla's closed underground tunnels inside <paramref name="inner"/>.
         /// Keeps the largest four-way connected part of the biggest attempt, and returns false
-        /// when it stays short of the target. Rand and the generator's cave and elevation grids
-        /// are restored either way.</summary>
+        /// when it stays short of the target. Restores the original cave grid either way.</summary>
         internal static bool TryNativeTunnels(Map map, CellRect inner, float openness, out List<IntVec3> cells)
         {
             cells = null;
@@ -313,7 +312,6 @@ namespace AsAboveSoBelow
             var best = new List<IntVec3>();
             int tries = 0;
             bool hadCaves = MapGenerator.TryGetVar(MapGenerator.CavesName, out MapGenFloatGrid oldCaves);
-            Rand.PushState(Rand.Int);
             try
             {
                 using (var caves = new MapGenFloatGrid(map))
@@ -348,7 +346,6 @@ namespace AsAboveSoBelow
             }
             finally
             {
-                Rand.PopState();
                 RestoreVar(MapGenerator.CavesName, hadCaves, oldCaves);
                 ClearCaveScratch();
             }
@@ -377,7 +374,6 @@ namespace AsAboveSoBelow
             }
             bool hadCaves = MapGenerator.TryGetVar(MapGenerator.CavesName, out MapGenFloatGrid oldCaves);
             bool hadElevation = MapGenerator.TryGetVar(MapGenerator.ElevationName, out MapGenFloatGrid oldElevation);
-            Rand.PushState(Rand.Int);
             try
             {
                 using (var caves = new MapGenFloatGrid(map))
@@ -396,7 +392,6 @@ namespace AsAboveSoBelow
             }
             finally
             {
-                Rand.PopState();
                 RestoreVar(MapGenerator.CavesName, hadCaves, oldCaves);
                 RestoreVar(MapGenerator.ElevationName, hadElevation, oldElevation);
             }
