@@ -789,6 +789,17 @@ namespace AsAboveSoBelow
         }
     }
 
+    // Travelling pods aim at a sky column. Vanilla scatters them within reach
+    // of that landing, not within reach of the terrain hidden underneath it.
+    [HarmonyPatch(typeof(TransportersArrivalActionUtility), nameof(TransportersArrivalActionUtility.DropTravellingDropPods))]
+    internal static class Patch_TravellingPods_ABAim
+    {
+        private static void Prefix(ref IntVec3 near, Map map)
+        {
+            near = ABSkySearch.Land(near, map, true);
+        }
+    }
+
     // The local function owns the radius progression. Its captured centre also
     // supplies vanilla's room and path origin, so leave the closure untouched.
     [HarmonyPatch]
@@ -1011,7 +1022,7 @@ namespace AsAboveSoBelow
     /// A transport ship arrival (quest shuttles, permits, the player's shuttles) whose cell is
     /// under a surface, in the basement or on open air takes the end of the fall in that column,
     /// before its passengers leave the world. Left on open air, vanilla cannot place the shuttle
-    /// or its contents. Sky floors on only; any other cell is kept.
+    /// or its contents. Split footprints can use a nearby anchor on the same floor.
     /// </summary>
     [HarmonyPatch(typeof(ShipJob_Arrive), nameof(ShipJob_Arrive.TryStart))]
     internal static class Patch_ShipJob_Arrive_ABCell
@@ -1040,6 +1051,34 @@ namespace AsAboveSoBelow
             return code;
         }
 
+        // Use the same near-placement search that Skyfaller.SpawnThings uses.
+        // Keep the anchor when both footprints fit. Never move to a different band.
+        private delegate bool FindSpot(IntVec3 center, Rot4 rotation, Map map, Thing thing,
+            bool allowStacking, out IntVec3 spot, Predicate<IntVec3> extraValidator);
+
+        private static IntVec3 FitShip(TransportShip ship, Map map, ABBandMap bands, IntVec3 end)
+        {
+            Thing hull = ship.shipThing;
+            ThingDef incoming = ship.def.arrivingSkyfaller;
+            Rot4 rot = incoming.rotatable ? hull.Rotation : Rot4.North;
+            bool Fits(IntVec3 cell) => cell.InBounds(map) && bands.BandOf(cell) == bands.BandOf(end)
+                // GenSpawn checks North before Skyfaller.SpawnSetup takes the hull's rotation.
+                && GenAdj.OccupiedRect(cell, Rot4.North, incoming.size).InBounds(map)
+                && ABSkyLanding.FootprintIsLanding(map, bands, GenAdj.OccupiedRect(cell, rot, incoming.size))
+                && ABSkyLanding.FootprintIsLanding(map, bands, GenAdj.OccupiedRect(cell, hull.Rotation, hull.def.size));
+
+            if (!ABSkyLanding.IsLanding(map, bands, end) || Fits(end))
+                return end;
+
+            var method = AccessTools.Method(typeof(GenPlace), "TryFindPlaceSpotNear", new[] {
+                typeof(IntVec3), typeof(Rot4), typeof(Map), typeof(Thing), typeof(bool),
+                typeof(IntVec3).MakeByRefType(), typeof(Predicate<IntVec3>) });
+            if (method == null)
+                return end;
+            var nearby = AccessTools.MethodDelegate<FindSpot>(method);
+            return nearby(end, hull.Rotation, map, hull, true, out IntVec3 spot, Fits) ? spot : end;
+        }
+
         private static void Land(ShipJob_Arrive job, MapParent mapParent)
         {
             try
@@ -1051,16 +1090,12 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                IntVec3 end = ABSkyLanding.FallEnd(map, bands, job.cell, throughOpenAir: true);
-                if (end != job.cell)
-                {
-                    ABLog.Dev("Shuttle arrival moved to a landing: " + job.cell + " -> " + end + ".");
-                    job.cell = end;
-                }
+                job.cell = ABSkyLanding.FallEnd(map, bands, job.cell, throughOpenAir: true);
+                job.cell = FitShip(job.transportShip, map, bands, job.cell);
             }
             catch (Exception e)
             {
-                Log.ErrorOnce(ABLog.Tag + " V2: shuttle arrival landing threw; arriving where asked: " + e, 661120408);
+                Log.ErrorOnce(ABLog.Tag + " V2: shuttle arrival landing threw; keeping the last resolved cell: " + e, 661120412);
             }
         }
     }
