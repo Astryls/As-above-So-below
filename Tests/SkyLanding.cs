@@ -4603,6 +4603,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
         new List<(string, Skyfaller, List<Thing>, Func<IntVec3, bool>)>();
     private readonly List<(string name, int from, int to)> realGroups = new List<(string, int, int)>();
     private readonly Dictionary<string, ShipJob_Arrive> arrivals = new Dictionary<string, ShipJob_Arrive>();
+    private const string EdgeArrival = "footprint: west-facing shuttle beside the west map edge";
     private readonly HashSet<string> footprintRows = new HashSet<string>();
     private readonly List<Thing> cleanup = new List<Thing>();
     private readonly List<object> forcedRows = new List<object>();
@@ -4899,6 +4900,30 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 footprintRows.Add(corner);
                 Real(corner, () => Shuttle(corner, new IntVec3(50, 0, 100), out contents));
                 TrackLast(contents);
+
+                // One step west fits the west-facing hull but puts the initial north-facing spawn off-map.
+                var edge = new IntVec3(2, 0, 96);
+                foreach (var cell in CellRect.FromLimits(0, 93, 1, 99))
+                {
+                    FloorEdgesFixture.Clear(Map, cell);
+                    Map.terrainGrid.SetTerrain(cell, c.Def<TerrainDef>("Gravel"));
+                }
+                Map.terrainGrid.SetTerrain(new IntVec3(3, 0, 160), c.Def<TerrainDef>("Gravel"));
+                Map.pathing.RecalculateAllPerceivedPathCosts();
+                Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+                var west = edge + IntVec3.West;
+                c.Event("west", new { walk = west.Walkable(Map), terrain = west.GetTerrain(Map).defName,
+                    things = west.GetThingList(Map).Select(t => t.def.defName).ToArray(),
+                    rect = GenAdj.OccupiedRect(west, Rot4.West, ThingDefOf.Shuttle.size).ToString(),
+                    spawn = GenSpawn.CanSpawnAt(ThingDefOf.Shuttle, west, Map, Rot4.West) });
+                c.Check("edge aim is split and the west neighbour fits only after rotation",
+                    !SL.Landing(Map, new IntVec3(3, 0, 96))
+                    && GenSpawn.CanSpawnAt(ThingDefOf.Shuttle, edge + IntVec3.West, Map, Rot4.West)
+                    && ABSkyLanding.FootprintIsLanding(Map, bands, GenAdj.OccupiedRect(edge + IntVec3.West, Rot4.West, ThingDefOf.ShuttleIncoming.size))
+                    && !GenAdj.OccupiedRect(edge + IntVec3.West, Rot4.North, ThingDefOf.ShuttleIncoming.size).InBounds(Map), edge.ToString());
+                footprintRows.Add(EdgeArrival);
+                Real(EdgeArrival, () => Shuttle(EdgeArrival, edge, out contents, Rot4.West));
+                TrackLast(contents);
             }
             foreach (var (name, safe, zone) in new[] { ("quest skyfaller, safe spot", true, false), ("quest skyfaller, random drop spot", false, false),
                 ("quest skyfaller, landing zone first", false, true) })
@@ -5011,7 +5036,9 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                         bool reqLanding = requested.IsValid && SL.Landing(Map, requested);
                         IntVec3 want = reqLanding ? requested : reqEnd;
                         bool anchor = footprint
-                            ? s.cell != reqEnd && s.cell.InHorDistOf(reqEnd, 13f) && SL.Plateau.Contains(s.cell)
+                            ? s.cell != reqEnd && s.cell.InHorDistOf(reqEnd, 13f)
+                                && (g.name == EdgeArrival ? SL.BandOf(Map, s.cell) == 1 && s.thing.Rotation == Rot4.West
+                                    && GenAdj.OccupiedRect(s.cell, Rot4.North, s.thing.def.size).InBounds(Map) : SL.Plateau.Contains(s.cell))
                             : s.cell == want && (explicitCovered ? !reqLanding : reqLanding);
                         ok = requested.IsValid && j.atTransfer == s.cell && !moved && landing && anchor && foot.EndsWith(" landing");
                         arrival = new { start = j.start.ToString(), chosen = j.chosen.ToString(), requestedWhere = SL.Where(Map, requested),
@@ -5029,7 +5056,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
         }
         c.Event("real-callers", rows);
         c.Event("footprints", rows.Where(r => r.ToString().Contains("footprint = True")).ToList());
-        c.Check("real callers: gated cells are kept (landing, whole footprint); a shuttle arrival's covered, open-air or beacon cell takes its column's fall end before its passengers leave the world; split footprints fit on the plateau before transfer",
+        c.Check("real callers: gated cells are kept (landing, whole footprint); a shuttle arrival's covered, open-air or beacon cell takes its column's fall end before its passengers leave the world; split footprints fit on their intended floor before transfer",
             realOk && realGroups.Count >= (ThingDefOf.ShuttleIncoming == null ? 7 : ModsConfig.RoyaltyActive ? 19 : 16), rows);
 
         var own = new List<object>();
@@ -5050,7 +5077,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 {
                     if (footprintRows.Contains(t.name))
                     {
-                        ok &= x.OccupiedRect().Cells.All(cell => SL.Plateau.Contains(cell) && SL.Landing(Map, cell));
+                        ok &= x.OccupiedRect().Cells.All(cell => (t.name == EdgeArrival ? SL.BandOf(Map, cell) == 1 : SL.Plateau.Contains(cell)) && SL.Landing(Map, cell));
                         ownOk &= ok;
                     }
                     rect = x.OccupiedRect().ToString();

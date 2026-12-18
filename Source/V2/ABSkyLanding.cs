@@ -1052,7 +1052,7 @@ namespace AsAboveSoBelow
         }
 
         // Use the same near-placement search that Skyfaller.SpawnThings uses.
-        // Only a split footprint needs a new anchor. Never move to a different band.
+        // Keep the anchor when both footprints fit. Never move to a different band.
         private delegate bool FindSpot(IntVec3 center, Rot4 rotation, Map map, Thing thing,
             bool allowStacking, out IntVec3 spot, Predicate<IntVec3> extraValidator);
 
@@ -1062,6 +1062,8 @@ namespace AsAboveSoBelow
             ThingDef incoming = ship.def.arrivingSkyfaller;
             Rot4 rot = incoming.rotatable ? hull.Rotation : Rot4.North;
             bool Fits(IntVec3 cell) => cell.InBounds(map) && bands.BandOf(cell) == bands.BandOf(end)
+                // GenSpawn checks North before Skyfaller.SpawnSetup takes the hull's rotation.
+                && GenAdj.OccupiedRect(cell, Rot4.North, incoming.size).InBounds(map)
                 && ABSkyLanding.FootprintIsLanding(map, bands, GenAdj.OccupiedRect(cell, rot, incoming.size))
                 && ABSkyLanding.FootprintIsLanding(map, bands, GenAdj.OccupiedRect(cell, hull.Rotation, hull.def.size));
 
