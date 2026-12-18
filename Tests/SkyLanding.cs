@@ -1154,6 +1154,18 @@ public sealed class SkyLandingLegacyGutterScenario : SkyLandingCase
                 && Enumerable.Range(0, 512).All(_ => !bands.InGutter(CellFinder.RandomCell(Map))));
             c.Check("gutter row clamps to the old playable edge before projecting",
                 edge.OnEdge(Map) && !gutter.OnEdge(Map) && edgeLanding.z % bands.Slot == 59);
+            try
+            {
+                foreach (string mode in new[] { "AllFloors", "GroundFloorOnly" })
+                {
+                    RF.SetMode(mode);
+                    RaidSquare.Check(c, Map, "legacy four-row gutter, " + mode);
+                }
+            }
+            finally
+            {
+                RF.SetMode("AllFloors");
+            }
             DropPodUtility.MakeDropPodAt(bands.Translate(sky, 1), Map, SL.Pod(c));
         });
         UntilLanded("legacy-layout pod lands");
@@ -1288,7 +1300,7 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
             }
             c.Event("vanilla-control", new { patches = removed.Select(r => r.patch.PatchMethod.DeclaringType.Name + "." + r.kind).ToArray(),
                 with = RF.Hash(with), without = RF.Hash(without), length = with.Length });
-            c.Check("all ten arrival patches were found and removed for the comparison", removed.Select(r => r.patch.PatchMethod.DeclaringType.Name).Distinct().Count() == Ours.Length,
+            c.Check("all " + Ours.Length + " arrival patches were found and removed for the comparison", removed.Select(r => r.patch.PatchMethod.DeclaringType.Name).Distinct().Count() == Ours.Length,
                 removed.Select(r => r.patch.PatchMethod.DeclaringType.Name).ToArray());
             c.Check("an ordinary map: every finder gives the same results with and without the arrival patches", with == without,
                 new { with = RF.Hash(with), without = RF.Hash(without) });
@@ -1692,6 +1704,10 @@ public sealed class RaidRun
     public readonly List<string> Trace = new List<string>();
     public readonly List<object> Centres = new List<object>();
     public readonly List<Pawn> Pawns = new List<Pawn>();
+    /// <summary>Every pawn the raid's group maker returned.</summary>
+    public readonly List<Pawn> Generated = new List<Pawn>();
+    /// <summary>Every pawn inside one of the raid's pods when the pod spawned.</summary>
+    public readonly HashSet<Pawn> PodPawns = new HashSet<Pawn>();
     public readonly List<DropPodIncoming> Pods = new List<DropPodIncoming>();
     public readonly Dictionary<DropPodIncoming, object> PodAtSpawn = new Dictionary<DropPodIncoming, object>();
     public readonly Dictionary<DropPodIncoming, bool> PodLandingAtSpawn = new Dictionary<DropPodIncoming, bool>();
@@ -1773,7 +1789,14 @@ public static class RaidProbe
         Current.Pawns.AddRange(pawns.Where(p => !Current.Pawns.Contains(p)));
     }
 
-    private static void Generated(List<Pawn> __result) => Current?.Trace.Add("generated " + (__result?.Count ?? -1));
+    private static void Generated(List<Pawn> __result)
+    {
+        if (Current == null)
+            return;
+        Current.Trace.Add("generated " + (__result?.Count ?? -1));
+        if (__result != null)
+            Current.Generated.AddRange(__result);
+    }
 
     private static void Info(bool __result) => Current?.Trace.Add("raid-info " + __result);
 
@@ -1785,6 +1808,90 @@ public static class RaidProbe
         Current.Centres.Add(new { ok = __result, canRoofPunch, allowIndoors, closeWalk, maxRadius, at = Describe?.Invoke(spot) });
     }
 }
+
+/// <summary>The raid centre's square candidate drawn straight from the patch's helper with vanilla's arguments (no
+/// validator, 50 tries), so every draw comes back. Rows are read within a floor; a draw off the map is vanilla's
+/// one-past-the-end cell, which the gate refuses.</summary>
+public static class RaidSquare
+{
+    private static MethodInfo Helper => AccessTools.Method(
+        AccessTools.TypeByName("AsAboveSoBelow.Patch_DropCellFinder_ABRaidDropCenterClose"), "LandedNear");
+
+    public sealed class Rows
+    {
+        public int Draws, OffMap, Gutter, OutsideWindow;
+        public int[] PerRow;
+        public object Report(int lo, int hi) => new
+        {
+            Draws, OffMap, Gutter, OutsideWindow, window = lo + ".." + hi,
+            perRow = PerRow.Select((n, row) => (n, row)).Where(t => t.n > 0).Select(t => t.row + ":" + t.n).ToArray(),
+        };
+    }
+
+    /// <summary><paramref name="n"/> draws around <paramref name="root"/>, counted by row within a floor.</summary>
+    public static Rows Draw(Map map, IntVec3 root, int squareRadius, int n, int seed, int windowLo, int windowHi)
+    {
+        var bands = ABBands.CompOf(map);
+        var rows = new Rows { PerRow = new int[bands.bandHeight] };
+        MethodInfo helper = Helper;
+        Rand.PushState(seed);
+        try
+        {
+            for (int i = 0; i < n; i++)
+            {
+                var args = new object[] { root, map, squareRadius, null, null, 50, true };
+                helper.Invoke(null, args);
+                var cell = (IntVec3)args[4];
+                rows.Draws++;
+                if (!cell.InBounds(map))
+                    rows.OffMap++;
+                else if (bands.InGutter(cell))
+                    rows.Gutter++;
+                else
+                {
+                    int row = cell.z % bands.Slot;
+                    rows.PerRow[row]++;
+                    if (row < windowLo || row > windowHi)
+                        rows.OutsideWindow++;
+                }
+            }
+        }
+        finally
+        {
+            Rand.PopState();
+        }
+        return rows;
+    }
+
+    /// <summary>Radius 3 (square half-width 9) at both ends of the ground floor stays in that floor's rows; one past the
+    /// last row is off the map. Radius 40 spreads evenly over the rows: no gutter row adds weight to the last one.</summary>
+    public static void Check(Context c, Map map, string label)
+    {
+        var bands = ABBands.CompOf(map);
+        int baseZ = bands.surfaceBand * bands.Slot;
+        int last = bands.bandHeight - 1;
+        var bottom = Draw(map, new IntVec3(100, 0, baseZ + 1), 9, 2000, 1631, 0, 10);
+        c.Event("raid-square-" + label + "-bottom", bottom.Report(0, 10));
+        c.Check(label + ": radius 3 at the floor's first row draws only rows 0..10 of that floor, none across the seam",
+            bottom.OutsideWindow == 0 && bottom.Gutter == 0 && bottom.OffMap == 0 && bottom.PerRow[0] > 0 && bottom.PerRow[10] > 0,
+            bottom.Report(0, 10));
+        int lo = last - 1 - 9;
+        var top = Draw(map, new IntVec3(100, 0, baseZ + last - 1), 9, 2000, 1632, lo, last);
+        c.Event("raid-square-" + label + "-top", top.Report(lo, last));
+        c.Check(label + ": radius 3 at the floor's last rows draws only that floor's rows, and one past the last row is off the map",
+            top.OutsideWindow == 0 && top.Gutter == 0 && top.OffMap > 0 && top.PerRow[lo] > 0 && top.PerRow[last] > 0,
+            top.Report(lo, last));
+        var wide = Draw(map, new IntVec3(100, 0, baseZ + 30), 40 * 40, 6000, 1633, 0, last);
+        double mean = wide.PerRow.Take(last).Average();
+        var report = new { mean, first = wide.PerRow[0], lastRow = wide.PerRow[last], gutterRows = bands.GutterRows, rows = wide.Report(0, last) };
+        c.Event("raid-square-" + label + "-wide", report);
+        c.Check(label + ": radius 40 draws every row about equally; the last row carries no gutter rows' weight",
+            wide.Gutter == 0 && wide.PerRow[last] < mean * 1.6 && wide.PerRow[0] < mean * 1.6 && wide.PerRow.All(n => n > mean * 0.5),
+            report);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 
 public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
 {
@@ -1809,7 +1916,9 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
     /// a failed drop.</summary>
     private sealed class PhasedLog
     {
+        /// <summary>The first lines, for the report. Counts below cover every line.</summary>
         public readonly List<string> Lines = new List<string>();
+        private readonly Dictionary<(string phase, LogType type), int> counts = new Dictionary<(string, LogType), int>();
         public string Phase = "setup";
         private bool on;
 
@@ -1831,12 +1940,18 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
 
         private void Got(string condition, string stack, LogType type)
         {
-            if ((type == LogType.Error || type == LogType.Exception || type == LogType.Warning) && Lines.Count < 60
-                && !condition.Contains("[AASB test]"))
+            if ((type != LogType.Error && type != LogType.Exception && type != LogType.Warning) || condition.Contains("[AASB test]"))
+                return;
+            counts.TryGetValue((Phase, type), out int n);
+            counts[(Phase, type)] = n + 1;
+            if (Lines.Count < 200)
                 Lines.Add(Phase + " | " + type + ": " + (condition.Length > 300 ? condition.Substring(0, 300) : condition));
         }
 
-        public List<string> In(string phasePrefix) => Lines.Where(l => l.StartsWith(phasePrefix)).ToList();
+        /// <summary>Every logged line whose phase and type match, including those past the report's sample.</summary>
+        public int Count(Func<string, LogType, bool> match) => counts.Where(kv => match(kv.Key.phase, kv.Key.type)).Sum(kv => kv.Value);
+
+        public object Counts() => counts.Select(kv => kv.Key.phase + " " + kv.Key.type + " " + kv.Value).ToArray();
     }
 
     public override void Setup(Context c)
@@ -1928,6 +2043,19 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
         return report;
     }
 
+    private static int CountBy(object sweep, string where)
+    {
+        var by = (Dictionary<string, int>)sweep.GetType().GetProperty("by").GetValue(sweep);
+        return by.TryGetValue(where, out int n) ? n : 0;
+    }
+
+    private IEnumerable<CellRect> SkyFloors()
+    {
+        var bands = SL.Bands(Map);
+        for (int band = bands.surfaceBand + 1; band < bands.bandCount; band++)
+            yield return bands.RectOfBand(band);
+    }
+
     private (bool, IntVec3) Close(bool punch = true, bool indoors = true, bool closeWalk = true, int radius = -1)
     {
         bool ok = DropCellFinder.TryFindRaidDropCenterClose(out IntVec3 spot, Map, punch, indoors, closeWalk, radius);
@@ -1970,7 +2098,8 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
                 probe.pawnGroupMakerSeed = seed;
                 var gp = IncidentParmsUtility.GetDefaultPawnGroupMakerParms(PawnGroupKindDefOf.Combat, probe);
                 var kinds = PawnGroupMakerUtility.GeneratePawnKindsExample(gp).Select(k => k.defName).ToList();
-                int logged = watch.Lines.Count(l => l.StartsWith(watch.Phase + " |"));
+                string groupPhase = watch.Phase;
+                int logged = watch.Count((ph, _) => ph == groupPhase);
                 tried.Add(new { seed, kinds, logged });
                 if (kinds.Count > 0 && logged == 0)
                 {
@@ -1985,7 +2114,10 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
             watch.Phase = phase;
         }
         Ctx.Event("raid-group-" + label, new { points = parms.points, adjusted = probe.points, tried });
-        throw new Unsupported("No pawn group seed in 1..40 gives " + parms.faction.def.defName + " raiders at " + parms.points + " points");
+        Ctx.Check(label + " raid: a pawn group seed in 1..40 gives raiders without a log line", false,
+            new { faction = parms.faction.def.defName, parms.points, tried });
+        throw new InvalidOperationException("No pawn group seed in 1..40 gives " + parms.faction.def.defName + " raiders at "
+            + parms.points + " points");
     }
 
     private void CheckExplicitRadius(Context c)
@@ -2045,6 +2177,73 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
                 Map.fogGrid.Refog(rect);
             foreach (IntVec3 cell in visible)
                 Map.fogGrid.Unfog(cell);
+        }
+    }
+
+    /// <summary>The square search (no close walk, radius 3) next to each seam of the ground floor, in both modes: only
+    /// rows of the anchor's floor count. With only the far edge's rows visible it fails; with near rows visible it
+    /// finds them.</summary>
+    private void CheckSeams(Context c)
+    {
+        var bands = SL.Bands(Map);
+        int baseZ = bands.surfaceBand * bands.Slot;
+        int last = bands.bandHeight - 1;
+        CellRect columns = CellRect.FromLimits(80, 0, 120, Map.Size.z - 1);
+        var visible = columns.Cells.Where(cell => !cell.Fogged(Map)).ToList();
+        var ends = new[]
+        {
+            // Rows 0, 1 and the last two are the fixture's sealing rock; rows 2 and last - 2 are open ground.
+            (name: "bottom seam", row: 2, near: (lo: 3, hi: 6), far: (lo: last - 5, hi: last - 2)),
+            (name: "top seam", row: last - 2, near: (lo: last - 6, hi: last - 3), far: (lo: 2, hi: 5)),
+        };
+        try
+        {
+            foreach (string mode in new[] { "AllFloors", "GroundFloorOnly" })
+            {
+                RF.SetMode(mode);
+                foreach (var end in ends)
+                {
+                    MoveColony(new[] { new IntVec3(99, 0, baseZ + end.row), new IntVec3(101, 0, baseZ + end.row) });
+                    foreach (var (kind, rows, expect) in new[] { ("far edge only", end.far, false), ("near rows", end.near, true) })
+                    {
+                        Map.fogGrid.Refog(columns);
+                        CellRect open = CellRect.FromLimits(91, baseZ + rows.lo, 109, baseZ + rows.hi);
+                        foreach (IntVec3 cell in open)
+                            Map.fogGrid.Unfog(cell);
+                        string label = mode + ", colony by the ground floor's " + end.name + ", " + kind + " visible";
+                        int seen = columns.Cells.Count(cell => !cell.Fogged(Map));
+                        var notLanding = open.Cells.Where(cell => !LiveLanding(cell)).Take(4).Select(cell => Live(cell)).ToArray();
+                        c.Check(label + ": fixture has standing colonists and only the chosen ground cells visible, each a live landing",
+                            colonists.All(p => p.Position.Standable(Map)) && seen == open.Area && notLanding.Length == 0,
+                            new { colony = colonists.Select(p => Live(p.Position)).ToArray(), seen, open.Area, notLanding });
+                        int found = 0;
+                        var bad = new List<object>();
+                        for (int i = 0; i < 10; i++)
+                        {
+                            bool ok = DropCellFinder.TryFindRaidDropCenterClose(out IntVec3 spot, Map, closeWalk: false, maxRadius: 3);
+                            if (!ok)
+                                continue;
+                            found++;
+                            if (!open.Contains(spot) && bad.Count < 4)
+                                bad.Add(Live(spot));
+                        }
+                        var report = new { found, bad, window = (end.row - 9) + ".." + (end.row + 9) };
+                        c.Event("seam-" + mode + "-" + end.name + "-" + kind, report);
+                        c.Check(label + (expect ? ": every search finds a visible cell in the anchor's rows"
+                            : ": every search fails, as vanilla does with nothing in its square"),
+                            expect ? found == 10 && bad.Count == 0 : found == 0, report);
+                    }
+                }
+                RaidSquare.Check(c, Map, mode);
+            }
+        }
+        finally
+        {
+            RF.SetMode("AllFloors");
+            Map.fogGrid.Refog(columns);
+            foreach (IntVec3 cell in visible)
+                Map.fogGrid.Unfog(cell);
+            MoveColony(Colony);
         }
     }
 
@@ -2223,6 +2422,8 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
                 run.PodSpawnCell[pod] = s.cell;
                 run.PodLandingAtSpawn[pod] = Rec.LandingAtSpawn.TryGetValue(pod, out bool l) && l;
                 run.PodRoofAtSpawn[pod] = pod.Position.GetRoof(Map);
+                foreach (Pawn p in pod.Contents.innerContainer.OfType<Pawn>())
+                    run.PodPawns.Add(p);
                 run.PodAtSpawn[pod] = new
                 {
                     id = pod.ThingID, pawns = pod.Contents.innerContainer.OfType<Pawn>().Select(p => p.ThingID).ToArray(),
@@ -2351,6 +2552,8 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
                 out int bf, out int bb);
             c.Check("basement colony: every centre is the live landing of a column within vanilla's radius 10 of a colonist",
                 bf == 300 && bb == 0, cellar);
+            c.Check("basement colony: the sweep covers both the connected ground and the disconnected mountaintop over the colony's columns",
+                CountBy(cellar, "ground") > 0 && CountBy(cellar, "mountaintop") > 0, cellar);
             var cellarNoPunch = Sweep("basement-no-punch", 100, () => Close(punch: false),
                 s => bands.BandOf(s) >= bands.surfaceBand && NearestColony(s) <= 10, out int nf, out int nb, punch: false);
             c.Check("basement colony, no roof punch (friendly aid): the same column landings", nf == 100 && nb == 0, cellarNoPunch);
@@ -2358,21 +2561,39 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
                 indoors: false);
             c.Check("mech cluster form (no close walk, radius 40, not indoors): every centre is a live landing", mf == 100 && mb == 0, mech);
 
+            CheckSeams(c);
             CheckNoFit(c);
             CheckRoom(c);
             MoveColony(Colony);
             CheckGroundOnly(c);
             CheckVetoes(c);
 
-            // A real centre-drop raid on the basement colony.
-            watch.Start();
-            watch.Phase = "basement-launch";
-            ClearLetters();
-            Fire(basement, new IncidentParms
+            // A real centre-drop raid on the basement colony. The sky floor is fogged for the trigger, so vanilla's fog
+            // check leaves only ground centres and every run checks the raiders' route down the ladder. The sweep above
+            // covers the disconnected mountaintop.
+            var skyVisible = SkyFloors().SelectMany(rect => rect.Cells).Where(cell => !cell.Fogged(Map)).ToList();
+            foreach (CellRect rect in SkyFloors())
+                Map.fogGrid.Refog(rect);
+            try
             {
-                faction = Hostile(), raidArrivalMode = PawnsArrivalModeDefOf.CenterDrop, raidStrategy = RaidStrategyDefOf.ImmediateAttack,
-                points = 300f,
-            });
+                var control = Sweep("basement-raid-control", 50, () => Close(), s => bands.BandOf(s) == bands.surfaceBand
+                    && NearestColony(s) <= 10 && Map.reachability.CanReachColony(s), out int cf, out int cb);
+                c.Check("basement raid fixture: with the sky floor fogged, every close centre is ground connected to the colony",
+                    cf == 50 && cb == 0, control);
+                watch.Start();
+                watch.Phase = "basement-launch";
+                ClearLetters();
+                Fire(basement, new IncidentParms
+                {
+                    faction = Hostile(), raidArrivalMode = PawnsArrivalModeDefOf.CenterDrop, raidStrategy = RaidStrategyDefOf.ImmediateAttack,
+                    points = 300f,
+                });
+            }
+            finally
+            {
+                foreach (IntVec3 cell in skyVisible)
+                    Map.fogGrid.Unfog(cell);
+            }
         });
         View(new IntVec3(150, 0, 94), 30f);
         Do(() => StartVideo("raid-centre-ground", 2, ("over the colony", new IntVec3(150, 0, 94))));
@@ -2503,8 +2724,16 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
             run.Pods.Count > 0 && run.Pods.All(p => run.PodLandingAtSpawn[p] && run.PodImpact.TryGetValue(p, out var i)
                 && i == run.PodSpawnCell[p]),
             run.Pods.Select(p => new { spawn = run.PodAtSpawn[p], impact = run.PodImpact.TryGetValue(p, out var i) ? i.ToString() : null }).ToArray());
-        c.Check(run.Name + ": every named raider came out on a landing", run.Pawns.Count > 0 && run.AllPawnsOut
-            && run.FirstLanding.Count > 0 && run.FirstLanding.Values.All(v => v), run.FirstStood.Values.ToArray());
+        var generated = new HashSet<Pawn>(run.Generated);
+        var named = new HashSet<Pawn>(run.Pawns);
+        c.Check(run.Name + ": every generated raider arrived and was inside one of the raid's pods, and the pods held no one else",
+            generated.Count > 0 && generated.SetEquals(named) && run.PodPawns.SetEquals(named),
+            new { generated = run.Generated.Select(p => p.ThingID).ToArray(), arrived = run.Pawns.Select(p => p.ThingID).ToArray(),
+                inPods = run.PodPawns.Select(p => p.ThingID).ToArray() });
+        c.Check(run.Name + ": every named raider was seen standing out of its pod, on a landing", run.Pawns.Count > 0
+            && run.Pawns.All(p => run.FirstStood.ContainsKey(p) && run.FirstLanding.TryGetValue(p, out bool l) && l),
+            new { stood = run.FirstStood.Values.ToArray(), notSeen = run.Pawns.Where(p => !run.FirstStood.ContainsKey(p))
+                .Select(p => new { pawn = p.ThingID, dead = p.Dead }).ToArray() });
         c.Check(run.Name + ": its letter points at its own raiders or pods", run.Letters > 0 && run.LetterTargets,
             new { run.Letters, run.LetterTargets });
     }
@@ -2525,12 +2754,12 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
         c.Check("basement raid: its pods landed on the centre's floor near the centre",
             basement.Pods.Count > 0 && basement.Pods.All(p => centre.IsValid && bands.BandOf(p.Position) == bands.BandOf(centre)
                 && SL2.ColumnDistance(p.Position, centre) <= 20), basement.Pods.Select(p => p.Position.ToString()).ToArray());
-        // Hostile arrivals need no route (decision 4): a centre on the mountaintop over the colony's columns strands its
-        // raiders there. A centre on the ground floor is joined to the basement by the ladder.
+        // The sky floor was fogged for this trigger, so the centre is on the ground, joined to the basement by the ladder.
         bool groundCentre = centre.IsValid && bands.BandOf(centre) == bands.surfaceBand;
         c.Event("basement-raid-routes", new { groundCentre, centre = centre.IsValid ? Live(centre) : null, stood = basement.FirstStood.Values.ToArray() });
         c.Check("basement raid on the ground above: every named raider had a route down to the colony when it first stood, before fighting",
-            !groundCentre || (basement.FirstReach.Count > 0 && basement.FirstReach.Values.All(v => v)), basement.FirstStood.Values.ToArray());
+            groundCentre && basement.Pawns.Count > 0 && basement.Pawns.All(p => basement.FirstReach.TryGetValue(p, out bool r) && r),
+            basement.FirstStood.Values.ToArray());
 
         CheckFired(c, room, "CenterDrop", "LordJob_AssaultColony");
         var roomPods = room.Pods.Where(p => SL.Room.Contains(p.Position)).ToList();
@@ -2553,12 +2782,16 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
         c.Check("random drop with only sky landings unfogged: its pods land on the sky floor",
             fog.Pods.Count > 0 && fog.Pods.All(p => bands.BandOf(p.Position) == 2), fog.Pods.Select(p => p.Position.ToString()).ToArray());
 
+        int launchCount = watch.Count((ph, _) => ph.EndsWith("-launch"));
+        int laterErrors = watch.Count((ph, type) => ph.EndsWith("-ai") && type != LogType.Warning);
+        int laterWarnings = watch.Count((ph, type) => ph.EndsWith("-ai") && type == LogType.Warning);
         var launch = watch.Lines.Where(l => l.Contains("-launch |")).ToList();
         var later = watch.Lines.Where(l => l.Contains("-ai |")).ToList();
-        c.Event("log-during-raids", new { launch, later });
-        c.Check("no error or warning was logged from each trigger until its raiders left their pods", launch.Count == 0, launch);
+        c.Event("log-during-raids", new { launchCount, laterErrors, laterWarnings, counts = watch.Counts(), launch, later });
+        c.Check("no error or warning was logged from each trigger until its raiders left their pods", launchCount == 0,
+            new { launchCount, launch });
         c.Check("no error or exception was logged while the raiders' lords ran (warnings reported in log-during-raids)",
-            later.All(l => l.Contains("| Warning:")), later);
+            laterErrors == 0, new { laterErrors, laterWarnings, later });
     }
 }
 

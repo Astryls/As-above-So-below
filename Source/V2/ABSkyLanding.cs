@@ -1111,8 +1111,10 @@ namespace AsAboveSoBelow
     /// building's drop spot, or the map centre), its close-walk or square candidate, its 300 rounds,
     /// its roof, indoor and fog checks, and its failure with a random cell. On a banded map with
     /// sky floors in play each candidate is moved to where a drop in its column lands, with the
-    /// caller's roof permission, before vanilla checks it. A colony in the basement or under a
-    /// plateau therefore gets the landing above the cells near it. A blocked column keeps its cell,
+    /// caller's roof permission, before vanilla checks it. The square search draws rows of the
+    /// anchor's floor, so it never reaches across a seam into another floor's rows. A colony in the
+    /// basement or under a plateau therefore gets the landing above the cells near it. A blocked
+    /// column keeps its cell,
     /// which the landing gate refuses. With "Ground floor only" the column ends on the ground floor.
     /// </summary>
     [HarmonyPatch(typeof(DropCellFinder), nameof(DropCellFinder.TryFindRaidDropCenterClose))]
@@ -1156,12 +1158,82 @@ namespace AsAboveSoBelow
             return Land(CellFinder.RandomClosewalkCellNear(root, map, radius, extraValidator), map, canRoofPunch);
         }
 
+        /// <summary>`CellFinder.TryFindRandomCellNear` over the columns of the anchor's floor: vanilla's square,
+        /// clamps, budget and draws, with x and the row within a floor, so the square never crosses a seam into
+        /// another floor. Each candidate is its column's landing. Vanilla's one-past-the-end draws stay off the map.
+        /// Fails with <paramref name="root"/>, as vanilla.</summary>
         internal static bool LandedNear(IntVec3 root, Map map, int squareRadius, Predicate<IntVec3> validator,
             out IntVec3 result, int maxTries, bool canRoofPunch)
         {
-            bool found = CellFinder.TryFindRandomCellNear(root, map, squareRadius, validator, out result, maxTries);
-            result = Land(result, map, canRoofPunch);
-            return found;
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands == null || !bands.Banded || !root.InBounds(map) || ABRandomFloors.Generating(map))
+            {
+                return CellFinder.TryFindRandomCellNear(root, map, squareRadius, validator, out result, maxTries);
+            }
+            int band = bands.BandOf(root);
+            int rz = ABSkyTrace.LocalZ(bands, root);
+            int minX = root.x - squareRadius;
+            int maxX = root.x + squareRadius;
+            int minZ = rz - squareRadius;
+            int maxZ = rz + squareRadius;
+            int area = unchecked((maxX - minX + 1) * (maxZ - minZ + 1));
+            minX = Math.Max(minX, 0);
+            minZ = Math.Max(minZ, 0);
+            maxX = Math.Min(maxX, map.Size.x);
+            maxZ = Math.Min(maxZ, bands.bandHeight);
+            bool bounded = maxTries >= 0 && maxTries < area;
+            int tries = bounded ? maxTries : 20;
+            for (int i = 0; i < tries; i++)
+            {
+                int x = Rand.RangeInclusive(minX, maxX);
+                int z = Rand.RangeInclusive(minZ, maxZ);
+                IntVec3 c = Candidate(map, bands, band, x, z, canRoofPunch);
+                if (validator == null || validator(c))
+                {
+                    result = c;
+                    return true;
+                }
+            }
+            if (!bounded)
+            {
+                var xs = new List<int>();
+                var zs = new List<int>();
+                for (int x = minX; x <= maxX; x++)
+                {
+                    xs.Add(x);
+                }
+                for (int z = minZ; z <= maxZ; z++)
+                {
+                    zs.Add(z);
+                }
+                xs.Shuffle();
+                zs.Shuffle();
+                foreach (int x in xs)
+                {
+                    foreach (int z in zs)
+                    {
+                        IntVec3 c = Candidate(map, bands, band, x, z, canRoofPunch);
+                        if (validator == null || validator(c))
+                        {
+                            result = c;
+                            return true;
+                        }
+                    }
+                }
+            }
+            result = root;
+            return false;
+        }
+
+        /// <summary>The landing of column (x, <paramref name="localZ"/>), or the cell on <paramref name="band"/> when
+        /// the column is blocked. A draw one past the last column or row is off the map, which the gate refuses.</summary>
+        private static IntVec3 Candidate(Map map, ABBandMap bands, int band, int x, int localZ, bool canRoofPunch)
+        {
+            if (x >= map.Size.x || localZ >= bands.bandHeight)
+            {
+                return new IntVec3(x, 0, map.Size.z);
+            }
+            return Land(new IntVec3(x, 0, band * bands.Slot + localZ), map, canRoofPunch);
         }
 
         /// <summary>Where a drop in <paramref name="c"/>'s column lands, or <paramref name="c"/> when the map is not
