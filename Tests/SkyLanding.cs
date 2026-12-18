@@ -29,7 +29,7 @@ using Verse.AI.Group;
 //                                 with each vanilla caller's parameters, FindSafeLandingSpot): none in the basement or a
 //                                 gap, none with a floor above. Incoming skyfallers force-spawned in the basement, a gap,
 //                                 under the plateau and on open air are moved; a leaving pod and good landings are not.
-//                                 Random drops prefer the colony's reach. A thing dropped on open air over a wall stops on
+//                                 Random drops take columns in proportion, whatever the colony can reach. A thing dropped on open air over a wall stops on
 //                                 the ground floor, not in the basement (TryFindFooting).
 //   aasb.sky-landing.footprints   A 2x2 ship chunk and a shuttle never straddle floors or hang over open air;
 //                                 ShuttleCanLandHere refuses a spot under the plateau and says why.
@@ -529,18 +529,38 @@ public sealed class SkyLandingNeverBelowScenario : SkyLandingCase
             c.Check("whole-map skyfaller search: the plateau gets about its share of the floor plan (" + want.ToString("0.00") + "), got "
                 + got.ToString("0.00"), Mathf.Abs(got - want) < 0.08f, new { want, got });
 
-            // Reachable first: with no ladder to the plateau or the mountaintop, random drops keep to the colony's reach.
+            // Random drops are not biased toward the colony's reach: each draw is a uniform column, so the plateau and
+            // the unreachable mountaintop get their share of the columns whose landing passes vanilla's first pass.
+            int legal = 0, plateauLegal = 0, mountainLegal = 0;
+            for (int x = 0; x < Map.Size.x; x++)
+                for (int z = 0; z < bands.bandHeight; z++)
+                {
+                    var r = ABSkyTrace.Column(Map, bands, x, z, true);
+                    if (!r.Lands || !r.Cell.Standable(Map) || r.Cell.GetTerrain(Map).IsWater || r.Cell.Roofed(Map) || r.Cell.Fogged(Map))
+                        continue;
+                    legal++;
+                    if (SL.Plateau.Contains(r.Cell))
+                        plateauLegal++;
+                    if (SL.MountainTop.Contains(r.Cell))
+                        mountainLegal++;
+                }
+            float Share(SL.Places t, string k) => t.Get(k) / (float)(t.Total - t.Invalid);
             var noLadder = T("RandomDropSpot");
-            c.Check("random drops with no way up: none on the plateau or the mountaintop",
-                noLadder.Get("plateau") + noLadder.Get("mountaintop") == 0, noLadder.Report());
+            float wantPlateau = plateauLegal / (float)legal, wantMountain = mountainLegal / (float)legal;
+            var shares = new { legal, wantPlateau, wantMountain, plateau = Share(noLadder, "plateau"), mountaintop = Share(noLadder, "mountaintop") };
+            c.Event("random-drop-share", shares);
+            c.Check("random drops with no way up: the plateau and the unreachable mountaintop get their column share, none bad",
+                wantPlateau > 0.05f && wantMountain > 0.01f && noLadder.Bad == 0 && noLadder.Invalid == 0
+                && Mathf.Abs(shares.plateau - wantPlateau) < 0.03f && Mathf.Abs(shares.mountaintop - wantMountain) < 0.02f, shares);
             ladder = RF.Spawn(c, "AB2_LadderUp", SL.PlateauLadder);
             Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
             var withLadder = T("RandomDropSpot with a ladder up to the plateau");
             for (int i = 0; i < 3000; i++)
                 withLadder.Add(Map, DropCellFinder.RandomDropSpot(Map));
             c.Event("finder", new { name = "RandomDropSpot with a ladder up to the plateau", done = 3000, t = withLadder.Report() });
-            c.Check("random drops with a ladder up: some land on the plateau, none on the unreachable mountaintop, none bad",
-                withLadder.Get("plateau") > 0 && withLadder.Get("mountaintop") == 0 && withLadder.Bad == 0, withLadder.Report());
+            c.Check("random drops with a ladder up: reach does not change the plateau's share, none bad",
+                Mathf.Abs(Share(withLadder, "plateau") - wantPlateau) < 0.035f && withLadder.Get("mountaintop") > 0 && withLadder.Bad == 0,
+                withLadder.Report());
             var conduitCell = SL.BuiltOn;
 
             // The backstop: incoming skyfallers spawned where nothing could fall.
@@ -1000,41 +1020,105 @@ public sealed class SkyLandingGroundOnlyScenario : SkyLandingCase
 public sealed class RandomDropSpotValidityScenario : SkyLandingCase
 {
     public override string Id => "aasb.sky-landing.random-drop-validity";
-    public override string Intent => "Random drops prefer the only legal unroofed cell, then relax only the roof check";
+    public override string Intent => "Random drops keep vanilla's two passes and budgets; on a stacked map each draw is a landed column";
+
+    private static string[] Cells(IEnumerable<IntVec3> cells) => cells.Select(x => x.ToString()).ToArray();
 
     protected override void Arrange(Context c)
     {
         Do(() =>
         {
             SL.Build(c);
-            RF.SetMode("GroundFloorOnly");
-            var ground = SL.Bands(Map).RectOfBand(1);
-            var open = new IntVec3(100, 0, 95);
-            var roofed = new IntVec3(102, 0, 95);
-            var water = new IntVec3(104, 0, 95);
-            var fogged = new IntVec3(106, 0, 95);
-            Map.fogGrid.Refog(ground);
-            Map.fogGrid.Unfog(open);
-            Map.fogGrid.Unfog(roofed);
-            Map.fogGrid.Unfog(water);
-            Map.terrainGrid.SetTerrain(water, c.Def<TerrainDef>("WaterShallow"));
-            Map.roofGrid.SetRoof(roofed, RoofDefOf.RoofConstructed);
-            c.Check("only one legal open candidate and a legal roofed fallback",
-                open.Standable(Map) && !open.Roofed(Map) && !open.Fogged(Map)
-                && roofed.Standable(Map) && roofed.Roofed(Map) && !roofed.Fogged(Map)
-                && water.GetTerrain(Map).IsWater && !water.Fogged(Map) && !water.Roofed(Map)
-                && fogged.Standable(Map) && fogged.Fogged(Map) && !fogged.Roofed(Map));
+            var bands = SL.Bands(Map);
+            var gravel = c.Def<TerrainDef>("Gravel");
+            var open = CellRect.FromLimits(84, 92, 115, 106);
+            var roofed = CellRect.FromLimits(84, 72, 115, 86);
+            var water = CellRect.FromLimits(84, 110, 93, 114);
+            foreach (IntVec3 cell in open.Cells.Concat(roofed.Cells).Concat(water.Cells))
+            {
+                FloorEdgesFixture.Clear(Map, cell);
+                Map.terrainGrid.SetTerrain(cell, gravel);
+                Map.roofGrid.SetRoof(cell, roofed.Contains(cell) ? RoofDefOf.RoofConstructed : null);
+            }
+            foreach (IntVec3 cell in water)
+                Map.terrainGrid.SetTerrain(cell, c.Def<TerrainDef>("WaterShallow"));
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            var whole = CellRect.WholeMap(Map);
+            void Unfog(CellRect r) { foreach (IntVec3 cell in r) Map.fogGrid.Unfog(cell); }
+            IntVec3[] Draw(int n, bool standableOnly = true) =>
+                Enumerable.Range(0, n).Select(_ => DropCellFinder.RandomDropSpot(Map, standableOnly)).ToArray();
 
-            var preferred = Enumerable.Range(0, 8).Select(_ => DropCellFinder.RandomDropSpot(Map)).ToArray();
-            c.Check("an open cell wins even when the random sample misses it",
-                preferred.All(cell => cell == open), preferred.Select(cell => cell.ToString()).ToArray());
-            Map.fogGrid.Refog(CellRect.SingleCell(open));
-            var fallback = Enumerable.Range(0, 8).Select(_ => DropCellFinder.RandomDropSpot(Map)).ToArray();
-            c.Check("the roof fallback excludes water and fog",
-                fallback.All(cell => cell == roofed), fallback.Select(cell => cell.ToString()).ToArray());
-            Map.fogGrid.Refog(CellRect.SingleCell(roofed));
-            c.Check("allowing non-standable terrain still excludes water and fog",
-                !DropCellFinder.RandomDropSpot(Map, standableOnly: false).IsValid);
+            // Ground floor only: vanilla's RandomDropSpot on the ground floor, untouched.
+            RF.SetMode("GroundFloorOnly");
+            Map.fogGrid.Refog(whole);
+            Unfog(open);
+            Unfog(roofed);
+            Unfog(water);
+            var first = Draw(40);
+            c.Check("ground only: the first pass returns varied unroofed legal cells, never roofed or water",
+                first.All(open.Contains) && first.Distinct().Count() > 20, Cells(first));
+            Map.fogGrid.Refog(open);
+            var second = Draw(40);
+            c.Check("ground only: with no unroofed legal cell, the second pass relaxes only the roof",
+                second.All(roofed.Contains) && second.All(x => x.Roofed(Map)), Cells(second));
+            Map.fogGrid.Refog(roofed);
+            var none = Draw(8, false);
+            c.Check("ground only: allowing non-standable terrain still excludes water and fog, and the search fails",
+                none.All(x => !x.IsValid), Cells(none));
+
+            // Standability: the room's walls are the only unfogged cells (the door stays fogged).
+            Map.fogGrid.Refog(whole);
+            var walls = SL.RoomWalls.Cells.Where(x => !SL.Room.Contains(x) && x != SL.Door).ToList();
+            foreach (IntVec3 cell in walls)
+                Map.fogGrid.Unfog(cell);
+            var standable = Draw(8);
+            var any = Draw(16, false);
+            c.Check("ground only: standableOnly refuses walls; without it a wall can be the answer",
+                standable.All(x => !x.IsValid) && any.All(x => !x.IsValid || walls.Contains(x)) && any.Any(walls.Contains),
+                new { standable = Cells(standable), any = Cells(any) });
+
+            // A lone legal cell is found only when vanilla's 1000 draws hit it (about 8% per call): no exhaustive search.
+            Map.fogGrid.Refog(whole);
+            var rare = new IntVec3(100, 0, 99);
+            Map.fogGrid.Unfog(rare);
+            var lone = Draw(16);
+            c.Event("lone-cell", new { rare = rare.ToString(), hits = lone.Count(x => x == rare), misses = lone.Count(x => !x.IsValid) });
+            c.Check("ground only: a lone legal cell is not guaranteed; misses return Invalid",
+                lone.All(x => x == rare || !x.IsValid) && lone.Any(x => !x.IsValid), Cells(lone));
+
+            // All floors: each draw is a uniform column, landed by the trace; the predicate sees that landing.
+            RF.SetMode("AllFloors");
+            Map.fogGrid.Refog(whole);
+            var under = CellRect.FromLimits(30, 90, 40, 100);
+            var plateau = CellRect.FromLimits(30, 154, 40, 164);
+            Unfog(under);
+            foreach (IntVec3 cell in walls)
+                Map.fogGrid.Unfog(cell);
+            foreach (IntVec3 cell in SL.WallTops.Cells.Where(x => !SL.Rooftop.Contains(x)))
+                Map.fogGrid.Unfog(cell);
+            bool blockedWalls = walls.All(x => !ABSkyTrace.Column(Map, bands, x, true).Lands);
+            var hidden = Draw(8, false);
+            c.Check("all floors: blocked wall columns and ground under a fogged plateau are never answered",
+                blockedWalls && hidden.All(x => !x.IsValid), new { blockedWalls, hidden = Cells(hidden) });
+            Unfog(plateau);
+            var up = Draw(40);
+            bool same = up.All(x => x.IsValid && ABSkyTrace.Column(Map, bands, x, true) is var r && r.Lands && r.Cell == x);
+            c.Check("all floors: the answer is the plateau cell the column lands on, never the ground beneath it",
+                up.All(plateau.Contains) && same, Cells(up));
+
+            // The second pass on a stacked map: the only legal cells are in the roofed room under a bare rooftop.
+            Map.fogGrid.Refog(whole);
+            Unfog(SL.Room);
+            var room = Draw(24);
+            var landed = room.Where(x => x.IsValid).ToArray();
+            c.Event("room-fallback", new { cells = Cells(room), punches = landed.Select(x => ABSkyTrace.Column(Map, bands, x, true).Punches).ToArray() });
+            c.Check("all floors: the roof fallback answers the punchable room below a bare rooftop, at the cell the drop reaches",
+                landed.Length >= 20 && landed.All(x => SL.Room.Contains(x) && x.Roofed(Map)
+                    && ABSkyTrace.Column(Map, bands, x, true) is var r && r.Lands && r.Cell == x && r.Punches > 0), Cells(room));
+            Map.fogGrid.Refog(whole);
+            var fogged = Draw(4, false);
+            c.Check("all floors: an entirely fogged map fails like vanilla", fogged.All(x => !x.IsValid), Cells(fogged));
+            Map.fogGrid.Unfog(SL.ColonistAt);
         });
     }
 
@@ -1157,6 +1241,8 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
                     removed.Add((original, p, "prefix"));
                 foreach (var p in info.Postfixes.Where(p => Ours.Contains(p.PatchMethod.DeclaringType.Name)))
                     removed.Add((original, p, "postfix"));
+                foreach (var p in info.Transpilers.Where(p => Ours.Contains(p.PatchMethod.DeclaringType.Name)))
+                    removed.Add((original, p, "transpiler"));
             }
             foreach (var r in removed)
                 new Harmony(r.patch.owner).Unpatch(r.original, r.patch.PatchMethod);
@@ -1172,6 +1258,8 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
                     var hm = new HarmonyMethod(r.patch.PatchMethod, r.patch.priority, r.patch.before, r.patch.after);
                     if (r.kind == "prefix")
                         new Harmony(r.patch.owner).Patch(r.original, prefix: hm);
+                    else if (r.kind == "transpiler")
+                        new Harmony(r.patch.owner).Patch(r.original, transpiler: hm);
                     else
                         new Harmony(r.patch.owner).Patch(r.original, postfix: hm);
                 }
@@ -1211,6 +1299,8 @@ public static class SL2
                 removed.Add((original, p, "prefix"));
             foreach (var p in info.Postfixes.Where(p => names.Contains(p.PatchMethod.DeclaringType.Name)))
                 removed.Add((original, p, "postfix"));
+            foreach (var p in info.Transpilers.Where(p => names.Contains(p.PatchMethod.DeclaringType.Name)))
+                removed.Add((original, p, "transpiler"));
         }
         foreach (var r in removed)
             new Harmony(r.patch.owner).Unpatch(r.original, r.patch.PatchMethod);
@@ -1225,6 +1315,8 @@ public static class SL2
                 var hm = new HarmonyMethod(r.patch.PatchMethod, r.patch.priority, r.patch.before, r.patch.after);
                 if (r.kind == "prefix")
                     new Harmony(r.patch.owner).Patch(r.original, prefix: hm);
+                else if (r.kind == "transpiler")
+                    new Harmony(r.patch.owner).Patch(r.original, transpiler: hm);
                 else
                     new Harmony(r.patch.owner).Patch(r.original, postfix: hm);
             }
@@ -1825,7 +1917,7 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
             Retire(aimed);
             ClearLetters();
 
-            // The random-drop reach check's worst case, and a hostile random drop that has only unreachable landings:
+            // Random drops' fogged worst case, and a hostile random drop that has only unreachable landings:
             // fog the ground floor and basement, so the only unfogged landings are the plateau and the mountaintop.
             var bands = SL.Bands(Map);
             foreach (var cell in Map.AllCells)
@@ -1851,7 +1943,7 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
             int skyLandings = rt.Get("plateau") + rt.Get("mountaintop") + rt.Get("floored-rooftop") + rt.Get("rooftop");
             Ctx.Check("with no reachable landing, random drops still land on the unreachable sky landings (plateau, mountaintop, floored or built-on rooftop), never a bad cell",
                 rt.Bad == 0 && rt.Invalid == 0 && skyLandings == rt.Total && rt.Get("plateau") > 0, rt.Report());
-            Ctx.Check("reach-check worst case is bounded: RandomDropSpot under 20 ms, FindSafeLandingSpot under 2 s",
+            Ctx.Check("fogged worst case is bounded: RandomDropSpot under 20 ms, FindSafeLandingSpot under 2 s",
                 max < 20 && safeMs < 2000, cost);
 
             var before = new HashSet<Pawn>(Map.mapPawns.AllPawnsSpawned);
@@ -2468,23 +2560,46 @@ public sealed class SkyLandingClusterFailureScenario : SkyLandingCase
 
 public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
 {
-    private static int resolvedColumns;
+    private static int landedColumns;
     private static readonly List<IntVec3> podResolves = new List<IntVec3>();
     private static readonly List<IntVec3> safetyCandidates = new List<IntVec3>();
+    private static Func<bool> nested;
+    private static bool inNested;
+    private static readonly List<bool> nestedResults = new List<bool>();
     private Harmony probe;
 
     public override string Id => "aasb.sky-landing.safe-search";
-    public override string Intent => "Vanilla's safety retries reuse one traversal and reject roofed, edge and incomplete landings";
+    public override string Intent => "FindSafeLandingSpot keeps vanilla's 200 random drops and safety checks; stacked maps feed it landed columns";
 
-    private static void RecordResolve() => resolvedColumns++;
+    private static void RecordLandColumn() => landedColumns++;
     private static void RecordPodResolve(IntVec3 c) => podResolves.Add(c);
-    private static void RecordSafetyCheck(IntVec3 cell) => safetyCandidates.Add(cell);
+
+    private static void RecordSafetyCheck(IntVec3 cell)
+    {
+        safetyCandidates.Add(cell);
+        if (nested != null && !inNested)
+        {
+            Func<bool> once = nested;
+            nested = null;
+            inNested = true;
+            try
+            {
+                nestedResults.Add(once());
+            }
+            finally
+            {
+                inNested = false;
+            }
+        }
+    }
 
     private static void ResetProbe()
     {
-        resolvedColumns = 0;
+        landedColumns = 0;
         podResolves.Clear();
         safetyCandidates.Clear();
+        nestedResults.Clear();
+        nested = null;
     }
 
     protected override void Arrange(Context c)
@@ -2494,7 +2609,8 @@ public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
             SL.Build(c);
             RF.SetMode("GroundFloorOnly");
             colonist = Colonist(SL.ColonistAt);
-            var ground = SL.Bands(Map).RectOfBand(1);
+            var bands = SL.Bands(Map);
+            var ground = bands.RectOfBand(1);
             var roofs = CellRect.FromLimits(79, 91, 96, 108);
             var edge = new IntVec3(3, 0, 96);
             var interior = new IntVec3(106, 0, 99);
@@ -2520,8 +2636,8 @@ public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
             Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
 
             probe = new Harmony("aasb.test.safe-landing-retries");
-            probe.Patch(AccessTools.Method(typeof(ABSkyLanding), nameof(ABSkyLanding.Resolve)),
-                prefix: new HarmonyMethod(typeof(SkyLandingSafeSearchScenario), nameof(RecordResolve)));
+            probe.Patch(AccessTools.Method(typeof(ABSkyLanding), "TryLandColumn"),
+                prefix: new HarmonyMethod(typeof(SkyLandingSafeSearchScenario), nameof(RecordLandColumn)));
             probe.Patch(AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABPodDescent"), "Resolve"),
                 prefix: new HarmonyMethod(typeof(SkyLandingSafeSearchScenario), nameof(RecordPodResolve)));
             var vanillaSafety = AccessTools.Method(typeof(DropCellFinder), "IsSafeDropSpot");
@@ -2529,14 +2645,14 @@ public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
             bool FindSafe(out IntVec3 spot) => DropCellFinder.FindSafeLandingSpot(out spot, Faction.OfPlayer, Map,
                 distToEdge: 10, size: new IntVec2(3, 3));
 
+            // Ground only: vanilla's FindSafeLandingSpot and RandomDropSpot, with no landed columns.
             ResetProbe();
             bool safe = FindSafe(out IntVec3 blocked);
-            // Ground only leaves pods to vanilla, so the pod descent is never consulted.
-            c.Check("roof-only search runs all 200 vanilla safety checks with one resolution per column",
-                !safe && !blocked.IsValid && resolvedColumns == ground.Area && podResolves.Count == 0
-                && safetyCandidates.Count == 200 && safetyCandidates.Distinct().Count() == 200
-                && safetyCandidates.All(cell => roofs.Contains(cell) && cell.Roofed(Map)),
-                new { resolvedColumns, podResolves = podResolves.Count, columns = ground.Area, safetyChecks = safetyCandidates.Count });
+            c.Check("ground only, roofs only: vanilla's 200 random drops all come from the roofed fallback and all fail",
+                !safe && !blocked.IsValid && landedColumns == 0 && podResolves.Count == 0
+                && safetyCandidates.Count == 200 && safetyCandidates.All(cell => roofs.Contains(cell) && cell.Roofed(Map)),
+                new { landedColumns, podResolves = podResolves.Count, safetyChecks = safetyCandidates.Count,
+                    distinct = safetyCandidates.Distinct().Count() });
             var fallback = DropCellFinder.GetBestShuttleLandingSpot(Map, Faction.OfPlayer);
             c.Check("the actual shuttle caller falls back to a legal roofed random drop",
                 roofs.Contains(fallback) && fallback.Roofed(Map), fallback.ToString());
@@ -2545,11 +2661,11 @@ public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
             Map.fogGrid.Unfog(interior);
             ResetProbe();
             safe = FindSafe(out blocked);
-            c.Check("safe landing considers exposed cells first and rejects an edge and an incomplete footprint",
-                !safe && !blocked.IsValid && resolvedColumns == ground.Area
-                && safetyCandidates.Take(2).ToHashSet().SetEquals(new[] { edge, interior })
-                && safetyCandidates.Skip(2).All(cell => roofs.Contains(cell)),
-                new { resolvedColumns, first = safetyCandidates.Take(4).Select(cell => cell.ToString()).ToArray() });
+            int exposed = safetyCandidates.Count(cell => cell == edge || cell == interior);
+            c.Check("ground only: exposed cells win whenever a random drop's first pass hits them; the edge and the incomplete footprint fail",
+                !safe && !blocked.IsValid && safetyCandidates.Count == 200 && exposed > 0
+                && safetyCandidates.All(cell => cell == edge || cell == interior || roofs.Contains(cell)),
+                new { exposed, first = safetyCandidates.Take(6).Select(cell => cell.ToString()).ToArray() });
             bool EdgeAccepted(int margin) => (bool)vanillaSafety.Invoke(null,
                 new object[] { edge, Map, Faction.OfPlayer, null, margin, 35, 15, null });
             c.Check("the vanilla edge distance independently rejects the exposed edge center",
@@ -2559,9 +2675,72 @@ public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
                 Map.fogGrid.Unfog(cell);
             ResetProbe();
             safe = FindSafe(out IntVec3 found);
-            c.Check("a fresh request sees the newly exposed full footprint and retains the vanilla size test",
-                safe && found == interior && resolvedColumns <= ground.Area && safetyCandidates.LastOrDefault() == interior,
-                new { found = found.ToString(), resolvedColumns, safetyChecks = safetyCandidates.Count });
+            c.Check("ground only: a fresh request finds the newly exposed full footprint with the vanilla size test",
+                safe && found == interior && safetyCandidates.Count <= 200 && safetyCandidates.LastOrDefault() == interior,
+                new { found = found.ToString(), safetyChecks = safetyCandidates.Count });
+
+            // No fit: every cell fogged. Vanilla's cost on the ground floor, then the stacked map's.
+            var whole = CellRect.WholeMap(Map);
+            Map.fogGrid.Refog(whole);
+            ResetProbe();
+            var sw = Stopwatch.StartNew();
+            safe = FindSafe(out blocked);
+            double groundMs = sw.Elapsed.TotalMilliseconds;
+            c.Check("ground only, no fit: 200 failed safety checks and Invalid", !safe && !blocked.IsValid && safetyCandidates.Count == 200,
+                safetyCandidates.Count);
+
+            RF.SetMode("AllFloors");
+            ResetProbe();
+            sw.Restart();
+            safe = FindSafe(out blocked);
+            double stackedMs = sw.Elapsed.TotalMilliseconds;
+            int stackedColumns = landedColumns;
+            c.Event("no-fit-cost", new { groundMs, stackedMs, stackedColumns });
+            c.Check("all floors, no fit: vanilla's 200 attempts of two 1000-draw passes, Invalid, bounded (under 3 s)",
+                !safe && !blocked.IsValid && safetyCandidates.Count == 200 && stackedColumns == 200 * 2000 && stackedMs < 3000,
+                new { safetyChecks = safetyCandidates.Count, stackedColumns, groundMs, stackedMs });
+
+            // Nested: a safe search started inside another's safety check runs its own 200 attempts.
+            ResetProbe();
+            nested = () => DropCellFinder.FindSafeLandingSpot(out IntVec3 _, Faction.OfPlayer, Map, distToEdge: 10, size: new IntVec2(3, 3));
+            safe = FindSafe(out blocked);
+            c.Check("all floors: a nested safe search has its own budget and leaves the outer search's alone",
+                !safe && nestedResults.Count == 1 && !nestedResults[0] && safetyCandidates.Count == 400 && landedColumns == 400 * 2000,
+                new { nested = nestedResults.Count, safetyChecks = safetyCandidates.Count, landedColumns });
+
+            // All floors: the plateau columns answer the plateau, never the unfogged ground beneath it; the plateau is
+            // out of the colony's reach, so vanilla's reach check refuses it, and an exposed ground area succeeds.
+            var under = CellRect.FromLimits(30, 90, 40, 100);
+            var plateau = CellRect.FromLimits(30, 154, 40, 164);
+            var area = CellRect.CenteredOn(interior, 9, 9);
+            foreach (IntVec3 cell in area)
+            {
+                FloorEdgesFixture.Clear(Map, cell);
+                Map.terrainGrid.SetTerrain(cell, gravel);
+                Map.roofGrid.SetRoof(cell, null);
+            }
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            foreach (IntVec3 cell in under.Cells.Concat(plateau.Cells))
+                Map.fogGrid.Unfog(cell);
+            ResetProbe();
+            safe = FindSafe(out blocked);
+            var tally = new { plateau = safetyCandidates.Count(plateau.Contains), under = safetyCandidates.Count(under.Contains),
+                other = safetyCandidates.Count(x => !plateau.Contains(x)) };
+            c.Event("stacked-refused", new { tally, checks = safetyCandidates.Count });
+            c.Check("all floors: candidates are the plateau cells the columns land on, never the ground below; the unreachable plateau is refused",
+                !safe && !blocked.IsValid && safetyCandidates.Count == 200 && tally.plateau == 200 && tally.under == 0, tally);
+            foreach (IntVec3 cell in area)
+                Map.fogGrid.Unfog(cell);
+            ResetProbe();
+            safe = FindSafe(out found);
+            c.Event("stacked-safe", new { found = found.ToString(), checks = safetyCandidates.Count,
+                under = safetyCandidates.Count(under.Contains) });
+            c.Check("all floors: the safe spot is a full ground footprint where its column lands",
+                safe && area.Contains(found) && CellRect.CenteredOn(found, 3, 3).Cells.All(area.Contains)
+                && !safetyCandidates.Any(under.Contains)
+                && ABSkyTrace.Column(Map, bands, found, true) is var r && r.Lands && r.Cell == found,
+                found.ToString());
+            Map.fogGrid.Unfog(SL.ColonistAt);
         });
     }
 
