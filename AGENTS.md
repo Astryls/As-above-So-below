@@ -24,3 +24,9 @@ When you use them:
 - **Treat old code as unverified.** When a change touches it, test it first. If it doesn't do what we need, rewrite it or remove it instead of building on it.
 - **Flag suspect code; don't delete it.** When you find old code that looks dead, broken or superseded, list it for the owner: file, what it does, why it's suspect, and a suggested fate. The owner decides on removal, so don't delete it on your own.
 - **Fix comments in code you touch.** When a comment there is wrong, fix it or delete it. Write new comments plainly and briefly, and only for things the code doesn't already say.
+
+## Random number usage
+
+New implementations may consume extra random numbers. They do not need to match the number or order of vanilla's random draws. A different result for the same seed compared with vanilla is acceptable. Don't add bookkeeping or isolate random draws solely to preserve vanilla's sequence, or flag that difference alone in review.
+
+If you use `Rand.PushState` for another reason, still pair it with `Rand.PopState` in a `finally` block.
