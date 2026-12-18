@@ -191,10 +191,20 @@ namespace AsAboveSoBelow
                 yield return AccessTools.Method(typeof(PawnsArrivalModeWorker_SpecificLocationDrop), "DropThingGroupsNear");
             }
 
+            // A direct placement has no flight. For incoming pods the relaxed
+            // predicate must see the endpoint, including when the first search forbade punching.
+            private static IntVec3 Fallback(Predicate<IntVec3> validator, Map map, int maxTries, bool instaDrop) =>
+                instaDrop ? CellFinderLoose.RandomCellWith(validator, map, maxTries)
+                    : Patch_DropCellFinder_ABRandomDropSpot.LandedCellWith(validator, map, maxTries);
+
             private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions,
                 ILGenerator generator, MethodBase original)
             {
                 int permissionArgument = Array.FindIndex(original.GetParameters(), parameter => parameter.Name == "canRoofPunch");
+                int instantArgument = Array.FindIndex(original.GetParameters(), parameter => parameter.Name == "instaDrop");
+                var random = AccessTools.Method(typeof(CellFinderLoose), nameof(CellFinderLoose.RandomCellWith),
+                    new[] { typeof(Predicate<IntVec3>), typeof(Map), typeof(int) });
+                int fallbacks = 0;
                 // A specific raid points at a sky column. Its pods scatter around the
                 // physical target. Leave IncidentParms and real beacon origins alone.
                 if (original.DeclaringType == typeof(PawnsArrivalModeWorker_SpecificLocationDrop))
@@ -221,6 +231,12 @@ namespace AsAboveSoBelow
                             yield return new CodeInstruction(OpCodes.Stloc, firstFound);
                         }
                     }
+                    else if (random != null && instruction.Calls(random))
+                    {
+                        fallbacks++;
+                        yield return new CodeInstruction(OpCodes.Ldarg, instantArgument).MoveLabelsFrom(instruction);
+                        yield return CodeInstruction.Call(typeof(CarryGroupPermission), nameof(Fallback));
+                    }
                     else if (instruction.Calls(VanillaMakeDropPodAt))
                     {
                         spawns++;
@@ -238,7 +254,7 @@ namespace AsAboveSoBelow
                         yield return instruction;
                     }
                 }
-                if (permissionArgument < 0 || searches != 2 || spawns != 1)
+                if (permissionArgument < 0 || instantArgument < 0 || searches != 2 || fallbacks != 1 || spawns != 1)
                 {
                     throw new InvalidOperationException($"Unexpected drop-pod search or spawn path in {original.DeclaringType}.{original.Name}");
                 }

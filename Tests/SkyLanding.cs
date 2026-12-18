@@ -2917,15 +2917,28 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
         {
             if (i % 10 == 0)
             {
-                sketch = MechClusterGenerator.GenerateClusterSketch(1500f + 150f * (i / 10), Map);
+                // Keep each sketch reproducible even when an earlier search consumes different draws.
+                int seed = 163000 + i / 10;
+                Rand.PushState(seed);
+                try
+                {
+                    sketch = MechClusterGenerator.GenerateClusterSketch(1500f + 150f * (i / 10), Map);
+                }
+                finally
+                {
+                    Rand.PopState();
+                }
                 var r0 = ABSkyLanding.ClusterRect(sketch, IntVec3.Zero);
-                sizes.Add(r0.Width + "x" + r0.Height);
+                sizes.Add(seed + " " + r0.Width + "x" + r0.Height);
             }
             IntVec3 pos = MechClusterUtility.FindClusterPosition(Map, sketch, 100, i % 2 == 0 ? 0.5f : 0f);
             n++;
             t.Add(Map, pos);
             if (!pos.IsValid || !OneFloor(Map, ABSkyLanding.ClusterRect(sketch, pos)))
+            {
                 bad++;
+                c.Event("cluster-miss", new { i, shape = sizes.Last(), valid = pos.IsValid, center = pos.ToString() });
+            }
             if (!vanillaResult.IsValid || !OneFloor(Map, ABSkyLanding.ClusterRect(sketch, vanillaResult)))
                 vanillaBad++;
         }, (done, secs) =>
@@ -5317,6 +5330,10 @@ public static class PodPerm
             prefix: new HarmonyMethod(typeof(PodPerm), nameof(FindPrefix)) { priority = Priority.First });
         h.Patch(AccessTools.Method(typeof(CellFinderLoose), nameof(CellFinderLoose.RandomCellWith)),
             prefix: new HarmonyMethod(typeof(PodPerm), nameof(RandomPrefix)) { priority = Priority.First });
+        // Group fallbacks use the column adapter on stacked maps. Script only the
+        // draw, still exercising the worker's own relaxed predicate.
+        h.Patch(AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.Patch_DropCellFinder_ABRandomDropSpot"), "LandedCellWith"),
+            prefix: new HarmonyMethod(typeof(PodPerm), nameof(RandomPrefix)) { priority = Priority.First });
         h.Patch(AccessTools.Method(typeof(SkyfallerMaker), nameof(SkyfallerMaker.SpawnSkyfaller),
                 new[] { typeof(ThingDef), typeof(Thing), typeof(IntVec3), typeof(Map) }),
             prefix: new HarmonyMethod(typeof(PodPerm), nameof(MakerPrefix)));
@@ -5791,5 +5808,98 @@ public sealed class SkyLandingPodPlacement : SkyLandingCase
                 d.pod.Position == d.aim && d.cargo.Map == Map && d.cargo.stackCount == d.amount
                 && d.cargo.Position.InHorDistOf(d.aim, 13f),
                 new { impact = d.pod.Position.ToString(), d.cargo.ThingID, cell = d.cargo.Position.ToString(), d.cargo.stackCount });
+    }
+}
+
+public sealed class SkyGroupLandingScenario : SkyLandingCase
+{
+    public override string Id => "aasb.sky-landing.groups";
+    public override string Intent => "Independent pods scatter across a connected cliff, preserving reach and the relaxed fallback";
+    private static readonly IntVec3 Edge = new IntVec3(71, 0, 96);
+    private static readonly List<IntVec3> Requested = new List<IntVec3>();
+    private static void Observe(IntVec3 c) => Requested.Add(c);
+    private readonly List<Skyfaller> connected = new List<Skyfaller>();
+
+    private void Group(Context c, string name, bool specific, bool fallback, bool ladder)
+    {
+        int from = Rec.Spawns.Count;
+        Requested.Clear();
+        var groups = Enumerable.Range(1, 24).Select(i => new List<Thing> { PodPerm.Steel(i) }).ToList();
+        if (specific)
+            AccessTools.Method(typeof(PawnsArrivalModeWorker_SpecificLocationDrop), "DropThingGroupsNear")
+                .Invoke(null, new object[] { Edge, Map, groups, 10, 110, false, false, true, true, !fallback, false, null });
+        else
+            DropPodUtility.DropThingGroupsNear(Edge, Map, groups, allowFogged: !fallback);
+        var pods = Rec.Spawns.Skip(from).Select(s => s.thing).ToList();
+        var cells = pods.Select(p => p.Position).ToArray();
+        int upper = cells.Count(SL.Plateau.Contains);
+        int moved = Requested.Zip(cells, (a, b) => a != b).Count(x => x);
+        int rejected = cells.Count(x => !x.Walkable(Map) || x.GetRoof(Map)?.isThickRoof == true);
+        var detail = new { name, count = cells.Length, upper, moved, rejected,
+            asked = Requested.Select(p => p.ToString()).ToArray(), landed = cells.Select(p => p.ToString()).ToArray() };
+        c.Event("group", detail);
+        c.Check(name + " validates each actual endpoint before committing the group",
+            Requested.Count == 24 && cells.Length == 24 && moved == 0 && rejected == 0 && cells.All(x => SL.Landing(Map, x)), detail);
+        if (!fallback)
+            c.Check(name + " keeps radius and reach, splitting only with the ladder",
+                cells.All(x => SL2.ColumnDistance(Edge, x) <= (specific ? 10 : 16)
+                    && Map.reachability.CanReach(Edge, x, PathEndMode.OnCell, TraverseMode.PassDoors, Danger.Deadly))
+                && (ladder ? upper > 0 && upper < cells.Length : upper == 0), detail);
+        if (ladder && !fallback && specific)
+            connected.AddRange(pods);
+        else
+            foreach (var p in pods) p.Destroy();
+    }
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            Colonist(SL.ColonistAt);
+            var probe = new Harmony("aasb.test.group-endpoints");
+            probe.Patch(AccessTools.Method(typeof(DropPodUtility), nameof(DropPodUtility.MakeDropPodAt)),
+                prefix: new HarmonyMethod(typeof(SkyGroupLandingScenario), nameof(Observe)));
+            try
+            {
+                Group(c, "disconnected", false, false, false);
+                RF.Spawn(c, "AB2_LadderUp", SL.PlateauLadder);
+                Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+                Group(c, "connected", false, false, true);
+                Group(c, "specific", true, false, true);
+            }
+            finally { probe.UnpatchAll(probe.Id); }
+        });
+        UntilLanded("connected group impacts");
+        Do(() =>
+        {
+            var probe = new Harmony("aasb.test.group-fallback");
+            probe.Patch(AccessTools.Method(typeof(DropPodUtility), nameof(DropPodUtility.MakeDropPodAt)),
+                prefix: new HarmonyMethod(typeof(SkyGroupLandingScenario), nameof(Observe)));
+            var fog = Map.AllCells.Where(x => !x.Fogged(Map)).ToArray();
+            try
+            {
+                // Only the fallback permits fog. Covered ground is walkable, but the water above it is not.
+                foreach (var cell in CellRect.FromLimits(20, 135, 65, 157))
+                    Map.terrainGrid.SetTerrain(cell, c.Def<TerrainDef>("WaterDeep"));
+                Map.pathing.RecalculateAllPerceivedPathCosts();
+                Map.fogGrid.Refog(CellRect.WholeMap(Map));
+                c.Check("water over walkable ground", !new IntVec3(40, 0, 150).Walkable(Map) && new IntVec3(40, 0, 86).Walkable(Map));
+                Group(c, "fallback", false, true, true);
+                Group(c, "specific fallback", true, true, true);
+            }
+            finally
+            {
+                foreach (var cell in fog) Map.fogGrid.Unfog(cell);
+                probe.UnpatchAll(probe.Id);
+            }
+        });
+    }
+
+    protected override void Verify(Context c)
+    {
+        c.Check("connected group impacts on both floors", connected.Count == 24 && connected.All(p => !p.Spawned)
+            && connected.Any(p => SL.Plateau.Contains(p.Position)) && connected.Any(p => SL.BandOf(Map, p.Position) == 1));
     }
 }
