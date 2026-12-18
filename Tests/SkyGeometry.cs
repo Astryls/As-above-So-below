@@ -17,7 +17,9 @@ using Verse;
 //                                     top-floor thin, thick and wall-held roofs with and without punching; a rotated
 //                                     non-square footprint at a plateau edge; footprints that cross a gap row. Forced ship chunks on blocked
 //                                     columns stay where asked; a pawn on open air or a wall top makes no surface. A pod in
-//                                     flight whose target gains a finished floor above it does not land under it.
+//                                     flight whose target gains a finished floor above it does not land under it. A thick
+//                                     roof, or a thin one without punching, under open air or a wall top blocks the fall
+//                                     with no surface on the air.
 //   aasb.sky-landing.ground-only-punch Ground floor only: drops target the ground as vanilla does, ignoring the floors above
 //                                     and below. Pods aimed at a roofed ground cell under a floored rooftop and under the
 //                                     plateau keep their cell and vanilla punches the ground roof. A no-punch drop avoids
@@ -87,8 +89,29 @@ public sealed class SkyGeometryScenario : SkyLandingCase
             RF.SetMode("AllFloors");
             SL.Build(c);
             Colonist(SL.ColonistAt);
+            // Open air over ground: a clear, unroofed, standable ground cell whose column falls to the ground.
+            var airColumns = Enumerable.Range(80, 40).Select(x => new IntVec3(x, 0, 160 - SL.Slot))
+                .Where(g => g.x != TopThin.x && g.x != TopThick.x && g.x != TopWall.x
+                    && (g + new IntVec3(0, 0, SL.Slot)).GetTerrain(Map).defName == "AB_OpenAir"
+                    && g.GetRoof(Map) == null && g.GetEdifice(Map) == null && g.Standable(Map)
+                    && SG.Column(Map, g, false).StartsWith("Ground"))
+                .Take(3).ToArray();
+            c.Check("found three clear open-air columns over open ground", airColumns.Length == 3,
+                airColumns.Select(g => g.ToString()).ToArray());
+            IntVec3 airThick = airColumns.ElementAtOrDefault(0), airThin = airColumns.ElementAtOrDefault(1),
+                staleWall = airColumns.ElementAtOrDefault(2);
             SG.Raw(() =>
             {
+                // A real roof under open air or under a wall top blocks the fall but is nothing to stand on.
+                if (airColumns.Length == 3)
+                {
+                    Map.roofGrid.SetRoof(airThick, RoofDefOf.RoofRockThick);
+                    Map.roofGrid.SetRoof(airThin, RoofDefOf.RoofConstructed);
+                    FloorEdgesFixture.Clear(Map, staleWall);
+                    RF.Spawn(c, "Wall", staleWall);
+                    Map.roofGrid.SetRoof(staleWall, RoofDefOf.RoofConstructed);
+                    Map.terrainGrid.SetTerrain(staleWall + new IntVec3(0, 0, SL.Slot), c.Def<TerrainDef>("AB_WallTop"));
+                }
                 Map.roofGrid.SetRoof(RoofedWall, RoofDefOf.RoofConstructed);
                 Map.terrainGrid.SetTerrain(RoofedWallTop, c.Def<TerrainDef>("AB_RoofSurface"));
                 Map.roofGrid.SetRoof(TopThin, RoofDefOf.RoofConstructed);
@@ -154,6 +177,32 @@ public sealed class SkyGeometryScenario : SkyLandingCase
             Probe("top roof over wall: pod Resolve, punch", SG.PodResolve(Map, TopWall - new IntVec3(0, 0, SL.Slot), Rot4.North, one, true), IntVec3.Invalid);
             Probe("top roof over wall: IsLanding(ground)", ABSkyLanding.IsLanding(Map, bands, TopWall - new IntVec3(0, 0, SL.Slot)), false);
 
+            // A roof that blocks the fall with open air or a wall top above it: no surface appears on the air.
+            var up = new IntVec3(0, 0, SL.Slot);
+            c.Event("air-roof-fixture", new
+            {
+                airThick = new { ground = airThick.ToString(), roof = airThick.GetRoof(Map)?.defName, top = (airThick + up).GetTerrain(Map).defName },
+                airThin = new { ground = airThin.ToString(), roof = airThin.GetRoof(Map)?.defName, top = (airThin + up).GetTerrain(Map).defName },
+                staleWall = new { ground = staleWall.ToString(), roof = staleWall.GetRoof(Map)?.defName, edifice = staleWall.GetEdifice(Map)?.def.defName, top = (staleWall + up).GetTerrain(Map).defName },
+            });
+            Probe("thick roof under open air: column, punch", SG.Column(Map, airThick, true).StartsWith("Blocked@2"), true);
+            Probe("thick roof under open air: IsLanding(air)", ABSkyLanding.IsLanding(Map, bands, airThick + up), false);
+            Probe("thick roof under open air: IsLanding(ground)", ABSkyLanding.IsLanding(Map, bands, airThick), false);
+            Probe("thick roof under open air: pod Resolve, punch", SG.PodResolve(Map, airThick, Rot4.North, one, true), IntVec3.Invalid);
+            Probe("thick roof under open air: pod Resolve(air), punch", SG.PodResolve(Map, airThick + up, Rot4.North, one, true), IntVec3.Invalid);
+            Probe("thick roof under open air: CanPhysicallyDropInto(ground, punch)", DropCellFinder.CanPhysicallyDropInto(airThick, Map, true), false);
+            Probe("thick roof under open air: CanPhysicallyDropInto(air, punch)", DropCellFinder.CanPhysicallyDropInto(airThick + up, Map, true), false);
+            Probe("thin roof under open air: column, no punch", SG.Column(Map, airThin, false).StartsWith("Blocked@2"), true);
+            Probe("thin roof under open air: pod Resolve, no punch", SG.PodResolve(Map, airThin, Rot4.North, one, false), IntVec3.Invalid);
+            Probe("thin roof under open air: pod Resolve(air), no punch", SG.PodResolve(Map, airThin + up, Rot4.North, one, false), IntVec3.Invalid);
+            Probe("thin roof under open air: IsLanding(air)", ABSkyLanding.IsLanding(Map, bands, airThin + up), false);
+            Probe("thin roof under open air: CanPhysicallyDropInto(ground, no punch)", DropCellFinder.CanPhysicallyDropInto(airThin, Map, false), false);
+            Probe("thin roof under open air: column, punch", SG.Column(Map, airThin, true), "Ground@1 " + airThin + " punches 1");
+            Probe("thin roof under open air: pod Resolve, punch", SG.PodResolve(Map, airThin, Rot4.North, one, true), airThin);
+            Probe("roof over wall under wall top: column, punch", SG.Column(Map, staleWall, true).StartsWith("Blocked@2"), true);
+            Probe("roof over wall under wall top: IsLanding(wall top)", ABSkyLanding.IsLanding(Map, bands, staleWall + up), false);
+            Probe("roof over wall under wall top: pod Resolve, punch", SG.PodResolve(Map, staleWall, Rot4.North, one, true), IntVec3.Invalid);
+
             // A rotated non-square footprint at the plateau's east edge (x 70), and footprints crossing a gap row.
             var tall = new IntVec2(1, 3);
             IntVec3 edge = new IntVec3(70, 0, 150), inside = new IntVec3(69, 0, 150);
@@ -209,7 +258,7 @@ public sealed class SkyGeometryScenario : SkyLandingCase
 
             // A transient pawn on open air or a bare wall top does not make a surface; one on a rooftop does.
             IntVec3 openAir = CellRect.WholeMap(Map).Cells.First(x => SL.BandOf(Map, x) == 2 && !SL.Bands(Map).InGutter(x)
-                && x.GetTerrain(Map).defName == "AB_OpenAir" && SG.Column(Map, x, true).StartsWith("Ground"));
+                && x.GetTerrain(Map).defName == "AB_OpenAir" && !airColumns.Contains(x - up) && SG.Column(Map, x, true).StartsWith("Ground"));
             var pawnRows = new List<object>();
             int pawnWrong = 0;
             foreach (var (name, top) in new[] { ("open air", openAir), ("bare wall top", wallTop), ("bare rooftop", new IntVec3(129, 0, 150)) })

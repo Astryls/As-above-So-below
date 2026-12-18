@@ -13,7 +13,8 @@ namespace AsAboveSoBelow
         Punch,
         /// <summary>The floor above is a surface: the fall ends on it.</summary>
         Surface,
-        /// <summary>An exposed wall top, or a top-floor roof that cannot be crossed: no surface.</summary>
+        /// <summary>An exposed wall top, or a roof that cannot be crossed with no rooftop over it (the
+        /// top floor's roof, or one under open air or a wall top): no surface.</summary>
         Blocked,
     }
 
@@ -25,7 +26,7 @@ namespace AsAboveSoBelow
         /// <summary>On the ground floor, after a clear or punched path.</summary>
         Ground,
         /// <summary>No usable surface: a wall top, a footprint that does not fit or straddles floors, or an
-        /// uncrossable roof on the top floor.</summary>
+        /// uncrossable roof with no rooftop over it.</summary>
         Blocked,
     }
 
@@ -57,14 +58,15 @@ namespace AsAboveSoBelow
     /// The one read-only vertical trace for things falling onto a banded map (#163). Callers keep
     /// their own horizontal search, roof permission and validation; this only answers where a fall
     /// in a column or footprint ends. It reads the live roof grid and edifices, not only the derived
-    /// sky terrain, so a stale rooftop or wall top does not decide the answer.
+    /// sky terrain, so a rooftop whose roof is gone is not a surface.
     ///
     /// Rules, from the top floor down: open air passes; an exposed wall (a roof holder with no roof)
-    /// is neither a landing nor a path; a roof over a roof holder is a surface and is never punched;
-    /// thick roofs are surfaces; a thin roof is punched only with permission; a finished floor or
-    /// anything standing on a rooftop is a surface. The top floor's own roof has no surface above it,
-    /// so a roof there that cannot be crossed blocks the fall. With "Ground floor only" every column
-    /// ends on the ground floor.
+    /// is neither a landing nor a path; a roof over a roof holder is never punched;
+    /// a roof that cannot be crossed (thick, over a roof holder, or thin without permission) is a
+    /// surface only where rooftop terrain lies over it, and otherwise blocks the fall: the top floor's
+    /// own roof, or a roof under open air or a wall top, stops the fall with nothing to stand on. A
+    /// finished floor or anything standing on a rooftop is a surface. With "Ground floor only" every
+    /// column ends on the ground floor.
     /// </summary>
     public static class ABSkyTrace
     {
@@ -85,6 +87,9 @@ namespace AsAboveSoBelow
         {
             int band = bands.BandOf(c);
             bool top = band == bands.bandCount - 1;
+            // Whether the cell above can hold anything: the top floor has nothing above it, and
+            // open air or a wall top is no surface even when a roof lies under it.
+            bool upperSurface = false;
             if (!top)
             {
                 IntVec3 above = c + new IntVec3(0, 0, bands.Slot);
@@ -96,6 +101,7 @@ namespace AsAboveSoBelow
                 {
                     return ABSkyLayer.Surface;
                 }
+                upperSurface = ABBands.IsRooftop(terrain);
             }
             RoofDef roof = c.GetRoof(map);
             bool support = c.GetEdifice(map)?.def.holdsRoof == true;
@@ -105,7 +111,7 @@ namespace AsAboveSoBelow
             }
             if (roof.isThickRoof || support || !canRoofPunch)
             {
-                return top ? ABSkyLayer.Blocked : ABSkyLayer.Surface;
+                return upperSurface ? ABSkyLayer.Surface : ABSkyLayer.Blocked;
             }
             return ABSkyLayer.Punch;
         }

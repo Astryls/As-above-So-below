@@ -1926,8 +1926,10 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
     private int plateauSeed = -1;
     private List<Thing> obstructedThings;
     private bool obstructionEscaped, obstructionOnOneFloor;
+    private bool? plateauFired, groundFired;
     private List<Thing> wideThings;
     private readonly Dictionary<string, List<string>> buildings = new Dictionary<string, List<string>>();
+    private readonly Dictionary<string, List<IntVec3>> buildingCells = new Dictionary<string, List<IntVec3>>();
 
     public override string Id => "aasb.sky-landing.mech-cluster";
     public override string Intent => "Mech clusters land whole on one floor: 200 positions, a real incident on the plateau and on the ground, a spawn aimed under the plateau";
@@ -1966,6 +1968,7 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
     {
         var list = Map.listerThings.AllThings.Where(t => t.Faction == Faction.OfMechanoids && t is Building && t.Spawned).ToList();
         buildings[name] = list.Select(t => SL.Where(Map, t.Position)).ToList();
+        buildingCells[name] = list.Select(t => t.Position).ToList();
         Ctx.Event("cluster-buildings", new { name, things = list.Select(t => t.def.defName + " " + t.Position + " " + SL.Where(Map, t.Position)).ToArray() });
     }
 
@@ -2017,10 +2020,17 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
         {
             if (plateauSeed >= 0)
                 return;
+            IntVec3 pos;
             Rand.PushState(seed + 1);
-            var sk = MechClusterGenerator.GenerateClusterSketch(1500f, Map);
-            IntVec3 pos = MechClusterUtility.FindClusterPosition(Map, sk, 100, 0.5f);
-            Rand.PopState();
+            try
+            {
+                var sk = MechClusterGenerator.GenerateClusterSketch(1500f, Map);
+                pos = MechClusterUtility.FindClusterPosition(Map, sk, 100, 0.5f);
+            }
+            finally
+            {
+                Rand.PopState();
+            }
             string w = pos.IsValid ? SL.Where(Map, pos) : "invalid";
             if (w == "plateau")
                 plateauSeed = seed + 1;
@@ -2032,8 +2042,14 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             if (plateauSeed >= 0)
             {
                 Rand.PushState(plateauSeed);
-                Fire(new IncidentParms { points = 1500f });
-                Rand.PopState();
+                try
+                {
+                    plateauFired = Fire(new IncidentParms { points = 1500f });
+                }
+                finally
+                {
+                    Rand.PopState();
+                }
             }
             Ctx.Event("plateau-cluster", Spawned(plateauFrom));
             ClearLetters();
@@ -2051,7 +2067,7 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             Ctx.Event("cleared", SL2.ClearMechs(Map));
             groundFrom = Rec.Spawns.Count;
             RF.SetMode("GroundFloorOnly");
-            Fire(new IncidentParms { points = 1500f });
+            groundFired = Fire(new IncidentParms { points = 1500f });
             ClearLetters();
         });
         UntilLanded("the ground cluster lands", 3000);
@@ -2085,18 +2101,35 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             obstructed.AddThing(gloomlight, lightOffset, Rot4.North);
             var pawn = new MechClusterSketch.Mech(c.Def<PawnKindDef>("Mech_Scyther")) { position = pawnOffset };
             var blocked = new MechClusterSketch(obstructed, new List<MechClusterSketch.Mech> { pawn }, true);
-            RF.Spawn(c, "Wall", aim + lightOffset);
-            RF.Spawn(c, "Wall", aim + pawnOffset);
+            var clear = new
+            {
+                oneFloor = OneFloor(Map, ABSkyLanding.ClusterRect(blocked, aim)),
+                where = SL.Where(Map, aim),
+                spawningBlocked = obstructed.IsSpawningBlocked(Map, aim, Faction.OfMechanoids),
+                pawnStandable = (aim + pawnOffset).Standable(Map),
+            };
+            c.Check("before the walls, the whole plateau footprint fits on one floor",
+                clear.oneFloor && clear.where == "plateau" && !clear.spawningBlocked && clear.pawnStandable, clear);
+            var lightWall = RF.Spawn(c, "Wall", aim + lightOffset);
+            var pawnWall = RF.Spawn(c, "Wall", aim + pawnOffset);
             Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
-            c.Check("the obstructed plateau footprint is a landing but its off-centre building and pawn are blocked",
-                OneFloor(Map, ABSkyLanding.ClusterRect(blocked, aim))
-                && obstructed.IsSpawningBlocked(Map, aim, Faction.OfMechanoids)
-                && !(aim + pawnOffset).Standable(Map));
+            var walled = new
+            {
+                lightWall = lightWall != null && lightWall.Spawned && lightWall.Position == aim + lightOffset,
+                pawnWall = pawnWall != null && pawnWall.Spawned && pawnWall.Position == aim + pawnOffset,
+                oneFloor = OneFloor(Map, ABSkyLanding.ClusterRect(blocked, aim)),
+                spawningBlocked = obstructed.IsSpawningBlocked(Map, aim, Faction.OfMechanoids),
+                pawnStandable = (aim + pawnOffset).Standable(Map),
+            };
+            c.Check("the walls block the off-centre building and pawn, so the footprint no longer fits",
+                walled.lightWall && walled.pawnWall && !walled.oneFloor && walled.spawningBlocked && !walled.pawnStandable, walled);
             int from = Rec.Spawns.Count;
             obstructedThings = MechClusterUtility.SpawnCluster(aim, Map, blocked);
             var cells = Rec.Spawns.Skip(from).Select(s => s.cell).ToArray();
+            var bands = SL.Bands(Map);
             obstructionEscaped = cells.Length == 3 && cells[0] != aim
-                && cells[1] == cells[0] + lightOffset && cells[2] == cells[0] + pawnOffset;
+                && cells[1] == cells[0] + lightOffset && cells[2] == cells[0] + pawnOffset
+                && cells.All(x => !bands.InGutter(x) && bands.BandOf(x) == bands.BandOf(cells[0]));
             Ctx.Event("obstructed-cluster-pods", Spawned(from));
         });
         UntilLanded("the obstructed cluster's pods land", 3000);
@@ -2152,12 +2185,18 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
         var fallback = Landed(fallbackFrom, endFrom);
         c.Event("cluster-landings", new { plateau, ground, spawned, fallback, buildings });
         List<string> B(string k) => buildings.TryGetValue(k, out var v) ? v : new List<string>();
+        var bands = SL.Bands(Map);
+        bool OnGround(IntVec3 x) => x.IsValid && !bands.InGutter(x) && bands.BandOf(x) == bands.surfaceBand;
+        var groundPods = Rec.Spawns.Skip(groundFrom).Take(spawnFrom - groundFrom).Select(s => s.cell).ToList();
+        var groundBuildings = buildingCells.TryGetValue("ground incident", out var gb) ? gb : new List<IntVec3>();
+        c.Check("both real mech cluster incidents report success", plateauFired == true && groundFired == true,
+            new { plateauFired, groundFired });
         c.Check("a real mech cluster incident lands whole on the plateau",
             plateau.Count == 1 && plateau.ContainsKey("plateau") && B("plateau incident").Count > 0 && B("plateau incident").All(w => w == "plateau"),
             new { plateau, b = B("plateau incident").Distinct().ToArray() });
         c.Check("a real mech cluster incident lands whole on the ground floor",
-            ground.Count > 0 && ground.Keys.All(k => k == "ground") && B("ground incident").Count > 0 && B("ground incident").All(w => w == "ground"),
-            new { ground, b = B("ground incident").Distinct().ToArray() });
+            groundPods.Count > 0 && groundPods.All(OnGround) && groundBuildings.Count > 0 && groundBuildings.All(OnGround),
+            new { ground, pods = groundPods.Count, buildings = groundBuildings.Count, b = B("ground incident").Distinct().ToArray() });
         c.Check("SpawnCluster aimed under the plateau lands whole on the plateau",
             spawned.Count == 1 && spawned.ContainsKey("plateau") && B("SpawnCluster under the plateau").All(w => w == "plateau"),
             new { spawned, b = B("SpawnCluster under the plateau").Distinct().ToArray() });
