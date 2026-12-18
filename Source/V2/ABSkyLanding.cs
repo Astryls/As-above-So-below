@@ -26,12 +26,15 @@ namespace AsAboveSoBelow
     /// the skyfaller cell search) stay out of the way entirely.
     ///
     /// Patches: gates make vanilla's validators accept only landings
-    /// (`CanPhysicallyDropInto`, `SkyfallerCanLandAt`, `TryFindSkyfallerCell`,
-    /// `ShuttleCanLandHere`); a re-base moves a requested cell to its column's landing
-    /// (`TryFindDropSpotNear`); `RandomDropSpot` draws landed columns; a spawn-time backstop moves an incoming
-    /// skyfaller that skipped them. Reach rules keep trade drops and quest rewards where the
-    /// colony can reach them; a centre-drop raid on a colony with no landing near it drops on
-    /// the landing above it; a mech cluster lands whole on one floor.
+    /// (`CanPhysicallyDropInto`, `SkyfallerCanLandAt`, `ShuttleCanLandHere`); a re-base moves a
+    /// requested cell to its column's landing (`TryFindDropSpotNear`); `RandomDropSpot`, the quest
+    /// reward and quest drop-spot searches and `TryFindSkyfallerCell` keep their own rules but draw
+    /// landed columns; a spawn-time backstop moves an incoming skyfaller that skipped them. The trade
+    /// spot prefers a landing the colony can reach, near its column and then anywhere, and keeps
+    /// vanilla's spot when there is none. Quest rewards keep vanilla's reachable-first search with its
+    /// unreachable fallback, and the quest drop spot its hard reach rule. A centre-drop raid on a
+    /// colony with no landing near it drops on the landing above it; a mech cluster lands whole on one
+    /// floor.
     /// </summary>
     public static class ABSkyLanding
     {
@@ -612,54 +615,173 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// G3: meteorites, ship chunks, the warped obelisk, volcanic debris and orbital debris
-    /// (and mods that use `TryFindSkyfallerCell`) land only where the whole footprint is a
-    /// landing on one floor. A "near" search whose radius covers the whole map (ship chunks
-    /// search 999999 cells around the map centre, 20 tries over the whole stack) becomes the
-    /// random not-edge search instead, which gets 1000 tries. The random search picks a
-    /// uniform column and lands it by the ray cast (`ABRandomFloors.ColumnPick`), so a small
-    /// plateau gets a plateau-sized share of meteorites, not a whole floor's.
+    /// G3: meteorites, ship chunks, the warped obelisk, volcanic debris and orbital debris (and mods
+    /// that use `TryFindSkyfallerCell`). Vanilla's method runs as written, with its validator, flags,
+    /// extra validator, out value and patches from other mods. Only its two candidate searches change
+    /// on a banded map: the near search and the not-edge search keep vanilla's draws, budgets and
+    /// exhaustive pass, but draw columns (x and the row within a floor) and hand the validator the
+    /// landing each column ends on. The near radius is measured in columns, so later ship chunks land
+    /// within 5 columns of the first, each on its own column's landing. The whole footprint must be
+    /// landings on one floor. Off a banded map and during generation vanilla's searches run unchanged.
     /// </summary>
     [HarmonyPatch(typeof(CellFinderLoose), nameof(CellFinderLoose.TryFindSkyfallerCell))]
     internal static class Patch_CellFinderLoose_ABSkyfallerCell
     {
-        private static void Prefix(ThingDef skyfaller, Map map, ref int nearLocMaxDist,
-            ref Predicate<IntVec3> extraValidator, out bool __state)
+        private static readonly MethodInfo Near = AccessTools.Method(typeof(CellFinder), nameof(CellFinder.TryFindRandomCellNear));
+        private static readonly MethodInfo NotEdge = AccessTools.Method(typeof(CellFinderLoose),
+            nameof(CellFinderLoose.TryFindRandomNotEdgeCellWith));
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
-            __state = false;
-            try
+            var codes = new List<CodeInstruction>(instructions);
+            MethodInfo near = AccessTools.Method(typeof(Patch_CellFinderLoose_ABSkyfallerCell), nameof(LandedNear));
+            MethodInfo notEdge = AccessTools.Method(typeof(Patch_CellFinderLoose_ABSkyfallerCell), nameof(LandedNotEdge));
+            if (Near == null || NotEdge == null || near == null || notEdge == null)
             {
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || skyfaller == null || ABRandomFloors.Generating(map))
-                {
-                    return;
-                }
-                if (nearLocMaxDist >= map.Size.x)
-                {
-                    nearLocMaxDist = -1;
-                }
-                if (nearLocMaxDist <= 0 && !ABRandomFloors.ColumnPick)
-                {
-                    ABRandomFloors.ColumnPick = true;
-                    __state = true;
-                }
-                Predicate<IntVec3> inner = extraValidator;
-                IntVec2 size = skyfaller.size;
-                extraValidator = x => ABSkyLanding.FootprintIsLanding(map, bands, GenAdj.OccupiedRect(x, Rot4.North, size))
-                    && (inner == null || inner(x));
+                Log.Error(ABLog.Tag + " V2: skyfaller cell search methods not found; skyfallers use vanilla's cells.");
+                return codes;
             }
-            catch (Exception e)
+            int nearAt = -1, notEdgeAt = -1, nearCount = 0, notEdgeCount = 0;
+            for (int i = 0; i < codes.Count; i++)
             {
-                Log.ErrorOnce(ABLog.Tag + " V2: skyfaller cell gate threw; using vanilla's search: " + e, 661120403);
+                if (codes[i].Calls(Near))
+                {
+                    nearAt = i;
+                    nearCount++;
+                }
+                else if (codes[i].Calls(NotEdge))
+                {
+                    notEdgeAt = i;
+                    notEdgeCount++;
+                }
             }
+            if (nearCount != 1 || notEdgeCount != 1)
+            {
+                Log.Error(ABLog.Tag + " V2: TryFindSkyfallerCell has " + nearCount + " near and " + notEdgeCount
+                    + " not-edge searches, expected 1 each; skyfallers use vanilla's cells.");
+                return codes;
+            }
+            // Each replacement takes the skyfaller def as an extra last argument.
+            codes[nearAt].operand = near;
+            codes[notEdgeAt].operand = notEdge;
+            codes.Insert(Math.Max(nearAt, notEdgeAt), new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(Math.Min(nearAt, notEdgeAt), new CodeInstruction(OpCodes.Ldarg_0));
+            return codes;
         }
 
-        private static void Finalizer(bool __state)
+        /// <summary>The map's bands when this search draws landed columns, else null.</summary>
+        private static ABBandMap Bands(Map map, ThingDef skyfaller)
         {
-            if (__state)
+            ABBandMap bands = ABBands.CompOf(map);
+            return bands != null && bands.Banded && skyfaller != null && !ABRandomFloors.Generating(map) ? bands : null;
+        }
+
+        /// <summary>The landing of column (x, <paramref name="localZ"/>) when the skyfaller's footprint there
+        /// is all landings on one floor and <paramref name="validator"/> accepts it.</summary>
+        private static bool TryColumn(Map map, ABBandMap bands, int x, int localZ, IntVec2 size,
+            Predicate<IntVec3> validator, out IntVec3 cell)
+        {
+            cell = IntVec3.Invalid;
+            if (x < 0 || x >= map.Size.x || localZ < 0 || localZ >= bands.bandHeight
+                || !ABSkyLanding.TryLandColumn(map, bands, x, localZ, out IntVec3 landing)
+                || !ABSkyLanding.FootprintIsLanding(map, bands, GenAdj.OccupiedRect(landing, Rot4.North, size))
+                || !validator(landing))
             {
-                ABRandomFloors.ColumnPick = false;
+                return false;
             }
+            cell = landing;
+            return true;
+        }
+
+        /// <summary>`CellFinder.TryFindRandomCellNear` over columns: the same square, clamps, draws and
+        /// exhaustive pass, with x and the row within a floor. Fails with <paramref name="root"/>, as vanilla.</summary>
+        internal static bool LandedNear(IntVec3 root, Map map, int squareRadius, Predicate<IntVec3> validator,
+            out IntVec3 result, int maxTries, ThingDef skyfaller)
+        {
+            ABBandMap bands = Bands(map, skyfaller);
+            if (bands == null)
+            {
+                return CellFinder.TryFindRandomCellNear(root, map, squareRadius, validator, out result, maxTries);
+            }
+            IntVec2 size = skyfaller.size;
+            int rz = root.z >= 0 ? ABSkyTrace.LocalZ(bands, root) : root.z;
+            int minX = root.x - squareRadius;
+            int maxX = root.x + squareRadius;
+            int minZ = rz - squareRadius;
+            int maxZ = rz + squareRadius;
+            int area = unchecked((maxX - minX + 1) * (maxZ - minZ + 1));
+            // Vanilla clamps the top to the size, one past the last cell; that cell fails like vanilla's.
+            minX = Math.Max(minX, 0);
+            minZ = Math.Max(minZ, 0);
+            maxX = Math.Min(maxX, map.Size.x);
+            maxZ = Math.Min(maxZ, bands.bandHeight);
+            bool bounded = maxTries >= 0 && maxTries < area;
+            int tries = bounded ? maxTries : 20;
+            for (int i = 0; i < tries; i++)
+            {
+                int x = Rand.RangeInclusive(minX, maxX);
+                int z = Rand.RangeInclusive(minZ, maxZ);
+                if (TryColumn(map, bands, x, z, size, validator, out result))
+                {
+                    return true;
+                }
+            }
+            if (!bounded)
+            {
+                var xs = new List<int>();
+                var zs = new List<int>();
+                for (int x = minX; x <= maxX; x++)
+                {
+                    xs.Add(x);
+                }
+                for (int z = minZ; z <= maxZ; z++)
+                {
+                    zs.Add(z);
+                }
+                xs.Shuffle();
+                zs.Shuffle();
+                foreach (int x in xs)
+                {
+                    foreach (int z in zs)
+                    {
+                        if (TryColumn(map, bands, x, z, size, validator, out result))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            result = root;
+            return false;
+        }
+
+        /// <summary>`CellFinderLoose.TryFindRandomNotEdgeCellWith` over columns: 1000 draws at least
+        /// <paramref name="minEdgeDistance"/> from a floor's edge, as `CellFinder.RandomNotEdgeCell`
+        /// draws them on the ground floor.</summary>
+        internal static bool LandedNotEdge(int minEdgeDistance, Predicate<IntVec3> validator, Map map, out IntVec3 result,
+            ThingDef skyfaller)
+        {
+            ABBandMap bands = Bands(map, skyfaller);
+            if (bands == null)
+            {
+                return CellFinderLoose.TryFindRandomNotEdgeCellWith(minEdgeDistance, validator, map, out result);
+            }
+            IntVec2 size = skyfaller.size;
+            int margin = Math.Max(0, minEdgeDistance);
+            CellRect ground = bands.RectOfBand(bands.surfaceBand);
+            if (ABRandomFloors.MarginFits(ground, margin))
+            {
+                for (int i = 0; i < 1000; i++)
+                {
+                    IntVec3 c = ABRandomFloors.NotEdgeCellIn(ground, margin);
+                    if (TryColumn(map, bands, c.x, c.z - ground.minZ, size, validator, out result))
+                    {
+                        return true;
+                    }
+                }
+            }
+            result = IntVec3.Invalid;
+            return false;
         }
     }
 
@@ -773,10 +895,18 @@ namespace AsAboveSoBelow
         private static readonly MethodInfo RandomCellWith = AccessTools.Method(typeof(CellFinderLoose),
             nameof(CellFinderLoose.RandomCellWith), new[] { typeof(Predicate<IntVec3>), typeof(Map), typeof(int) });
 
+        // Called through a delegate so the JIT cannot inline past other mods' patches on it.
+        private static readonly Func<Predicate<IntVec3>, Map, int, IntVec3> VanillaRandomCellWith = CellFinderLoose.RandomCellWith;
+
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
             var codes = new List<CodeInstruction>(instructions);
             MethodInfo landed = AccessTools.Method(typeof(Patch_DropCellFinder_ABRandomDropSpot), nameof(LandedCellWith));
+            if (RandomCellWith == null || landed == null)
+            {
+                Log.Error(ABLog.Tag + " V2: RandomDropSpot search methods not found; random drops use vanilla's cells.");
+                return codes;
+            }
             var calls = new List<CodeInstruction>();
             foreach (CodeInstruction code in codes)
             {
@@ -798,11 +928,22 @@ namespace AsAboveSoBelow
             return codes;
         }
 
-        /// <summary>`CellFinderLoose.RandomCellWith` with landed columns as its candidates.</summary>
+        /// <summary>`CellFinderLoose.RandomCellWith` with landed columns as its candidates. Off a banded
+        /// map, or with ground-only floors, it calls vanilla's `RandomCellWith`.</summary>
         internal static IntVec3 LandedCellWith(Predicate<IntVec3> validator, Map map, int maxTries)
         {
+            if (!Projects(map))
+            {
+                return VanillaRandomCellWith(validator, map, maxTries);
+            }
             TryLandedCellWith(validator, map, maxTries, out IntVec3 cell);
             return cell;
+        }
+
+        private static bool Projects(Map map)
+        {
+            ABBandMap bands = ABBands.CompOf(map);
+            return bands != null && bands.Banded && ABRandomFloors.AnyFloor(map);
         }
 
         /// <summary>`CellFinderLoose.TryGetRandomCellWith` with landed columns as its candidates. Off a
@@ -847,6 +988,11 @@ namespace AsAboveSoBelow
                 new[] { typeof(Predicate<IntVec3>), typeof(Map), typeof(int), typeof(IntVec3).MakeByRefType() });
             MethodInfo landed = AccessTools.Method(typeof(Patch_DropCellFinder_ABRandomDropSpot), nameof(TryLandedCellWith));
             var codes = new List<CodeInstruction>(instructions);
+            if (vanilla == null || landed == null)
+            {
+                Log.Error(ABLog.Tag + " V2: " + what + " search methods not found; it uses vanilla's cells.");
+                return codes;
+            }
             var calls = codes.Where(code => code.Calls(vanilla)).ToList();
             if (calls.Count != expected)
             {

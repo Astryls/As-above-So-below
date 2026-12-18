@@ -162,24 +162,11 @@ namespace AsAboveSoBelow
             return c;
         }
 
-        /// <summary>Set by the skyfaller cell search (`ABSkyLanding`) while it picks a random
-        /// cell for something falling from the sky: the pick is then a uniform column, landed
-        /// by the ray cast, so each floor gets drops in proportion to the area it covers
-        /// rather than a third each.</summary>
-        internal static bool ColumnPick;
-
         /// <summary>`CellFinder.RandomNotEdgeCell` on a banded map, the margin measured from
         /// the picked floor's edge. Invalid when the margin does not fit.</summary>
         internal static IntVec3 RandomNotEdgeCell(Map map, ABBandMap bands, int margin)
         {
             bool any = AnyFloor(map);
-            if (ColumnPick && any)
-            {
-                CellRect ground = bands.RectOfBand(bands.surfaceBand);
-                return MarginFits(ground, margin)
-                    ? ABSkyLanding.Resolve(map, bands, NotEdgeCellIn(ground, margin))
-                    : IntVec3.Invalid;
-            }
             CellRect r = PickRect(bands, any);
             if (!MarginFits(r, margin))
             {
