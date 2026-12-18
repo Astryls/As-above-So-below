@@ -432,8 +432,10 @@ public sealed class SkyLandingRaycastScenario : SkyLandingCase
         var sky = Rec.Spawns.Skip(skyPodFrom).ToList();
         c.Event("pods", new { plateau = plateau.Select(s => s.cell.ToString() + " " + SL.Where(Map, s.cell)).ToArray(),
             sky = sky.Select(s => s.cell.ToString() + " " + SL.Where(Map, s.cell)).ToArray() });
-        c.Check("transport pods aimed under the plateau land on the plateau",
-            plateau.Count == 2 && plateau.All(s => SL.Plateau.Contains(s.cell)), plateau.Select(s => s.cell.ToString()).ToArray());
+        c.Check("transport pods scatter around their aimed columns on the plateau",
+            plateau.Count == 2 && plateau.All(s => SL.Plateau.Contains(s.cell))
+            && SL2.ColumnDistance(plateau[0].cell, new IntVec3(45, 0, 95)) <= 16
+            && SL2.ColumnDistance(plateau[1].cell, new IntVec3(55, 0, 95)) <= 16, plateau.Select(s => s.cell.ToString()).ToArray());
         c.Check("a transport pod aimed at open sky on the sky floor lands on the ground floor below it",
             sky.Count == 1 && SL.BandOf(Map, sky[0].cell) == 1
             && Math.Max(Math.Abs(sky[0].cell.x - 100), Math.Abs(sky[0].cell.z - 96)) <= 16, // the drop search's radius
@@ -1221,7 +1223,7 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
         "Patch_CellFinderLoose_ABSkyfallerCell", "Patch_CallShuttle_ABShuttleCanLandHere", "Patch_DropCellFinder_ABDropSpotNear",
         "Patch_DropCellFinder_ABRandomDropSpot", "Patch_GenSpawn_ABSkyfallerLanding",
         "Patch_DropCellFinder_ABTradeDropSpot", "Patch_QuestPart_DropPods_ABDropSpot", "Patch_QuestNode_GetDropSpot_ABDropSpot",
-        "Patch_DropCellFinder_ABRaidDropCenterClose", "Patch_DropCellFinder_ABDistant",
+        "Patch_DropCellFinder_ABRaidDropCenterClose", "Patch_DropCellFinder_ABDistant", "Patch_TravellingPods_ABAim",
     };
 
     private static readonly MethodInfo QuestPodSpot = AccessTools.Method(typeof(QuestPart_DropPods), "GetRandomDropSpot");
@@ -1281,6 +1283,12 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
             var s = Rec.Spawns.Skip(from).First();
             sb.Append(s.cell);
             s.thing.Destroy();
+            from = Rec.Spawns.Count;
+            TransportersArrivalActionUtility.DropTravellingDropPods(new List<ActiveTransporterInfo> { SL.Pod(Ctx, 4) },
+                new IntVec3(55, 0, 55), Map);
+            var travelling = Rec.Spawns.Skip(from).Single();
+            sb.Append(travelling.cell);
+            travelling.thing.Destroy();
         }
         finally
         {

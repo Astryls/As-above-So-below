@@ -789,6 +789,17 @@ namespace AsAboveSoBelow
         }
     }
 
+    // Travelling pods aim at a sky column. Vanilla scatters them within reach
+    // of that landing, not within reach of the terrain hidden underneath it.
+    [HarmonyPatch(typeof(TransportersArrivalActionUtility), nameof(TransportersArrivalActionUtility.DropTravellingDropPods))]
+    internal static class Patch_TravellingPods_ABAim
+    {
+        private static void Prefix(ref IntVec3 near, Map map)
+        {
+            near = ABSkySearch.Land(near, map, true);
+        }
+    }
+
     // The local function owns the radius progression. Its captured centre also
     // supplies vanilla's room and path origin, so leave the closure untouched.
     [HarmonyPatch]
