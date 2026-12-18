@@ -28,6 +28,15 @@ using Verse.AI.Group;
 //
 // Parameters: biome, hilliness, tile (world tile index in the pinned world), seed (map seed string), width (default 126),
 // upper and lower (floor counts, default 1 each).
+// Controls (one per case):
+//   block=extra|below     refuse geyser cells on the extra floors / basements (carry and ground retry).
+//   block=groundfail      refuse ground cells after the first ground geyser in the original pass (vanilla stops early).
+//   block=groundthrow     throw from ScatterAt after the first ground geyser in the original pass.
+//   block=floorthrow      throw from ScatterAt on the first floor attempt.
+//   countPatch=double     a last-priority postfix doubles CalculateFinalCount; it must run once, on the ground.
+//   countPatch=negative   a postfix returns -3; the budget and report stay non-negative.
+//   controls=1            add a blocked-name vanilla geyser step and a foreign subclass step (count 0) to the map
+//                         generator; neither may get a budget or a floor replay.
 // Pinned cases used for #101: TemperateForest Mountainous tile 13 seed 71001 width 126; TemperateForest Flat tile 4
 // seed 71004 width 200; BorealForest LargeHills tile 12 seed 71003 width 180; TemperateForest Flat tile 4 seed 71006
 // width 250; TemperateForest Mountainous tile 13 seed 71001 width 126 lower 3 upper 2.
@@ -52,11 +61,93 @@ public class Issue101Fixture : FixtureProvider
     // Test-only control: "extra" refuses geyser cells off the ground, "below" refuses them on basements. It forces
     // the carry to another floor and the retry on the ground, which natural seeds rarely reach.
     internal static string block = "";
+    internal static string countPatch = "";
+    internal static int countCalls;
+    internal static int countBefore = -1, countAfter = -1;
+    internal static readonly Dictionary<string, int> controlRuns = new Dictionary<string, int>();
+    internal static readonly Dictionary<string, int> controlDressingRuns = new Dictionary<string, int>();
+    internal static bool floorThrown;
+
+    internal static bool Dressing() =>
+        (bool)AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABBandDressing"), "Active").GetValue(null);
+
+    internal static GenStep_ScatterGeysers VanillaStep() =>
+        (GenStep_ScatterGeysers)DefDatabase<GenStepDef>.GetNamed("SteamGeysers").genStep;
+
+    // The original pass places only ground geysers (band data is not ready yet), so any geyser outside floor
+    // decoration is a ground geyser.
+    private static bool OriginalPassPlacedOne(Map map) =>
+        !Dressing() && map.listerThings.ThingsOfDef(ThingDefOf.SteamGeyser).Count >= 1;
+
+    // Records every count call on the vanilla step (first), then applies the count patch under test (last).
+    private static void RecordCount(GenStep_Scatterer __instance, int __result)
+    {
+        if (ReferenceEquals(__instance, VanillaStep()))
+        {
+            countCalls++;
+            countBefore = __result;
+        }
+    }
+
+    private static void PatchCount(GenStep_Scatterer __instance, ref int __result)
+    {
+        if (!ReferenceEquals(__instance, VanillaStep()))
+            return;
+        if (countPatch == "double")
+            __result *= 2;
+        else if (countPatch == "negative")
+            __result = -3;
+        countAfter = __result;
+    }
+
+    private static void ThrowAtGeyser(GenStep_ScatterThings __instance, IntVec3 loc, Map map)
+    {
+        if (!ReferenceEquals(__instance, VanillaStep()))
+            return;
+        if (block == "groundthrow" && OriginalPassPlacedOne(map))
+            throw new InvalidOperationException("test: ground scatter throws");
+        var bands = ABBands.CompOf(map);
+        if (bands == null || !bands.Banded)
+            return;
+        if (block == "floorthrow" && Dressing() && !floorThrown && bands.BandOf(loc) != bands.surfaceBand)
+        {
+            floorThrown = true;
+            throw new InvalidOperationException("test: floor scatter throws");
+        }
+    }
+
+    // Keeps the injected ground throw out of the game log (MapGenerator would log it as an error). The mod's own
+    // finalizer still runs on the throwing call.
+    internal static int swallowed;
+    private static Exception SwallowTestThrow(Exception __exception)
+    {
+        if (__exception is InvalidOperationException e && e.Message.StartsWith("test:"))
+        {
+            swallowed++;
+            return null;
+        }
+        return __exception;
+    }
+
+    private static void RecordControlRun(GenStep_ScatterThings __instance)
+    {
+        string name = __instance.def?.defName;
+        if (name == null || !name.StartsWith("AB101"))
+            return;
+        var d = Dressing() ? controlDressingRuns : controlRuns;
+        d.TryGetValue(name, out int n);
+        d[name] = n + 1;
+    }
 
     private static bool BlockGeyserCell(GenStep_ScatterThings __instance, IntVec3 loc, Map map, ref bool __result)
     {
         if (!(__instance is GenStep_ScatterGeysers))
             return true;
+        if (block == "groundfail" && ReferenceEquals(__instance, VanillaStep()) && OriginalPassPlacedOne(map))
+        {
+            __result = false;
+            return false;
+        }
         var bands = ABBands.CompOf(map);
         if (bands == null || !bands.Banded)
             return true;
@@ -85,6 +176,15 @@ public class Issue101Fixture : FixtureProvider
     {
         if (!forceFallback)
             nativeDigs.Add(__result ? cells.Count : 0);
+    }
+
+    private static GenStepDef ControlStep(string name, GenStep_ScatterGeysers step)
+    {
+        var def = new GenStepDef { defName = name, order = 9000f, genStep = step };
+        step.def = def;
+        step.thingDef = ThingDefOf.SteamGeyser;
+        step.count = 0;
+        return def;
     }
 
     internal static int Width(Context c) => int.Parse(c.Parameter("width", "126"));
@@ -144,7 +244,16 @@ public class Issue101Fixture : FixtureProvider
         Map map;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         block = c.Parameter("block", "");
+        countPatch = c.Parameter("countPatch", "");
+        bool controls = c.Parameter("controls", "") == "1";
+        countCalls = 0;
+        countBefore = countAfter = -1;
+        floorThrown = false;
+        swallowed = 0;
+        controlRuns.Clear();
+        controlDressingRuns.Clear();
         var probe = new Harmony("aasb.test.issue101");
+        var added = new List<GenStepDef>();
         try
         {
             nativeDigs.Clear();
@@ -153,16 +262,39 @@ public class Issue101Fixture : FixtureProvider
             if (dig != null)
                 probe.Patch(dig, prefix: new HarmonyMethod(typeof(Issue101Fixture), nameof(BeforeDig)),
                     postfix: new HarmonyMethod(typeof(Issue101Fixture), nameof(AfterDig)));
-            if (block != "")
+            var countMethod = AccessTools.Method(typeof(GenStep_ScatterGeysers), "CalculateFinalCount");
+            probe.Patch(countMethod, postfix: new HarmonyMethod(typeof(Issue101Fixture), nameof(RecordCount)) { priority = Priority.First });
+            if (countPatch != "")
+                probe.Patch(countMethod, postfix: new HarmonyMethod(typeof(Issue101Fixture), nameof(PatchCount)) { priority = Priority.Last });
+            if (block == "extra" || block == "below" || block == "groundfail")
                 probe.Patch(AccessTools.Method(typeof(GenStep_ScatterThings), "CanScatterAt"),
                     prefix: new HarmonyMethod(typeof(Issue101Fixture), nameof(BlockGeyserCell)));
+            if (block == "groundthrow" || block == "floorthrow")
+                probe.Patch(AccessTools.Method(typeof(GenStep_ScatterThings), "ScatterAt"),
+                    prefix: new HarmonyMethod(typeof(Issue101Fixture), nameof(ThrowAtGeyser)));
+            if (block == "groundthrow")
+                probe.Patch(AccessTools.Method(typeof(GenStep_ScatterThings), nameof(GenStep_ScatterThings.Generate)),
+                    finalizer: new HarmonyMethod(typeof(Issue101Fixture), nameof(SwallowTestThrow)));
+            if (controls)
+            {
+                probe.Patch(AccessTools.Method(typeof(GenStep_ScatterThings), nameof(GenStep_ScatterThings.Generate)),
+                    prefix: new HarmonyMethod(typeof(Issue101Fixture), nameof(RecordControlRun)));
+                added.Add(ControlStep("AB101AncientSteamGeysers", new GenStep_ScatterGeysers()));
+                added.Add(ControlStep("AB101ForeignGeysers", new ForeignGeysers()));
+                parent.MapGeneratorDef.genSteps.AddRange(added);
+            }
             map = MapGenerator.GenerateMap(new IntVec3(Width(c), 1, Width(c)), parent, parent.MapGeneratorDef);
         }
         finally
         {
+            foreach (var d in added)
+                parent.MapGeneratorDef.genSteps.Remove(d);
             probe.UnpatchAll(probe.Id);
             Find.World.info.seedString = prior;
         }
+        c.Event("count-calls", new { countPatch, countCalls, countBefore, countAfter, swallowed, floorThrown });
+        if (controls)
+            c.Event("control-runs", new { ground = controlRuns, dressing = controlDressingRuns });
         c.Event("map-generated", new
         {
             worldSeed = prior, tile, seed, size = new[] { map.Size.x, map.Size.z },
@@ -196,6 +328,11 @@ public class Issue101Fixture : FixtureProvider
         c.Check("stacked colony fixture " + stage, pass);
         c.Event("fixture-validation", new { stage, supported = true, passed = pass, invariants = Contract.Invariants });
     }
+}
+
+// A foreign subclass with no ABBandScatterExtension: floor decoration does not replay it.
+public class ForeignGeysers : GenStep_ScatterGeysers
+{
 }
 
 public static class Issue101
@@ -366,8 +503,48 @@ public sealed class SharedGeysersScenario : Rwtf.Scenario
         }
         finally { Rand.PopState(); }
         c.Check("outside stacked generation the geyser count is vanilla's", patched == expected, new { patched, expected });
+        c.Check("the report has no negative field", total >= 0 && share >= 0 && ground >= 0 && floors >= 0
+            && retry >= 0 && unplaced >= 0, r);
+        c.Check("the count call is intercepted", AccessTools.Property(AccessTools.TypeByName("AsAboveSoBelow.ABSharedGeysers"), "CountIntercepted")?.GetValue(null) is true);
+        c.Check("CalculateFinalCount and its patches ran once for the colony", Issue101Fixture.countCalls == 1,
+            new { Issue101Fixture.countCalls });
+        if (Issue101Fixture.countPatch == "double")
+            c.Check("a doubling count patch applies once: the budget is the doubled count",
+                Issue101Fixture.countAfter == 2 * Issue101Fixture.countBefore && total == Issue101Fixture.countAfter,
+                new { Issue101Fixture.countBefore, Issue101Fixture.countAfter, total });
+        if (Issue101Fixture.countPatch == "negative")
+            c.Check("a negative count patch gives an empty budget and no geysers", total == 0 && share == 0
+                && onGround + offGround == 0, new { Issue101Fixture.countAfter, total, onGround, offGround });
+        var clusterCenter = (IntVec3)AccessTools.Field(typeof(GenStep_ScatterThings), "clusterCenter").GetValue(step);
+        var leftInCluster = (int)AccessTools.Field(typeof(GenStep_ScatterThings), "leftInCluster").GetValue(step);
+        c.Check("the geyser step's cluster state is reset after generation", !clusterCenter.IsValid && leftInCluster == 0,
+            new { clusterCenter = clusterCenter.ToString(), leftInCluster });
+
         string block = Issue101Fixture.block;
         int remaining = total - ground;
+        if (block == "groundfail" || block == "groundthrow")
+            c.Check("a partial ground failure keeps one ground geyser and passes the rest on",
+                share >= 2 && ground == 1 && ground + retry + floors + unplaced == total, r);
+        if (block == "groundthrow")
+            c.Check("the ground step threw once", Issue101Fixture.swallowed == 1, Issue101Fixture.swallowed);
+        if (block == "floorthrow")
+            c.Check("a floor attempt threw", Issue101Fixture.floorThrown);
+        if (block == "floorthrow")
+            c.Check("a throwing floor attempt keeps the accounting", remaining > 0 && ground + retry + floors + unplaced == total, r);
+        if (Issue101Fixture.controlRuns.Count > 0 || Issue101Fixture.controlDressingRuns.Count > 0)
+        {
+            var shares = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABSharedGeysers"), "Shares");
+            c.Check("only the vanilla SteamGeysers step is shared", shares != null && (bool)shares.Invoke(null, new object[] { step })
+                && !(bool)shares.Invoke(null, new object[] { new ForeignGeysers { def = new GenStepDef { defName = "SteamGeysersForeign" } } })
+                && !(bool)shares.Invoke(null, new object[] { new GenStep_ScatterGeysers { def = new GenStepDef { defName = "AncientSteamGeysers" } } }));
+            c.Check("control steps ran on the ground once each",
+                Issue101Fixture.controlRuns.TryGetValue("AB101AncientSteamGeysers", out int a) && a == 1
+                && Issue101Fixture.controlRuns.TryGetValue("AB101ForeignGeysers", out int f) && f == 1,
+                Issue101Fixture.controlRuns);
+            c.Check("control steps were never replayed on floors", Issue101Fixture.controlDressingRuns.Count == 0,
+                Issue101Fixture.controlDressingRuns);
+            c.Check("control steps got no budget", reports.Count == 1, reports.Select(x => x["def"]).ToArray());
+        }
         if (block == "extra")
             c.Check("blocked extra floors: the remainder retries on the ground", floors == 0 && retry > 0 == remaining > 0
                 && retry + unplaced == remaining, r);

@@ -44,8 +44,7 @@ namespace AsAboveSoBelow
             float chamberFreq = Mathf.Clamp(ABMod.Settings?.cavernChamberFreq ?? 0.02f, 0.01f, 0.05f);
             ABLog.Dev("Cave basement (band " + band + "): "
                 + (vanillaCaves ? "vanilla caves" : biome.defName)
-                + ", openness " + openness.ToString("0.00")
-                + ", chambers " + chamberFreq.ToString("0.000") + ".");
+                + ", openness " + openness.ToString("0.00") + ".");
 
             // 2. Worm-carve one connected network inside the BAND. Every worm after the
             // first starts on an already carved cell, so the whole system links up.
@@ -67,9 +66,9 @@ namespace AsAboveSoBelow
                 OpenNative(map, native);
                 carvedList = native;
                 AddSupports(map, carvedList, rocks, rockNoises, gravel);
-                ABLog.Dev("Native cave basement (band " + band + "): " + carvedList.Count + " cells opened.");
                 return;
             }
+            ABLog.Dev("Cave carver (band " + band + "): chambers " + chamberFreq.ToString("0.000") + ".");
 
             void CarveDisc(IntVec3 center, float radius)
             {
@@ -290,7 +289,8 @@ namespace AsAboveSoBelow
         private const int NativeBranchAfterCells = 10;
         private const float DefaultOpenness = 0.3f;
 
-        // A floor may not be opened past this fraction of its interior.
+        // The native target is capped at this fraction of the floor's interior. A dig that
+        // reaches the target can still open more than this.
         private const float MaxOpenFraction = 0.35f;
 
         /// <summary>Cells the native network must reach on this floor. The default openness
@@ -352,7 +352,8 @@ namespace AsAboveSoBelow
                 RestoreVar(MapGenerator.CavesName, hadCaves, oldCaves);
                 ClearCaveScratch();
             }
-            ABLog.Dev("Native cave dig: " + best.Count + " of " + target + " cells after " + tries + " tries.");
+            ABLog.Dev("Native cave dig: largest network " + best.Count + " cells, target " + target + ", "
+                + tries + " tries" + (best.Count < target ? "; using the cave carver instead." : "; opened."));
             if (best.Count < target)
             {
                 return false;

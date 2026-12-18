@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using Verse;
@@ -19,6 +21,11 @@ namespace AsAboveSoBelow
     ///
     /// Every attempt is the native scatterer under a floor scope, so its validators, spacing,
     /// clear-space lump, used-rect reservations and footprint checks all apply.
+    ///
+    /// The count is taken where <c>GenStep_ScatterThings.Generate</c> asks for it, after the
+    /// full virtual call and any mod patches on <c>CalculateFinalCount</c>. A floor attempt
+    /// skips that call and uses its request, so no count patch runs again per floor.
+    /// Only steps that floor decoration replays (<c>ABBandDressing.Eligible</c>) are shared.
     /// </summary>
     internal static class ABSharedGeysers
     {
@@ -89,7 +96,7 @@ namespace AsAboveSoBelow
             forcedCount = 0;
         }
 
-        internal static bool Handles(GenStep step) => step is GenStep_ScatterGeysers;
+        internal static bool Handles(GenStep step) => Shares(step);
 
         /// <summary>True for the original pass of a stacked colony (or its map preview), when
         /// decoration will run on the extra floors.</summary>
@@ -111,32 +118,48 @@ namespace AsAboveSoBelow
             return real;
         }
 
-        private static bool BeforeCount(GenStep_ScatterGeysers step, ref int result)
+        private static readonly Func<GenStep_Scatterer, Map, int> CalculateFinalCount =
+            AccessTools.MethodDelegate<Func<GenStep_Scatterer, Map, int>>(
+                AccessTools.Method(typeof(GenStep_Scatterer), "CalculateFinalCount"), null, true);
+
+        /// <summary>True once the count call in <c>GenStep_ScatterThings.Generate</c> is routed
+        /// through <see cref="Count"/>. Without it no budget is made, so the ground keeps
+        /// vanilla's whole count and the floors place none.</summary>
+        internal static bool CountIntercepted { get; private set; }
+
+        /// <summary>True when this step's count is shared across the colony's floors.</summary>
+        internal static bool Shares(GenStep step) =>
+            step is GenStep_ScatterGeysers && ABBandDressing.Eligible(step.def, step);
+
+        /// <summary>Replaces <c>CalculateFinalCount(map)</c> in <c>GenStep_ScatterThings.Generate</c>.</summary>
+        internal static int Count(GenStep_Scatterer step, Map map)
         {
-            if (forcedStep == null || !ReferenceEquals(step, forcedStep))
+            if (forcedStep != null && ReferenceEquals(step, forcedStep))
             {
-                return true;
+                return forcedCount;
             }
-            result = forcedCount;
-            return false;
+            int result = CalculateFinalCount(step, map);
+            try
+            {
+                if (step is GenStep_ScatterGeysers geysers && Shares(geysers)
+                    && OriginalStackedPass(map, out bool real))
+                {
+                    int total = Math.Max(0, result);
+                    result = GroundShare(total);
+                    if (real)
+                    {
+                        budgets[geysers] = new Budget { total = total, groundShare = result };
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce(ABLog.Tag + " V2: shared geyser count failed; keeping the step's own: " + e, 651120501);
+            }
+            return result;
         }
 
-        private static void AfterCount(GenStep_ScatterGeysers step, Map map, ref int result)
-        {
-            if (forcedStep != null || !OriginalStackedPass(map, out bool real))
-            {
-                return;
-            }
-            int total = Math.Max(0, result);
-            result = GroundShare(total);
-            if (real)
-            {
-                budgets[step] = new Budget { total = total, groundShare = result };
-            }
-        }
-
-        private static void BeforeGenerate(GenStep_ScatterThings step, Map map, GenStepParams parms,
-            out int state)
+        private static void BeforeGenerate(GenStep_ScatterThings step, Map map, out int state)
         {
             state = -1;
             if (step is GenStep_ScatterGeysers && forcedStep == null && map != null
@@ -147,8 +170,9 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void AfterGenerate(GenStep_ScatterThings step, Map map, GenStepParams parms,
-            int state)
+        /// <summary>Records what the ground pass placed and clears the step's per-run state,
+        /// which vanilla leaves set when it stops early or throws.</summary>
+        private static void AfterGenerate(GenStep_ScatterThings step, Map map, GenStepParams parms, int state)
         {
             if (state < 0 || !(step is GenStep_ScatterGeysers geysers)
                 || !budgets.TryGetValue(geysers, out Budget b) || b.groundCounted)
@@ -158,6 +182,14 @@ namespace AsAboveSoBelow
             b.groundPlaced = Math.Max(0, map.listerThings.ThingsOfDef(step.thingDef).Count - state);
             b.groundCounted = true;
             b.parms = parms;
+            ResetStepState(geysers);
+        }
+
+        private static void ResetStepState(GenStep_ScatterThings step)
+        {
+            UsedSpots(step).Clear();
+            ClusterCenter(step) = IntVec3.Invalid;
+            LeftInCluster(step) = 0;
         }
 
         /// <summary>Sets each budget's floor quotas. Called once, before floors are decorated.</summary>
@@ -204,8 +236,8 @@ namespace AsAboveSoBelow
             var geysers = (GenStep_ScatterGeysers)step;
             if (!budgets.TryGetValue(geysers, out Budget b))
             {
-                // No count was rolled on the ground: the map skipped this step, or a subclass
-                // computes its count without vanilla's method. Don't multiply it per floor.
+                // No count was taken on the ground: the map skipped this step, or the count
+                // call was not intercepted. Don't multiply it per floor.
                 ABLog.Dev("Shared geysers: " + (step.def?.defName ?? step.ToString())
                     + " has no colony budget; not placed on floor " + band + ".");
                 return;
@@ -309,11 +341,6 @@ namespace AsAboveSoBelow
             {
                 return Run(step, map, rect, request, parms);
             }
-            catch (Exception e)
-            {
-                ABLog.Dev("Shared geysers: retry on band " + band + " failed (ignored): " + e.Message);
-                return 0;
-            }
             finally
             {
                 Rand.PopState();
@@ -323,17 +350,14 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>Runs the native step for <paramref name="request"/> placements and returns how
-        /// many landed. Spacing starts from the geysers already on this floor. The step's own
-        /// per-run state is restored afterwards.</summary>
+        /// many landed. Spacing starts from the geysers already on this floor. The step's
+        /// per-run state is cleared afterwards, even if it stops early or throws.</summary>
         private static int Run(GenStep_ScatterGeysers step, Map map, CellRect rect, int request,
             GenStepParams parms)
         {
+            ResetStepState(step);
             List<IntVec3> used = UsedSpots(step);
-            var savedSpots = new List<IntVec3>(used);
-            IntVec3 savedCenter = ClusterCenter(step);
-            int savedLeft = LeftInCluster(step);
             List<Thing> existing = map.listerThings.ThingsOfDef(step.thingDef);
-            used.Clear();
             for (int i = 0; i < existing.Count; i++)
             {
                 if (rect.Contains(existing[i].Position))
@@ -349,14 +373,16 @@ namespace AsAboveSoBelow
             {
                 step.Generate(map, parms);
             }
+            catch (Exception e)
+            {
+                // Whatever landed before the throw still counts; the rest carries on.
+                ABLog.Dev("Shared geysers: placement failed (ignored): " + e.Message);
+            }
             finally
             {
                 forcedStep = null;
                 forcedCount = 0;
-                used.Clear();
-                used.AddRange(savedSpots);
-                ClusterCenter(step) = savedCenter;
-                LeftInCluster(step) = savedLeft;
+                ResetStepState(step);
             }
             return Math.Max(0, map.listerThings.ThingsOfDef(step.thingDef).Count - before);
         }
@@ -367,33 +393,49 @@ namespace AsAboveSoBelow
             d[key] = v + value;
         }
 
-        [HarmonyPatch(typeof(GenStep_ScatterGeysers), "CalculateFinalCount")]
-        internal static class Patch_ScatterGeysers_ABSharedCount
+        [HarmonyPatch(typeof(GenStep_ScatterThings), nameof(GenStep_ScatterThings.Generate))]
+        internal static class Patch_ScatterThings_ABSharedGeysers
         {
-            private static bool Prefix(GenStep_ScatterGeysers __instance, ref int __result) =>
-                BeforeCount(__instance, ref __result);
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                MethodInfo target = AccessTools.Method(typeof(GenStep_Scatterer), "CalculateFinalCount");
+                MethodInfo replacement = AccessTools.Method(typeof(ABSharedGeysers), nameof(Count));
+                var codes = new List<CodeInstruction>(instructions);
+                int found = 0;
+                foreach (CodeInstruction code in codes)
+                {
+                    if ((code.opcode == OpCodes.Callvirt || code.opcode == OpCodes.Call)
+                        && code.operand is MethodInfo m && m == target)
+                    {
+                        code.opcode = OpCodes.Call;
+                        code.operand = replacement;
+                        found++;
+                    }
+                }
+                CountIntercepted = found == 1;
+                if (found != 1)
+                {
+                    Log.Warning(ABLog.Tag + " V2: GenStep_ScatterThings.Generate has " + found
+                        + " count calls, expected 1; steam geysers will not be shared across floors.");
+                }
+                return codes;
+            }
 
-            private static void Postfix(GenStep_ScatterGeysers __instance, Map map, ref int __result)
+            private static void Prefix(GenStep_ScatterThings __instance, Map map, out int __state) =>
+                BeforeGenerate(__instance, map, out __state);
+
+            private static void Finalizer(GenStep_ScatterThings __instance, Map map, GenStepParams parms,
+                int __state)
             {
                 try
                 {
-                    AfterCount(__instance, map, ref __result);
+                    AfterGenerate(__instance, map, parms, __state);
                 }
                 catch (Exception e)
                 {
-                    Log.ErrorOnce(ABLog.Tag + " V2: shared geyser count failed; keeping vanilla's: " + e, 651120501);
+                    Log.ErrorOnce(ABLog.Tag + " V2: shared geyser ground count failed: " + e, 651120502);
                 }
             }
-        }
-
-        [HarmonyPatch(typeof(GenStep_ScatterThings), nameof(GenStep_ScatterThings.Generate))]
-        internal static class Patch_ScatterThings_ABSharedGroundCount
-        {
-            private static void Prefix(GenStep_ScatterThings __instance, Map map, GenStepParams parms,
-                out int __state) => BeforeGenerate(__instance, map, parms, out __state);
-
-            private static void Postfix(GenStep_ScatterThings __instance, Map map, GenStepParams parms,
-                int __state) => AfterGenerate(__instance, map, parms, __state);
         }
     }
 }
