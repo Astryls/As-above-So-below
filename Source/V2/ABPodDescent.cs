@@ -302,13 +302,15 @@ namespace AsAboveSoBelow
             }
         }
 
+        // Vanilla checks the roof over the landing cell at 15 ticks. Each floor
+        // above it has one more storey of flight left at the same crossing.
+        private const int LandingRoofTicks = 15;
+        internal static int RoofTicks(int levelsAboveLanding) =>
+            LandingRoofTicks + levelsAboveLanding * ABSkyfallerRelay.PassThroughTicksPerLevel;
+
         [HarmonyPatch(typeof(Skyfaller), "Tick")]
         private static class CrossUpperRoofs
         {
-            // Vanilla checks the landing floor 15 ticks before impact. The relay uses the
-            // same per-storey interval to draw the descent.
-            private const int LandingRoofTicks = 15;
-
             private static bool Prefix(Skyfaller __instance, bool ___hasHitRoof)
             {
                 if (!(__instance is DropPodIncoming pod) || !pod.Spawned || pod.def.skyfaller.reversed)
@@ -335,7 +337,7 @@ namespace AsAboveSoBelow
 
                 CellRect footprint = pod.OccupiedRect();
                 while (flight.nextUpperBand > landing
-                    && ticks <= LandingRoofTicks + (flight.nextUpperBand - landing) * ABSkyfallerRelay.PassThroughTicksPerLevel)
+                    && ticks <= RoofTicks(flight.nextUpperBand - landing))
                 {
                     int roofBand = flight.nextUpperBand;
                     int offset = (roofBand - landing) * bands.Slot;
@@ -398,17 +400,8 @@ namespace AsAboveSoBelow
         [HarmonyPatch(typeof(Skyfaller), "HitRoof")]
         private static class GuardVanillaRoofPunch
         {
-            private static bool Prefix(Skyfaller __instance, ref bool ___hasHitRoof)
-            {
-                if (__instance is DropPodIncoming pod && flights.TryGetValue(pod, out Flight flight)
-                    && !flight.canRoofPunch)
-                {
-                    ___hasHitRoof = true;
-                    return false;
-                }
-                return true;
-            }
-
+            // The flight check already requires an exposed endpoint for a no-punch
+            // pod. Let vanilla handle the final impact, including after a mode change.
             // Vanilla can expand the final hole beyond the pod. Protect any neighboring
             // thick roof, finished floor or occupied rooftop in that expansion.
             private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
