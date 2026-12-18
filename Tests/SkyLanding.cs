@@ -47,6 +47,13 @@ using Verse.AI.Group;
 //                                 searches see no projection; real meteorite and ship chunk incidents, and no fit.
 //   aasb.sky-landing.delivery-callers  Trade, quest reward, hostile and aid centre-drop callers keep their own drop rules;
 //                                 real trade and reward cargo on a disconnected and a connected plateau, scarce and no fit.
+//   aasb.sky-landing.direct-skyfallers  Skyfallers other than pods spawned directly: a covered, basement or open-air cell takes
+//                                 its column's fall end with no neighbour, a blocked column is kept, ground only and gaps
+//                                 keep the older rule. Real crashed ship parts, shuttle arrivals (chosen, explicit, beacon
+//                                 zones with Royalty) and quest skyfallers, with named contents through impact; samples of
+//                                 the ungated cell choices (flying animals, mechanoid signal chunks, large buildings).
+//   aasb.sky-landing.direct-vanilla / direct-legacy  The same backstop on an ordinary map (never moves) and on the legacy
+//                                 four-row gap layout.
 //
 // Map: FloorEdgesFixture, 192 x 192, three floors of 62 rows in 64-row slots. Floor 0 (z 0..61) is the basement, floor 1
 // (z 64..125) the ground floor, floor 2 (z 128..189) the sky. Gaps are rows 62-63, 126-127 and 190-191.
@@ -4495,5 +4502,502 @@ public sealed class SkyfallerSearchScenario : SkyLandingCase
         }
         c.Event("real-ship-chunks", chunkRows);
         c.Check("three real ship chunk drops: every chunk landed on a landing within 5 columns of the first, and a ship chunk is there", chunkOk, chunkRows);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// <summary>The cell each incoming skyfaller was asked to spawn at, before any mod's prefix changed it.</summary>
+public static class DirectAsk
+{
+    public static readonly Dictionary<Thing, IntVec3> Asked = new Dictionary<Thing, IntVec3>();
+
+    public static void Prefix(Thing newThing, IntVec3 loc)
+    {
+        if (newThing is Skyfaller s && s.def.skyfaller != null && !s.def.skyfaller.reversed)
+            Asked[newThing] = loc;
+    }
+}
+
+/// <summary>
+/// #163 phase 2e: the spawn backstop for skyfallers other than pods. Forced direct spawns keep open air and blocked
+/// columns as asked, a surface above stops the fall in the same column, "Ground floor only" drops a higher cell to the
+/// ground floor in its column, a gap is left, and no neighbour is substituted for a cell that is not standable. Real
+/// callers (crashed ship part, shuttle arrival chosen and explicit, quest skyfaller spawn, Royalty landing beacons) are
+/// observed from the cell they asked for to the cell they spawned at and through impact with named contents. Callers
+/// that choose cells without the gates (beacon zones, the flying-animal cell, the mechanoid signal chunk cell, the large
+/// building cell finder) are sampled to show which of them can ask for a covered cell.
+/// </summary>
+public sealed class SkyLandingDirectScenario : SkyLandingCase
+{
+    public override string Id => "aasb.sky-landing.direct-skyfallers";
+    public override string Intent => "Non-pod skyfallers spawned directly: only a cell the fall cannot stop at changes, to its column's fall end; real callers keep theirs";
+
+    private Harmony ask;
+    private readonly List<(string name, Skyfaller s, List<Thing> contents, Func<IntVec3, bool> placeOk)> tracked =
+        new List<(string, Skyfaller, List<Thing>, Func<IntVec3, bool>)>();
+    private readonly List<(string name, int from, int to)> realGroups = new List<(string, int, int)>();
+    private readonly List<Thing> cleanup = new List<Thing>();
+    private readonly List<object> forcedRows = new List<object>();
+    private bool forcedOk = true;
+
+    public override string[] RequiredDefs =>
+        new[] { "AB2_LadderUp", "Granite", "Wall", "Door", "Steel", "PowerConduit", "Silver", "Shuttle", "ShipChunk" };
+
+    public override void Setup(Context c)
+    {
+        DirectAsk.Asked.Clear();
+        ask = new Harmony("aasb.test.sky-landing.direct-ask");
+        ask.Patch(AccessTools.Method(typeof(GenSpawn), nameof(GenSpawn.Spawn), new[]
+            {
+                typeof(Thing), typeof(IntVec3), typeof(Map), typeof(Rot4), typeof(WipeMode), typeof(bool), typeof(bool)
+            }),
+            prefix: new HarmonyMethod(typeof(DirectAsk), nameof(DirectAsk.Prefix)) { priority = Priority.First });
+        base.Setup(c);
+    }
+
+    public override void Teardown(Context c)
+    {
+        ask?.UnpatchAll(ask.Id);
+        DirectAsk.Asked.Clear();
+        base.Teardown(c);
+    }
+
+    private IntVec3 Asked(Thing s) => DirectAsk.Asked.TryGetValue(s, out var a) ? a : IntVec3.Invalid;
+
+    private static Thing Named(ThingDef def, int count = 1)
+    {
+        var t = ThingMaker.MakeThing(def, def.MadeFromStuff ? GenStuff.DefaultStuffFor(def) : null);
+        t.stackCount = count;
+        return t;
+    }
+
+    private string Foot(Skyfaller s, IntVec3 at)
+    {
+        var bands = SL.Bands(Map);
+        Rot4 rot = ABSkyTrace.EffectiveRotation(s, s.Rotation);
+        var rect = GenAdj.OccupiedRect(at, rot, s.def.size);
+        return rot.ToStringHuman() + " " + rect + (ABSkyLanding.FootprintIsLanding(Map, bands, rect) ? " landing" : " not-landing");
+    }
+
+    /// <summary>Spawn a skyfaller directly, as a dev tool or another mod would, and check where it went.</summary>
+    private Skyfaller Force(string mode, string name, ThingDef def, Thing content, IntVec3 at, Func<IntVec3, bool> ok,
+        string want, bool land)
+    {
+        var s = SkyfallerMaker.MakeSkyfaller(def, content);
+        bool landingAsked = SL.Landing(Map, at);
+        string column = ABSkyTrace.Column(Map, SL.Bands(Map), at, true).ToString();
+        GenSpawn.Spawn(s, at, Map);
+        IntVec3 got = s.Position;
+        bool good = s.Spawned && Asked(s) == at && ok(got);
+        forcedOk &= good;
+        forcedRows.Add(new { mode, name, def = def.defName, asked = at.ToString(), askedWhere = SL.Where(Map, at), landingAsked, column,
+            got = got.ToString(), where = SL.Where(Map, got), moved = got != at, foot = Foot(s, got), want, ok = good });
+        if (land)
+            tracked.Add((mode + " " + name, s, new List<Thing> { content }, x => !SL.Bands(Map).InGutter(x)));
+        else
+            s.Destroy(DestroyMode.Vanish);
+        return s;
+    }
+
+    private bool Fire(string defName)
+    {
+        var def = DefDatabase<IncidentDef>.GetNamed(defName);
+        bool ok = def.Worker.TryExecute(new IncidentParms { target = Map, forced = true, points = 300f });
+        Ctx.Event("incident", new { defName, ok });
+        return ok;
+    }
+
+    private void Real(string name, Action act)
+    {
+        int from = Rec.Spawns.Count;
+        try
+        {
+            act();
+        }
+        catch (Exception e)
+        {
+            Ctx.Event("real-caller-threw", new { name, e = e.ToString() });
+            Ctx.Check(name + ": the caller ran", false, e.Message);
+        }
+        realGroups.Add((name, from, Rec.Spawns.Count));
+    }
+
+    private TransportShip Shuttle(string name, IntVec3 cell, out List<Thing> contents)
+    {
+        var passenger = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            forceGenerateNewPawn: true, canGeneratePawnRelations: false));
+        passenger.relations?.ClearAllRelations();
+        Track(passenger);
+        Find.WorldPawns.PassToWorld(passenger);
+        var silver = Named(ThingDefOf.Silver, 77);
+        contents = new List<Thing> { passenger, silver };
+        var ship = TransportShipMaker.MakeTransportShip(TransportShipDefOf.Ship_Shuttle, contents, ThingMaker.MakeThing(ThingDefOf.Shuttle));
+        Ctx.Event("shuttle-made", new { name, passenger = passenger.ThingID, world = passenger.IsWorldPawn(), silver = silver.ThingID });
+        ship.ArriveAt(cell, Map.Parent);
+        return ship;
+    }
+
+    private List<Thing> Beacons(IntVec3 corner, int span)
+    {
+        var made = new List<Thing>();
+        foreach (var off in new[] { IntVec3.Zero, new IntVec3(span, 0, 0), new IntVec3(0, 0, span), new IntVec3(span, 0, span) })
+        {
+            IntVec3 at = corner + off;
+            FloorEdgesFixture.Clear(Map, at);
+            var b = ThingMaker.MakeThing(ThingDefOf.ShipLandingBeacon);
+            b.SetFaction(Faction.OfPlayer);
+            GenSpawn.Spawn(b, at, Map);
+            var power = b.TryGetComp<CompPowerTrader>();
+            if (power != null)
+                power.PowerOn = true;
+            made.Add(b);
+        }
+        foreach (var b in made)
+            b.TryGetComp<CompShipLandingBeacon>()?.EstablishConnections();
+        return made;
+    }
+
+    private SL.Places Sample(int n, Func<IntVec3> one, out int covered, out int openAir)
+    {
+        var t = new SL.Places();
+        covered = 0;
+        openAir = 0;
+        var bands = SL.Bands(Map);
+        for (int i = 0; i < n; i++)
+        {
+            IntVec3 x = one();
+            t.Add(Map, x);
+            if (!x.IsValid)
+                continue;
+            var r = ABSkyTrace.Column(Map, bands, x, true);
+            if (r.Lands && r.Band > bands.BandOf(x))
+                covered++;
+            if (x.GetTerrain(Map).defName == "AB_OpenAir")
+                openAir++;
+        }
+        return t;
+    }
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            Colonist(SL.ColonistAt);
+            var bands = SL.Bands(Map);
+            var chunk = ThingDefOf.ShipChunkIncoming;
+            IntVec3 Col(IntVec3 at) => ABSkyTrace.Column(Map, bands, at, true).Cell;
+
+            // All floors, forced direct spawns.
+            string m = "all-floors";
+            Force(m, "open air", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(100, 0, 160), x => x == new IntVec3(100, 0, 96), "ground below, same column", true);
+            Force(m, "under the plateau", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(45, 0, 95), x => x == new IntVec3(45, 0, 159), "plateau above", true);
+            IntVec3 basement = new IntVec3(150, 0, 30);
+            IntVec3 basementEnd = Col(basement);
+            Force(m, "basement room", chunk, Named(ThingDefOf.ShipChunk), basement, x => x == basementEnd && SL.BandOf(Map, x) == 1, "column end " + basementEnd, true);
+            Force(m, "inside rock under the mountaintop", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(160, 0, 108), x => x == new IntVec3(160, 0, 172), "mountaintop above", false);
+            Force(m, "basement under the room wall (blocked column)", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(122, 0, 21), x => x == new IntVec3(122, 0, 21), "kept", false);
+            Force(m, "room wall (blocked column)", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(122, 0, 85), x => x == new IntVec3(122, 0, 85), "kept", false);
+            Force(m, "bare wall top (blocked)", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(122, 0, 150), x => x == new IntVec3(122, 0, 150), "kept", false);
+            Force(m, "gap", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(100, 0, 126), x => !bands.InGutter(x) && SL.Landing(Map, x), "out of the gap", false);
+            Force(m, "control: plateau", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(30, 0, 170), x => x == new IntVec3(30, 0, 170), "kept", false);
+            Force(m, "control: open ground", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(90, 0, 96), x => x == new IntVec3(90, 0, 96), "kept", false);
+            Force(m, "control: punchable room roof", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(128, 0, 86), x => x == new IntVec3(128, 0, 86), "kept", false);
+            bool shuttles = ThingDefOf.ShuttleIncoming != null && TransportShipDefOf.Ship_Shuttle != null;
+            c.Event("shuttles", shuttles);
+            if (shuttles)
+            {
+                var eastShuttle = Named(ThingDefOf.Shuttle);
+                eastShuttle.Rotation = Rot4.East;
+                Force(m, "east shuttle under the plateau", ThingDefOf.ShuttleIncoming, eastShuttle, new IntVec3(60, 0, 95), x => x == new IntVec3(60, 0, 159), "plateau above, same column", true);
+                var eastShuttle2 = Named(ThingDefOf.Shuttle);
+                eastShuttle2.Rotation = Rot4.East;
+                Force(m, "east shuttle on open air past the plateau", ThingDefOf.ShuttleIncoming, eastShuttle2, new IntVec3(100, 0, 170), x => x == new IntVec3(100, 0, 106), "ground below, same column", true);
+            }
+
+            // A rock chunk lying on the plateau: the fall under it ends on the chunk's cell, which is not standable.
+            GenSpawn.Spawn(ThingMaker.MakeThing(c.Def<ThingDef>("ChunkGranite")), new IntVec3(40, 0, 165), Map);
+            c.Event("chunk-on-plateau", new { standable = new IntVec3(40, 0, 165).Standable(Map) });
+            Force(m, "under a rock chunk on the plateau (end not standable)", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(40, 0, 101),
+                x => x == new IntVec3(40, 0, 165) && !x.Standable(Map), "the chunk's cell, no neighbour", true);
+
+            // Ground floor only, forced direct spawns: the older rule (column, then a standable neighbour) is kept.
+            RF.SetMode("GroundFloorOnly");
+            m = "ground-only";
+            Force(m, "plateau", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(30, 0, 170), x => x == new IntVec3(30, 0, 106), "ground below", false);
+            Force(m, "mountaintop over rock", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(160, 0, 172), x => SL.BandOf(Map, x) == 1 && x.Standable(Map) && x != new IntVec3(160, 0, 108), "a standable ground cell near the rock below (unchanged)", true);
+            Force(m, "open air", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(100, 0, 160), x => x == new IntVec3(100, 0, 96), "ground below", false);
+            Force(m, "basement room", chunk, Named(ThingDefOf.ShipChunk), basement, x => x == new IntVec3(150, 0, 94), "ground above", false);
+            Force(m, "ground under the plateau", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(45, 0, 95), x => x == new IntVec3(45, 0, 95), "kept", false);
+            Force(m, "gap", chunk, Named(ThingDefOf.ShipChunk), new IntVec3(100, 0, 126), x => !bands.InGutter(x) && SL.BandOf(Map, x) == 1, "out of the gap", false);
+            RF.SetMode("AllFloors");
+            c.Event("forced", forcedRows);
+            c.Check("forced non-pod skyfallers: blocked columns kept; a surface above or open air takes the column's fall end with no neighbour; ground only and a gap keep the older rule",
+                forcedOk, forcedRows);
+
+            // Real callers, all floors.
+            bool mechs = Faction.OfMechanoids != null;
+            c.Event("mechanoid-faction", mechs);
+            for (int i = 0; i < 2; i++)
+            {
+                Real("crashed ship part (defoliator) " + i, () => Fire("DefoliatorShipPartCrash"));
+                Real("crashed ship part (psychic) " + i, () => Fire("PsychicEmanatorShipPartCrash"));
+            }
+            for (int i = 0; i < 2 && shuttles; i++)
+            {
+                List<Thing> contents = null;
+                Real("shuttle arrival, chosen cell " + i, () => Shuttle("chosen " + i, IntVec3.Invalid, out contents));
+                TrackLast(contents);
+            }
+            if (shuttles)
+            {
+                List<Thing> contents = null;
+                Real("shuttle arrival, explicit plateau cell", () => Shuttle("explicit plateau", new IntVec3(60, 0, 170), out contents));
+                TrackLast(contents);
+                Real("shuttle arrival, explicit cell under the plateau", () => Shuttle("explicit under", new IntVec3(32, 0, 85), out contents));
+                TrackLast(contents);
+                Real("shuttle arrival, explicit open-air cell", () => Shuttle("explicit open air", new IntVec3(100, 0, 150), out contents));
+                TrackLast(contents);
+            }
+            foreach (var (name, safe, zone) in new[] { ("quest skyfaller, safe spot", true, false), ("quest skyfaller, random drop spot", false, false),
+                ("quest skyfaller, landing zone first", false, true) })
+            {
+                var content = Named(ThingDefOf.ShipChunk);
+                var part = new QuestPart_SpawnThing
+                {
+                    thing = SkyfallerMaker.MakeSkyfaller(ThingDefOf.ShipChunkIncoming, content),
+                    mapParent = Map.Parent,
+                    inSignal = "aasb.direct-skyfallers.spawn",
+                    lookForSafeSpot = safe,
+                    tryLandInShipLandingZone = zone,
+                };
+                part.quest = new Quest { root = new QuestScriptDef() };
+                Real(name, () => part.Notify_QuestSignalReceived(new Signal(part.inSignal)));
+                TrackLast(new List<Thing> { content });
+            }
+
+            // Cell choices made without the gates: which of them ask for a covered cell or open air.
+            var choices = new List<object>();
+            var flyer = Sample(400, () => CellFinderLoose.TryGetRandomCellWith(x => x.Walkable(Map) && !x.Fogged(Map) && !x.Roofed(Map)
+                && x.GetEdifice(Map) == null && Map.reachability.CanReachMapEdge(x, TraverseParms.For(TraverseMode.ByPawn, Danger.Some)),
+                Map, 1000, out IntVec3 r) ? r : IntVec3.Invalid, out int flyerCovered, out int flyerAir);
+            choices.Add(new { caller = "WildAnimalSpawner fly-in cell", covered = flyerCovered, openAir = flyerAir, t = flyer.Report() });
+            var canLand = AccessTools.Method(typeof(QuestNode_Root_MechanoidSignal), "CanLandHere");
+            var node = new QuestNode_Root_MechanoidSignal();
+            var spots = new List<IntVec3>();
+            var signal = Sample(300, () => CellFinder.RandomClosewalkCellNear(new IntVec3(75, 0, 95), Map, 15,
+                x => (bool)canLand.Invoke(node, new object[] { x, Map, false, spots })), out int signalCovered, out int signalAir);
+            choices.Add(new { caller = "mechanoid signal chunk cell (closewalk near a ground root by the plateau)", covered = signalCovered, openAir = signalAir, t = signal.Report() });
+            var parms = QuestNode_Root_UnnaturalDarkness.NoctolithSpawnParms.ForThing(ThingDefOf.ShipChunk);
+            parms.overrideSize = new IntVec2(3, 3);
+            var large = Sample(200, () => LargeBuildingCellFinder.TryFindCell(out IntVec3 r2, Map, parms) ? r2 : IntVec3.Invalid,
+                out int largeCovered, out int largeAir);
+            choices.Add(new { caller = "LargeBuildingCellFinder (noctolith parms, 3x3)", covered = largeCovered, openAir = largeAir, t = large.Report() });
+            c.Event("ungated-choices", choices);
+            c.Check("no ungated caller asks for open air", flyerAir == 0 && signalAir == 0 && largeAir == 0, choices);
+
+            // Royalty landing beacons: vanilla's zone search does not consult the gates.
+            c.Event("royalty", ModsConfig.RoyaltyActive);
+            if (ModsConfig.RoyaltyActive)
+            {
+                var under = Beacons(new IntVec3(25, 0, 75), 10);
+                bool zone = DropCellFinder.TryFindShipLandingArea(Map, out IntVec3 zc, out Thing blocking);
+                c.Event("beacon-zone-under-plateau", new { zone, centre = zc.ToString(), where = SL.Where(Map, zc), blocking = blocking?.ToString() });
+                List<Thing> contents = null;
+                Real("shuttle arrival, beacon zone under the plateau", () => Shuttle("beacon under", IntVec3.Invalid, out contents));
+                TrackLast(contents);
+                under.ForEach(b => b.Destroy());
+                beaconUnder = zc;
+            }
+        });
+        UntilLanded("every skyfaller lands", 4000);
+        Do(() =>
+        {
+            if (!ModsConfig.RoyaltyActive)
+                return;
+            // Ground floor only: a beacon zone on the plateau.
+            RF.SetMode("GroundFloorOnly");
+            var top = Beacons(new IntVec3(22, 0, 160), 10);
+            bool zone = DropCellFinder.TryFindShipLandingArea(Map, out IntVec3 zc, out Thing blocking);
+            Ctx.Event("beacon-zone-plateau-ground-only", new { zone, centre = zc.ToString(), where = SL.Where(Map, zc), blocking = blocking?.ToString() });
+            beaconTop = zc;
+            List<Thing> contents = null;
+            Real("ground only: shuttle arrival, beacon zone on the plateau", () => Shuttle("beacon plateau ground-only", IntVec3.Invalid, out contents));
+            TrackLast(contents);
+            RF.SetMode("AllFloors");
+            top.ForEach(b => b.Destroy());
+        });
+        UntilLanded("the beacon shuttle lands", 3000);
+        Hold(120);
+    }
+
+    private IntVec3 beaconUnder = IntVec3.Invalid, beaconTop = IntVec3.Invalid;
+
+    private void TrackLast(List<Thing> contents)
+    {
+        var g = realGroups[realGroups.Count - 1];
+        var s = Rec.Spawns.Skip(g.from).Take(g.to - g.from).Select(x => x.thing).FirstOrDefault(x => x != null && !(x is DropPodIncoming));
+        if (s != null && contents != null)
+            tracked.Add((g.name, s, contents, x => !SL.Bands(Map).InGutter(x)));
+    }
+
+    protected override void Verify(Context c)
+    {
+        var bands = SL.Bands(Map);
+        var rows = new List<object>();
+        bool realOk = true;
+        foreach (var g in realGroups)
+        {
+            var spawns = Rec.Spawns.Skip(g.from).Take(g.to - g.from).Where(x => !(x.thing is DropPodIncoming)).ToList();
+            bool explicitCovered = g.name.Contains("explicit cell under") || g.name.Contains("explicit open-air")
+                || g.name.Contains("beacon zone under") || g.name.Contains("beacon zone on the plateau");
+            bool groundOnly = g.name.StartsWith("ground only");
+            if (spawns.Count == 0)
+            {
+                realOk = false;
+                rows.Add(new { g.name, spawned = 0 });
+                continue;
+            }
+            foreach (var s in spawns)
+            {
+                IntVec3 asked = Asked(s.thing);
+                bool moved = asked != s.cell;
+                bool landing = Rec.LandingAtSpawn[s.thing];
+                if (groundOnly)
+                    RF.SetMode("GroundFloorOnly");
+                string foot = Foot(s.thing, s.cell);
+                IntVec3 end = asked.IsValid ? ABSkyTrace.Column(Map, bands, asked, true).Cell : IntVec3.Invalid;
+                RF.SetMode("AllFloors");
+                bool ok;
+                if (explicitCovered)
+                    ok = moved && landing && s.cell == end;
+                else
+                    ok = !moved && landing && foot.EndsWith(" landing");
+                realOk &= ok;
+                rows.Add(new { g.name, s.def, asked = asked.ToString(), askedWhere = SL.Where(Map, asked), cell = s.cell.ToString(),
+                    where = SL.Where(Map, s.cell), columnEnd = end.ToString(), moved, landing, foot, ok });
+            }
+        }
+        c.Event("real-callers", rows);
+        c.Check("real callers: gated cells are kept (landing, whole footprint); an explicit cell on open air or covered, or a beacon cell, takes its column's fall end",
+            realOk && realGroups.Count >= (ThingDefOf.ShuttleIncoming != null ? 14 : 7), rows);
+
+        var own = new List<object>();
+        bool ownOk = true;
+        foreach (var t in tracked)
+        {
+            foreach (var x in t.contents)
+            {
+                bool alive = !x.Destroyed;
+                bool onMap = x.MapHeld == Map;
+                IntVec3 at = x.PositionHeld;
+                bool world = x is Pawn p && p.IsWorldPawn();
+                string holder = x.ParentHolder?.ToString();
+                bool ok = alive && onMap && !world && t.placeOk(at) && !t.s.Spawned;
+                ownOk &= ok;
+                own.Add(new { t.name, thing = x.ThingID, alive, onMap, world, at = at.ToString(), where = SL.Where(Map, at), holder,
+                    skyfallerGone = !t.s.Spawned, ok });
+            }
+        }
+        c.Event("contents", own);
+        c.Check("named contents (passengers, silver, ship chunks, shuttles) survive spawn and impact on the map, out of the world and out of a gap",
+            ownOk && own.Count > 0, own);
+        if (ModsConfig.RoyaltyActive)
+            c.Check("beacon zones were found (under the plateau with all floors, on the plateau with ground only)",
+                SL.Where(Map, beaconUnder) == "under-plateau" && SL.Where(Map, beaconTop) == "plateau",
+                new { under = beaconUnder.ToString(), top = beaconTop.ToString() });
+    }
+}
+
+/// <summary>Controls for the non-pod spawn backstop on an ordinary map and on the legacy four-row gap layout.</summary>
+public abstract class SkyLandingDirectControl : SkyLandingCase
+{
+    protected readonly List<object> Rows = new List<object>();
+    protected bool AllOk = true;
+
+    protected void Spawn(string name, IntVec3 at, Func<IntVec3, bool> ok, string want)
+    {
+        var s = SkyfallerMaker.MakeSkyfaller(ThingDefOf.ShipChunkIncoming, ThingMaker.MakeThing(ThingDefOf.ShipChunk));
+        GenSpawn.Spawn(s, at, Map);
+        IntVec3 got = s.Position;
+        bool good = s.Spawned && ok(got);
+        AllOk &= good;
+        Rows.Add(new { name, asked = at.ToString(), got = got.ToString(), moved = got != at, want, ok = good });
+        s.Destroy(DestroyMode.Vanish);
+    }
+
+    protected override void Verify(Context c)
+    {
+    }
+}
+
+public sealed class SkyLandingDirectVanillaControl : SkyLandingDirectControl
+{
+    public override string Id => "aasb.sky-landing.direct-vanilla";
+    public override string Intent => "Control on an ordinary map: the spawn backstop never moves a skyfaller";
+    public override FixtureProvider Fixture => new VanillaEdgesFixture();
+    public override string[] RequiredDefs => new[] { "Steel" };
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            var bands = ABBands.CompOf(Map);
+            c.Event("banded", bands != null && bands.Banded);
+            IntVec3 rock = Map.AllCells.FirstOrDefault(x => x.GetEdifice(Map)?.def.building?.isNaturalRock == true);
+            IntVec3 open = Map.AllCells.FirstOrDefault(x => x.Standable(Map) && !x.Roofed(Map) && !x.OnEdge(Map));
+            foreach (string mode in new[] { "AllFloors", "GroundFloorOnly" })
+            {
+                RF.SetMode(mode);
+                foreach (var (name, at) in new[] { ("open ground", open), ("natural rock", rock), ("map corner", new IntVec3(0, 0, 0)),
+                    ("top rows", new IntVec3(10, 0, Map.Size.z - 2)) })
+                    if (at.IsValid)
+                        Spawn(mode + " " + name, at, x => x == at, "kept");
+            }
+            RF.SetMode("AllFloors");
+            c.Event("forced", Rows);
+            c.Check("ordinary map: forced skyfallers stay where asked in both modes", AllOk && Rows.Count >= 6 && (bands == null || !bands.Banded), Rows);
+        });
+    }
+}
+
+public sealed class SkyLandingDirectLegacyControl : SkyLandingDirectControl
+{
+    public override string Id => "aasb.sky-landing.direct-legacy";
+    public override string Intent => "Legacy four-row gaps: the spawn backstop moves a skyfaller out of every gap row and to its column's fall end";
+    public override FixtureProvider Fixture => new FloorEdgesFixture(3, 60);
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            var bands = SL.Bands(Map);
+            c.Event("layout", new { bands.GutterRows, bands.bandHeight, slot = bands.Slot });
+            for (int z = 120; z < 128; z++)
+            {
+                var at = new IntVec3(100, 0, z);
+                bool gap = bands.InGutter(at);
+                if (gap)
+                    Spawn("gap row " + z, at, x => !bands.InGutter(x) && SL.Landing(Map, x), "out of the gap");
+            }
+            for (int z = 184; z < 192; z++)
+            {
+                var at = new IntVec3(100, 0, z);
+                if (bands.InGutter(at))
+                    Spawn("top gap row " + z, at, x => !bands.InGutter(x) && x.InBounds(Map), "out of the gap");
+            }
+            IntVec3 air = new IntVec3(100, 0, 160);
+            IntVec3 airEnd = ABSkyTrace.Column(Map, bands, air, true).Cell;
+            Spawn("open air", air, x => x == airEnd && SL.BandOf(Map, x) == 1, "column end " + airEnd);
+            Spawn("under the plateau", new IntVec3(45, 0, 95), x => x == new IntVec3(45, 0, 159), "plateau above");
+            Spawn("plateau", new IntVec3(30, 0, 170), x => x == new IntVec3(30, 0, 170), "kept");
+            c.Event("forced", Rows);
+            c.Check("legacy gaps: no skyfaller is left in a gap row; open air and covered cells take their column's fall end",
+                AllOk && bands.GutterRows == 4 && Rows.Count(r => r.ToString().Contains("gap row")) >= 4, Rows);
+        });
     }
 }

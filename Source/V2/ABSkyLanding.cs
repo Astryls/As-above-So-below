@@ -29,12 +29,12 @@ namespace AsAboveSoBelow
     /// (`CanPhysicallyDropInto`, `SkyfallerCanLandAt`, `ShuttleCanLandHere`); a re-base moves a
     /// requested cell to its column's landing (`TryFindDropSpotNear`); `RandomDropSpot`, the quest
     /// reward and quest drop-spot searches and `TryFindSkyfallerCell` keep their own rules but draw
-    /// landed columns; a spawn-time backstop moves an incoming skyfaller that skipped them. The trade
-    /// spot prefers a landing the colony can reach, near its column and then anywhere, and keeps
-    /// vanilla's spot when there is none. Quest rewards keep vanilla's reachable-first search with its
-    /// unreachable fallback, and the quest drop spot its hard reach rule. The close raid centre search
-    /// keeps vanilla's anchors and rounds and lands each candidate's column; a mech cluster lands
-    /// whole on one floor.
+    /// landed columns; a spawn-time backstop moves an incoming skyfaller whose fall cannot stop at
+    /// its cell. The trade spot prefers a landing the colony can reach, near its column and then
+    /// anywhere, and keeps vanilla's spot when there is none. Quest rewards keep vanilla's
+    /// reachable-first search with its unreachable fallback, and the quest drop spot its hard reach
+    /// rule. The close raid centre search keeps vanilla's anchors and rounds and lands each
+    /// candidate's column; a mech cluster lands whole on one floor.
     /// </summary>
     public static class ABSkyLanding
     {
@@ -500,11 +500,10 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// The backstop's test: true when an incoming skyfaller at <paramref name="c"/> could
-        /// not have fallen there. That is a cell in the basement or a gap, on open air, under a
-        /// surface that stops drops, or (with sky floors off) on any floor but the
-        /// ground. A cell with open sky above is kept even where the gates would not have chosen
-        /// it, such as a ship landing beacon zone on a bare rooftop.
+        /// The backstop's test for pods, and for every skyfaller with "Ground floor only": true
+        /// when an incoming skyfaller at <paramref name="c"/> could not have fallen there. That is
+        /// a cell in the basement or a gap, on open air, under a surface that stops drops, or
+        /// (with sky floors off) on any floor but the ground.
         /// </summary>
         public static bool CannotFallTo(Map map, ABBandMap bands, IntVec3 c)
         {
@@ -536,8 +535,8 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>The landing in this cell's column, or a standable landing near it on the
-        /// same floor, or a standable ground-floor cell near the column. Used by the backstop,
-        /// whose callers did not check the cell.</summary>
+        /// same floor, or a standable ground-floor cell near the column. Used by the backstop for
+        /// pods, with "Ground floor only", and for a skyfaller spawned in a gap.</summary>
         public static IntVec3 ResolveStandable(Map map, ABBandMap bands, IntVec3 c)
         {
             IntVec3 r = Resolve(map, bands, c);
@@ -557,6 +556,41 @@ namespace AsAboveSoBelow
                 return ground;
             }
             return r;
+        }
+
+        /// <summary>
+        /// Where an incoming skyfaller other than a pod, spawned at <paramref name="c"/> with sky
+        /// floors on, lands: the end of the fall in its column when the fall cannot stop at
+        /// <paramref name="c"/>, otherwise <paramref name="c"/>. A surface above stops the fall
+        /// higher (this covers the basement) and open air does not stop it. A gap cell is moved
+        /// out of the gap. A blocked column has no end, so its cell is kept, and no neighbouring
+        /// cell is substituted for an end that is not standable.
+        /// </summary>
+        public static IntVec3 FallEnd(Map map, ABBandMap bands, IntVec3 c)
+        {
+            if (!c.InBounds(map))
+            {
+                return c;
+            }
+            if (bands.InGutter(c))
+            {
+                return ResolveStandable(map, bands, c);
+            }
+            ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, true);
+            if (!r.Lands)
+            {
+                return c;
+            }
+            int band = bands.BandOf(c);
+            if (r.Band > band)
+            {
+                return r.Cell;
+            }
+            if (band > bands.surfaceBand && map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
+            {
+                return r.Cell;
+            }
+            return c;
         }
     }
 
@@ -1009,11 +1043,14 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// R3, the backstop: an incoming skyfaller spawned where nothing could have fallen (the
-    /// basement, a gap, open air, under a floor that stops drops) is moved to the landing in
-    /// its column, or a standable landing near it. Catches unchecked fallbacks, quest and dev
-    /// spawns, flying animals and mods that spawn vanilla skyfallers. Leaving skyfallers,
-    /// loads and generation are left alone.
+    /// R3, the backstop. With sky floors on, an incoming skyfaller other than a pod is moved only
+    /// where its fall cannot stop at the cell (`FallEnd`), to the end of the fall in the same
+    /// column: the surface above, the floor below open air, or out of a gap. A blocked column is
+    /// kept as asked. Vanilla callers that pick cells without the gates rely on this: ship landing
+    /// beacon zones, flying animals, quest cells from walkable or buildable searches. Left on open
+    /// air, vanilla cannot place the contents. With "Ground floor only", and for pods, the older
+    /// rule applies (`CannotFallTo`, `ResolveStandable`); with sky floors on, ABPodDescent places
+    /// pods. Leaving skyfallers, gravship landings, loads and generation are left alone.
     /// </summary>
     [HarmonyPatch(typeof(GenSpawn), nameof(GenSpawn.Spawn), new Type[]
     {
@@ -1035,13 +1072,32 @@ namespace AsAboveSoBelow
                     return;
                 }
                 ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map)
-                    || (newThing is DropPodIncoming && ABPodDescent.BandsWithSky(map) != null)
-                    || !ABSkyLanding.CannotFallTo(map, bands, loc))
+                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map))
                 {
                     return;
                 }
-                IntVec3 moved = ABSkyLanding.ResolveStandable(map, bands, loc);
+                IntVec3 moved;
+                bool pod = newThing is DropPodIncoming;
+                if (pod && ABPodDescent.BandsWithSky(map) != null)
+                {
+                    return;
+                }
+                if (pod || !ABSkyLanding.SkyFloorsLand(map))
+                {
+                    if (!ABSkyLanding.CannotFallTo(map, bands, loc))
+                    {
+                        return;
+                    }
+                    moved = ABSkyLanding.ResolveStandable(map, bands, loc);
+                }
+                else
+                {
+                    moved = ABSkyLanding.FallEnd(map, bands, loc);
+                    if (moved == loc)
+                    {
+                        return;
+                    }
+                }
                 ABLog.Dev("Incoming " + newThing.def.defName + " moved to a landing: " + loc + " -> " + moved + ".");
                 loc = moved;
             }
