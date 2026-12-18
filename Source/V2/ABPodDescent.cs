@@ -49,14 +49,14 @@ namespace AsAboveSoBelow
         private static bool HasLandingSurface(Map map, ABBandMap bands, IntVec3 c)
         {
             return c.InBounds(map) && !bands.InGutter(c) && bands.BandOf(c) >= bands.surfaceBand
-                && c.GetTerrain(map) != ABDefOf.AB_OpenAir;
+                && c.GetTerrain(map) != ABDefOf.AB_OpenAir && c.GetTerrain(map) != ABDefOf.AB_WallTop;
         }
 
         private static bool CanCrossRoofLayer(Map map, ABBandMap bands, IntVec3 c, bool canRoofPunch) =>
             ABSkyTrace.Crosses(map, bands, c, canRoofPunch);
 
         private static bool LandingFits(Map map, ABBandMap bands, IntVec3 center, Rot4 rot, IntVec2 size,
-            bool canRoofPunch, bool crossedLandingRoof = false)
+            bool canRoofPunch, bool crossedLandingRoof = false, bool choosingSite = false)
         {
             if (!center.IsValid)
             {
@@ -65,13 +65,14 @@ namespace AsAboveSoBelow
             int band = bands.BandOf(center);
             foreach (IntVec3 c in GenAdj.OccupiedRect(center, rot, size))
             {
-                if (bands.BandOf(c) != band || !HasLandingSurface(map, bands, c) || !c.Standable(map))
+                if (bands.BandOf(c) != band || !HasLandingSurface(map, bands, c))
                 {
                     return false;
                 }
-                TerrainDef terrain = c.GetTerrain(map);
                 bool blocked = crossedLandingRoof ? c.Roofed(map) : !CanCrossRoofLayer(map, bands, c, canRoofPunch);
-                if (blocked || terrain.IsWater || terrain.exposesToVacuum)
+                // Vanilla may deliberately choose water or a walkable obstacle.
+                // Apply the stricter preference only when choosing a new site.
+                if (blocked || (choosingSite && (!c.Standable(map) || c.GetTerrain(map).IsWater || c.GetTerrain(map).exposesToVacuum)))
                 {
                     return false;
                 }
@@ -81,19 +82,19 @@ namespace AsAboveSoBelow
 
         internal static bool CanLandAt(Map map, ABBandMap bands, IntVec3 cell, Rot4 rotation, IntVec2 size, bool canRoofPunch)
         {
-            return LandingFits(map, bands, cell, rotation, size, canRoofPunch)
+            return LandingFits(map, bands, cell, rotation, size, canRoofPunch, choosingSite: true)
                 && Resolve(map, bands, cell, rotation, size, canRoofPunch) == cell;
         }
 
         private static IntVec3 FindOpenLanding(Map map, ABBandMap bands, IntVec3 near, Rot4 rot, IntVec2 size)
         {
             bool allowFogged = near.Fogged(map);
-            bool IsOpen(IntVec3 c) => LandingFits(map, bands, c, rot, size, false)
-                && (allowFogged || !c.Fogged(map)) && Resolve(map, bands, c, rot, size, false) == c;
+            bool IsOpen(IntVec3 c) => CanLandAt(map, bands, c, rot, size, false)
+                && (allowFogged || !c.Fogged(map));
 
             // Try the surface in this column, then exposed land nearby on each floor.
             IntVec3 exposed = Resolve(map, bands, near, rot, size, false);
-            if (IsOpen(exposed))
+            if (LandingFits(map, bands, exposed, rot, size, false) && (allowFogged || !exposed.Fogged(map)))
             {
                 return exposed;
             }
@@ -267,7 +268,7 @@ namespace AsAboveSoBelow
                 flight.canRoofPunch = pod.def.skyfaller.hitRoof && !ForbidsRoofPunch(pod);
                 flight.nextUpperBand = bands.bandCount - 1;
                 IntVec3 resolved = Resolve(map, bands, loc, landingRotation, pod.def.size, flight.canRoofPunch);
-                if (!LandingFits(map, bands, resolved, landingRotation, pod.def.size, flight.canRoofPunch))
+                if (!resolved.IsValid)
                 {
                     resolved = FindOpenLanding(map, bands, loc, landingRotation, pod.def.size);
                 }

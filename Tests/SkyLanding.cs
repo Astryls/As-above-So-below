@@ -4581,7 +4581,7 @@ public static class ArriveWatch
 /// (ShipJob_Arrive: chosen, explicit plateau, covered, open air, Royalty beacon zones) take their column's fall end
 /// before the passengers leave the world, and are followed through impact with a named passenger and silver. Projected
 /// shuttle footprints at the plateau's cliff edges (north and east rotations), a blocked corner and a beacon zone across
-/// the plateau's edge are recorded. Crashed ship parts and quest skyfallers keep their gated cells. Callers that choose
+/// the plateau's edge must fit before transfer. Crashed ship parts and quest skyfallers keep their gated cells. Callers that choose
 /// cells without the gates (the flying-animal cell, the mechanoid signal chunk cell, the large building cell finder) are
 /// sampled for covered cells and open air.
 /// </summary>
@@ -4820,6 +4820,31 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
             c.Check("forced non-pod skyfallers: open air and blocked columns kept exactly; a surface above takes the column's fall end with no neighbour; ground only and a gap keep the older rule",
                 forcedOk, forcedRows);
 
+            // Create the zones before any random incident or chosen shuttle can obstruct them.
+            c.Event("royalty", ModsConfig.RoyaltyActive);
+            if (ModsConfig.RoyaltyActive)
+            {
+                var under = Beacons(new IntVec3(25, 0, 75), 10);
+                bool zone = DropCellFinder.TryFindShipLandingArea(Map, out IntVec3 zc, out Thing blocking);
+                c.Event("beacon-zone-under-plateau", new { zone, centre = zc.ToString(), where = SL.Where(Map, zc), blocking = blocking?.ToString() });
+                List<Thing> contents = null;
+                Real("shuttle arrival, beacon zone under the plateau", () => Shuttle("beacon under", IntVec3.Invalid, out contents));
+                TrackLast(contents);
+                under.ForEach(b => b.Destroy());
+                beaconUnder = zc;
+
+                // A beacon zone across the plateau's east edge: part of it is under the plateau, part has open sky.
+                var across = Beacons(new IntVec3(64, 0, 75), 12);
+                bool zone2 = DropCellFinder.TryFindShipLandingArea(Map, out IntVec3 zc2, out Thing blocking2);
+                c.Event("beacon-zone-across-the-edge", new { zone = zone2, centre = zc2.ToString(), where = SL.Where(Map, zc2), blocking = blocking2?.ToString() });
+                c.Check("the unobstructed beacon zone straddles the cliff", zone2 && zc2 == new IntVec3(70, 0, 81), zc2.ToString());
+                const string acrossName = "footprint: shuttle arrival, beacon zone across the plateau's east edge";
+                footprintRows.Add(acrossName);
+                Real(acrossName, () => Shuttle("beacon across", IntVec3.Invalid, out contents));
+                TrackLast(contents);
+                across.ForEach(b => b.Destroy());
+            }
+
             // Real callers, all floors.
             bool mechs = Faction.OfMechanoids != null;
             c.Event("mechanoid-faction", mechs);
@@ -4905,28 +4930,6 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
             c.Check("no ungated caller asks for open air", flyerAir == 0 && signalAir == 0 && largeAir == 0, choices);
 
             // Royalty landing beacons: vanilla's zone search does not consult the gates.
-            c.Event("royalty", ModsConfig.RoyaltyActive);
-            if (ModsConfig.RoyaltyActive)
-            {
-                var under = Beacons(new IntVec3(25, 0, 75), 10);
-                bool zone = DropCellFinder.TryFindShipLandingArea(Map, out IntVec3 zc, out Thing blocking);
-                c.Event("beacon-zone-under-plateau", new { zone, centre = zc.ToString(), where = SL.Where(Map, zc), blocking = blocking?.ToString() });
-                List<Thing> contents = null;
-                Real("shuttle arrival, beacon zone under the plateau", () => Shuttle("beacon under", IntVec3.Invalid, out contents));
-                TrackLast(contents);
-                under.ForEach(b => b.Destroy());
-                beaconUnder = zc;
-
-                // A beacon zone across the plateau's east edge: part of it is under the plateau, part has open sky.
-                var across = Beacons(new IntVec3(64, 0, 75), 12);
-                bool zone2 = DropCellFinder.TryFindShipLandingArea(Map, out IntVec3 zc2, out Thing blocking2);
-                c.Event("beacon-zone-across-the-edge", new { zone = zone2, centre = zc2.ToString(), where = SL.Where(Map, zc2), blocking = blocking2?.ToString() });
-                const string acrossName = "footprint: shuttle arrival, beacon zone across the plateau's east edge";
-                footprintRows.Add(acrossName);
-                Real(acrossName, () => Shuttle("beacon across", IntVec3.Invalid, out contents));
-                TrackLast(contents);
-                across.ForEach(b => b.Destroy());
-            }
         });
         UntilLanded("every skyfaller lands", 4000);
         Do(() =>
@@ -4991,8 +4994,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 object arrival = null;
                 if (arrivals.TryGetValue(g.name, out var job) && !groundOnly)
                 {
-                    // A shuttle arrival's cell is settled before its passengers leave the world: the spawn is asked for
-                    // the fall end of the cell the arrival started with or vanilla chose, and nothing moves it after.
+                    // A split footprint needs a nearby coherent site before passenger transfer.
                     ok = false;
                     if (ArriveWatch.Jobs.TryGetValue(job, out var j))
                     {
@@ -5000,8 +5002,10 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                         IntVec3 reqEnd = requested.IsValid ? ABSkyTrace.Column(Map, bands, requested, true).Cell : IntVec3.Invalid;
                         bool reqLanding = requested.IsValid && SL.Landing(Map, requested);
                         IntVec3 want = reqLanding ? requested : reqEnd;
-                        ok = requested.IsValid && j.atTransfer == want && !moved && s.cell == want && landing
-                            && (explicitCovered ? !reqLanding : footprint ? s.cell == reqEnd : reqLanding && foot.EndsWith(" landing"));
+                        bool anchor = footprint
+                            ? s.cell != reqEnd && s.cell.InHorDistOf(reqEnd, 13f) && SL.Plateau.Contains(s.cell)
+                            : s.cell == want && (explicitCovered ? !reqLanding : reqLanding);
+                        ok = requested.IsValid && j.atTransfer == s.cell && !moved && landing && anchor && foot.EndsWith(" landing");
                         arrival = new { start = j.start.ToString(), chosen = j.chosen.ToString(), requestedWhere = SL.Where(Map, requested),
                             requestedLanding = reqLanding, requestedEnd = reqEnd.ToString(), atTransfer = j.atTransfer.ToString() };
                     }
@@ -5017,7 +5021,7 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
         }
         c.Event("real-callers", rows);
         c.Event("footprints", rows.Where(r => r.ToString().Contains("footprint = True")).ToList());
-        c.Check("real callers: gated cells are kept (landing, whole footprint); a shuttle arrival's covered, open-air or beacon cell takes its column's fall end before its passengers leave the world; projected footprints keep the anchor at the column end",
+        c.Check("real callers: gated cells are kept (landing, whole footprint); a shuttle arrival's covered, open-air or beacon cell takes its column's fall end before its passengers leave the world; split footprints fit on the plateau before transfer",
             realOk && realGroups.Count >= (ThingDefOf.ShuttleIncoming == null ? 7 : ModsConfig.RoyaltyActive ? 19 : 16), rows);
 
         var own = new List<object>();
@@ -5036,6 +5040,11 @@ public sealed class SkyLandingDirectScenario : SkyLandingCase
                 string rect = null, rectWhere = null;
                 if (x.Spawned && x.def.size != IntVec2.One)
                 {
+                    if (footprintRows.Contains(t.name))
+                    {
+                        ok &= x.OccupiedRect().Cells.All(cell => SL.Plateau.Contains(cell) && SL.Landing(Map, cell));
+                        ownOk &= ok;
+                    }
                     rect = x.OccupiedRect().ToString();
                     rectWhere = string.Join(",", x.OccupiedRect().Cells.Select(cell => SL.Where(Map, cell)).Distinct());
                 }
@@ -5672,5 +5681,80 @@ public sealed class SkyLandingPodPermissionVanillaControl : PodPermissionCase
         foreach (var name in new[] { "vanilla trade pod", "vanilla group no-punch first search", "vanilla direct nested in trade" })
             CheckRow(name, "vanilla breaks the thin roof; the pod has no flight state",
                 r => ((IEnumerable<object>)r.Result.GetType().GetProperty("pods").GetValue(r.Result)).All(p => p.ToString().Contains("carried = none")));
+    }
+}
+
+/// <summary>Force only the branch and random draw. Vanilla checks fallback eligibility and flies the pods.</summary>
+public sealed class SkyLandingPodPlacement : SkyLandingCase
+{
+    public override string Id => "aasb.sky-landing.pod-placement";
+    public override string Intent => "Vanilla's relaxed pod choices survive spawn and impact on physically valid surfaces";
+    public override string[] RequiredDefs => base.RequiredDefs.Concat(new[] { "Sandbags" }).ToArray();
+    private readonly List<(IntVec3 aim, Skyfaller pod, Thing cargo, int amount)> drops =
+        new List<(IntVec3, Skyfaller, Thing, int)>();
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            var water = new IntVec3(88, 0, 95);
+            var bags = new IntVec3(105, 0, 95);
+            var direct = new IntVec3(88, 0, 115);
+            foreach (var cell in new[] { water, bags, direct })
+                FloorEdgesFixture.Clear(Map, cell);
+            Map.terrainGrid.SetTerrain(water, c.Def<TerrainDef>("WaterShallow"));
+            Map.terrainGrid.SetTerrain(direct, c.Def<TerrainDef>("WaterShallow"));
+            RF.Spawn(c, "Sandbags", bags);
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            c.Check("water and sandbags are walkable and the sandbags are not standable",
+                water.GetTerrain(Map).IsWater && water.Walkable(Map) && bags.Walkable(Map) && !bags.Standable(Map));
+
+            var hooks = PodPerm.Patch("aasb.test.placement");
+            try
+            {
+                foreach (var aim in new[] { water, bags, direct })
+                {
+                    PodPerm.Reset();
+                    int amount = 31 + drops.Count;
+                    var cargo = PodPerm.Steel(amount);
+                    int start = Rec.Spawns.Count;
+                    if (aim == direct)
+                    {
+                        var info = new ActiveTransporterInfo();
+                        info.innerContainer.TryAdd(cargo);
+                        DropPodUtility.MakeDropPodAt(aim, Map, info);
+                    }
+                    else
+                    {
+                        PodPerm.Finds = new Queue<(bool, IntVec3)>(new[] { (false, IntVec3.Invalid) });
+                        PodPerm.Fallback = aim;
+                        DropPodUtility.DropThingsNear(aim, Map, new[] { cargo }, canRoofPunch: true);
+                        c.Check("vanilla accepted the relaxed fallback at " + aim,
+                            PodPerm.FindCalls.Count == 1 && PodPerm.FallbackAccepted.SequenceEqual(new[] { true }));
+                    }
+                    var spawn = Rec.Spawns.Skip(start).Single();
+                    c.Check("pod spawned at the caller's cell " + aim, spawn.cell == aim, spawn.cell.ToString());
+                    drops.Add((aim, spawn.thing, cargo, amount));
+                }
+            }
+            finally
+            {
+                hooks.UnpatchAll(hooks.Id);
+                PodPerm.Reset();
+            }
+        });
+        UntilLanded("the three pods land");
+        Until("the marked stacks leave their pods", () => drops.All(d => d.cargo.Spawned), 1500);
+    }
+
+    protected override void Verify(Context c)
+    {
+        foreach (var d in drops)
+            c.Check("pod impacted at " + d.aim + " and released its original stack nearby",
+                d.pod.Position == d.aim && d.cargo.Map == Map && d.cargo.stackCount == d.amount
+                && d.cargo.Position.InHorDistOf(d.aim, 13f),
+                new { impact = d.pod.Position.ToString(), d.cargo.ThingID, cell = d.cargo.Position.ToString(), d.cargo.stackCount });
     }
 }
