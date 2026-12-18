@@ -42,6 +42,9 @@ using Verse.AI.Group;
 //                                 vanilla's rules there (#163).
 //   aasb.sky-landing.vanilla      Control on an ordinary map: every patched finder gives the same results for a fixed
 //                                 seed with and without the arrival patches.
+//   aasb.sky-landing.skyfaller-search  TryFindSkyfallerCell keeps vanilla's near and not-edge searches on landed columns
+//                                 (local radius, exhaustive pass, validator, out values, other mods' patches); nested
+//                                 searches see no projection; real meteorite and ship chunk incidents, and no fit.
 //   aasb.sky-landing.delivery-callers  Trade, quest reward, hostile and aid centre-drop callers keep their own drop rules;
 //                                 real trade and reward cargo on a disconnected and a connected plateau, scarce and no fit.
 //
@@ -3152,5 +3155,574 @@ public sealed class SkyLandingDeliveryCallersScenario : SkyLandingCase
         var gold = Stacks(ThingDefOf.Gold, GoldFogged);
         c.Check("fully fogged: the reward signal spawns no pod and no gold, as in vanilla",
             foggedEnd == foggedFrom && gold.Count == 0, new { pods = foggedEnd - foggedFrom, gold = gold.Count });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// #163 phase 2c: the skyfaller cell search.
+
+/// <summary>
+/// `CellFinderLoose.TryFindSkyfallerCell` on the banded layout. Vanilla's near search (20 draws, then every cell of the
+/// square) and not-edge search (1000 draws) are kept, measured in columns within a floor, and vanilla's validator sees
+/// the landing each column ends on. Checks: nested searches see no projection, the returned cell is the one the
+/// validator accepted, vanilla's vetoes still apply, local radius bounds, a radius as wide as the map still finds a
+/// single legal cell, no-fit failures keep vanilla's out values, ground-only matches the unpatched search, other mods'
+/// patches on the search and on `RandomCellWith` still run, and real meteorite and ship chunk incidents.
+/// </summary>
+public sealed class SkyfallerSearchScenario : SkyLandingCase
+{
+    public override string Id => "aasb.sky-landing.skyfaller-search";
+    public override string Intent =>
+        "The skyfaller cell search keeps vanilla's near and not-edge searches, validator and failures on landed columns measured within a floor";
+
+    private const string Patch = "Patch_CellFinderLoose_ABSkyfallerCell";
+    private static readonly MethodInfo MeteorFind = AccessTools.Method(typeof(IncidentWorker_MeteoriteImpact), "TryFindCell");
+    private static readonly MethodInfo Search = AccessTools.Method(typeof(CellFinderLoose), nameof(CellFinderLoose.TryFindSkyfallerCell));
+    private static readonly MethodInfo RandomCellWith = AccessTools.Method(typeof(CellFinderLoose), nameof(CellFinderLoose.RandomCellWith));
+
+    private static readonly IntVec3 PlateauEdge = new IntVec3(69, 0, 150);
+    private static readonly IntVec3 UnderPlateau = new IntVec3(45, 0, 94);
+    private static readonly IntVec3 OpenGround = new IntVec3(110, 0, 95);
+    private static readonly CellRect Cluttered = CellRect.FromLimits(30, 150, 37, 157);
+
+    private static int randomCellWithCalls;
+    private static Predicate<IntVec3> thirdPartyVeto;
+    private static bool thirdPartyFail;
+
+    public static void CountRandomCellWith() => randomCellWithCalls++;
+
+    public static void ThirdPartyPrefix(ref Predicate<IntVec3> extraValidator)
+    {
+        if (thirdPartyVeto == null)
+            return;
+        var inner = extraValidator;
+        var veto = thirdPartyVeto;
+        extraValidator = x => veto(x) && (inner == null || inner(x));
+    }
+
+    public static void ThirdPartyPostfix(ref bool __result)
+    {
+        if (thirdPartyFail)
+            __result = false;
+    }
+
+    private int meteorFrom, chunkFrom, realEnd;
+    private readonly Dictionary<Skyfaller, int> rockBefore = new Dictionary<Skyfaller, int>();
+
+    private int Mineables(IntVec3 at) =>
+        GenRadial.RadialCellsAround(at, 4.9f, true).Count(x => x.InBounds(Map) && x.GetEdifice(Map)?.def.mineable == true);
+    private readonly List<(int from, int to)> chunkGroups = new List<(int, int)>();
+
+    private static T Seeded<T>(int seed, Func<T> f)
+    {
+        Rand.PushState(seed);
+        try
+        {
+            return f();
+        }
+        finally
+        {
+            Rand.PopState();
+        }
+    }
+
+    private bool Chunk(IntVec3 near, int dist, out IntVec3 r, Predicate<IntVec3> extra = null) =>
+        CellFinderLoose.TryFindSkyfallerCell(ThingDefOf.ShipChunkIncoming, Map, ThingDefOf.ShipChunk.terrainAffordanceNeeded, out r, 10,
+            near, dist, true, false, false, false, true, false, extra);
+
+    private bool NotEdge(out IntVec3 r, Predicate<IntVec3> extra = null, bool roofed = true) =>
+        CellFinderLoose.TryFindSkyfallerCell(ThingDefOf.ShipChunkIncoming, Map, ThingDefOf.ShipChunk.terrainAffordanceNeeded, out r, 10,
+            default, -1, roofed, false, false, false, true, false, extra);
+
+    private IntVec3 Meteor()
+    {
+        var args = new object[] { null, Map };
+        return (bool)MeteorFind.Invoke(null, args) ? (IntVec3)args[0] : IntVec3.Invalid;
+    }
+
+    private int LocalDist(IntVec3 a, IntVec3 b)
+    {
+        var bands = SL.Bands(Map);
+        return Math.Max(Math.Abs(a.x - b.x), Math.Abs(ABSkyTrace.LocalZ(bands, a) - ABSkyTrace.LocalZ(bands, b)));
+    }
+
+    private bool FootprintLanding(IntVec3 x, ThingDef sf) =>
+        ABSkyLanding.FootprintIsLanding(Map, SL.Bands(Map), GenAdj.OccupiedRect(x, Rot4.North, sf.size));
+
+    /// <summary>Why vanilla's validator (without the colonist and reach rules) would refuse <paramref name="x"/>, or null.</summary>
+    private string Illegal(IntVec3 x, ThingDef sf, TerrainAffordanceDef affordance, bool roofed = true)
+    {
+        if (!x.IsValid)
+            return "invalid";
+        if (!FootprintLanding(x, sf))
+            return "not-a-landing";
+        foreach (var c in GenAdj.OccupiedRect(x, Rot4.North, sf.size))
+        {
+            if (!c.InBounds(Map) || c.Fogged(Map) || !c.Standable(Map))
+                return "fogged-or-unstandable";
+            if (!c.GetAffordances(Map).Contains(affordance))
+                return "affordance";
+            var roof = c.GetRoof(Map);
+            if (roof != null && (roof.isThickRoof || !roofed))
+                return "roof";
+            if (c.GetFirstItem(Map) != null)
+                return "item";
+            if (c.GetFirstBuilding(Map) != null)
+                return "building";
+            if (c.GetFirstSkyfaller(Map) != null)
+                return "skyfaller";
+        }
+        return x.DistanceToEdge(Map) < 10 ? "edge" : null;
+    }
+
+    /// <summary>Remove this mod's patches on the skyfaller search, run <paramref name="f"/>, put them back.</summary>
+    private T WithoutOurSearchPatch<T>(Func<T> f, out int removedCount)
+    {
+        var info = Harmony.GetPatchInfo(Search);
+        var removed = new List<(Patch patch, string kind)>();
+        if (info != null)
+        {
+            removed.AddRange(info.Prefixes.Where(p => p.PatchMethod.DeclaringType.Name == Patch).Select(p => (p, "prefix")));
+            removed.AddRange(info.Postfixes.Where(p => p.PatchMethod.DeclaringType.Name == Patch).Select(p => (p, "postfix")));
+            removed.AddRange(info.Transpilers.Where(p => p.PatchMethod.DeclaringType.Name == Patch).Select(p => (p, "transpiler")));
+            removed.AddRange(info.Finalizers.Where(p => p.PatchMethod.DeclaringType.Name == Patch).Select(p => (p, "finalizer")));
+        }
+        removedCount = removed.Count;
+        foreach (var r in removed)
+            new Harmony(r.patch.owner).Unpatch(Search, r.patch.PatchMethod);
+        try
+        {
+            return f();
+        }
+        finally
+        {
+            foreach (var r in removed)
+            {
+                var hm = new HarmonyMethod(r.patch.PatchMethod, r.patch.priority, r.patch.before, r.patch.after);
+                var h = new Harmony(r.patch.owner);
+                switch (r.kind)
+                {
+                    case "prefix": h.Patch(Search, prefix: hm); break;
+                    case "postfix": h.Patch(Search, postfix: hm); break;
+                    case "transpiler": h.Patch(Search, transpiler: hm); break;
+                    default: h.Patch(Search, finalizer: hm); break;
+                }
+            }
+        }
+    }
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            Colonist(SL.ColonistAt);
+            var info = Harmony.GetPatchInfo(Search);
+            c.Event("search-patches", new
+            {
+                prefixes = info?.Prefixes.Select(p => p.owner + ":" + p.PatchMethod.DeclaringType.Name).ToArray(),
+                transpilers = info?.Transpilers.Select(p => p.owner + ":" + p.PatchMethod.DeclaringType.Name).ToArray(),
+                finalizers = info?.Finalizers.Select(p => p.owner + ":" + p.PatchMethod.DeclaringType.Name).ToArray(),
+            });
+            var chunk = ThingDefOf.ShipChunkIncoming;
+            var affordance = ThingDefOf.ShipChunk.terrainAffordanceNeeded;
+            var bands = SL.Bands(Map);
+
+            // 1. Nested searches: a random not-edge cell drawn inside the caller's validator is the same cell the same
+            // seed gives outside any search.
+            var expected = Enumerable.Range(0, 200).Select(k => Seeded(9000 + k, () => CellFinder.RandomNotEdgeCell(10, Map))).ToArray();
+            var nestRows = new List<object>();
+            bool nestOk = true;
+            foreach (var (name, run) in new (string, Func<Predicate<IntVec3>, (bool, IntVec3)>)[]
+            {
+                ("not-edge", v => (NotEdge(out IntVec3 r, v), r)),
+                ("near 5", v => (Chunk(OpenGround, 5, out IntVec3 r, v), r)),
+                ("near 999999", v => (Chunk(Map.Center, 999999, out IntVec3 r, v), r)),
+            })
+            {
+                int n = 0, diff = 0, asked = 0, notLanding = 0, nearEdge = 0;
+                Predicate<IntVec3> nest = x =>
+                {
+                    asked++;
+                    if (!FootprintLanding(x, chunk))
+                        notLanding++;
+                    if (x.DistanceToEdge(Map) < 10)
+                        nearEdge++;
+                    if (n < expected.Length)
+                    {
+                        int k = n++;
+                        if (Seeded(9000 + k, () => CellFinder.RandomNotEdgeCell(10, Map)) != expected[k])
+                            diff++;
+                    }
+                    return false;
+                };
+                var sw = Stopwatch.StartNew();
+                var (found, r) = Seeded(4242, () => run(nest));
+                double ms = sw.Elapsed.TotalMilliseconds;
+                IntVec3 wantOut = name == "not-edge" ? IntVec3.Invalid : name == "near 5" ? OpenGround : Map.Center;
+                bool after = Enumerable.Range(0, 20).All(k => Seeded(9000 + k, () => CellFinder.RandomNotEdgeCell(10, Map)) == expected[k]);
+                bool ok = n > 0 && diff == 0 && after && notLanding == 0 && nearEdge == 0 && !found;
+                nestOk &= ok;
+                nestRows.Add(new { name, asked, compared = n, diff, after, notLanding, nearEdge, found, @out = r.ToString(),
+                    wantOut = wantOut.ToString(), outOk = r == wantOut, ms, ok });
+            }
+            c.Event("nested", nestRows);
+            c.Check("a random not-edge cell drawn inside the caller's validator matches the same seed outside the search; the validator only sees landings away from the floor's edge; refusing all fails",
+                nestOk, nestRows);
+            c.Check("a refused search keeps vanilla's out value: Invalid for the not-edge search, the requested centre for a near search (999999 included)",
+                nestRows.All(o => (bool)o.GetType().GetProperty("outOk").GetValue(o)), nestRows);
+
+            // 2. The returned cell is the cell the caller's validator accepted, and every cell it was shown is a landing.
+            var acceptRows = new List<object>();
+            bool acceptOk = true;
+            foreach (var (name, run) in new (string, Func<Predicate<IntVec3>, (bool, IntVec3)>)[]
+            {
+                ("not-edge", v => (NotEdge(out IntVec3 r, v), r)),
+                ("near 5 at the plateau edge", v => (Chunk(PlateauEdge, 5, out IntVec3 r, v), r)),
+                ("near 999999", v => (Chunk(Map.Center, 999999, out IntVec3 r, v), r)),
+            })
+            {
+                int same = 0, found = 0, notLanding = 0, illegal = 0;
+                for (int s = 0; s < 200; s++)
+                {
+                    IntVec3 last = IntVec3.Invalid;
+                    Predicate<IntVec3> pick = x =>
+                    {
+                        if (!FootprintLanding(x, chunk))
+                            notLanding++;
+                        bool ok = (x.x * 7 + x.z * 13) % 5 == 0;
+                        if (ok)
+                            last = x;
+                        return ok;
+                    };
+                    var (f, r) = Seeded(5000 + s, () => run(pick));
+                    if (!f)
+                        continue;
+                    found++;
+                    if (r == last)
+                        same++;
+                    if (Illegal(r, chunk, affordance) != null)
+                        illegal++;
+                }
+                bool good = found > 0 && same == found && notLanding == 0 && illegal == 0;
+                acceptOk &= good;
+                acceptRows.Add(new { name, found, same, notLanding, illegal, good });
+            }
+            c.Event("accepted-is-returned", acceptRows);
+            c.Check("the returned cell is the landing the caller's validator accepted, and the validator only sees landings", acceptOk, acceptRows);
+
+            // 3. Vanilla's own vetoes: items, buildings and the floor's edge. The caller accepts only a cluttered patch
+            // of the plateau with one free strip, or only cells near the floor's edge.
+            var steel = c.Def<ThingDef>("Steel");
+            var placed = new List<Thing>();
+            foreach (var cell in Cluttered)
+            {
+                if (cell.x <= 32)
+                {
+                    var t = ThingMaker.MakeThing(steel);
+                    t.stackCount = 5;
+                    placed.Add(GenSpawn.Spawn(t, cell, Map));
+                }
+                else if (cell.x <= 34)
+                    placed.Add(RF.Spawn(c, "Wall", cell));
+            }
+            var clutterRows = new List<object>();
+            int clutterBad = 0, clutterFound = 0;
+            foreach (var (name, run) in new (string, Func<Predicate<IntVec3>, (bool, IntVec3)>)[]
+            {
+                ("near 999999", v => (Chunk(Map.Center, 999999, out IntVec3 r, v), r)),
+                ("near 192 (map width)", v => (Chunk(Map.Center, Map.Size.x, out IntVec3 r, v), r)),
+                ("near 5", v => (Chunk(new IntVec3(34, 0, 153), 5, out IntVec3 r, v), r)),
+            })
+            {
+                var cells = new Dictionary<string, int>();
+                for (int s = 0; s < 20; s++)
+                {
+                    var (f, r) = Seeded(6000 + s, () => run(x => Cluttered.Contains(x)));
+                    if (!f)
+                        continue;
+                    clutterFound++;
+                    string why = Illegal(r, chunk, affordance);
+                    if (why != null)
+                        clutterBad++;
+                    string key = r + " " + (why ?? "legal");
+                    cells.TryGetValue(key, out int k);
+                    cells[key] = k + 1;
+                }
+                clutterRows.Add(new { name, cells });
+            }
+            c.Event("cluttered", clutterRows);
+            c.Check("only the free strip of a cluttered patch is chosen: items, buildings and their footprints are refused", clutterFound > 0 && clutterBad == 0,
+                new { clutterFound, clutterBad, clutterRows });
+            foreach (var t in placed)
+                if (!t.Destroyed)
+                    t.Destroy();
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+
+            Predicate<IntVec3> nearFloorEdge = x => ABSkyTrace.LocalZ(bands, x) < 10 || x.x < 10 || x.x >= Map.Size.x - 10;
+            var (edgeNear, edgeNearOut) = Seeded(6100, () => (Chunk(Map.Center, 999999, out IntVec3 r, nearFloorEdge), r));
+            var (edgeNotEdge, edgeNotEdgeOut) = Seeded(6101, () => (NotEdge(out IntVec3 r, nearFloorEdge), r));
+            c.Event("edge-only", new { edgeNear, edgeNearOut = edgeNearOut.ToString(), edgeNotEdge, edgeNotEdgeOut = edgeNotEdgeOut.ToString() });
+            c.Check("a caller that accepts only cells near a floor's edge gets no cell (vanilla's edge distance, measured within the floor)",
+                !edgeNear && !edgeNotEdge && edgeNearOut == Map.Center && !edgeNotEdgeOut.IsValid,
+                new { edgeNear, edgeNearOut = edgeNearOut.ToString(), edgeNotEdge, edgeNotEdgeOut = edgeNotEdgeOut.ToString() });
+
+            // Orbital debris refuses roofed cells: never a roofed result.
+            int roofed = 0, debris = 0;
+            for (int s = 0; s < 300; s++)
+            {
+                var (f, r) = Seeded(6200 + s, () => (NotEdge(out IntVec3 x, null, false), x));
+                if (!f)
+                    continue;
+                debris++;
+                if (Illegal(r, chunk, affordance, false) != null)
+                    roofed++;
+            }
+            c.Check("a search that refuses roofed cells never returns one (" + debris + " results)", debris > 0 && roofed == 0, new { debris, roofed });
+
+            // 4. Near searches measure the radius in columns within a floor; each column lands where it lands.
+            var nearRows = new List<object>();
+            var nearWhere = new Dictionary<string, Dictionary<string, int>>();
+            foreach (var (name, anchor) in new[] { ("plateau edge", PlateauEdge), ("under the plateau", UnderPlateau), ("open ground", OpenGround) })
+            {
+                var by = new Dictionary<string, int>();
+                int found = 0, far = 0, illegal = 0;
+                for (int s = 0; s < 300; s++)
+                {
+                    var (f, r) = Seeded(7000 + s, () => (Chunk(anchor, 5, out IntVec3 x), x));
+                    if (!f)
+                        continue;
+                    found++;
+                    if (LocalDist(r, anchor) > 5)
+                        far++;
+                    if (Illegal(r, chunk, affordance) != null)
+                        illegal++;
+                    string w = SL.Where(Map, r);
+                    by.TryGetValue(w, out int k);
+                    by[w] = k + 1;
+                }
+                nearWhere[name] = by;
+                nearRows.Add(new { name, anchor = anchor.ToString(), found, far, illegal, by });
+            }
+            c.Event("near-local", nearRows);
+            int F(string n, string w) => nearWhere[n].TryGetValue(w, out int v) ? v : 0;
+            c.Check("near searches stay within 5 columns of the anchor within a floor, legal",
+                nearRows.All(o => (int)o.GetType().GetProperty("far").GetValue(o) == 0 && (int)o.GetType().GetProperty("illegal").GetValue(o) == 0
+                    && (int)o.GetType().GetProperty("found").GetValue(o) > 0), nearRows);
+            c.Check("each column lands individually: near the plateau's edge some cells land on the plateau and some on the ground beside it; under the plateau they land on it",
+                F("plateau edge", "plateau") > 0 && F("plateau edge", "ground") > 0
+                && F("under the plateau", "plateau") == nearWhere["under the plateau"].Values.Sum()
+                && F("open ground", "ground") == nearWhere["open ground"].Values.Sum(), nearWhere);
+
+            // 5. A near search as wide as the map keeps vanilla's exhaustive second pass: a single legal cell is found.
+            var singleRows = new List<object>();
+            bool singleOk = true;
+            // A legal ground landing: the first answer of a near search on open ground.
+            IntVec3 groundTarget = Seeded(7999, () => Chunk(OpenGround, 5, out IntVec3 g) ? g : IntVec3.Invalid);
+            foreach (int dist in new[] { Map.Size.x, 999999 })
+            {
+                foreach (var (name, target, want) in new[]
+                {
+                    ("plateau", new IntVec3(45, 0, 160), true), ("ground", groundTarget, true),
+                    ("under the plateau", new IntVec3(45, 0, 100), false),
+                })
+                {
+                    int hits = 0, outRoot = 0;
+                    var sw = Stopwatch.StartNew();
+                    for (int s = 0; s < 20; s++)
+                    {
+                        var (f, r) = Seeded(8000 + s, () => (Chunk(Map.Center, dist, out IntVec3 x, x2 => x2 == target), x));
+                        if (f && r == target)
+                            hits++;
+                        if (!f && r == Map.Center)
+                            outRoot++;
+                    }
+                    bool ok = want ? hits == 20 : hits == 0 && outRoot == 20;
+                    singleOk &= ok;
+                    singleRows.Add(new { dist, name, target = target.ToString(), why = Illegal(target, chunk, affordance), hits, outRoot, msPer = sw.Elapsed.TotalMilliseconds / 20, ok });
+                }
+            }
+            c.Event("single-cell", singleRows);
+            c.Check("a near search as wide as the map (192 and 999999) finds a lone legal landing every time and never a covered cell",
+                singleOk, singleRows);
+
+            // 6. Ground floor only: identical to the unpatched search for the same seed (near 5 and not-edge).
+            RF.SetMode("GroundFloorOnly");
+            Func<string> sample = () =>
+            {
+                var sb = new StringBuilder();
+                for (int s = 0; s < 200; s++)
+                {
+                    sb.Append(Seeded(9500 + s, () => Chunk(OpenGround, 5, out IntVec3 r) ? r : IntVec3.Invalid));
+                    sb.Append(Seeded(9700 + s, () => NotEdge(out IntVec3 r) ? r : IntVec3.Invalid));
+                    sb.Append(Seeded(9900 + s, Meteor));
+                    sb.Append(Seeded(10100 + s, () => NotEdge(out IntVec3 r, null, false) ? r : IntVec3.Invalid));
+                }
+                return sb.ToString();
+            };
+            string withPatch = sample();
+            string withoutPatch = WithoutOurSearchPatch(sample, out int removedCount);
+            var groundOnly = new SL.Places();
+            for (int s = 0; s < 300; s++)
+                groundOnly.Add(Map, Seeded(10300 + s, () => Chunk(Map.Center, 999999, out IntVec3 r) ? r : IntVec3.Invalid));
+            c.Event("ground-only-parity", new { removedCount, with = RF.Hash(withPatch), without = RF.Hash(withoutPatch), length = withPatch.Length,
+                wholeMap = groundOnly.Report() });
+            c.Check("ground floor only: near and not-edge skyfaller searches match the unpatched search for the same seed",
+                removedCount > 0 && withPatch == withoutPatch, new { removedCount, with = RF.Hash(withPatch), without = RF.Hash(withoutPatch) });
+            c.Check("ground floor only: the whole-map ship chunk search answers ground cells",
+                groundOnly.Total - groundOnly.Invalid > 0 && groundOnly.Bad == 0
+                && groundOnly.By.Where(p => p.Key != "invalid")
+                    .All(p => p.Key == "ground" || p.Key == "under-plateau" || p.Key.StartsWith("room") || p.Key == "under-mountaintop"),
+                groundOnly.Report());
+
+            // 7. Another mod's patch on RandomCellWith still runs when random drops are not projected.
+            var third = new Harmony("aasb.test.third-party." + Id);
+            try
+            {
+                third.Patch(RandomCellWith, prefix: new HarmonyMethod(typeof(SkyfallerSearchScenario), nameof(CountRandomCellWith)));
+                randomCellWithCalls = 0;
+                var groundDrops = new SL.Places();
+                for (int s = 0; s < 100; s++)
+                    groundDrops.Add(Map, Seeded(11000 + s, () => DropCellFinder.RandomDropSpot(Map)));
+                int groundOnlyCalls = randomCellWithCalls;
+                RF.SetMode("AllFloors");
+                randomCellWithCalls = 0;
+                for (int s = 0; s < 100; s++)
+                    Seeded(11000 + s, () => DropCellFinder.RandomDropSpot(Map));
+                int allFloorsCalls = randomCellWithCalls;
+                c.Event("random-cell-with", new { groundOnlyCalls, allFloorsCalls, groundDrops = groundDrops.Report() });
+                c.Check("ground floor only: RandomDropSpot still goes through CellFinderLoose.RandomCellWith (another mod's prefix ran)",
+                    groundOnlyCalls >= 100 && groundDrops.Bad == 0, new { groundOnlyCalls, allFloorsCalls });
+
+                // 8. Another mod's prefix that adds a veto, and a postfix that refuses, both still apply.
+                third.Patch(Search, prefix: new HarmonyMethod(typeof(SkyfallerSearchScenario), nameof(ThirdPartyPrefix)) { priority = Priority.High },
+                    postfix: new HarmonyMethod(typeof(SkyfallerSearchScenario), nameof(ThirdPartyPostfix)));
+                thirdPartyVeto = x => x.x >= 96;
+                int vetoFound = 0, vetoBroken = 0, edgeFound = 0;
+                for (int s = 0; s < 100; s++)
+                {
+                    foreach (var (f, r) in new[]
+                    {
+                        Seeded(12000 + s, () => (Chunk(Map.Center, 999999, out IntVec3 x), x)),
+                        Seeded(12200 + s, () => (NotEdge(out IntVec3 x), x)),
+                        Seeded(12400 + s, () => { IntVec3 m = Meteor(); return (m.IsValid, m); }),
+                    })
+                    {
+                        if (!f)
+                            continue;
+                        vetoFound++;
+                        if (r.x < 96)
+                            vetoBroken++;
+                    }
+                    if (Seeded(12600 + s, () => Chunk(PlateauEdge, 5, out IntVec3 _)))
+                        edgeFound++;
+                }
+                thirdPartyVeto = null;
+                thirdPartyFail = true;
+                int failFound = Enumerable.Range(0, 20).Count(s => Seeded(12800 + s, () => Chunk(Map.Center, 999999, out IntVec3 _) || NotEdge(out IntVec3 _)));
+                thirdPartyFail = false;
+                c.Event("third-party", new { vetoFound, vetoBroken, edgeFound, failFound });
+                c.Check("another mod's added veto and refusing postfix on the skyfaller search still apply",
+                    vetoFound > 0 && vetoBroken == 0 && edgeFound == 0 && failFound == 0, new { vetoFound, vetoBroken, edgeFound, failFound });
+            }
+            finally
+            {
+                thirdPartyVeto = null;
+                thirdPartyFail = false;
+                third.UnpatchAll(third.Id);
+                RF.SetMode("AllFloors");
+            }
+
+            // 9. Real callers: meteorites (one carrier with its contents) and ship chunks (the first chunk searches the
+            // whole map, the rest within 5 of it).
+            ClearLetters();
+            meteorFrom = Rec.Spawns.Count;
+            for (int i = 0; i < 4; i++)
+            {
+                int from = Rec.Spawns.Count;
+                Fire("MeteoriteImpact");
+                foreach (var s in Rec.Spawns.Skip(from))
+                    rockBefore[s.thing] = Mineables(s.cell);
+            }
+            chunkFrom = Rec.Spawns.Count;
+            for (int i = 0; i < 3; i++)
+            {
+                int from = Rec.Spawns.Count;
+                Fire("ShipChunkDrop");
+                chunkGroups.Add((from, Rec.Spawns.Count));
+            }
+            realEnd = Rec.Spawns.Count;
+            c.Event("real-skyfallers", Spawned(meteorFrom));
+        });
+        UntilLanded("the real meteorites and ship chunks land", 4000);
+        Do(() =>
+        {
+            ClearLetters();
+            // No fit: the whole map fogged. Vanilla's callers fail and spawn nothing.
+            var fogged = Map.AllCells.Where(x => x.Fogged(Map)).ToHashSet();
+            Map.fogGrid.Refog(CellRect.WholeMap(Map));
+            int from = Rec.Spawns.Count;
+            bool meteor = Fire("MeteoriteImpact");
+            bool chunkCan = DefDatabase<IncidentDef>.GetNamed("ShipChunkDrop").Worker.CanFireNow(new IncidentParms { target = Map });
+            bool chunk = Fire("ShipChunkDrop");
+            int spawned = Rec.Spawns.Count - from;
+            foreach (var x in Map.AllCells)
+                if (!fogged.Contains(x))
+                    Map.fogGrid.Unfog(x);
+            Ctx.Event("no-fit-real", new { meteor, chunkCan, chunk, spawned });
+            Ctx.Check("no fit (whole map fogged): the meteorite and ship chunk incidents fail and spawn nothing", !meteor && !chunkCan && !chunk && spawned == 0,
+                new { meteor, chunkCan, chunk, spawned });
+            ClearLetters();
+        });
+    }
+
+    private bool Fire(string defName)
+    {
+        var def = DefDatabase<IncidentDef>.GetNamed(defName);
+        bool ok = def.Worker.TryExecute(new IncidentParms { target = Map, forced = true });
+        Ctx.Event("incident", new { defName, ok });
+        return ok;
+    }
+
+    protected override void Verify(Context c)
+    {
+        var meteors = Rec.Spawns.Skip(meteorFrom).Take(chunkFrom - meteorFrom).ToList();
+        var rows = new List<object>();
+        bool meteorOk = meteors.Count == 4;
+        foreach (var m in meteors)
+        {
+            int before = rockBefore.TryGetValue(m.thing, out int b) ? b : -1, after = Mineables(m.cell);
+            bool ok = m.def == ThingDefOf.MeteoriteIncoming.defName && Rec.LandingAtSpawn[m.thing] && before >= 0 && after > before;
+            meteorOk &= ok;
+            rows.Add(new { m.def, cell = m.cell.ToString(), where = SL.Where(Map, m.cell), landing = Rec.LandingAtSpawn[m.thing], before, after, ok });
+        }
+        c.Event("real-meteorites", rows);
+        c.Check("four real meteorites each landed on a landing and left new rock around it", meteorOk, rows);
+
+        var chunkRows = new List<object>();
+        bool chunkOk = chunkGroups.Count == 3;
+        foreach (var (from, to) in chunkGroups)
+        {
+            var group = Rec.Spawns.Skip(from).Take(to - from).ToList();
+            if (group.Count == 0)
+            {
+                chunkOk = false;
+                continue;
+            }
+            var first = group[0].cell;
+            foreach (var s in group)
+            {
+                bool landed = Rec.LandingAtSpawn[s.thing];
+                bool near = LocalDist(s.cell, first) <= 5;
+                bool chunkThere = GenAdj.OccupiedRect(s.cell, Rot4.North, ThingDefOf.ShipChunkIncoming.size)
+                    .Any(x => x.GetThingList(Map).Any(t => t.def == ThingDefOf.ShipChunk));
+                bool ok = s.def == ThingDefOf.ShipChunkIncoming.defName && landed && near && chunkThere;
+                chunkOk &= ok;
+                chunkRows.Add(new { first = first.ToString(), cell = s.cell.ToString(), where = SL.Where(Map, s.cell), landed, localDist = LocalDist(s.cell, first), chunkThere, ok });
+            }
+        }
+        c.Event("real-ship-chunks", chunkRows);
+        c.Check("three real ship chunk drops: every chunk landed on a landing within 5 columns of the first, and a ship chunk is there", chunkOk, chunkRows);
     }
 }
