@@ -45,6 +45,14 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
     private static readonly IntVec3 LongTargetCell = new IntVec3(120, 0, 10);
     private static readonly IntVec3 MortarCell = new IntVec3(73, 0, 104);
     private static readonly IntVec3 MortarAimCell = new IntVec3(30, 0, 10);
+    // Issue #202: rifles whose verb needs no line of sight (as Local's Javelin). Targeting
+    // ignores floors; the round still flies from the shooter.
+    private static readonly IntVec3 IndirectFloorShooterCell = new IntVec3(53, 0, 102);
+    private static readonly IntVec3 IndirectFloorTargetCell = new IntVec3(53, 0, 16);
+    private static readonly IntVec3 IndirectEdgeShooterCell = new IntVec3(71, 0, 86);
+    private static readonly IntVec3 IndirectEdgeTargetCell = new IntVec3(71, 0, 8);
+    private static readonly IntVec3 IndirectUpShooterCell = new IntVec3(56, 0, 24);
+    private static readonly IntVec3 IndirectUpTargetCell = new IntVec3(56, 0, 104);
 
     private static Type Compat => AccessTools.TypeByName("AsAboveSoBelow.ABCECompat");
     private static Type Flight => AccessTools.TypeByName("AsAboveSoBelow.ABCEFlight");
@@ -60,6 +68,7 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
     private readonly List<Pawn> agreeTargets = new List<Pawn>();
     private Thing mortar;
     private Pawn stanceShooter, stanceTarget, ringProbe, homingShooter, homingTarget;
+    private Pawn indirectFloorShooter, indirectFloorTarget, indirectEdgeShooter, indirectEdgeTarget, indirectUpShooter, indirectUpTarget;
     private readonly Pawn[] lipTargets = new Pawn[4];
     private const int StanceX = 55, RingX = 63;
     private static readonly IntVec3 RingProbePark = new IntVec3(100, 0, 20);
@@ -201,6 +210,12 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
         ringProbe = CrossLevelFireShow.SpawnClean(c, "ring-probe", RingProbePark);
         homingShooter = CrossLevelFireShow.SpawnClean(c, "homing-shooter", new IntVec3(54, 0, 86));
         homingTarget = CrossLevelFireShow.SpawnClean(c, "homing-target", new IntVec3(54, 0, 10));
+        indirectFloorShooter = CrossLevelFireShow.SpawnClean(c, "indirect-floor-shooter", IndirectFloorShooterCell);
+        indirectFloorTarget = CrossLevelFireShow.SpawnClean(c, "indirect-floor-target", IndirectFloorTargetCell);
+        indirectEdgeShooter = CrossLevelFireShow.SpawnClean(c, "indirect-edge-shooter", IndirectEdgeShooterCell);
+        indirectEdgeTarget = CrossLevelFireShow.SpawnClean(c, "indirect-edge-target", IndirectEdgeTargetCell);
+        indirectUpShooter = CrossLevelFireShow.SpawnClean(c, "indirect-up-shooter", IndirectUpShooterCell);
+        indirectUpTarget = CrossLevelFireShow.SpawnClean(c, "indirect-up-target", IndirectUpTargetCell);
         // The roof lip: a ledge of floor in the band above (x 21..29, z 78..85) over a natural
         // thin rock roof in the band below, open air before it; one standing target 3 to 4
         // cells onto it per column, placed so that the round meets the ceiling plane within
@@ -214,8 +229,11 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
         for (int i = 0; i < LipColumns.Length; i++)
             lipTargets[i] = CrossLevelFireShow.SpawnClean(c, "lip-target-" + i, new IntVec3(LipColumns[i], 0, LipTargetZ[i]));
         c.Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
-        foreach (var shooter in new[] { edgeShooter, backShooter, decoyShooter, controlShooter, blockShooter, blockControlShooter, upShooter, ceilingShooter, longShooter, refuseShooter, acceptShooter, stanceShooter, homingShooter })
+        foreach (var shooter in new[] { edgeShooter, backShooter, decoyShooter, controlShooter, blockShooter, blockControlShooter, upShooter, ceilingShooter, longShooter, refuseShooter, acceptShooter, stanceShooter, homingShooter,
+                     indirectFloorShooter, indirectEdgeShooter, indirectUpShooter })
             Arm(c, shooter, "Gun_AssaultRifle");
+        foreach (var shooter in new[] { indirectFloorShooter, indirectEdgeShooter, indirectUpShooter })
+            NeedNoLineOfSight(shooter.equipment.PrimaryEq.PrimaryVerb);
         GiveHomingTrait(homingShooter.equipment.Primary);
         Arm(c, pistolShooter, "Gun_Autopistol");
 
@@ -277,6 +295,15 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
     {
         interleave = null;
         interleaveObserver?.UnpatchAll(interleaveObserver.Id);
+    }
+
+    /// <summary>This one rifle's verb targets without line of sight, as a launcher like Local's
+    /// Javelin does; its ordinary rifle round is unchanged.</summary>
+    private static void NeedNoLineOfSight(Verb verb)
+    {
+        var props = (VerbProperties)AccessTools.Method(typeof(object), "MemberwiseClone").Invoke(verb.verbProps, null);
+        props.requireLineOfSight = false;
+        verb.verbProps = props;
     }
 
     private Verb MortarVerb => mortar == null ? null : (Verb)AccessTools.Property(mortar.GetType(), "AttackVerb").GetValue(mortar);
@@ -489,6 +516,18 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
         c.Check("the mod armed its CE launch and flight seams",
             (bool)AccessTools.Field(Compat, "launchSeamFound").GetValue(null)
             && Flight != null && (bool)AccessTools.Property(Flight, "Armed").GetValue(null));
+        var flies = AccessTools.Method(Flight, "FliesByMapCoordinates");
+        var overheadFire = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABShaft"), "IsOverheadFire");
+        var indirectVerb = indirectFloorShooter.equipment.PrimaryEq.PrimaryVerb;
+        var rifleRound = (ThingDef)AccessTools.Property(VerbCE, "Projectile").GetValue(indirectVerb);
+        var shell = MortarVerb == null ? null : (ThingDef)AccessTools.Property(VerbCE, "Projectile").GetValue(MortarVerb);
+        bool indirectTargeting = (bool)overheadFire.Invoke(null, new object[] { indirectVerb });
+        bool rifleByMap = flies == null || (bool)flies.Invoke(null, new object[] { rifleRound, indirectVerb, indirectVerb.verbProps });
+        bool shellByMap = flies != null && shell != null && (bool)flies.Invoke(null, new object[] { shell, MortarVerb, MortarVerb.verbProps });
+        c.Check("#202: a rifle verb without line of sight targets by map coordinates, but its ordinary round flies for real; the mortar shell keeps map coordinates",
+            indirectTargeting && !rifleByMap && shellByMap,
+            new { found = flies != null, indirectTargeting, rifleByMap, shellByMap, rifleRound = rifleRound?.defName, shell = shell?.defName });
+
         edgeSolution = CrossLevelSol.Solve(map, EdgeShooterCell, FarTargetCell, 100f);
         decoySolution = CrossLevelSol.Solve(map, DecoyShooterCell, DecoyTargetCell, 100f);
         c.Check("legality: roof edge -> ground 10 cells out is solved through the open air", edgeSolution.valid, edgeSolution);
@@ -642,6 +681,36 @@ public sealed class CrossLevelFireCEScenario : Rwtf.Scenario
             cc.Check("up: a round fired up under a solid ceiling stops at the ceiling, on its own floor",
                 round != null && imp.recorded && imp.at.z < Slot && imp.at.y >= 1.5f && imp.hit != ceilingTarget && CeRecorder.Jumps(round) == 0,
                 new { impact = imp.at.ToString("F2"), hit = imp.hit?.LabelShort, samples = CeRecorder.Path(round) });
+        }));
+
+        // 5b. Issue #202: a verb that needs no line of sight is still permitted without an
+        //     opening, but its ordinary round leaves from the shooter and meets real floors.
+        steps.Add(Shot("indirect-floor", cc => Cast(cc.Map, indirectFloorShooter.equipment.PrimaryEq.PrimaryVerb, indirectFloorTarget, true), (cc, name, round) =>
+        {
+            var imp = CeRecorder.ImpactOf(round);
+            var path = CeRecorder.Samples(round);
+            cc.Check("#202: a no-line-of-sight cast down at a target under the solid roof is fired, leaves from the shooter's floor and stops on that floor",
+                round != null && path.Count > 0 && path[0].z >= Slot && Mathf.Abs(path[0].x - (IndirectFloorShooterCell.x + 0.5f)) < 1f
+                && imp.recorded && imp.at.z >= 86f && CeRecorder.Jumps(round) == 0 && imp.hit != indirectFloorTarget,
+                new { fired = round != null, impact = imp.at.ToString("F2"), hit = imp.hit?.LabelShort ?? imp.hit?.def.defName, samples = CeRecorder.Path(round) });
+        }));
+        steps.Add(Shot("indirect-edge", cc => Cast(cc.Map, indirectEdgeShooter.equipment.PrimaryEq.PrimaryVerb, indirectEdgeTarget, true), (cc, name, round) =>
+        {
+            var imp = CeRecorder.ImpactOf(round);
+            var path = CeRecorder.Samples(round);
+            var jumps = CeRecorder.JumpList(round);
+            cc.Check("#202: from the roof edge, the no-line-of-sight round leaves from the shooter, moves down one band through the open air and hits the target",
+                round != null && path.Count > 0 && path[0].z >= Slot && jumps.Count == 1 && jumps[0] < 0 && imp.hit == indirectEdgeTarget,
+                new { jumps, hit = imp.hit?.LabelShort ?? imp.hit?.def.defName, impact = imp.at.ToString("F2"), samples = CeRecorder.Path(round) });
+        }));
+        steps.Add(Shot("indirect-ceiling", cc => Cast(cc.Map, indirectUpShooter.equipment.PrimaryEq.PrimaryVerb, indirectUpTarget, true), (cc, name, round) =>
+        {
+            var imp = CeRecorder.ImpactOf(round);
+            var path = CeRecorder.Samples(round);
+            cc.Check("#202: a no-line-of-sight cast up from under the room's roof is fired, leaves from the shooter's floor and stops at the ceiling",
+                round != null && path.Count > 0 && path[0].z < Slot && imp.recorded && imp.at.z < Slot && imp.at.y >= 1.5f
+                && CeRecorder.Jumps(round) == 0 && imp.hit != indirectUpTarget,
+                new { fired = round != null, impact = imp.at.ToString("F2"), hit = imp.hit?.LabelShort ?? imp.hit?.def.defName, samples = CeRecorder.Path(round) });
         }));
 
         // 6. Issue #11 inside a real cast, and the 2x2 turret.

@@ -710,7 +710,8 @@ namespace AsAboveSoBelow
         /// <c>flyOverhead</c> alone sent a direct-fire round from a no-line-of-sight verb (modded
         /// artillery) through the ballistic solve, which the cast never asked for, and dropped
         /// it on its own floor. The projectile's own flag still counts, for launches whose
-        /// verb is unknown.
+        /// verb is unknown. Combat Extended's ordinary rounds fly a real arc and decide this
+        /// with <c>ABCEFlight.FliesByMapCoordinates</c> instead.
         /// </summary>
         internal static bool LaunchIsOverhead(ThingDef projectile, Verb verb, VerbProperties props)
         {
