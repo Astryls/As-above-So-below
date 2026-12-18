@@ -1,13 +1,13 @@
 {
   "assemblies": {
-    "1.7/Assemblies/AsAboveSoBelow.dll": "a551cb81028bcfeb185d55a99c84a84165b189910269ca034519b397cee12fcd",
+    "1.7/Assemblies/AsAboveSoBelow.dll": "934dfca58cc438e56479f43248ee3114a83dc3ba0c2f6e69f5e9beae586dbaf1",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll": "3209a2aefbd5205e40b4b6dd4a5e38347e18a62223eb73fda4f33a8fad898047"
   },
   "provenance": "Committed source/assembly baseline; not proof of compilation. Refresh only after rebuilding and validating the assemblies.",
   "schemaVersion": 1,
   "sources": {
     "Source/Compat/ABCEBeamSegments.cs": "d66c25db9a58b88c82125eb04d5ed4e0a16bfc62e025ade86d95c0649c7af9c5",
-    "Source/Compat/ABCEFlight.cs": "50481ede255fd7f706b9d60dd3ca5114cd702e4c5280522879b99bd30e7cdc68",
+    "Source/Compat/ABCEFlight.cs": "1527b7c4c9460a68e7c90751bfcf302ebe5156cbd3c56ede2948a99dcf053ebe",
     "Source/Compat/ABCEForwardLeanBounds.cs": "a63259008a79224eb3d3ee42f336e29fb420e2024f1e0570e65c5e506497334a",
     "Source/Compat/ABCEHuntCompat.cs": "11d873eb463185013d292fc3c6ecad2f2078fd560cc5ee127510a0290206c368",
     "Source/Compat/ABCERayPath.cs": "51713859ed072300204320d3f02dcce85fffe81344cf0c6cca201436ec6261a2",
@@ -15,7 +15,7 @@
     "Source/Compat/ABProgressExport.cs": "44231c1e8567c9db779804de21105db5bd2aaa9987bc4bbb786623203f41b675",
     "Source/Compat/AdaptiveStorageCompat.cs": "78639151730cc1e961fff9c176d2bb3e5fe75ca807e347f496aa26ab14c1bae8",
     "Source/Compat/CelestialLightingCompat.cs": "5e6df97b29aa6ec59d1bd2345ecad35ffe1ef4546ed4fef2fea49fe1328505f5",
-    "Source/Compat/CombatExtendedCompat.cs": "ff61fe0123087cbfd8bd4943e3e4b2e847272768b4e62351f752bd603d7d8570",
+    "Source/Compat/CombatExtendedCompat.cs": "155798cacc2d621b4bd9ecdfb0e72e784b1d444932ed5f04755f11f52355c31d",
     "Source/Compat/CommonSenseCompat.cs": "2c75974dd0721a43617d8e33831a92c7b3164faad89770234d53b149bd5969c6",
     "Source/Compat/DubsMintMinimapCompat.cs": "60eb877d27adca7977023d7aed73744a9e12c36518349001ba76341aff830cf8",
     "Source/Compat/DubsPipeCompat.cs": "ebb817dfe64d1919c9a23cb972b9fa6e2f27eb49dd814e35f018d1038474e7f4",
@@ -131,7 +131,7 @@
     "Source/V2/ABCombatPosition.cs": "0599fe4000d31928457e45b7d860e973e0a0dcacea49657e090fe5018dde400c",
     "Source/V2/ABCombatRelay.cs": "6e74a830c6d911d803c7be4280af9f3e5ed6bad69501f2f10b78c5245f6d987a",
     "Source/V2/ABCombatTargeting.cs": "0621cd4aa46b4114df635eeef66fea0095ded7da892ef5af1cf5a4350b099893",
-    "Source/V2/ABCombatV2.cs": "8ca4602659b917e25d05ca0e933caa7e6a7b168bf944c2c99986f59581520c6a",
+    "Source/V2/ABCombatV2.cs": "2bd2035228a873a4e13ceb0e6f2778798132bead61c6ae0094c45b12bee65263",
     "Source/V2/ABDesignatorClamp.cs": "72fc1422e39d6a99d4b111cc9007ec6d5d8abbb2aa13c5d40540473a0038e571",
     "Source/V2/ABDevTools.V2.cs": "ef2be327c5d4dcfe2b1dcc9723cc76ab329f4d59f8435fc2d922ca6eae4c782d",
     "Source/V2/ABDevTools.V2Biome.cs": "08b92c92ce167f2397968bb2614212f31425602bcfb13ca0fa9d8cb3ded90c78",
