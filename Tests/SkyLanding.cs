@@ -41,7 +41,9 @@ using Verse.AI.Group;
 //   aasb.sky-landing.ground-only  "Ground floor only": every finder and every re-base answers the ground floor, with
 //                                 vanilla's rules there (#163).
 //   aasb.sky-landing.vanilla      Control on an ordinary map: every patched finder gives the same results for a fixed
-//                                 seed with and without the #66 patches.
+//                                 seed with and without the arrival patches.
+//   aasb.sky-landing.delivery-callers  Trade, quest reward, hostile and aid centre-drop callers keep their own drop rules;
+//                                 real trade and reward cargo on a disconnected and a connected plateau, scarce and no fit.
 //
 // Map: FloorEdgesFixture, 192 x 192, three floors of 62 rows in 64-row slots. Floor 0 (z 0..61) is the basement, floor 1
 // (z 64..125) the ground floor, floor 2 (z 128..189) the sky. Gaps are rows 62-63, 126-127 and 190-191.
@@ -1166,7 +1168,7 @@ public sealed class SkyLandingLegacyGutterScenario : SkyLandingCase
 public sealed class SkyLandingVanillaScenario : SkyLandingCase
 {
     public override string Id => "aasb.sky-landing.vanilla";
-    public override string Intent => "Control on an ordinary map: the #66 patches change no finder result";
+    public override string Intent => "Control on an ordinary map: the arrival patches change no finder result";
     public override FixtureProvider Fixture => new VanillaEdgesFixture();
 
     private static readonly string[] Ours =
@@ -1174,7 +1176,11 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
         "Patch_DropCellFinder_ABCanPhysicallyDropInto", "Patch_DropCellFinder_ABSkyfallerCanLandAt",
         "Patch_CellFinderLoose_ABSkyfallerCell", "Patch_CallShuttle_ABShuttleCanLandHere", "Patch_DropCellFinder_ABDropSpotNear",
         "Patch_DropCellFinder_ABRandomDropSpot", "Patch_GenSpawn_ABSkyfallerLanding",
+        "Patch_DropCellFinder_ABTradeDropSpot", "Patch_QuestPart_DropPods_ABDropSpot", "Patch_QuestNode_GetDropSpot_ABDropSpot",
     };
+
+    private static readonly MethodInfo QuestPodSpot = AccessTools.Method(typeof(QuestPart_DropPods), "GetRandomDropSpot");
+    private static readonly MethodInfo QuestNodeSpot = AccessTools.Method(typeof(RimWorld.QuestGen.QuestNode_GetDropSpot), "TryFindDropSpot");
 
     private string Sample(int seed)
     {
@@ -1203,6 +1209,13 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
             }
             for (int i = 0; i < 10; i++)
                 sb.Append(DropCellFinder.FindRaidDropCenterDistant(Map));
+            for (int i = 0; i < 50; i++)
+            {
+                sb.Append(DropCellFinder.TradeDropSpot(Map));
+                sb.Append((IntVec3)QuestPodSpot.Invoke(new QuestPart_DropPods { mapParent = Map.Parent }, null));
+                var args = new object[] { Map, 10f, null };
+                sb.Append((bool)QuestNodeSpot.Invoke(new RimWorld.QuestGen.QuestNode_GetDropSpot(), args)).Append(args[2]);
+            }
             foreach (var x in Map.AllCells)
             {
                 sb.Append(DropCellFinder.CanPhysicallyDropInto(x, Map, true) ? '1' : '0');
@@ -1266,9 +1279,9 @@ public sealed class SkyLandingVanillaScenario : SkyLandingCase
             }
             c.Event("vanilla-control", new { patches = removed.Select(r => r.patch.PatchMethod.DeclaringType.Name + "." + r.kind).ToArray(),
                 with = RF.Hash(with), without = RF.Hash(without), length = with.Length });
-            c.Check("all seven #66 patches were found and removed for the comparison", removed.Select(r => r.patch.PatchMethod.DeclaringType.Name).Distinct().Count() == Ours.Length,
+            c.Check("all ten arrival patches were found and removed for the comparison", removed.Select(r => r.patch.PatchMethod.DeclaringType.Name).Distinct().Count() == Ours.Length,
                 removed.Select(r => r.patch.PatchMethod.DeclaringType.Name).ToArray());
-            c.Check("an ordinary map: every finder gives the same results with and without the #66 patches", with == without,
+            c.Check("an ordinary map: every finder gives the same results with and without the arrival patches", with == without,
                 new { with = RF.Hash(with), without = RF.Hash(without) });
         });
     }
@@ -2751,5 +2764,393 @@ public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
         probe?.UnpatchAll(probe.Id);
         ResetProbe();
         base.Teardown(c);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// <summary>
+/// #163 phase 2b: each delivery caller keeps its own vanilla contract. Quest reward pods take a reachable landing first,
+/// then vanilla's relaxed random drop. Trade drops keep the beacon and console priorities, prefer a reachable landing
+/// when one exists and otherwise keep vanilla's spot. Hostile and aid centre drops that borrow the trade spot are
+/// recorded through the real arrival worker. Real trade and reward cargo is counted on the map.
+/// </summary>
+public sealed class SkyLandingDeliveryCallersScenario : SkyLandingCase
+{
+    private static readonly IntVec3 Beacon = SkyLandingTradeReachScenario.Beacon;
+    private static readonly IntVec3 OpenBeacon = new IntVec3(90, 0, 95);
+    private static readonly IntVec3 Console = new IntVec3(96, 0, 108);
+    private static readonly CellRect PocketRing = CellRect.FromLimits(136, 66, 146, 76);
+    private static readonly CellRect Pocket = PocketRing.ContractedBy(1);
+    private const int SilverCount = 300, GoldConnected = 37, GoldSparse = 41, GoldFogged = 43;
+    private const string QuestPatch = "Patch_QuestPart_DropPods_ABDropSpot";
+    private const string TradePatch = "Patch_DropCellFinder_ABTradeDropSpot";
+
+    private static readonly MethodInfo QuestPodSpot = AccessTools.Method(typeof(QuestPart_DropPods), "GetRandomDropSpot");
+
+    public override string Id => "aasb.sky-landing.delivery-callers";
+    public override string Intent =>
+        "Trade, quest reward, hostile and aid callers keep their own drop rules; real cargo reaches the colony when it can";
+    public override string[] RequiredDefs =>
+        new[] { "AB2_LadderUp", "Granite", "Wall", "Door", "Steel", "PowerConduit", "Silver", "Gold", "OrbitalTradeBeacon", "CommsConsole" };
+
+    private Thing ladder, beacon;
+    private TradeShip ship;
+    private int tradeFrom, connectedFrom, sparseFrom, foggedFrom, foggedEnd;
+    private bool[] fogBefore;
+
+    private static int tradeCalls;
+    private static IntVec3 tradeLast;
+
+    public static void TradeProbe(IntVec3 __result)
+    {
+        tradeCalls++;
+        tradeLast = __result;
+    }
+
+    private bool Reach(IntVec3 cell) => cell.IsValid && Map.reachability.CanReachColony(cell);
+
+    private (SL.Places t, int unreachable, double msAvg, List<IntVec3> cells) Measure(string name, int n, int seed, Func<IntVec3> one)
+    {
+        var t = new SL.Places();
+        var cells = new List<IntVec3>();
+        int unreachable = 0;
+        var sw = Stopwatch.StartNew();
+        for (int i = 0; i < n; i++)
+        {
+            Rand.PushState(seed + i);
+            IntVec3 r;
+            try
+            {
+                r = one();
+            }
+            finally
+            {
+                Rand.PopState();
+            }
+            t.Add(Map, r);
+            cells.Add(r);
+            if (r.IsValid && !Reach(r))
+                unreachable++;
+        }
+        double ms = sw.Elapsed.TotalMilliseconds / n;
+        Ctx.Event("finder", new { name, n, unreachable, msAvg = ms, t = t.Report() });
+        return (t, unreachable, ms, cells);
+    }
+
+    private IntVec3 QuestPod(bool allowFogged = false)
+    {
+        var part = new QuestPart_DropPods { mapParent = Map.Parent, allowFogged = allowFogged };
+        return (IntVec3)QuestPodSpot.Invoke(part, null);
+    }
+
+    private void Power(Thing t)
+    {
+        var power = t.TryGetComp<CompPowerTrader>();
+        if (power != null)
+            power.PowerOn = true;
+    }
+
+    private void FogAllBut(params IEnumerable<IntVec3>[] keep)
+    {
+        Map.fogGrid.Refog(CellRect.WholeMap(Map));
+        foreach (var set in keep)
+            foreach (var cell in set)
+                Map.fogGrid.Unfog(cell);
+    }
+
+    private void RestoreFog()
+    {
+        Map.fogGrid.Refog(CellRect.WholeMap(Map));
+        foreach (var cell in Map.AllCells)
+            if (!fogBefore[Map.cellIndices.CellToIndex(cell)])
+                Map.fogGrid.Unfog(cell);
+    }
+
+    private void Reward(ThingDef def, int count)
+    {
+        var reward = new QuestPart_DropPods
+        {
+            mapParent = Map.Parent,
+            quest = new Quest { root = new QuestScriptDef() },
+            inSignal = "aasb.delivery-callers.reward",
+            sendStandardLetter = false,
+        };
+        reward.thingDefs.Add(new ThingDefCountClass(def, count));
+        reward.Notify_QuestSignalReceived(new Signal(reward.inSignal));
+    }
+
+    private List<Thing> Stacks(ThingDef def, int count) =>
+        Map.listerThings.ThingsOfDef(def).Where(t => t.Spawned && t.stackCount == count).ToList();
+
+    private object Cargo(List<Thing> stacks) =>
+        stacks.Select(t => new { cell = t.Position.ToString(), where = SL.Where(Map, t.Position), reach = Reach(t.Position),
+            colonist = colonist.CanReach(t, PathEndMode.Touch, Danger.Deadly) }).ToArray();
+
+    /// <summary>Raid centres the real CenterDrop worker resolves; the trade-spot branch is told apart by a probe.</summary>
+    private (int trade, int other, int tradeOk, int tradePlateau, int tradeUnreachable, List<string> sample) CentreDrops(Faction f, bool aid, int n)
+    {
+        var worker = PawnsArrivalModeDefOf.CenterDrop.Worker;
+        int trade = 0, other = 0, ok = 0, plateau = 0, unreachable = 0;
+        var sample = new List<string>();
+        for (int i = 0; i < n; i++)
+        {
+            var parms = new IncidentParms { target = Map, faction = f, raidArrivalModeForQuickMilitaryAid = aid,
+                raidArrivalMode = PawnsArrivalModeDefOf.CenterDrop };
+            int before = tradeCalls;
+            Rand.PushState(7100 + i);
+            try
+            {
+                worker.TryResolveRaidSpawnCenter(parms);
+            }
+            finally
+            {
+                Rand.PopState();
+            }
+            if (tradeCalls == before)
+            {
+                other++;
+                continue;
+            }
+            trade++;
+            IntVec3 centre = parms.spawnCenter;
+            if (centre == tradeLast && SL.Landing(Map, centre) && Reach(centre))
+                ok++;
+            if (SL.Plateau.Contains(centre))
+                plateau++;
+            if (!Reach(centre))
+                unreachable++;
+            if (sample.Count < 6)
+                sample.Add(centre + " " + SL.Where(Map, centre) + (centre == tradeLast ? "" : " (not the trade spot " + tradeLast + ")"));
+        }
+        return (trade, other, ok, plateau, unreachable, sample);
+    }
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            colonist = Colonist(SL.ColonistAt);
+            var granite = c.Def<ThingDef>("Granite");
+            foreach (var cell in PocketRing.EdgeCells)
+            {
+                FloorEdgesFixture.Clear(Map, cell);
+                GenSpawn.Spawn(granite, cell, Map);
+            }
+            foreach (var cell in Pocket)
+                Map.fogGrid.Unfog(cell);
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            fogBefore = new bool[Map.cellIndices.NumGridCells];
+            foreach (var cell in Map.AllCells)
+                fogBefore[Map.cellIndices.CellToIndex(cell)] = cell.Fogged(Map);
+            c.Event("layout", new { pocketReach = Reach(Pocket.CenterCell), pocketLanding = SL.Landing(Map, Pocket.CenterCell),
+                plateauReach = Reach(SL.Plateau.CenterCell) });
+
+            // Quest reward pods: vanilla's first pass wants an unroofed cell the colony can reach, then RandomDropSpot.
+            var pods = Measure("quest pods, no way up", 200, 1000, () => QuestPod());
+            var raw = SL2.Without(new[] { QuestPatch }, () => Measure("quest pods, quest patch removed", 200, 1000, () => QuestPod()));
+            c.Check("quest pods with no way up: every result a reachable landing, none on the plateau",
+                pods.t.Invalid == 0 && pods.t.Bad == 0 && pods.unreachable == 0 && pods.t.Get("plateau") == 0, pods.t.Report());
+            c.Check("control: without the quest patch vanilla's first pass returns covered cells under the plateau",
+                raw.t.Get("under-plateau") > 0 && raw.t.Bad > 0, raw.t.Report());
+            ladder = RF.Spawn(c, "AB2_LadderUp", SL.PlateauLadder);
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            var podsL = Measure("quest pods, ladder up", 200, 2000, () => QuestPod());
+            c.Check("quest pods with a ladder up: some on the reachable plateau, none unreachable or bad",
+                podsL.t.Get("plateau") > 0 && podsL.t.Invalid == 0 && podsL.t.Bad == 0 && podsL.unreachable == 0, podsL.t.Report());
+            ladder.Destroy();
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+
+            // Trade: an unroofed beacon in open reachable ground.
+            beacon = RF.Spawn(c, "OrbitalTradeBeacon", OpenBeacon);
+            var open = Measure("trade, open beacon", 200, 3000, () => DropCellFinder.TradeDropSpot(Map));
+            int far = open.cells.Count(x => !x.IsValid || SL2.ColumnDistance(x, OpenBeacon) > 16);
+            c.Check("trade drops by an open beacon stay within vanilla's 16-cell search of it, reachable",
+                far == 0 && open.t.Bad == 0 && open.unreachable == 0, new { far, t = open.t.Report() });
+            beacon.Destroy();
+
+            // Trade: no beacon, a powered comms console.
+            var console = RF.Spawn(c, "CommsConsole", Console);
+            Power(console);
+            var con = Measure("trade, powered console", 200, 4000, () => DropCellFinder.TradeDropSpot(Map));
+            var conDist = con.cells.Where(x => x.IsValid).Select(x => SL2.ColumnDistance(x, Console)).OrderBy(d => d).ToList();
+            c.Check("trade drops with only a powered console land near it (90% within 12 columns), reachable",
+                conDist.Count == 200 && conDist[180] <= 12 && con.t.Bad == 0 && con.unreachable == 0,
+                new { p90 = conDist.Count > 180 ? conDist[180] : -1, max = conDist.LastOrDefault(), t = con.t.Report() });
+            console.Destroy();
+
+            // Trade: a powered beacon under the plateau's last column, whose vanilla spot lands on the plateau.
+            beacon = RF.Spawn(c, "OrbitalTradeBeacon", Beacon);
+            Power(beacon);
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            var edge = Measure("trade, beacon under the plateau edge", 200, 5000, () => DropCellFinder.TradeDropSpot(Map));
+            var edgeRaw = SL2.Without(new[] { TradePatch }, () => Measure("trade, beacon under the plateau edge, trade patch removed", 200, 5000, () => DropCellFinder.TradeDropSpot(Map)));
+            var edgeDist = edge.cells.Where(x => x.IsValid).Select(x => SL2.ColumnDistance(x, Beacon)).OrderBy(d => d).ToList();
+            c.Check("trade drops by the edge beacon: reachable landings near it (90% within 20 columns)",
+                edge.t.Invalid == 0 && edge.t.Bad == 0 && edge.unreachable == 0 && edgeDist[180] <= 20,
+                new { p90 = edgeDist[180], t = edge.t.Report() });
+            c.Check("control: without the trade patch the edge beacon's spot is on the unreachable plateau",
+                edgeRaw.t.Get("plateau") > 0 && edgeRaw.unreachable > 0, edgeRaw.t.Report());
+
+            // Hostile and aid centre drops through the real arrival worker, which uses the trade spot 40% of the time.
+            var probe = new Harmony("aasb.test.delivery-callers.trade-probe");
+            probe.Patch(AccessTools.Method(typeof(DropCellFinder), nameof(DropCellFinder.TradeDropSpot)),
+                postfix: new HarmonyMethod(typeof(SkyLandingDeliveryCallersScenario), nameof(TradeProbe)) { priority = Priority.Last });
+            try
+            {
+                var factions = Find.FactionManager.AllFactionsListForReading.Where(f => !f.IsPlayer && !f.Hidden && f.def.humanlikeFaction && !f.temporary).ToList();
+                var hostile = factions.FirstOrDefault(f => f.HostileTo(Faction.OfPlayer));
+                var ally = factions.FirstOrDefault(f => !f.HostileTo(Faction.OfPlayer));
+                c.Event("factions", new { hostile = hostile?.def.defName, ally = ally?.def.defName });
+                foreach (var (label, f, aid) in new[] { ("hostile", hostile, false), ("aid", ally, true) })
+                {
+                    if (f == null)
+                    {
+                        c.Check(label + " faction exists for the centre-drop control", false);
+                        continue;
+                    }
+                    var got = CentreDrops(f, aid, 60);
+                    var bare = SL2.Without(new[] { TradePatch }, () => CentreDrops(f, aid, 60));
+                    c.Event("centre-drop", new { label, got.trade, got.other, got.tradeOk, got.tradePlateau, got.tradeUnreachable, got.sample,
+                        control = new { bare.trade, bare.tradePlateau, bare.tradeUnreachable, bare.sample } });
+                    c.Check(label + " centre drop: the real worker used the trade spot and got a reachable landing each time",
+                        got.trade > 0 && got.tradeOk == got.trade && got.tradeUnreachable == 0,
+                        new { got.trade, got.other, got.tradeOk, got.sample });
+                    c.Check(label + " centre drop control: without the trade patch its trade-spot centres are on the plateau",
+                        bare.trade > 0 && bare.tradePlateau > 0, new { bare.trade, bare.tradePlateau, bare.sample });
+                }
+            }
+            finally
+            {
+                probe.UnpatchAll(probe.Id);
+            }
+
+            // Real deliveries with a way up: the orbital trade and a quest reward.
+            ladder = RF.Spawn(c, "AB2_LadderUp", SL.PlateauLadder);
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+            var kind = DefDatabase<TraderKindDef>.AllDefs.First(d => d.orbital);
+            ship = new TradeShip(kind);
+            Map.passingShipManager.AddShip(ship);
+            var silver = ThingMaker.MakeThing(ThingDefOf.Silver);
+            silver.stackCount = SilverCount;
+            tradeFrom = Rec.Spawns.Count;
+            ship.GiveSoldThingToPlayer(silver, SilverCount, colonist);
+            connectedFrom = Rec.Spawns.Count;
+            Reward(ThingDefOf.Gold, GoldConnected);
+            c.Event("connected-pods", Spawned(tradeFrom));
+            ClearLetters();
+        });
+        UntilLanded("the connected trade and reward pods land");
+        Until("the silver and gold are out of their pods", () => Stacks(ThingDefOf.Silver, SilverCount).Any() && Stacks(ThingDefOf.Gold, GoldConnected).Any(), 1500);
+        Do(() =>
+        {
+            Map.passingShipManager.RemoveShip(ship);
+            var silver = Stacks(ThingDefOf.Silver, SilverCount);
+            var gold = Stacks(ThingDefOf.Gold, GoldConnected);
+            c.Event("connected-cargo", new { pods = Spawned(tradeFrom), silver = Cargo(silver), gold = Cargo(gold) });
+            c.Check("connected plateau: one trade pod and one reward pod, each stack delivered once where the colonist can reach it",
+                Rec.Spawns.Count - tradeFrom == 2 && silver.Count == 1 && gold.Count == 1
+                && colonist.CanReach(silver[0], PathEndMode.Touch, Danger.Deadly) && colonist.CanReach(gold[0], PathEndMode.Touch, Danger.Deadly),
+                new { silver = Cargo(silver), gold = Cargo(gold) });
+            ladder.Destroy();
+            Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+
+            // Scarce: only the disconnected plateau and the sealed pocket are explored.
+            FogAllBut(SL.Plateau.Cells, Pocket.Cells);
+            var relaxed = Measure("quest pods, only unreachable landings explored", 40, 6000, () => QuestPod());
+            c.Check("quest pods with no reachable explored landing fall back to vanilla's relaxed random drop: legal unreachable landings",
+                relaxed.t.Invalid == 0 && relaxed.t.Bad == 0 && relaxed.unreachable == relaxed.t.Total
+                && relaxed.t.Get("plateau") + relaxed.t.Get("ground") == relaxed.t.Total,
+                new { relaxed.msAvg, t = relaxed.t.Report() });
+            // RandomDropSpot draws columns uniformly: the plateau has 2,346 explored cells, the pocket 81.
+            c.Check("the relaxed fallback keeps vanilla's area-proportional draw (no extra preference for ground)",
+                relaxed.t.Get("plateau") >= 30, new { plateau = relaxed.t.Get("plateau"), pocket = relaxed.t.Get("ground") });
+            var fogOk = Measure("quest pods allowing fog, only unreachable landings explored", 40, 6500, () => QuestPod(true));
+            c.Check("a quest pod that allows fog still takes a reachable landing first",
+                fogOk.t.Invalid == 0 && fogOk.t.Bad == 0 && fogOk.unreachable == 0, new { fogOk.msAvg, t = fogOk.t.Report() });
+
+            // Trade with no reachable alternative keeps vanilla's choice.
+            int same = 0, kept = 0, pocket = 0;
+            var pairs = new List<string>();
+            double ms = 0;
+            for (int i = 0; i < 20; i++)
+            {
+                Rand.PushState(8000 + i);
+                IntVec3 vanilla;
+                try { vanilla = SL2.Without(new[] { TradePatch }, () => DropCellFinder.TradeDropSpot(Map)); }
+                finally { Rand.PopState(); }
+                var sw = Stopwatch.StartNew();
+                Rand.PushState(8000 + i);
+                IntVec3 got;
+                try { got = DropCellFinder.TradeDropSpot(Map); }
+                finally { Rand.PopState(); }
+                ms += sw.Elapsed.TotalMilliseconds;
+                if (got == vanilla)
+                    same++;
+                if (got.IsValid && SL.Landing(Map, got))
+                    kept++;
+                if (Pocket.Contains(got))
+                    pocket++;
+                if (pairs.Count < 6)
+                    pairs.Add(vanilla + " " + SL.Where(Map, vanilla) + " -> " + got + " " + SL.Where(Map, got));
+            }
+            c.Event("trade-no-reach", new { same, kept, pocket, msAvg = ms / 20, pairs });
+            c.Check("trade with no reachable landing keeps vanilla's spot by the beacon priority, not a random disconnected pocket",
+                same == 20 && kept == 20 && pocket == 0, new { same, kept, pocket, pairs });
+
+            sparseFrom = Rec.Spawns.Count;
+            Reward(ThingDefOf.Gold, GoldSparse);
+            c.Event("sparse-pods", Spawned(sparseFrom));
+        });
+        UntilLanded("the sparse reward pod lands");
+        Until("the sparse gold is out of its pod", () => Stacks(ThingDefOf.Gold, GoldSparse).Any(), 1500);
+        Do(() =>
+        {
+            var gold = Stacks(ThingDefOf.Gold, GoldSparse);
+            c.Event("sparse-cargo", new { pods = Spawned(sparseFrom), gold = Cargo(gold) });
+            c.Check("scarce: the reward pod uses vanilla's relaxed fallback and its gold arrives once on an explored landing",
+                Rec.Spawns.Count - sparseFrom == 1 && gold.Count == 1 && SL.Landing(Map, gold[0].Position) && !gold[0].Position.Fogged(Map),
+                Cargo(gold));
+            gold.ForEach(t => t.Destroy());
+
+            // No fit: everything fogged. Vanilla returns Invalid and drops nothing.
+            FogAllBut();
+            var none = Measure("quest pods, fully fogged", 20, 9000, () => QuestPod());
+            c.Check("fully fogged: quest pods find nothing (vanilla's Invalid)", none.t.Invalid == none.t.Total, none.t.Report());
+            foggedFrom = Rec.Spawns.Count;
+            Reward(ThingDefOf.Gold, GoldFogged);
+            foggedEnd = Rec.Spawns.Count;
+            RestoreFog();
+
+            // Ground floor only: the same callers answer exactly as with the delivery patches removed.
+            RF.SetMode("GroundFloorOnly");
+            var nodeSpot = AccessTools.Method(typeof(RimWorld.QuestGen.QuestNode_GetDropSpot), "TryFindDropSpot");
+            Func<IntVec3> node = () =>
+            {
+                var args = new object[] { Map, 10f, null };
+                return (bool)nodeSpot.Invoke(new RimWorld.QuestGen.QuestNode_GetDropSpot(), args) ? (IntVec3)args[2] : IntVec3.Invalid;
+            };
+            var patches = new[] { TradePatch, QuestPatch, "Patch_QuestNode_GetDropSpot_ABDropSpot" };
+            foreach (var (label, f) in new (string, Func<IntVec3>)[] { ("trade", () => DropCellFinder.TradeDropSpot(Map)), ("quest pod", () => QuestPod()), ("quest node", node) })
+            {
+                var with = Measure("ground only, " + label, 60, 9500, f);
+                var without = SL2.Without(patches, () => Measure("ground only, " + label + ", delivery patches removed", 60, 9500, f));
+                int same = with.cells.Zip(without.cells, (a, b) => a == b ? 1 : 0).Sum();
+                c.Check("ground floor only: " + label + " spots match vanilla's for the same seeds, all on the ground floor",
+                    same == 60 && with.cells.All(x => !x.IsValid || SL.BandOf(Map, x) == 1) && with.t.Invalid < 60,
+                    new { same, t = with.t.Report() });
+            }
+            RF.SetMode("AllFloors");
+        });
+        Hold(60);
+    }
+
+    protected override void Verify(Context c)
+    {
+        var gold = Stacks(ThingDefOf.Gold, GoldFogged);
+        c.Check("fully fogged: the reward signal spawns no pod and no gold, as in vanilla",
+            foggedEnd == foggedFrom && gold.Count == 0, new { pods = foggedEnd - foggedFrom, gold = gold.Count });
     }
 }

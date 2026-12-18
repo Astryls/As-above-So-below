@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
@@ -216,31 +217,6 @@ namespace AsAboveSoBelow
             return fallback.IsValid;
         }
 
-        /// <summary>A random ground-floor landing (a ground cell with nothing above it that stops
-        /// drops) that passes <paramref name="validator"/>.</summary>
-        public static bool TryRandomGroundLanding(Map map, ABBandMap bands, Predicate<IntVec3> validator, int tries,
-            out IntVec3 cell)
-        {
-            int width = map.Size.x;
-            int height = bands.bandHeight;
-            for (int i = 0; i < tries; i++)
-            {
-                int x = Rand.Range(0, width);
-                int localZ = Rand.Range(0, height);
-                if (!TryLandColumn(map, bands, x, localZ, out IntVec3 c) || bands.BandOf(c) != bands.surfaceBand)
-                {
-                    continue;
-                }
-                if (validator == null || validator(c))
-                {
-                    cell = c;
-                    return true;
-                }
-            }
-            cell = IntVec3.Invalid;
-            return false;
-        }
-
         /// <summary>
         /// A landing in a column near <paramref name="anchor"/>'s column. Each round draws up to
         /// 20 columns within the round's radius (<paramref name="radius"/> plus
@@ -329,27 +305,6 @@ namespace AsAboveSoBelow
             }
             result = IntVec3.Invalid;
             return false;
-        }
-
-        /// <summary>For callers that require a cell, prefer a reachable landing, then any legal
-        /// ground-floor landing. Keep the requested cell when neither search succeeds.</summary>
-        public static IntVec3 EnsureColonyLanding(Map map, ABBandMap bands, IntVec3 cell, Predicate<IntVec3> validator,
-            string what)
-        {
-            if (TryFindColonyLanding(map, bands, cell, validator, what, out IntVec3 result))
-            {
-                return result;
-            }
-            if (cell.IsValid && cell.InBounds(map) && bands.BandOf(cell) == bands.surfaceBand && validator(cell))
-            {
-                return cell;
-            }
-            if (TryRandomGroundLanding(map, bands, validator, 300, out result))
-            {
-                ABLog.Dev(what + ": no reachable landing; using a ground-floor landing: " + cell + " -> " + result + ".");
-                return result;
-            }
-            return cell;
         }
 
         /// <summary>The cells a mech cluster at <paramref name="center"/> covers: its buildings'
@@ -846,12 +801,20 @@ namespace AsAboveSoBelow
         /// <summary>`CellFinderLoose.RandomCellWith` with landed columns as its candidates.</summary>
         internal static IntVec3 LandedCellWith(Predicate<IntVec3> validator, Map map, int maxTries)
         {
+            TryLandedCellWith(validator, map, maxTries, out IntVec3 cell);
+            return cell;
+        }
+
+        /// <summary>`CellFinderLoose.TryGetRandomCellWith` with landed columns as its candidates. Off a
+        /// banded map, or with ground-only floors, it is vanilla's search.</summary>
+        internal static bool TryLandedCellWith(Predicate<IntVec3> validator, Map map, int maxTries, out IntVec3 result)
+        {
             try
             {
                 ABBandMap bands = ABBands.CompOf(map);
                 if (bands == null || !bands.Banded || !ABRandomFloors.AnyFloor(map))
                 {
-                    return CellFinderLoose.RandomCellWith(validator, map, maxTries);
+                    return CellFinderLoose.TryGetRandomCellWith(validator, map, maxTries, out result);
                 }
                 int width = map.Size.x;
                 int height = bands.bandHeight;
@@ -859,18 +822,43 @@ namespace AsAboveSoBelow
                 {
                     int x = Rand.Range(0, width);
                     int localZ = Rand.Range(0, height);
-                    if (ABSkyLanding.TryLandColumn(map, bands, x, localZ, out IntVec3 cell) && validator(cell))
+                    if (ABSkyLanding.TryLandColumn(map, bands, x, localZ, out result) && validator(result))
                     {
-                        return cell;
+                        return true;
                     }
                 }
             }
             catch (Exception e)
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: random drop spot threw; using vanilla's: " + e, 661120406);
-                return CellFinderLoose.RandomCellWith(validator, map, maxTries);
+                return CellFinderLoose.TryGetRandomCellWith(validator, map, maxTries, out result);
             }
-            return IntVec3.Invalid;
+            result = IntVec3.Invalid;
+            return false;
+        }
+
+        /// <summary>Point each call to `CellFinderLoose.TryGetRandomCellWith` in
+        /// <paramref name="instructions"/> at `TryLandedCellWith`. Leaves the method unchanged unless
+        /// it has exactly <paramref name="expected"/> such calls.</summary>
+        internal static IEnumerable<CodeInstruction> LandTryGetRandomCell(IEnumerable<CodeInstruction> instructions,
+            int expected, string what)
+        {
+            MethodInfo vanilla = AccessTools.Method(typeof(CellFinderLoose), nameof(CellFinderLoose.TryGetRandomCellWith),
+                new[] { typeof(Predicate<IntVec3>), typeof(Map), typeof(int), typeof(IntVec3).MakeByRefType() });
+            MethodInfo landed = AccessTools.Method(typeof(Patch_DropCellFinder_ABRandomDropSpot), nameof(TryLandedCellWith));
+            var codes = new List<CodeInstruction>(instructions);
+            var calls = codes.Where(code => code.Calls(vanilla)).ToList();
+            if (calls.Count != expected)
+            {
+                Log.Error(ABLog.Tag + " V2: " + what + " has " + calls.Count + " random cell searches, expected "
+                    + expected + "; it uses vanilla's cells.");
+                return codes;
+            }
+            foreach (CodeInstruction code in calls)
+            {
+                code.operand = landed;
+            }
+            return codes;
         }
     }
 
@@ -920,9 +908,11 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Trade drops (trade ships, ransom, royal rewards, quest drops that use the trade spot)
-    /// must land where the colony can reach them. A beacon under a plateau, or a building near
-    /// a floor's top edge, would otherwise put the goods on a plateau nobody can climb to.
+    /// The trade spot (trade ships, ransom, royal rewards, quest drops that use it, and the
+    /// centre drops that borrow it) is meant to be by the colony. With sky floors in play a
+    /// beacon's column can land on a plateau the colony cannot reach. Vanilla's spot is kept
+    /// when the colony can reach it, or when no reachable landing turns up near its column or
+    /// anywhere; otherwise the reachable landing is used.
     /// </summary>
     [HarmonyPatch(typeof(DropCellFinder), nameof(DropCellFinder.TradeDropSpot))]
     internal static class Patch_DropCellFinder_ABTradeDropSpot
@@ -932,12 +922,15 @@ namespace AsAboveSoBelow
             try
             {
                 ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map))
+                if (bands == null || !bands.Banded || !__result.IsValid || !ABRandomFloors.AnyFloor(map))
                 {
                     return;
                 }
-                __result = ABSkyLanding.EnsureColonyLanding(map, bands, __result,
-                    c => DropCellFinder.IsGoodDropSpot(c, map, false, false), "Trade drop");
+                if (ABSkyLanding.TryFindColonyLanding(map, bands, __result,
+                        c => DropCellFinder.IsGoodDropSpot(c, map, false, false), "Trade drop", out IntVec3 found))
+                {
+                    __result = found;
+                }
             }
             catch (Exception e)
             {
@@ -946,68 +939,24 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>Quest reward pods: vanilla picks a random cell the colony can reach, but a
-    /// cell under a plateau then drops onto the plateau. Keep it to a reachable
-    /// landing.</summary>
+    /// <summary>Quest reward pods keep vanilla's order: a random unroofed cell the colony can
+    /// reach, then `RandomDropSpot`. With sky floors in play the first search draws landed
+    /// columns, so a cell under a plateau is never taken for the landing above it.</summary>
     [HarmonyPatch(typeof(QuestPart_DropPods), "GetRandomDropSpot")]
     internal static class Patch_QuestPart_DropPods_ABDropSpot
     {
-        private static void Postfix(QuestPart_DropPods __instance, ref IntVec3 __result)
-        {
-            try
-            {
-                if (__instance.useTradeDropSpot)
-                {
-                    return; // TradeDropSpot's own patch has already done this
-                }
-                Map map = __instance.mapParent?.Map;
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map))
-                {
-                    return;
-                }
-                bool allowFogged = __instance.allowFogged;
-                __result = ABSkyLanding.EnsureColonyLanding(map, bands, __result,
-                    c => ABSkyLanding.IsLanding(map, bands, c) && c.Standable(map) && !c.Roofed(map)
-                        && (allowFogged || !c.Fogged(map)), "Quest drop");
-            }
-            catch (Exception e)
-            {
-                Log.ErrorOnce(ABLog.Tag + " V2: quest drop reach check threw; using vanilla's spot: " + e, 661120409);
-            }
-        }
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            Patch_DropCellFinder_ABRandomDropSpot.LandTryGetRandomCell(instructions, 1, "QuestPart_DropPods.GetRandomDropSpot");
     }
 
-    /// <summary>The quest generator stores a drop spot only when it is a legal landing the
-    /// colony can reach.</summary>
+    /// <summary>The quest generator keeps vanilla's search (standable, unroofed, explored, away
+    /// from the edge, reachable by the colony, or no spot). With sky floors in play it draws
+    /// landed columns.</summary>
     [HarmonyPatch(typeof(QuestNode_GetDropSpot), "TryFindDropSpot")]
     internal static class Patch_QuestNode_GetDropSpot_ABDropSpot
     {
-        private static void Postfix(Map map, float minDistFromEdge, ref IntVec3 spawnSpot, ref bool __result)
-        {
-            if (!__result)
-            {
-                return;
-            }
-            try
-            {
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map))
-                {
-                    return;
-                }
-                __result = ABSkyLanding.TryFindColonyLanding(map, bands, spawnSpot,
-                    c => ABSkyLanding.IsLanding(map, bands, c) && c.Standable(map) && !c.Roofed(map)
-                        && !c.Fogged(map) && c.DistanceToEdge(map) >= minDistFromEdge,
-                    "Quest drop spot", out spawnSpot);
-            }
-            catch (Exception e)
-            {
-                __result = false;
-                spawnSpot = IntVec3.Invalid;
-                Log.ErrorOnce(ABLog.Tag + " V2: quest drop spot reach check threw: " + e, 661120410);
-            }
-        }
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            Patch_DropCellFinder_ABRandomDropSpot.LandTryGetRandomCell(instructions, 1, "QuestNode_GetDropSpot.TryFindDropSpot");
     }
 
     /// <summary>
