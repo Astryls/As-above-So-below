@@ -38,7 +38,8 @@ using Verse.AI.Group;
 //                                 floor: a pod aimed at it lands on it.
 //   aasb.sky-landing.incidents    Real meteorite, ship chunk, resource pod and random-drop raid incidents: every skyfaller
 //                                 lands on a landing. One meteorite on the plateau (media).
-//   aasb.sky-landing.ground-only  "Ground floor only": every finder and every re-base answers the ground floor.
+//   aasb.sky-landing.ground-only  "Ground floor only": every finder and every re-base answers the ground floor, with
+//                                 vanilla's rules there (#163).
 //   aasb.sky-landing.vanilla      Control on an ordinary map: every patched finder gives the same results for a fixed
 //                                 seed with and without the #66 patches.
 //
@@ -189,11 +190,17 @@ public static class SL
     {
         public static Recorder Current;
         public readonly List<(string def, IntVec3 cell, Skyfaller thing)> Spawns = new List<(string, IntVec3, Skyfaller)>();
+        /// <summary>Whether each spawn cell was a landing when it spawned. A meteorite's own rock makes its cell an
+        /// exposed wall afterwards (#163), so later checks read this.</summary>
+        public readonly Dictionary<Skyfaller, bool> LandingAtSpawn = new Dictionary<Skyfaller, bool>();
 
         public static void Postfix(Thing __result)
         {
             if (Current != null && __result is Skyfaller s && !s.def.skyfaller.reversed)
+            {
                 Current.Spawns.Add((s.def.defName, s.Position, s));
+                Current.LandingAtSpawn[s] = s.Map != null && Landing(s.Map, s.Position);
+            }
         }
     }
 
@@ -315,14 +322,17 @@ public sealed class SkyLandingRaycastScenario : SkyLandingCase
                 ("floored rooftop", new IntVec3(124, 0, 146), 2, true, new IntVec3(124, 0, 146)),
                 ("room under floored rooftop", new IntVec3(124, 0, 82), 2, false, new IntVec3(124, 0, 146)),
                 ("built-on rooftop", SL.BuiltOn, 2, true, SL.BuiltOn),
-                ("wall top", new IntVec3(122, 0, 149), 1, false, new IntVec3(122, 0, 85)),
-                ("wall under wall top", new IntVec3(122, 0, 85), 1, true, new IntVec3(122, 0, 85)),
+                // An exposed wall top is neither a landing nor a path (#163): the column stops there with no landing.
+                ("wall top", new IntVec3(122, 0, 149), 2, false, new IntVec3(122, 0, 149)),
+                ("wall under wall top", new IntVec3(122, 0, 85), 2, false, new IntVec3(122, 0, 149)),
                 ("mountaintop", new IntVec3(160, 0, 172), 2, true, new IntVec3(160, 0, 172)),
                 ("under mountaintop (thick roof)", new IntVec3(160, 0, 108), 2, false, new IntVec3(160, 0, 172)),
                 ("basement room", new IntVec3(150, 0, 30), 1, false, new IntVec3(150, 0, 94)),
-                ("gap above ground", new IntVec3(100, 0, 126), 1, false, new IntVec3(100, 0, 125)),
-                ("gap above basement", new IntVec3(100, 0, 62), 1, false, new IntVec3(100, 0, 125)),
-                ("gap above sky", new IntVec3(100, 0, 190), 1, false, new IntVec3(100, 0, 125)),
+                // A gap row is its floor's top row. The fixture seals the ground floor's top row with rock, an exposed
+                // wall, so this column is blocked at the sky floor (#163).
+                ("gap above ground", new IntVec3(100, 0, 126), 2, false, new IntVec3(100, 0, 189)),
+                ("gap above basement", new IntVec3(100, 0, 62), 2, false, new IntVec3(100, 0, 189)),
+                ("gap above sky", new IntVec3(100, 0, 190), 2, false, new IntVec3(100, 0, 189)),
             };
             var rows = new List<object>();
             int wrong = 0;
@@ -344,16 +354,21 @@ public sealed class SkyLandingRaycastScenario : SkyLandingCase
                 ABSkyLanding.IsBareRooftop(Map, new IntVec3(129, 0, 150)) && !ABSkyLanding.IsBareRooftop(Map, new IntVec3(124, 0, 146))
                 && !ABSkyLanding.IsBareRooftop(Map, SL.BuiltOn));
             c.Check("a bare thin rock rooftop counts as a roof", ABSkyLanding.IsBareRooftop(Map, thinAbove));
-            // Resolve never answers a basement or gap cell, from any cell of the map.
-            int resolveBad = 0;
+            // Resolve never answers a basement or gap cell, from any cell of the map. Only a blocked column (a wall top)
+            // answers a cell that is not a landing.
+            int resolveBad = 0, blocked = 0;
             foreach (var cell in Map.AllCells)
             {
                 IntVec3 r = ABSkyLanding.Resolve(Map, bands, cell);
-                if (bands.InGutter(r) || bands.BandOf(r) < bands.surfaceBand || !ABSkyLanding.IsLanding(Map, bands, r))
+                bool lands = ABSkyTrace.Column(Map, bands, cell, true).Lands;
+                if (!lands)
+                    blocked++;
+                if (bands.InGutter(r) || bands.BandOf(r) < bands.surfaceBand || ABSkyLanding.IsLanding(Map, bands, r) != lands)
                     resolveBad++;
             }
-            c.Event("resolve-all-cells", new { cells = Map.cellIndices.NumGridCells, bad = resolveBad });
-            c.Check("Resolve of every cell of the map is a landing, never a basement or gap cell", resolveBad == 0, resolveBad);
+            c.Event("resolve-all-cells", new { cells = Map.cellIndices.NumGridCells, bad = resolveBad, blocked });
+            c.Check("Resolve of every cell of the map is a landing unless its column is blocked, never a basement or gap cell",
+                resolveBad == 0 && blocked > 0, new { resolveBad, blocked });
 
             podsFrom = Rec.Spawns.Count;
             TransportersArrivalActionUtility.DropTravellingDropPods(new List<ActiveTransporterInfo> { SL.Pod(c) }, new IntVec3(45, 0, 95), Map);
@@ -455,10 +470,25 @@ public sealed class SkyLandingNeverBelowScenario : SkyLandingCase
         Finder("RandomDropSpot", 5000, 40, i => DropCellFinder.RandomDropSpot(Map));
         Finder("TryFindDropSpotNear basement/gap/under-plateau centres", 5000, 40, i =>
             DropCellFinder.TryFindDropSpotNear(centres[i % centres.Length], Map, out IntVec3 r, false, i % 2 == 0) ? r : IntVec3.Invalid);
+        // A failed search returns its re-based centre (vanilla). Successes must be landings; a failure's centre must be the
+        // ground cell in the aimed column, never the basement or a gap. The gap centres' column is blocked by the
+        // fixture's sealed top row (#163), so those calls fail on every build and return that wall cell.
+        var failedOuts = new List<(IntVec3 aim, IntVec3 got)>();
         Finder("TryFindDropSpotNear basement/gap/under-plateau centres, failure fallback included", 2000, 20, i =>
         {
-            DropCellFinder.TryFindDropSpotNear(centres[i % centres.Length], Map, out IntVec3 r, false, i % 2 == 0);
-            return r;
+            IntVec3 aim = centres[i % centres.Length];
+            if (DropCellFinder.TryFindDropSpotNear(aim, Map, out IntVec3 r, false, i % 2 == 0))
+                return r;
+            failedOuts.Add((aim, r));
+            return IntVec3.Invalid;
+        });
+        Do(() =>
+        {
+            var bands = SL.Bands(Map);
+            var wrong = failedOuts.Where(f => f.got != ABSkyTrace.OnBand(bands, f.aim, bands.surfaceBand)
+                || ABSkyTrace.Column(Map, bands, f.aim, true).Lands).Select(f => f.aim + " -> " + f.got).Distinct().ToArray();
+            Ctx.Event("failed-near-outs", new { count = failedOuts.Count, cells = failedOuts.Select(f => f.got.ToString()).Distinct().ToArray(), wrong });
+            Ctx.Check("failed near searches only come from blocked columns and return that column's ground cell", wrong.Length == 0, wrong);
         });
         Finder("FindRaidDropCenterDistant", 5000, 60, i => DropCellFinder.FindRaidDropCenterDistant(Map, i % 2 == 0));
         Finder("TryFindSkyfallerCell meteorite", 5000, 40, i =>
@@ -862,7 +892,7 @@ public sealed class SkyLandingIncidentsScenario : SkyLandingCase
     protected override void Verify(Context c)
     {
         var all = Rec.Spawns.ToList();
-        var bad = all.Where(s => !SL.Landing(Map, s.cell)).Select(s => s.def + " " + s.cell + " " + SL.Where(Map, s.cell)).ToArray();
+        var bad = all.Where(s => !Rec.LandingAtSpawn[s.thing]).Select(s => s.def + " " + s.cell + " " + SL.Where(Map, s.cell)).ToArray();
         var byDef = all.GroupBy(s => s.def).ToDictionary(g => g.Key, g => g.Count());
         var byPlace = all.GroupBy(s => SL.Where(Map, s.cell)).ToDictionary(g => g.Key, g => g.Count());
         c.Event("incident-landings", new { total = all.Count, byDef, byPlace, bad });
@@ -927,18 +957,18 @@ public sealed class SkyLandingGroundOnlyScenario : SkyLandingCase
             c.Check("ground floor only: a column under the plateau lands on the ground floor",
                 ABSkyLanding.Resolve(Map, bands, new IntVec3(45, 0, 159)) == new IntVec3(45, 0, 95)
                 && ABSkyLanding.IsLanding(Map, bands, new IntVec3(45, 0, 95)) && !ABSkyLanding.IsLanding(Map, bands, new IntVec3(45, 0, 159)));
-            c.Check("pod roof rules still refuse the ground directly below a finished plateau",
-                !DropCellFinder.CanPhysicallyDropInto(new IntVec3(45, 0, 95), Map, true)
+            // Ground only is vanilla targeting on the ground floor (#163): the floors above do not refuse a ground cell.
+            c.Check("ground floor only: vanilla's rules accept the unroofed ground below a finished plateau",
+                DropCellFinder.CanPhysicallyDropInto(new IntVec3(45, 0, 95), Map, true)
                 && DropCellFinder.CanPhysicallyDropInto(new IntVec3(100, 0, 95), Map, true));
 
-            // A finished floor blocks pods. Ground-only mode uses a clear column beside it.
+            // A pod spawned on the plateau is moved down its column to the ground floor.
             int from = Rec.Spawns.Count;
             DropPodUtility.MakeDropPodAt(new IntVec3(24, 0, 159), Map, SL.Pod(c, 5));
             var s = Rec.Spawns.Skip(from).First();
             c.Event("backstop", new { cell = s.cell.ToString(), where = SL.Where(Map, s.cell) });
-            c.Check("ground floor only: a pod aimed at the plateau takes a clear route to nearby ground",
-                SL.Where(Map, s.cell) == "ground" && Math.Max(Math.Abs(s.cell.x - 24), Math.Abs(s.cell.z - 95)) <= 16,
-                s.cell.ToString());
+            c.Check("ground floor only: a pod spawned on the plateau lands on the ground floor in its column",
+                s.cell == new IntVec3(24, 0, 95), s.cell.ToString());
             s.thing.Destroy();
 
             var shuttle = RoyalTitlePermitWorker_CallShuttle.ShuttleCanLandHere(new IntVec3(45, 0, 159), Map);
@@ -961,8 +991,9 @@ public sealed class SkyLandingGroundOnlyScenario : SkyLandingCase
     protected override void Verify(Context c)
     {
         var pod = Rec.Spawns.Skip(podFrom).ToList();
-        c.Check("ground floor only: a transport pod aimed at the plateau lands on exposed ground",
-            pod.Count == 1 && SL.Where(Map, pod[0].cell) == "ground", pod.Select(s => s.cell.ToString()).ToArray());
+        c.Check("ground floor only: a transport pod aimed at the plateau lands on the ground floor below it",
+            pod.Count == 1 && SL.BandOf(Map, pod[0].cell) == 1 && Math.Max(Math.Abs(pod[0].cell.x - 24), Math.Abs(pod[0].cell.z - 95)) <= 16,
+            pod.Select(s => s.cell + " " + SL.Where(Map, s.cell)).ToArray());
     }
 }
 
@@ -1895,8 +1926,10 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
     private int plateauSeed = -1;
     private List<Thing> obstructedThings;
     private bool obstructionEscaped, obstructionOnOneFloor;
+    private bool? plateauFired, groundFired;
     private List<Thing> wideThings;
     private readonly Dictionary<string, List<string>> buildings = new Dictionary<string, List<string>>();
+    private readonly Dictionary<string, List<IntVec3>> buildingCells = new Dictionary<string, List<IntVec3>>();
 
     public override string Id => "aasb.sky-landing.mech-cluster";
     public override string Intent => "Mech clusters land whole on one floor: 200 positions, a real incident on the plateau and on the ground, a spawn aimed under the plateau";
@@ -1935,6 +1968,7 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
     {
         var list = Map.listerThings.AllThings.Where(t => t.Faction == Faction.OfMechanoids && t is Building && t.Spawned).ToList();
         buildings[name] = list.Select(t => SL.Where(Map, t.Position)).ToList();
+        buildingCells[name] = list.Select(t => t.Position).ToList();
         Ctx.Event("cluster-buildings", new { name, things = list.Select(t => t.def.defName + " " + t.Position + " " + SL.Where(Map, t.Position)).ToArray() });
     }
 
@@ -1986,10 +2020,17 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
         {
             if (plateauSeed >= 0)
                 return;
+            IntVec3 pos;
             Rand.PushState(seed + 1);
-            var sk = MechClusterGenerator.GenerateClusterSketch(1500f, Map);
-            IntVec3 pos = MechClusterUtility.FindClusterPosition(Map, sk, 100, 0.5f);
-            Rand.PopState();
+            try
+            {
+                var sk = MechClusterGenerator.GenerateClusterSketch(1500f, Map);
+                pos = MechClusterUtility.FindClusterPosition(Map, sk, 100, 0.5f);
+            }
+            finally
+            {
+                Rand.PopState();
+            }
             string w = pos.IsValid ? SL.Where(Map, pos) : "invalid";
             if (w == "plateau")
                 plateauSeed = seed + 1;
@@ -2001,8 +2042,14 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             if (plateauSeed >= 0)
             {
                 Rand.PushState(plateauSeed);
-                Fire(new IncidentParms { points = 1500f });
-                Rand.PopState();
+                try
+                {
+                    plateauFired = Fire(new IncidentParms { points = 1500f });
+                }
+                finally
+                {
+                    Rand.PopState();
+                }
             }
             Ctx.Event("plateau-cluster", Spawned(plateauFrom));
             ClearLetters();
@@ -2020,7 +2067,7 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             Ctx.Event("cleared", SL2.ClearMechs(Map));
             groundFrom = Rec.Spawns.Count;
             RF.SetMode("GroundFloorOnly");
-            Fire(new IncidentParms { points = 1500f });
+            groundFired = Fire(new IncidentParms { points = 1500f });
             ClearLetters();
         });
         UntilLanded("the ground cluster lands", 3000);
@@ -2054,18 +2101,35 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             obstructed.AddThing(gloomlight, lightOffset, Rot4.North);
             var pawn = new MechClusterSketch.Mech(c.Def<PawnKindDef>("Mech_Scyther")) { position = pawnOffset };
             var blocked = new MechClusterSketch(obstructed, new List<MechClusterSketch.Mech> { pawn }, true);
-            RF.Spawn(c, "Wall", aim + lightOffset);
-            RF.Spawn(c, "Wall", aim + pawnOffset);
+            var clear = new
+            {
+                oneFloor = OneFloor(Map, ABSkyLanding.ClusterRect(blocked, aim)),
+                where = SL.Where(Map, aim),
+                spawningBlocked = obstructed.IsSpawningBlocked(Map, aim, Faction.OfMechanoids),
+                pawnStandable = (aim + pawnOffset).Standable(Map),
+            };
+            c.Check("before the walls, the whole plateau footprint fits on one floor",
+                clear.oneFloor && clear.where == "plateau" && !clear.spawningBlocked && clear.pawnStandable, clear);
+            var lightWall = RF.Spawn(c, "Wall", aim + lightOffset);
+            var pawnWall = RF.Spawn(c, "Wall", aim + pawnOffset);
             Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
-            c.Check("the obstructed plateau footprint is a landing but its off-centre building and pawn are blocked",
-                OneFloor(Map, ABSkyLanding.ClusterRect(blocked, aim))
-                && obstructed.IsSpawningBlocked(Map, aim, Faction.OfMechanoids)
-                && !(aim + pawnOffset).Standable(Map));
+            var walled = new
+            {
+                lightWall = lightWall != null && lightWall.Spawned && lightWall.Position == aim + lightOffset,
+                pawnWall = pawnWall != null && pawnWall.Spawned && pawnWall.Position == aim + pawnOffset,
+                oneFloor = OneFloor(Map, ABSkyLanding.ClusterRect(blocked, aim)),
+                spawningBlocked = obstructed.IsSpawningBlocked(Map, aim, Faction.OfMechanoids),
+                pawnStandable = (aim + pawnOffset).Standable(Map),
+            };
+            c.Check("the walls block the off-centre building and pawn, so the footprint no longer fits",
+                walled.lightWall && walled.pawnWall && !walled.oneFloor && walled.spawningBlocked && !walled.pawnStandable, walled);
             int from = Rec.Spawns.Count;
             obstructedThings = MechClusterUtility.SpawnCluster(aim, Map, blocked);
             var cells = Rec.Spawns.Skip(from).Select(s => s.cell).ToArray();
+            var bands = SL.Bands(Map);
             obstructionEscaped = cells.Length == 3 && cells[0] != aim
-                && cells[1] == cells[0] + lightOffset && cells[2] == cells[0] + pawnOffset;
+                && cells[1] == cells[0] + lightOffset && cells[2] == cells[0] + pawnOffset
+                && cells.All(x => !bands.InGutter(x) && bands.BandOf(x) == bands.BandOf(cells[0]));
             Ctx.Event("obstructed-cluster-pods", Spawned(from));
         });
         UntilLanded("the obstructed cluster's pods land", 3000);
@@ -2121,12 +2185,18 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
         var fallback = Landed(fallbackFrom, endFrom);
         c.Event("cluster-landings", new { plateau, ground, spawned, fallback, buildings });
         List<string> B(string k) => buildings.TryGetValue(k, out var v) ? v : new List<string>();
+        var bands = SL.Bands(Map);
+        bool OnGround(IntVec3 x) => x.IsValid && !bands.InGutter(x) && bands.BandOf(x) == bands.surfaceBand;
+        var groundPods = Rec.Spawns.Skip(groundFrom).Take(spawnFrom - groundFrom).Select(s => s.cell).ToList();
+        var groundBuildings = buildingCells.TryGetValue("ground incident", out var gb) ? gb : new List<IntVec3>();
+        c.Check("both real mech cluster incidents report success", plateauFired == true && groundFired == true,
+            new { plateauFired, groundFired });
         c.Check("a real mech cluster incident lands whole on the plateau",
             plateau.Count == 1 && plateau.ContainsKey("plateau") && B("plateau incident").Count > 0 && B("plateau incident").All(w => w == "plateau"),
             new { plateau, b = B("plateau incident").Distinct().ToArray() });
         c.Check("a real mech cluster incident lands whole on the ground floor",
-            ground.Count > 0 && ground.Keys.All(k => k == "ground") && B("ground incident").Count > 0 && B("ground incident").All(w => w == "ground"),
-            new { ground, b = B("ground incident").Distinct().ToArray() });
+            groundPods.Count > 0 && groundPods.All(OnGround) && groundBuildings.Count > 0 && groundBuildings.All(OnGround),
+            new { ground, pods = groundPods.Count, buildings = groundBuildings.Count, b = B("ground incident").Distinct().ToArray() });
         c.Check("SpawnCluster aimed under the plateau lands whole on the plateau",
             spawned.Count == 1 && spawned.ContainsKey("plateau") && B("SpawnCluster under the plateau").All(w => w == "plateau"),
             new { spawned, b = B("SpawnCluster under the plateau").Distinct().ToArray() });
@@ -2461,10 +2531,10 @@ public sealed class SkyLandingSafeSearchScenario : SkyLandingCase
 
             ResetProbe();
             bool safe = FindSafe(out IntVec3 blocked);
+            // Ground only leaves pods to vanilla, so the pod descent is never consulted.
             c.Check("roof-only search runs all 200 vanilla safety checks with one resolution per column",
-                !safe && !blocked.IsValid && resolvedColumns == ground.Area && podResolves.Count <= ground.Area
-                && podResolves.Count == podResolves.Distinct().Count()
-                && safetyCandidates.All(podResolves.Contains) && safetyCandidates.Count == 200 && safetyCandidates.Distinct().Count() == 200
+                !safe && !blocked.IsValid && resolvedColumns == ground.Area && podResolves.Count == 0
+                && safetyCandidates.Count == 200 && safetyCandidates.Distinct().Count() == 200
                 && safetyCandidates.All(cell => roofs.Contains(cell) && cell.Roofed(Map)),
                 new { resolvedColumns, podResolves = podResolves.Count, columns = ground.Area, safetyChecks = safetyCandidates.Count });
             var fallback = DropCellFinder.GetBestShuttleLandingSpot(Map, Faction.OfPlayer);

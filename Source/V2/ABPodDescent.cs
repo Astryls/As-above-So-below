@@ -10,11 +10,14 @@ using Verse.Sound;
 
 namespace AsAboveSoBelow
 {
+    /// <summary>Incoming drop pods on a banded map with sky floors: where they land (ABSkyTrace,
+    /// with the caller's roof permission), the upper roofs they break on the way, and the
+    /// permission they carry. "Ground floor only" leaves pods to vanilla on the ground floor.</summary>
     internal static class ABPodDescent
     {
         internal static ABBandMap BandsWithSky(Map map)
         {
-            if (map == null || Current.ProgramState != ProgramState.Playing || ABRandomFloors.Generating(map))
+            if (map == null || Current.ProgramState != ProgramState.Playing || !ABRandomFloors.AnyFloor(map))
             {
                 return null;
             }
@@ -22,54 +25,14 @@ namespace AsAboveSoBelow
             return bands != null && bands.Banded && bands.bandCount > bands.surfaceBand + 1 ? bands : null;
         }
 
-        // The terrain is the surface of the layer below. It can be stale, or supported by
-        // a stair landing with no roof. Only the RoofGrid can tell us what would actually break.
-        private static bool CanCrossSurface(Map map, IntVec3 surface, IntVec3 below, bool canRoofPunch)
-        {
-            if (!surface.InBounds(map))
-            {
-                return false;
-            }
-            TerrainDef terrain = surface.GetTerrain(map);
-            RoofDef roof = below.GetRoof(map);
-            if (terrain != ABDefOf.AB_OpenAir && !ABBands.IsRooftop(terrain))
-            {
-                return false;
-            }
-            if (ABSkySync.RooftopOccupant(map, surface) != null)
-            {
-                return false;
-            }
-            if (roof == null)
-            {
-                return terrain == ABDefOf.AB_OpenAir;
-            }
-            return canRoofPunch && !roof.isThickRoof && below.GetEdifice(map)?.def.holdsRoof != true;
-        }
+        private static IntVec3 OnBand(ABBandMap bands, IntVec3 c, int band) => ABSkyTrace.OnBand(bands, c, band);
 
-        private static IntVec3 OnBand(ABBandMap bands, IntVec3 c, int band)
-        {
-            int localZ = Math.Min(c.z % bands.Slot, bands.bandHeight - 1);
-            return new IntVec3(c.x, 0, band * bands.Slot + localZ);
-        }
-
+        /// <summary>The footprint's landing in its column, or Invalid when the fall is blocked or the
+        /// footprint would straddle floors or rest partly on a wall top or open air.</summary>
         internal static IntVec3 Resolve(Map map, ABBandMap bands, IntVec3 c, Rot4 rot, IntVec2 size, bool canRoofPunch)
         {
-            for (int band = bands.bandCount - 1; band >= bands.surfaceBand; band--)
-            {
-                IntVec3 center = OnBand(bands, c, band);
-                foreach (IntVec3 cell in GenAdj.OccupiedRect(center, rot, size))
-                {
-                    if (!cell.InBounds(map) || bands.BandOf(cell) != band || bands.InGutter(cell)
-                        || !CanCrossRoofLayer(map, bands, cell, canRoofPunch))
-                    {
-                        // A blocked ceiling leaves the surface above it as the landing.
-                        // Above the highest storey there is no surface on this map.
-                        return band == bands.bandCount - 1 ? IntVec3.Invalid : OnBand(bands, c, band + 1);
-                    }
-                }
-            }
-            return OnBand(bands, c, bands.surfaceBand);
+            ABSkyTraceResult r = ABSkyTrace.Footprint(map, bands, c, rot, size, canRoofPunch);
+            return r.Lands ? r.Cell : IntVec3.Invalid;
         }
 
         internal static bool IsLanding(Map map, ABBandMap bands, IntVec3 c, bool canRoofPunch)
@@ -89,16 +52,8 @@ namespace AsAboveSoBelow
                 && c.GetTerrain(map) != ABDefOf.AB_OpenAir;
         }
 
-        private static bool CanCrossRoofLayer(Map map, ABBandMap bands, IntVec3 c, bool canRoofPunch)
-        {
-            if (bands.BandOf(c) == bands.bandCount - 1)
-            {
-                // The highest represented storey can have a roof of its own.
-                RoofDef roof = c.GetRoof(map);
-                return roof == null || (canRoofPunch && !roof.isThickRoof);
-            }
-            return CanCrossSurface(map, c + new IntVec3(0, 0, bands.Slot), c, canRoofPunch);
-        }
+        private static bool CanCrossRoofLayer(Map map, ABBandMap bands, IntVec3 c, bool canRoofPunch) =>
+            ABSkyTrace.Crosses(map, bands, c, canRoofPunch);
 
         private static bool LandingFits(Map map, ABBandMap bands, IntVec3 center, Rot4 rot, IntVec2 size,
             bool canRoofPunch, bool crossedLandingRoof = false)
@@ -276,8 +231,7 @@ namespace AsAboveSoBelow
                     return;
                 }
 
-                ThingOwner contents = pod.GetDirectlyHeldThings();
-                Rot4 landingRotation = pod.def.rotatable && contents.Count > 0 ? contents[0].Rotation : rot;
+                Rot4 landingRotation = ABSkyTrace.EffectiveRotation(pod, rot);
                 Flight flight = flights.GetOrCreateValue(pod);
                 flight.canRoofPunch = pod.def.skyfaller.hitRoof && !forbidRoofPunch;
                 flight.nextUpperBand = bands.bandCount - 1;

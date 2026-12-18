@@ -12,18 +12,17 @@ namespace AsAboveSoBelow
     /// <summary>
     /// Where things falling from the sky come down on a banded map (issue #66).
     ///
-    /// A drop picks a column (x, z within a floor) and falls from the top floor down. A floor
-    /// lets it pass when its cell is open air, a wall top, or a bare rooftop (rooftop terrain
-    /// with no floor laid and nothing built on it). The first floor that does not let it pass
-    /// is where it lands, and the ground floor always stops it, so nothing lands in the
-    /// basement or a gap. Incoming pods use ABPodDescent for the actual roof layers. A thin
-    /// bare roof can be punched through with the caller's permission, while a finished
-    /// floor or a roof the pod cannot cross stops the descent.
+    /// A drop picks a column (x, z within a floor) and falls from the top floor down, as
+    /// ABSkyTrace describes. Skyfallers other than pods are treated as able to break thin
+    /// roofs; pods (ABPodDescent) trace with their caller's permission. An exposed wall top
+    /// is neither a landing nor a path, so its column has no landing. Nothing lands in the
+    /// basement or a gap.
     ///
-    /// With "Ground floor only", or while the map is being generated, every drop lands on the
-    /// ground floor. During generation the finder patches (the re-bases and the skyfaller
-    /// cell search) stay out of the way entirely, so the band dressing's gensteps see the
-    /// same finders as before; only the gates and the old basement and gap refusals apply.
+    /// "Ground floor only" is a compatibility fallback: drops target the ground floor as
+    /// vanilla does, ignoring the floors above and below, and vanilla's own roof rules and
+    /// roof punching apply to the ground floor's roofs. While the map is being generated
+    /// every drop also lands on the ground floor, and the finder patches (the re-bases and
+    /// the skyfaller cell search) stay out of the way entirely.
     ///
     /// Patches: gates make vanilla's validators accept only landings
     /// (`CanPhysicallyDropInto`, `SkyfallerCanLandAt`, `TryFindSkyfallerCell`,
@@ -58,11 +57,13 @@ namespace AsAboveSoBelow
             return IsRooftopTerrain(terrain) && c.GetFirstBuilding(map) == null;
         }
 
-        /// <summary>True when a drop falls through this sky cell to the floor below.</summary>
+        /// <summary>True when a drop that can break thin roofs falls through this sky cell to the
+        /// floor below.</summary>
         public static bool Passes(Map map, IntVec3 c)
         {
-            TerrainDef t = map.terrainGrid.TerrainAt(c);
-            return t == ABDefOf.AB_OpenAir || t == ABDefOf.AB_WallTop || IsBareRooftop(map, c, t);
+            ABBandMap bands = ABBands.CompOf(map);
+            return bands.BandOf(c) > bands.surfaceBand
+                && ABSkyTrace.Crosses(map, bands, c - new IntVec3(0, 0, bands.Slot), true);
         }
 
         /// <summary>True when sky floors can take drops: "All floors" mode, and not while the map
@@ -72,31 +73,14 @@ namespace AsAboveSoBelow
             return ABRandomFloors.AnyFloor(map);
         }
 
-        /// <summary>The floor a drop at column (x, <paramref name="localZ"/>) lands on.</summary>
+        /// <summary>The floor a drop at column (x, <paramref name="localZ"/>) lands on. A blocked
+        /// column answers the floor where it stops (the wall top), which is not a landing.</summary>
         public static int HitBand(Map map, ABBandMap bands, int x, int localZ)
         {
-            if (!SkyFloorsLand(map))
-            {
-                return bands.surfaceBand;
-            }
-            int slot = bands.Slot;
-            for (int band = bands.bandCount - 1; band > bands.surfaceBand; band--)
-            {
-                if (!Passes(map, new IntVec3(x, 0, band * slot + localZ)))
-                {
-                    return band;
-                }
-            }
-            return bands.surfaceBand;
+            return Math.Min(ABSkyTrace.Column(map, bands, x, localZ, true).Band, bands.bandCount - 1);
         }
 
-        /// <summary>The cell's row within its floor. A gap row is treated as the floor's top
-        /// row.</summary>
-        private static int LocalZ(ABBandMap bands, IntVec3 c)
-        {
-            int z = c.z % bands.Slot;
-            return z < bands.bandHeight ? z : bands.bandHeight - 1;
-        }
+        private static int LocalZ(ABBandMap bands, IntVec3 c) => ABSkyTrace.LocalZ(bands, c);
 
         /// <summary>True when a drop at this cell's column lands on this cell. Never true in the
         /// basement or a gap. Always true on a map that is not banded.</summary>
@@ -111,7 +95,12 @@ namespace AsAboveSoBelow
                 return false;
             }
             int band = bands.BandOf(c);
-            return band >= bands.surfaceBand && HitBand(map, bands, c.x, c.z % bands.Slot) == band;
+            if (band < bands.surfaceBand)
+            {
+                return false;
+            }
+            ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, true);
+            return r.Lands && r.Band == band;
         }
 
         /// <summary>True when every floor above the cell lets a drop through.</summary>
@@ -121,20 +110,12 @@ namespace AsAboveSoBelow
             {
                 return true;
             }
-            int slot = bands.Slot;
-            int localZ = LocalZ(bands, c);
-            for (int band = bands.BandOf(c) + 1; band < bands.bandCount; band++)
-            {
-                if (!Passes(map, new IntVec3(c.x, 0, band * slot + localZ)))
-                {
-                    return false;
-                }
-            }
-            return true;
+            return ABSkyTrace.Column(map, bands, c, true).Band <= bands.BandOf(c);
         }
 
         /// <summary>The landing in this cell's column. Works for basement, gap, open-air and
-        /// covered cells; never returns a basement or gap cell.</summary>
+        /// covered cells; never returns a basement or gap cell. A blocked column answers the
+        /// cell where it stops, which IsLanding refuses.</summary>
         public static IntVec3 Resolve(Map map, ABBandMap bands, IntVec3 c)
         {
             if (bands == null || !bands.Banded || !c.InBounds(map))
@@ -560,9 +541,9 @@ namespace AsAboveSoBelow
         /// <summary>
         /// The backstop's test: true when an incoming skyfaller at <paramref name="c"/> could
         /// not have fallen there. That is a cell in the basement or a gap, on open air, under a
-        /// floor that stops drops, or (with sky floors off) on any floor but the ground. A cell
-        /// with open sky above is kept even where the gates would not have chosen it, such as a
-        /// ship landing beacon zone on a bare rooftop.
+        /// surface that stops drops, or (with sky floors off) on any floor but the
+        /// ground. A cell with open sky above is kept even where the gates would not have chosen
+        /// it, such as a ship landing beacon zone on a bare rooftop.
         /// </summary>
         public static bool CannotFallTo(Map map, ABBandMap bands, IntVec3 c)
         {
@@ -586,7 +567,11 @@ namespace AsAboveSoBelow
                     return true;
                 }
             }
-            return !ClearAbove(map, bands, c);
+            // Only a real surface above refuses the cell. A blocked column (a wall top, or a top
+            // floor roof that cannot be crossed) has no landing to move to, so a deliberately
+            // placed skyfaller stays where it was asked.
+            ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, true);
+            return r.Lands && r.Band > band;
         }
 
         /// <summary>The landing in this cell's column, or a standable landing near it on the
@@ -781,7 +766,7 @@ namespace AsAboveSoBelow
             });
         }
 
-        private static void Prefix(ref IntVec3 center, Map map, bool canRoofPunch, IntVec2? size)
+        private static void Prefix(ref IntVec3 center, Map map, bool canRoofPunch)
         {
             try
             {
@@ -791,15 +776,18 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                IntVec3 landing = ABSkyLanding.Resolve(map, bands, center);
-                if (ABPodDescent.BandsWithSky(map) != null && ABSkyLanding.SkyFloorsLand(map))
+                // The search's own validator checks the footprint; the centre is the column's end
+                // with the caller's roof permission. A blocked column has no landing, so the
+                // search starts from the ground floor in that column.
+                IntVec3 landing;
+                if (ABPodDescent.BandsWithSky(map) != null)
                 {
-                    IntVec3 podLanding = ABPodDescent.Resolve(map, bands, center, Rot4.North,
-                        size ?? IntVec2.One, canRoofPunch);
-                    if (podLanding.IsValid && podLanding.GetTerrain(map) != ABDefOf.AB_OpenAir)
-                    {
-                        landing = podLanding;
-                    }
+                    ABSkyTraceResult r = ABSkyTrace.Column(map, bands, center, canRoofPunch);
+                    landing = r.Lands ? r.Cell : ABSkyTrace.OnBand(bands, center, bands.surfaceBand);
+                }
+                else
+                {
+                    landing = ABSkyLanding.Resolve(map, bands, center);
                 }
                 if (landing != center)
                 {
