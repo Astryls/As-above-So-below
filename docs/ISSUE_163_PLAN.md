@@ -1,0 +1,83 @@
+# Issue 163 · Sky arrivals and elevation
+
+Final delivery plan · 18 December 2026 · [Issue #163](https://github.com/ZadesSC/As-above-So-below/issues/163)
+
+## Governing directive
+
+**Make vanilla understand elevation with the smallest maintainable intervention.** AASB supplies the missing physical dimension. Vanilla and other mods retain their gameplay decisions and consequences. When an outcome looks undesirable, establish who caused it before changing anything.
+
+Read this directive before each change, after a context reset and at each review. If a proposed fix requires a second implementation of a vanilla system, stop and revisit the earliest point where AASB changed the inputs. Prefer deleting an unnecessary intervention over adding a compensating patch.
+
+| AASB owns | Vanilla and the calling mod own |
+| --- | --- |
+| Horizontal coordinates, floor bounds and separators | Search strategy, candidate order, budgets and failure results |
+| Physical surfaces, obstructions and coherent rotated footprints | Terrain affordances, standability, water, fog, safety, rooms and reachability |
+| Vertical traversal, roof crossings and rendering across floors | Impact, final roof effects, damage, explosions and destruction |
+| Translating physical targets and protecting floor boundaries | Cargo release, placement, stacking, pawn generation, spawning and AI |
+
+A valid landing can be inaccessible or fail to unload. Neither outcome alone establishes a defect in elevation handling.
+
+## Starting point and ownership
+
+- Preserve the validated work in #213–219. Start from `integration/issue-163` at `b23e3e6` and base subsequent branches on the latest reviewed integration tip. Main was `a17bf4e` at the checkpoint.
+- Keep [#220](https://github.com/ZadesSC/As-above-So-below/pull/220) at `61a3c1f` unmerged as evidence. Supersede it with a small placement correction. Do not import its commits wholesale. Preserve #212, its branch and all prior evidence.
+- Astra in the primary thread owns the design, source, committed tests, builds, corrections and integration decisions. No implementation delegation. Sol independently verifies gameplay. Fresh Astra and Fable reviewers independently assess each PR, including whether each intervention is justified. No nested delegation.
+- Use the PM and RimWorld testing workflows with the owner's risk-based testing rules. Reviewer suggestions are evidence to assess. Only the owner can expand gameplay scope or authorize a new policy.
+
+## The arrival contract
+
+1. Give sky searches a horizontal domain one floor wide and one floor high. Convert physical coordinates to local coordinates only for horizontal sampling, distances and bounds. Keep actual map coordinates for world state, rooms, reach and placement. Never resize the real map or enable a shared sky-search mode.
+2. Preserve the caller's logical origin, radius, selection rules and explicit target. A colonist in a basement may anchor a raid horizontally. Ordinary sky arrivals cannot target the basement or a separator.
+3. Resolve each candidate from the highest represented floor down to ground using the shared trace. Open air passes. An exposed wall top blocks and supplies no landing. Distinguish a real roof over a wall from an exposed wall. Respect actual roof thickness, permitted penetration, live floors and supports. A blocked trace is not a destination.
+4. Supply the physical endpoint to the original validator before acceptance. Return the same cell on success. Preserve original vetoes, failure values, retries and intentional relaxations. Do not validate the ground and then move an accepted result to a different unvalidated floor.
+5. Let vanilla check ordinary footprint suitability. Add only missing vertical and boundary checks, including a higher surface over part of a lower footprint. Use the actual rotation when known and the caller's declared footprint during selection.
+6. Once committed, follow the physical trajectory. Re-evaluate remaining layers if geometry changes. Prefer a valid new surface in the same column. Do not search for a better site because unloading might fail. Preserve vanilla impact and release.
+7. In Ground Floor Only, use ground dimensions, terrain and actual ground roofs. Ignore every other floor, including plateaus. Preserve vanilla ground roof punching and consequences. Ordinary unbanded maps and unrelated generation remain vanilla.
+
+A disconnected plateau can receive enemies, aid or purchases where vanilla permits it. Keep a worker's own reach requirement, including a real beacon or room origin. Add no general colony accessibility preference. Future climbing and digging are separate work. A deliberately forced invalid spawn may take vanilla consequences. Distinguish that bypass from an ordinary arrival already carrying world pawns.
+
+## Harmony strategy
+
+Use plain C# for geometry and coordinate translation. Keep the existing trace. Introduce a separate coordinate helper only where it removes duplication. Prefer an existing vanilla call, then a wrapped validator or additional physical veto, then a narrow call-site swap only when necessary. Minimize the combined scope, fragility and count of patches. A global interception is not a shortcut.
+
+| Path | Intended treatment |
+| --- | --- |
+| Random drops, quest rewards and quest nodes | Share a uniform column adapter where general floor sampling redraws open air. Keep vanilla predicates, separate fallback policies and safe-search attempts. |
+| Near drops, raids and skyfallers | Replace the two duplicate `LandedNear` implementations. Use vanilla directly where bounds are equivalent. Use one small local bounds adapter where they differ. The raid square call with a null predicate needs one draw. Skyfaller searches can require exhaustive completion. Preserve both contracts. |
+| Trade, distant raids and direct callers | Audit searches that bypass shared finders, including raw map enumeration and last-resort random draws. Change only demonstrated elevation errors. Correct reach origins before retiring compensating trade searches. |
+| Physical and player targeting checks | Preserve vanilla rejection. Retain only necessary vertical vetoes. Test whether the common gate already covers each footprint before keeping another hook. |
+| Spawn and flight | Prefer caller-specific correction before transfer. Narrow generic skyfaller interception to proven paths. Preserve unrelated air, separator, generation, load, reversed flight and gravship protections. |
+
+For every retained or proposed hook record its caller, the defect without it, why a simpler integration fails, affected mod hooks and behavior on signature mismatch. Verify expected call counts on the supported build. Never silently turn another mod's rejection or exception into an unvalidated success. No blanket patches to map dimensions, generic cell selection or GenPlace. Flag unrelated suspect legacy code for owner disposition.
+
+## Delivery sequence
+
+Each row is a reviewable unit. Combine related changes where that improves clarity. Split only when a distinct mechanism or risk warrants it.
+
+| Phase | Deliverable | Acceptance evidence |
+| --- | --- | --- |
+| 2 · Consolidate selection | Share horizontal candidate translation, eliminate duplicated nearby search logic, preserve original reach and room anchors, and remove the extra colony-wide delivery preference. | Normal and cliff-edge beacons, both seam ends, connected and disconnected terrain, nested validator veto, wide and radius-five searches, real refusal and raid fallback. |
+| 2 · Simplify placement | Replace #220. Keep legal shallow-water and sandbag choices. Separate geometric validity from alternative-site preferences. Narrow generic redirects and validate direct shuttle footprints before commitment where possible. | Vanilla relaxed fallback, legal ordinary arrival, forced bypass, rotated cliff footprint, passenger identity at transfer, a supported late surface and ground-only control. Complete the phase 2 regression matrix. |
+| 3 · Flight and rendering | Align live roof crossings and relay timing. Reassess permission carriers and the final roof guard against the committed endpoint and vanilla definition. Retain only necessary durable crossing state and preserve old saves. | Multiple thin roofs, thick and occupied obstructions, no-punch and retry, nested arrivals, live changes, overlapping pods, reload, mode change, one body and shadow, vanilla ground impact. |
+| 4 · Groups and formations | Scatter independent members horizontally before resolving each elevation. Preserve coherent objects, formations, offsets and native failure. Audit inherited cluster searches. | Accessible cliff split and disconnected control, ship chunks within the caller radius, unsplit meteorite carrier, Royalty clusters and no-fit with no unintended side effects. |
+| 5 · Original issue and combined delivery | Diagnose remaining incident and construction failures, then verify the combined branch against current main. | Trigger results and named pawns, closed observation windows, live geometry, early route and lord checks, separate later AI observations, ladder job and reservation evidence, Core, Royalty, legacy and compatibility coverage. |
+
+### Explicit limits on placement work
+
+The matched single-layer diagnostic on RimWorld 1.7.5028 reproduced all five tested loss cases with AASB absent. The ordinary finder independently selected the same centre for the two single-slot cases and the competing-steel case. Dense and mixed wood-first deliveries used controlled coordinates. These results establish vanilla release limitations. They do not establish correct AASB routing.
+
+- Exclude `CargoFits`, placement replay, stack prediction, reservations, cargo-driven map searches, inventory holds and the proposed `abCallerCell` and `abPickedLanding` save fields.
+- Keep the original geometry-only guard provisionally for an already committed flight with no physical endpoint. Characterize the ordinary path before removing it. If a genuine post-transfer obstruction has no valid solution, bring the evidence to the owner before adding any new custody, retry or fallback rule.
+- Retain #219's proven nested-permission fix until a simpler endpoint rule is shown to preserve the relevant crossings. A search preference alone does not prove a permanent prohibition on vanilla roof impact.
+- Treat seam spills or failures caused by AASB moving an already valid target as elevation defects. Correct the first wrong coordinate or boundary decision. Do not guarantee cargo survival, reposition for accessibility or change vanilla AI.
+
+## Acceptance and release gates
+
+Before escalating a finding, record the ordinary or supported entry path, equivalent vanilla behavior, first material AASB difference, scope and comparative risk of fixing it. Where vanilla has no vertical counterpart, state the exact physical invariant. Synthetic probes can establish mechanisms without establishing a product requirement.
+
+- Reuse trustworthy evidence for unchanged code and conditions. Run only necessary baseline comparisons. Normally use 3–6 focused development scenarios, including negative controls and directly affected smoke tests. Expand for concrete risk. Revise and rerun affected paths only.
+- Keep meaningful assertions on outcomes, identities, failure and ownership. Diagnose flakes before retrying. Preserve failed runs. Do not widen timeouts without cause or require exact RNG sequences or private implementation details as gameplay behavior.
+- Use isolated standalone runs, the host lease, Steam-disabled verification and external Scratch for bulky artifacts. Prefer completion notifications or blocking execution. Record time, runs, reused evidence and limitations.
+- At each major phase boundary cover the full relevant matrix, crediting equivalent validated runs. At final integration run comprehensive regression and compatibility verification. Never infer combined-build success from separate PR results.
+- For each PR verify the built DLL, pinned assembly fingerprints, exact pushed commit and manual `dev-build.yml` CI on the feature head. Sol verifies that build independently in game, emphasizing complementary outcomes. Publish and verify relevant screenshots or video before fresh Astra and Fable reviews. Reassess the whole affected mechanism after corrections.
+- Merge into `integration/issue-163` only after gameplay, CI and both independent approvals. The final combined PR into `main` requires independent checks, both reviews and explicit owner approval. Never use the `dev` branch, change the version or release under this plan.
