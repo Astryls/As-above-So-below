@@ -2859,21 +2859,38 @@ public sealed class SkyLandingRaidCentreScenario : SkyLandingCase
 
 public sealed class SkyLandingMechClusterScenario : SkyLandingCase
 {
-    private static IntVec3 vanillaResult = IntVec3.Invalid;
-    private Harmony probe;
     private int plateauFrom = -1, groundFrom = -1, spawnFrom = -1, directEnd, fallbackFrom, endFrom;
     private int plateauSeed = -1;
-    private List<Thing> obstructedThings;
-    private bool obstructionEscaped, obstructionOnOneFloor;
     private bool? plateauFired, groundFired;
-    private List<Thing> wideThings;
+    private List<Thing> cliffThings;
+    private IntVec3[] deployed;
     private readonly Dictionary<string, List<string>> buildings = new Dictionary<string, List<string>>();
     private readonly Dictionary<string, List<IntVec3>> buildingCells = new Dictionary<string, List<IntVec3>>();
 
     public override string Id => "aasb.sky-landing.mech-cluster";
-    public override string Intent => "Mech clusters land whole on one floor: 200 positions, a real incident on the plateau and on the ground, a spawn aimed under the plateau";
+    public override string Intent => "Check individual cluster footprints, cliff offsets, real incidents and ground-only deployment";
 
-    private static void VanillaProbe(IntVec3 __result) => vanillaResult = __result;
+    private bool MembersFit(MechClusterSketch sk, IntVec3 anchor)
+    {
+        var bands = SL.Bands(Map);
+        var floor = bands.RectOfBand(bands.BandOf(anchor));
+        foreach (var e in sk.buildingsSketch.Entities)
+        {
+            var raw = anchor + e.pos;
+            if (!floor.Contains(raw)) return false;
+            var at = ABSkyLanding.Resolve(Map, bands, raw);
+            if (!OneFloor(Map, e.OccupiedRect.MovedBy(at - e.pos)) || e.IsSpawningBlocked(at, Map)) return false;
+        }
+        if (sk.pawns != null)
+            foreach (var pawn in sk.pawns)
+            {
+                var raw = anchor + pawn.position;
+                if (!floor.Contains(raw)) return false;
+                var at = ABSkyLanding.Resolve(Map, bands, raw);
+                if (!SL.Landing(Map, at) || !at.Standable(Map)) return false;
+            }
+        return true;
+    }
 
     private static bool OneFloor(Map map, CellRect r)
     {
@@ -2911,12 +2928,6 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
         Ctx.Event("cluster-buildings", new { name, things = list.Select(t => t.def.defName + " " + t.Position + " " + SL.Where(Map, t.Position)).ToArray() });
     }
 
-    public override void Teardown(Context c)
-    {
-        probe?.UnpatchAll(probe.Id);
-        base.Teardown(c);
-    }
-
     protected override void Arrange(Context c)
     {
         Do(() =>
@@ -2925,12 +2936,10 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             SL.Build(c);
             colonist = Colonist(SL.ColonistAt);
             SL2.Mechs(c);
-            probe = new Harmony("aasb.test.sky-landing.mech-probe");
-            probe.Patch(AccessTools.Method(typeof(MechClusterUtility), nameof(MechClusterUtility.FindClusterPosition)),
-                postfix: new HarmonyMethod(typeof(SkyLandingMechClusterScenario), nameof(VanillaProbe)) { priority = Priority.First });
         });
         var t = new SL.Places();
-        int bad = 0, vanillaBad = 0, n = 0;
+        int bad = 0, refused = 0;
+        var acceptedShapes = new HashSet<int>();
         var sizes = new List<string>();
         MechClusterSketch sketch = null;
         Repeat("200 cluster positions", 200, 120, i =>
@@ -2952,20 +2961,19 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
                 sizes.Add(seed + " " + r0.Width + "x" + r0.Height);
             }
             IntVec3 pos = MechClusterUtility.FindClusterPosition(Map, sketch, 100, i % 2 == 0 ? 0.5f : 0f);
-            n++;
+            if (!pos.IsValid) { refused++; return; }
+            acceptedShapes.Add(i / 10);
             t.Add(Map, pos);
-            if (!pos.IsValid || !OneFloor(Map, ABSkyLanding.ClusterRect(sketch, pos)))
+            if (!MembersFit(sketch, pos))
             {
                 bad++;
-                c.Event("cluster-miss", new { i, shape = sizes.Last(), valid = pos.IsValid, center = pos.ToString() });
+                c.Event("cluster-miss", new { i, shape = sizes.Last(), center = pos.ToString() });
             }
-            if (!vanillaResult.IsValid || !OneFloor(Map, ABSkyLanding.ClusterRect(sketch, vanillaResult)))
-                vanillaBad++;
         }, (done, secs) =>
         {
-            var report = new { done, secs, bad, vanillaBad, sizes, t = t.Report() };
+            var report = new { done, secs, bad, refused, acceptedShapes, sizes, t = t.Report() };
             Ctx.Event("cluster-positions", report);
-            Ctx.Check("every cluster position (" + done + ") puts the whole cluster on one floor's landings", done == 200 && bad == 0, report);
+            Ctx.Check("every accepted cluster has physical member footprints", done == 200 && acceptedShapes.Count == 20 && bad == 0, report);
         });
         // The incident makes the same random calls as this prediction on the same map.
         Repeat("find a plateau incident seed", 400, 150, seed =>
@@ -3076,52 +3084,33 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             c.Check("the walls block the off-centre building and pawn, so the footprint no longer fits",
                 walled.lightWall && walled.pawnWall && !walled.oneFloor && walled.spawningBlocked && !walled.pawnStandable, walled);
             int from = Rec.Spawns.Count;
-            obstructedThings = MechClusterUtility.SpawnCluster(aim, Map, blocked);
-            var cells = Rec.Spawns.Skip(from).Select(s => s.cell).ToArray();
-            var bands = SL.Bands(Map);
-            obstructionEscaped = cells.Length == 3 && cells[0] != aim
-                && cells[1] == cells[0] + lightOffset && cells[2] == cells[0] + pawnOffset
-                && cells.All(x => !bands.InGutter(x) && bands.BandOf(x) == bands.BandOf(cells[0]));
-            Ctx.Event("obstructed-cluster-pods", Spawned(from));
-        });
-        UntilLanded("the obstructed cluster's pods land", 3000);
-        Until("its pods have opened", () => !Map.listerThings.AllThings.Any(t => t is ActiveTransporter), 3000);
-        Do(() =>
-        {
-            var floors = obstructedThings.Where(t => t.Spawned).Select(t => SL.BandOf(Map, t.Position)).ToArray();
-            obstructionOnOneFloor = floors.Length == 3 && floors.Distinct().Count() == 1
-                && obstructedThings.Count(t => t.Spawned && t is Building) == 2
-                && obstructedThings.Count(t => t.Spawned && t is Pawn) == 1;
-            Ctx.Event("obstructed-cluster-members", obstructedThings.Select(t => new
-            {
-                def = t.def.defName, position = t.Position.ToString(), spawned = t.Spawned,
-            }).ToArray());
-            Ctx.Event("cleared", SL2.ClearMechs(Map));
+            int lords = Map.lordManager.lords.Count;
+            var refusedThings = MechClusterUtility.SpawnCluster(aim, Map, blocked);
+            c.Check("a blocked explicit aim is refused before any member or lord spawns",
+                refusedThings.Count == 0 && Rec.Spawns.Count == from && Map.lordManager.lords.Count == lords
+                && lightWall.Spawned && pawnWall.Spawned, Spawned(from));
+            lightWall.Destroy();
+            pawnWall.Destroy();
             fallbackFrom = Rec.Spawns.Count;
 
-            // Alternating air and gravel columns rule out a 65-cell footprint near the aim.
-            // Open ground farther east still has room for it.
-            var stripes = CellRect.FromLimits(0, 128, 104, 189);
-            var air = c.Def<TerrainDef>("AB_OpenAir");
-            var gravel = c.Def<TerrainDef>("Gravel");
-            foreach (IntVec3 cell in stripes)
-                Map.terrainGrid.SetTerrain(cell, cell.x % 2 == 0 ? gravel : air);
-            var wide = new Sketch();
-            var gloomlight = c.Def<ThingDef>("Gloomlight");
-            wide.AddThing(gloomlight, IntVec3.Zero, Rot4.North);
-            wide.AddThing(gloomlight, new IntVec3(64, 0, 0), Rot4.North);
-            var fallback = new MechClusterSketch(wide, new List<MechClusterSketch.Mech>(), true);
-            var aim = new IntVec3(20, 0, 95);
-            wideThings = MechClusterUtility.SpawnCluster(aim, Map, fallback);
+            // Vanilla can move the other members near the first light or send them down the cliff.
+            var cliff = new Sketch();
+            var light = c.Def<ThingDef>("Gloomlight");
+            cliff.AddThing(light, IntVec3.Zero, Rot4.North);
+            cliff.AddThing(light, new IntVec3(3, 0, 0), Rot4.North);
+            var mech = new MechClusterSketch.Mech(c.Def<PawnKindDef>("Mech_Scyther")) { position = new IntVec3(5, 0, 0) };
+            var split = new MechClusterSketch(cliff, new List<MechClusterSketch.Mech> { mech }, true);
+            cliffThings = MechClusterUtility.SpawnCluster(new IntVec3(69, 0, 158), Map, split);
             endFrom = Rec.Spawns.Count;
         });
-        UntilLanded("the wide cluster lands", 3000);
+        UntilLanded("the cliff cluster lands", 3000);
         Until("its pods have opened", () => !Map.listerThings.AllThings.Any(t => t is ActiveTransporter), 3000);
         Do(() =>
         {
-            buildings["wide cluster"] = wideThings.Where(t => t.Spawned)
+            deployed = cliffThings.Where(t => t.Spawned).Select(t => t.Position).ToArray();
+            buildings["cliff cluster"] = cliffThings.Where(t => t.Spawned)
                 .Select(t => SL.Where(Map, t.Position)).ToList();
-            Ctx.Event("wide-cluster-buildings", wideThings.Select(t => new
+            Ctx.Event("cliff-cluster-members", cliffThings.Select(t => new
             {
                 def = t.def.defName, spawned = t.Spawned, position = t.Position.ToString(),
             }).ToArray());
@@ -3143,8 +3132,8 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
         var groundBuildings = buildingCells.TryGetValue("ground incident", out var gb) ? gb : new List<IntVec3>();
         c.Check("both real mech cluster incidents report success", plateauFired == true && groundFired == true,
             new { plateauFired, groundFired });
-        c.Check("a real mech cluster incident lands whole on the plateau",
-            plateau.Count == 1 && plateau.ContainsKey("plateau") && B("plateau incident").Count > 0 && B("plateau incident").All(w => w == "plateau"),
+        c.Check("a real mech cluster incident deploys on the plateau",
+            plateau.ContainsKey("plateau") && B("plateau incident").Contains("plateau"),
             new { plateau, b = B("plateau incident").Distinct().ToArray() });
         c.Check("a real mech cluster incident lands whole on the ground floor",
             groundPods.Count > 0 && groundPods.All(OnGround) && groundBuildings.Count > 0 && groundBuildings.All(OnGround),
@@ -3152,12 +3141,12 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
         c.Check("SpawnCluster aimed under the plateau lands whole on the plateau",
             spawned.Count == 1 && spawned.ContainsKey("plateau") && B("SpawnCluster under the plateau").All(w => w == "plateau"),
             new { spawned, b = B("SpawnCluster under the plateau").Distinct().ToArray() });
-        c.Check("an obstructed plateau aim moves the whole cluster before individual placements",
-            obstructionEscaped && obstructionOnOneFloor, new { obstructionEscaped, obstructionOnOneFloor });
-        c.Check("a wide cluster with no nearby footprint lands whole on the distant ground floor",
-            fallback.Count == 1 && fallback.TryGetValue("ground", out int pods) && pods == 2
-            && B("wide cluster").Count == 2 && B("wide cluster").All(w => w == "ground"),
-            new { fallback, b = B("wide cluster").ToArray() });
+        var pods = Rec.Spawns.Skip(fallbackFrom).Take(endFrom - fallbackFrom).Select(s => s.cell).ToArray();
+        c.Check("a cliff aim keeps the valid anchor and lets vanilla place the other members",
+            pods.Length == 3 && pods[0] == new IntVec3(69, 0, 158) && deployed.Length == 3
+            && pods.All(x => !bands.InGutter(x) && bands.BandOf(x) >= bands.surfaceBand)
+            && deployed.SequenceEqual(pods),
+            new { fallback, incoming = pods.Select(x => x.ToString()).ToArray(), landed = deployed.Select(x => x.ToString()).ToArray() });
     }
 }
 
@@ -3258,8 +3247,6 @@ public sealed class SkyLandingRelayScenario : SkyLandingCase
 
 public sealed class SkyLandingClusterFailureScenario : SkyLandingCase
 {
-    private static int exhaustiveSearches;
-    private Harmony probe;
     private List<Thing> members;
     private static readonly IntVec3 SkyCenter = new IntVec3(62, 0, 158);
     private static readonly IntVec3 FirstLightOffset = new IntVec3(5, 0, 0);
@@ -3267,9 +3254,7 @@ public sealed class SkyLandingClusterFailureScenario : SkyLandingCase
     private static readonly IntVec3 PawnOffset = new IntVec3(29, 0, 0);
 
     public override string Id => "aasb.sky-landing.cluster-failure";
-    public override string Intent => "An impossible cluster leaves no side effects and an exhaustive search finds a single upper footprint";
-
-    private static void RecordExhaustiveSearch() => exhaustiveSearches++;
+    public override string Intent => "Refuse impossible clusters without side effects and respect a zero search budget";
 
     protected override void Arrange(Context c)
     {
@@ -3278,11 +3263,6 @@ public sealed class SkyLandingClusterFailureScenario : SkyLandingCase
             SL2.Mechs(c);
             RF.SetMode("AllFloors");
             colonist = Colonist(SL.ColonistAt);
-            var placement = AccessTools.Inner(typeof(ABSkyLanding), "ClusterPlacement");
-            probe = new Harmony("aasb.test.cluster-exhaustive");
-            probe.Patch(AccessTools.Method(placement, "FindExhaustive"),
-                prefix: new HarmonyMethod(typeof(SkyLandingClusterFailureScenario), nameof(RecordExhaustiveSearch)));
-
             var bands = SL.Bands(Map);
             var ground = bands.RectOfBand(bands.surfaceBand);
             var previousRoofs = ground.Select(cell => cell.GetRoof(Map)).ToArray();
@@ -3337,7 +3317,7 @@ public sealed class SkyLandingClusterFailureScenario : SkyLandingCase
                     Rec.Spawns.Count == spawns && Map.listerThings.AllThings.Count == mapThings
                     && Map.lordManager.lords.Count == lords && Find.LetterStack.LettersListForReading.Count == letters);
 
-                // Only this strip fits the full bounding rectangle, at one center.
+                // Only this strip supports both lights and the pawn at their offsets.
                 var strip = ABSkyLanding.ClusterRect(sketch, SkyCenter);
                 RF.Sky(c, c.Def<TerrainDef>("Gravel"), strip);
                 Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
@@ -3357,7 +3337,7 @@ public sealed class SkyLandingClusterFailureScenario : SkyLandingCase
                 try
                 {
                     IntVec3 found = MechClusterUtility.FindClusterPosition(Map, sketch, maxTries: 0);
-                    c.Check("ground only finds a rare exposed ground footprint once it fits", found == rareGroundCenter,
+                    c.Check("zero tries does not guarantee recovery of the rare ground footprint", !found.IsValid,
                         found.ToString());
                 }
                 finally
@@ -3369,22 +3349,20 @@ public sealed class SkyLandingClusterFailureScenario : SkyLandingCase
                 }
                 RF.SetMode("AllFloors");
 
-                int before = exhaustiveSearches;
                 Rand.PushState(3741);
                 try
                 {
                     var found = MechClusterUtility.FindClusterPosition(Map, sketch, maxTries: 0);
-                    c.Check("missed random candidates lead to the sole legal sky footprint",
-                        found == SkyCenter && exhaustiveSearches == before + 1 && !SL.Landing(Map, SkyCenter),
-                        new { found = found.ToString(), exhaustiveSearches });
-                    members = MechClusterUtility.SpawnCluster(aim, Map, sketch);
+                    c.Check("a missed footprint stays missed with zero search tries", !found.IsValid && !SL.Landing(Map, SkyCenter),
+                        new { found = found.ToString() });
+                    members = MechClusterUtility.SpawnCluster(SkyCenter, Map, sketch);
                 }
                 finally
                 {
                     Rand.PopState();
                 }
                 var incoming = Rec.Spawns.Skip(spawns).Select(s => s.cell).ToArray();
-                c.Check("direct spawn relocates all three pods to their exact cells on the same upper floor",
+                c.Check("explicit valid aim sends all three pods to their exact cells on the same upper floor",
                     members.Count == 3 && incoming.SequenceEqual(new[] { SkyCenter + FirstLightOffset, SkyCenter + SecondLightOffset, SkyCenter + PawnOffset }),
                     incoming.Select(cell => cell.ToString()).ToArray());
             }
@@ -3411,11 +3389,7 @@ public sealed class SkyLandingClusterFailureScenario : SkyLandingCase
             positions.Select(cell => cell.ToString()).ToArray());
     }
 
-    public override void Teardown(Context c)
-    {
-        probe?.UnpatchAll(probe.Id);
-        base.Teardown(c);
-    }
+
 }
 
 public sealed class SkyLandingSafeSearchScenario : SkyLandingCase

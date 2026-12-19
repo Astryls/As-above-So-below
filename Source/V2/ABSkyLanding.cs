@@ -129,69 +129,6 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        /// <summary>
-        /// A landing in a column near <paramref name="anchor"/>'s column. Each round draws up to
-        /// 20 columns within the round's radius (<paramref name="radius"/> plus
-        /// <paramref name="grow"/> per round) of the anchor's column, lands each by the ray
-        /// cast, skips blocked columns, and takes the first that passes <paramref name="validator"/>. In the first
-        /// <paramref name="reachRounds"/> rounds that cell must also reach the colony; after
-        /// that the first cell that passed is taken. Measured in columns, so a colony in the
-        /// basement or under a plateau gets the landing above it, then landings around that.
-        /// </summary>
-        public static bool TryLandingNearColumn(Map map, ABBandMap bands, IntVec3 anchor, int radius, int grow,
-            int rounds, int reachRounds, Predicate<IntVec3> validator, out IntVec3 cell, out bool reached)
-        {
-            reached = false;
-            IntVec3 fallback = IntVec3.Invalid;
-            int width = map.Size.x;
-            int height = bands.bandHeight;
-            int ax = anchor.x;
-            int az = LocalZ(bands, anchor);
-            for (int round = 0; round < rounds; round++)
-            {
-                int r = radius + round * grow;
-                IntVec3 found = IntVec3.Invalid;
-                for (int k = 0; k < 20; k++)
-                {
-                    int dx = Rand.RangeInclusive(-r, r);
-                    int dz = Rand.RangeInclusive(-r, r);
-                    int x = ax + dx;
-                    int localZ = az + dz;
-                    if ((long)dx * dx + (long)dz * dz > (long)r * r
-                        || x < 0 || x >= width || localZ < 0 || localZ >= height)
-                    {
-                        continue;
-                    }
-                    if (TryLandColumn(map, bands, x, localZ, out IntVec3 c) && (validator == null || validator(c)))
-                    {
-                        found = c;
-                        break;
-                    }
-                }
-                if (!found.IsValid)
-                {
-                    continue;
-                }
-                if (round >= reachRounds)
-                {
-                    cell = fallback.IsValid ? fallback : found;
-                    return true;
-                }
-                if (map.reachability.CanReachColony(found))
-                {
-                    cell = found;
-                    reached = true;
-                    return true;
-                }
-                if (!fallback.IsValid)
-                {
-                    fallback = found;
-                }
-            }
-            cell = fallback;
-            return fallback.IsValid;
-        }
-
         /// <summary>The cells a mech cluster at <paramref name="center"/> covers: its buildings'
         /// rect, stretched to take in its mechs' cells (which can lie outside it).</summary>
         public static CellRect ClusterRect(MechClusterSketch sketch, IntVec3 center)
@@ -215,154 +152,59 @@ namespace AsAboveSoBelow
             return bands != null && bands.Banded && !ABRandomFloors.Generating(map) ? bands : null;
         }
 
-        private sealed class ClusterPlacement
+        // Vanilla owns the sketch, including its member placement fallbacks. Check
+        // individual physical footprints, never the empty space between buildings.
+        private static float ScoreCluster(Map map, ABBandMap bands, MechClusterSketch sketch, IntVec3 center,
+            bool dropInPods, out IntVec3 anchor)
         {
-            private readonly Map map;
-            private readonly ABBandMap bands;
-            private readonly MechClusterSketch sketch;
-            private readonly CellRect footprint;
-            private readonly ThingDef pod;
+            anchor = IntVec3.Invalid;
+            if (!center.InBounds(map) || bands.InGutter(center) || sketch?.buildingsSketch == null
+                || Faction.OfMechanoids == null)
+                return -100f;
+            if (dropInPods) center = Resolve(map, bands, center);
+            var floor = bands.RectOfBand(bands.BandOf(center));
+            var rect = ClusterRect(sketch, center);
+            if (!floor.Contains(rect.Min) || !floor.Contains(rect.Max))
+                return -100f;
 
-            internal ClusterPlacement(Map map, ABBandMap bands, MechClusterSketch sketch, bool dropInPods)
+            IntVec3 Landing(IntVec3 cell) => dropInPods ? Resolve(map, bands, cell) : cell;
+            var pod = dropInPods && SkyFloorsLand(map)
+                ? Faction.OfMechanoids.def.dropPodIncoming ?? ThingDefOf.DropPodIncoming : null;
+            bool FitsPod(IntVec3 cell, Rot4 rotation) => pod == null || ABPodDescent.CanLandAt(map, bands,
+                cell, pod.rotatable ? rotation : Rot4.North, pod.size, pod.skyfaller.hitRoof);
+            foreach (var entity in sketch.buildingsSketch.Entities)
             {
-                this.map = map;
-                this.bands = bands;
-                this.sketch = sketch;
-                footprint = ClusterRect(sketch, IntVec3.Zero);
-                if (dropInPods && ABPodDescent.BandsWithSky(map) != null)
+                var at = Landing(center + entity.pos);
+                var footprint = entity.OccupiedRect.MovedBy(at - entity.pos);
+                if (!FootprintIsLanding(map, bands, footprint) || entity.IsSpawningBlocked(at, map)
+                    || (entity is SketchThing thing && !FitsPod(at, thing.rot)))
+                    return -100f;
+                foreach (var cell in footprint)
+                    if (BlocksSkyfallers(map, cell)) return -100f;
+            }
+            if (sketch.pawns != null)
+            {
+                foreach (var pawn in sketch.pawns)
                 {
-                    pod = Faction.OfMechanoids.def.dropPodIncoming ?? ThingDefOf.DropPodIncoming;
+                    var at = Landing(center + pawn.position);
+                    if (!IsLanding(map, bands, at) || !at.Standable(map) || !FitsPod(at, Rot4.North))
+                        return -100f;
                 }
             }
+            anchor = center;
+            return MechClusterUtility.GetClusterPositionScore(center, map, sketch);
+        }
 
-            private bool PodKeepsPosition(IntVec3 cell, Rot4 rotation) =>
-                pod == null || ABPodDescent.CanLandAt(map, bands, cell, pod.rotatable ? rotation : Rot4.North,
-                    pod.size, pod.skyfaller.hitRoof);
-
-            internal float Score(IntVec3 center)
-            {
-                CellRect occupied = footprint.MovedBy(center);
-                if (!center.InBounds(map) || bands.InGutter(center)
-                    || bands.BandOf(center) != bands.BandOf(occupied.CenterCell)
-                    || !FootprintIsLanding(map, bands, occupied)
-                    || sketch.buildingsSketch.IsSpawningBlocked(map, center, Faction.OfMechanoids))
-                {
-                    return -1f;
-                }
-                foreach (SketchEntity entity in sketch.buildingsSketch.Entities)
-                {
-                    if (entity is SketchThing thing && !PodKeepsPosition(center + thing.pos, thing.rot))
-                    {
-                        return -1f;
-                    }
-                    foreach (IntVec3 cell in entity.OccupiedRect)
-                    {
-                        // The vanilla callback offsets the occupied rect by the entity's spawn cell.
-                        if (BlocksSkyfallers(map, cell + center) || BlocksSkyfallers(map, cell + center + entity.pos))
-                        {
-                            return -1f;
-                        }
-                    }
-                }
-                if (sketch.pawns != null)
-                {
-                    foreach (MechClusterSketch.Mech mech in sketch.pawns)
-                    {
-                        IntVec3 cell = mech.position + center;
-                        if (!cell.Standable(map) || !PodKeepsPosition(cell, Rot4.North))
-                        {
-                            return -1f;
-                        }
-                        foreach (SketchEntity entity in sketch.buildingsSketch.Entities)
-                        {
-                            if (entity is SketchThing thing && thing.def.passability == Traversability.Impassable
-                                && entity.OccupiedRect.Contains(mech.position))
-                            {
-                                return -1f;
-                            }
-                        }
-                    }
-                }
-                return MechClusterUtility.GetClusterPositionScore(center, map, sketch);
-            }
-
-            internal IntVec3 Find()
-            {
-                IntVec3 best = IntVec3.Invalid;
-                float bestScore = -1f;
-                for (int i = 0; i < 200; i++)
-                {
-                    int x = Rand.Range(0, map.Size.x);
-                    int localZ = Rand.Range(0, bands.bandHeight);
-                    IntVec3 center = new IntVec3(x, 0, HitBand(map, bands, x, localZ) * bands.Slot + localZ);
-                    float score = Score(center);
-                    if (score >= 0f && score > bestScore)
-                    {
-                        best = center;
-                        bestScore = score;
-                        if (score >= 100f)
-                        {
-                            return best;
-                        }
-                    }
-                }
-                return best.IsValid ? best : FindExhaustive();
-            }
-
-            private IntVec3 FindExhaustive()
-            {
-                int lastBand = SkyFloorsLand(map) ? bands.bandCount - 1 : bands.surfaceBand;
-                for (int band = bands.surfaceBand; band <= lastBand; band++)
-                {
-                    CellRect floor = bands.RectOfBand(band);
-                    int minZ = Math.Max(floor.minZ, floor.minZ - footprint.minZ);
-                    int maxZ = Math.Min(floor.maxZ, floor.maxZ - footprint.maxZ);
-                    int minX = Math.Max(floor.minX, floor.minX - footprint.minX);
-                    int maxX = Math.Min(floor.maxX, floor.maxX - footprint.maxX);
-                    for (int z = minZ; z <= maxZ; z++)
-                    {
-                        for (int x = minX; x <= maxX; x++)
-                        {
-                            IntVec3 center = new IntVec3(x, 0, z);
-                            if (Score(center) >= 0f)
-                            {
-                                return center;
-                            }
-                        }
-                    }
-                }
-                return IntVec3.Invalid;
-            }
+        internal static float CandidateScore(IntVec3 center, Map map, MechClusterSketch sketch)
+        {
+            var bands = ClusterBands(map);
+            return bands == null ? MechClusterUtility.GetClusterPositionScore(center, map, sketch)
+                : ScoreCluster(map, bands, sketch, center, true, out _);
         }
 
         internal static IntVec3 FitCluster(Map map, ABBandMap bands, MechClusterSketch sketch, IntVec3 center,
-            bool dropInPods, bool nearRequestedCenter)
-        {
-            if (Faction.OfMechanoids == null || sketch?.buildingsSketch == null)
-            {
-                return IntVec3.Invalid;
-            }
-
-            var placement = new ClusterPlacement(map, bands, sketch, dropInPods);
-            if (placement.Score(center) >= 0f)
-            {
-                return center;
-            }
-            if (nearRequestedCenter && center.InBounds(map))
-            {
-                IntVec3 landing = Resolve(map, bands, center);
-                bool Fits(IntVec3 c) => placement.Score(c) >= 0f;
-                if (Fits(landing))
-                {
-                    return landing;
-                }
-                if (TryLandingNearColumn(map, bands, landing, 4, 2, 15, 0, Fits, out IntVec3 near, out _))
-                {
-                    return near;
-                }
-            }
-            return placement.Find();
-        }
+            bool dropInPods) => ScoreCluster(map, bands, sketch, center, dropInPods, out var anchor) >= 0f
+                ? anchor : IntVec3.Invalid;
 
         private static bool BlocksSkyfallers(Map map, IntVec3 cell)
         {
@@ -1249,13 +1091,26 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(MechClusterUtility), nameof(MechClusterUtility.FindClusterPosition))]
     internal static class Patch_MechClusterUtility_ABFindClusterPosition
     {
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = instructions.ToList();
+            var score = AccessTools.Method(typeof(MechClusterUtility), nameof(MechClusterUtility.GetClusterPositionScore));
+            var calls = code.Where(i => i.Calls(score)).ToList();
+            if (calls.Count != 2)
+                throw new InvalidOperationException("Unexpected mech cluster score calls");
+            foreach (var call in calls)
+                call.operand = AccessTools.Method(typeof(ABSkyLanding), nameof(ABSkyLanding.CandidateScore));
+            return code;
+        }
+
+        // Vanilla can return a random unscored cell when its search misses.
         private static void Postfix(Map map, MechClusterSketch sketch, ref IntVec3 __result)
         {
             ABBandMap bands = ABSkyLanding.ClusterBands(map);
             if (bands != null)
             {
                 __result = ABSkyLanding.FitCluster(map, bands, sketch, __result,
-                    dropInPods: true, nearRequestedCenter: false);
+                    dropInPods: true);
             }
         }
     }
@@ -1274,7 +1129,7 @@ namespace AsAboveSoBelow
             // An invalid center from FindClusterPosition already represents an exhausted search.
             if (center.IsValid)
             {
-                center = ABSkyLanding.FitCluster(map, bands, sketch, center, dropInPods, nearRequestedCenter: true);
+                center = ABSkyLanding.FitCluster(map, bands, sketch, center, dropInPods);
                 if (center.IsValid)
                 {
                     return true;
@@ -1295,7 +1150,7 @@ namespace AsAboveSoBelow
                 return true;
             }
             parms.spawnCenter = ABSkyLanding.FitCluster(map, bands, parms.mechClusterSketch, parms.spawnCenter,
-                dropInPods: true, nearRequestedCenter: true);
+                dropInPods: true);
             parms.spawnRotation = Rot4.Random;
             __result = parms.spawnCenter.IsValid;
             return false;
@@ -1341,7 +1196,7 @@ namespace AsAboveSoBelow
             ABBandMap bands = ABSkyLanding.ClusterBands(map);
             if (bands != null)
             {
-                center = ABSkyLanding.FitCluster(map, bands, sketch, center, dropInPods, nearRequestedCenter: true);
+                center = ABSkyLanding.FitCluster(map, bands, sketch, center, dropInPods);
             }
             if (!center.IsValid || MechClusterUtility.SpawnCluster(center, map, sketch, dropInPods, canAssaultColony, questTag).Count == 0)
             {

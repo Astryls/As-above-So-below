@@ -54,7 +54,7 @@ namespace AsAboveSoBelow
             ABSkyTrace.Crosses(map, bands, c, canRoofPunch);
 
         private static bool LandingFits(Map map, ABBandMap bands, IntVec3 center, Rot4 rot, IntVec2 size,
-            bool canRoofPunch, bool crossedLandingRoof = false, bool choosingSite = false)
+            bool canRoofPunch, bool crossedLandingRoof = false)
         {
             if (!center.IsValid)
             {
@@ -68,9 +68,7 @@ namespace AsAboveSoBelow
                     return false;
                 }
                 bool blocked = crossedLandingRoof ? c.Roofed(map) : !CanCrossRoofLayer(map, bands, c, canRoofPunch);
-                // Vanilla may deliberately choose water or a walkable obstacle.
-                // Apply the stricter preference only when choosing a new site.
-                if (blocked || (choosingSite && (!c.Standable(map) || c.GetTerrain(map).IsWater || c.GetTerrain(map).exposesToVacuum)))
+                if (blocked)
                 {
                     return false;
                 }
@@ -80,7 +78,7 @@ namespace AsAboveSoBelow
 
         internal static bool CanLandAt(Map map, ABBandMap bands, IntVec3 cell, Rot4 rotation, IntVec2 size, bool canRoofPunch)
         {
-            return LandingFits(map, bands, cell, rotation, size, canRoofPunch, choosingSite: true)
+            return LandingFits(map, bands, cell, rotation, size, canRoofPunch)
                 && Resolve(map, bands, cell, rotation, size, canRoofPunch) == cell;
         }
 
@@ -363,8 +361,7 @@ namespace AsAboveSoBelow
                     }
                 }
 
-                // At impact the pod is already below the final roof. A new roof at the
-                // target still requires a redirect, but a surface behind it may stay supported.
+                // At impact, recheck only the remaining path in the same column.
                 bool approachingImpact = ticks <= LandingRoofTicks && (!___hasHitRoof || ticks <= 0);
                 if (approachingImpact
                     && !LandingFits(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, ___hasHitRoof))
