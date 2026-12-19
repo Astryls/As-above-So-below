@@ -76,6 +76,7 @@ public class GravshipFloors : Rwtf.Scenario
             ABMod.Settings.deepTempOffsets[0] = oldDeep;
         }
         press = null;
+        hover = null;
         buttons.UnpatchAll(buttons.Id);
     }
 
@@ -136,6 +137,10 @@ public class GravshipFloors : Rwtf.Scenario
         environment = construction && !occupied && target == "station" && c.Parameter("ENV", "") == "true";
         if (environment)
         {
+            buttons.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseCell)),
+                postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(HoverCell)));
+            buttons.Patch(AccessTools.Method(typeof(GlobalControls), "TemperatureString"),
+                postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(ObserveTemperature)));
             // Enable the optional ground climate patch so its orbital exclusion is exercised.
             oldSky = ABMod.Settings.skyTempOffsets[0];
             oldDeep = ABMod.Settings.deepTempOffsets[0];
@@ -539,6 +544,38 @@ public class GravshipFloors : Rwtf.Scenario
     private bool environment;
     private float oldSky, oldDeep;
 
+    // Supply the cursor cell and observe the final label during the game's own repaint.
+    private static IntVec3? hover;
+    private static string readout;
+
+    private static void HoverCell(ref IntVec3 __result)
+    {
+        if (hover.HasValue) __result = hover.Value;
+    }
+
+    [HarmonyPriority(Priority.Last)]
+    private static void ObserveTemperature(string __result)
+    {
+        if (hover.HasValue && Event.current.type == EventType.Repaint && UI.MouseCell() == hover.Value)
+            readout = __result;
+    }
+
+    private IEnumerable<bool> CheckReadout(Context c, Map map, IntVec3 cell, string name, string expected)
+    {
+        hover = cell;
+        readout = null;
+        try
+        {
+            for (int i = 0; i < 5 && readout == null; i++) yield return false;
+            c.Check("temperature widget " + name, readout == expected && Find.CurrentMap == map
+                && Find.CameraDriver.CurrentViewRect.Contains(cell),
+                new { cell = cell.ToString(), expected, readout, level = ABBandView.CurrentLevel(map) });
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, name + ".png"));
+            yield return false;
+        }
+        finally { hover = null; }
+    }
+
     private static CellRect Shell(IntVec3 center, ThingDef link) =>
         GenAdj.OccupiedRect(center, Rot4.North, link.Size).ExpandedBy(2);
 
@@ -637,7 +674,23 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check("vanilla power", power.All(x => x.PowerOn));
         CheckRooms(c, map, "powered");
         foreach (var center in centers)
+        {
             foreach (var wait in Capture("sealed" + bands.LevelOf(center), center)) yield return wait;
+            int level = bands.LevelOf(center);
+            if (level == 0) continue;
+            var inside = Interior(center);
+            string indoor = "Indoors".Translate() + " " + inside.GetRoom(map).Temperature.ToStringTemperature("F0");
+            foreach (var wait in CheckReadout(c, map, inside, "indoor" + level, indoor)) yield return wait;
+
+            var edge = new IntVec3(0, 0, center.z);
+            Find.CameraDriver.SetRootPosAndSize(edge.ToVector3Shifted(), 15f);
+            c.Check("outdoor map edge " + level, ABBandView.CurrentLevel(map) == level
+                && edge.GetRoom(map)?.UsesOutdoorTemperature == true
+                && !(edge + IntVec3.West).InBounds(map) && map.mapTemperature.OutdoorTemp == -75f);
+            string outdoor = "Outdoors".Translate().CapitalizeFirst() + " " + (-75f).ToStringTemperature("F0");
+            foreach (var wait in CheckReadout(c, map, edge, "edge" + level, outdoor)) yield return wait;
+            foreach (var wait in CheckReadout(c, map, edge + IntVec3.West, "beyond" + level, outdoor)) yield return wait;
+        }
         Find.PlaySettings.showVacuumOverlay = false;
         Find.PlaySettings.showRoofOverlay = true;
         foreach (var wait in Capture("roof", upper)) yield return wait;
