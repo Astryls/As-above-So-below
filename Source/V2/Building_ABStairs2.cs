@@ -445,9 +445,9 @@ namespace AsAboveSoBelow
             }
             CellRect footprint = this.OccupiedRect();
             base.DeSpawn(mode);
+            var landings = ABPlannedLandings.Of(map);
             foreach (IntVec3 c in footprint)
-                if (c.GetTerrain(map) == ABDefOf.AB_OrbitalLanding)
-                    map.terrainGrid.SetTerrain(c, TerrainDefOf.Space);
+                landings.ReleaseLanding(c);
             // A link is one structure: destroying any end takes its counterparts with it (every
             // member of a shaft). The latch stops each cascading DeSpawn from re-entering.
             if (collapsingShaft)

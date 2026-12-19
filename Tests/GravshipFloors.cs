@@ -127,6 +127,7 @@ public class GravshipFloors : Rwtf.Scenario
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
         construction = c.Parameter("LINK", "") != "";
         target = c.Parameter("TO", "ground");
+        occupied = construction && target == "station" && c.Parameter("OCCUPIED", "") == "true";
         ABMod.Settings.upperLevels = InitialAbove;
         ABMod.Settings.lowerLevels = InitialBelow;
         ABMod.Settings.allowMoreFloors = false;
@@ -428,6 +429,7 @@ public class GravshipFloors : Rwtf.Scenario
             Find.ResearchManager.FinishProject(c.Def<ResearchProjectDef>(project), doCompletionLetter: false);
         foreach (int delta in new[] { 1, -1 })
         {
+            if (occupied && delta > 0) continue;
             var def = c.Def<ThingDef>("AB2_" + c.Parameter("LINK", "") + (delta > 0 ? "Up" : "Down"));
             int band = bands.surfaceBand + delta;
             IntVec3 Far(IntVec3 cell) => bands.Translate(cell, band);
@@ -463,6 +465,11 @@ public class GravshipFloors : Rwtf.Scenario
                 extra.SetForbidden(false);
             }
             c.Check("suited builder " + delta, pilot.GetStatValue(StatDefOf.VacuumResistance) >= 1);
+            if (occupied)
+            {
+                foreach (var wait in RemoveOccupied(c, map, pilot, def, origin, start)) yield return wait;
+                yield break;
+            }
             c.Event("site", new { delta, origin = origin.ToString(), end = end.ToString(), pilot.Drafted, tick = c.Tick,
                 suit = pilot.GetStatValue(StatDefOf.VacuumResistance), fog = end.Fogged(map) });
             foreach (var wait in Construct(c, map, pilot, def, origin))
@@ -507,6 +514,100 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check("walked back " + delta, pilot.Position == start);
             ABBandView.SetBand(map, bands.surfaceBand, false);
         }
+    }
+
+    // OCCUPIED=true with a station LINK. Start with a fixture link on the
+    // lower level, beyond vanilla's recovery radius from the station.
+    private bool occupied;
+    private IntVec3 stranded;
+
+    private IEnumerable<bool> RemoveOccupied(Context c, Map map, Pawn pilot, ThingDef def, IntVec3 origin, IntVec3 start)
+    {
+        Building_ABStairs2 SpawnLink()
+        {
+            var link = ThingMaker.MakeThing(def, ThingDefOf.Steel);
+            link.SetFaction(Faction.OfPlayer);
+            return (Building_ABStairs2)GenSpawn.Spawn(link, origin, map, Rot4.North);
+        }
+
+        var source = SpawnLink();
+        var far = source.Counterparts.Single();
+        var footprint = far.OccupiedRect();
+        stranded = footprint.Cells.Last();
+        c.Check("isolated footprint", !GenRadial.RadialPattern.Any(d =>
+            !footprint.Contains(stranded + d) && (stranded + d).WalkableBy(map, pilot)));
+        pilot.drafter.Drafted = true;
+        foreach (var wait in Walk(c, pilot, stranded)) yield return wait;
+
+        var builder = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            validatorPostGear: p => !p.WorkTypeIsDisabled(WorkTypeDefOf.Construction)
+                && !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling) && p.DevelopmentalStage == DevelopmentalStage.Adult));
+        builder.apparel.DestroyAll();
+        foreach (string item in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
+            builder.apparel.Wear((Apparel)ThingMaker.MakeThing(c.Def<ThingDef>(item)));
+        GenSpawn.Spawn(builder, start, map);
+        builder.skills.GetSkill(SkillDefOf.Construction).Level = 20;
+        c.Check("suited rescuer", builder.GetStatValue(StatDefOf.VacuumResistance) >= 1);
+
+        void CheckRemoval(string label)
+        {
+            c.Check(label, source.Destroyed && far.Destroyed && origin.GetTerrain(map) == TerrainDefOf.OrbitalPlatform
+                && footprint.Cells.All(x => x.GetEdifice(map) == null && x.GetTerrain(map) ==
+                    (x == stranded ? ABDefOf.AB_OrbitalLanding : TerrainDefOf.Space)));
+            CheckOccupant(c, map, label);
+        }
+
+        map.designationManager.AddDesignation(new Designation(source, DesignationDefOf.Deconstruct));
+        var giver = (WorkGiver_Scanner)c.Def<WorkGiverDef>("Deconstruct").Worker;
+        c.Check("ordered source deconstruction", giver.HasJobOnThing(builder, source, true)
+            && builder.jobs.TryTakeOrderedJob(giver.JobOnThing(builder, source, true)));
+        for (int i = 0; i < 2000 && !source.Destroyed; i++) yield return false;
+        CheckRemoval("source deconstruction");
+        foreach (var wait in Construct(c, map, builder, def, origin)) yield return wait;
+        source = (Building_ABStairs2)origin.GetEdifice(map);
+        far = source.Counterparts.Single();
+        foreach (var wait in Walk(c, pilot, start)) yield return wait;
+        c.Check("replacement owns full landing", footprint.Cells.All(x => x.GetTerrain(map) == ABDefOf.AB_OrbitalLanding));
+        foreach (var wait in Walk(c, pilot, stranded)) yield return wait;
+
+        far.Destroy(DestroyMode.Deconstruct);
+        CheckRemoval("far deconstruction");
+        source = SpawnLink();
+        far = source.Counterparts.Single();
+        source.Destroy();
+        CheckRemoval("forced source removal");
+
+        // Give the pilot a separate supported exit and let ordinary movement
+        // vacate the tile. Only the temporary surface should disappear.
+        var exit = stranded + IntVec3.East;
+        var bridge = c.Def<TerrainDef>("HeavyBridge");
+        map.terrainGrid.SetTerrain(exit, bridge);
+        foreach (var wait in Walk(c, pilot, exit)) yield return wait;
+        for (int i = 0; i < 10 && stranded.GetTerrain(map) != TerrainDefOf.Space; i++) yield return false;
+        c.Check("vacated by walking", stranded.GetTerrain(map) == TerrainDefOf.Space && exit.GetTerrain(map) == bridge);
+        source = SpawnLink();
+        foreach (var wait in Walk(c, pilot, stranded)) yield return wait;
+        map.terrainGrid.RemoveFoundation(exit, doLeavings: false);
+        far = source.Counterparts.Single();
+        far.Destroy();
+        CheckRemoval("forced far removal");
+        for (int i = 0; i < 30; i++) yield return false;
+    }
+
+    private static IEnumerable<bool> Walk(Context c, Pawn pilot, IntVec3 cell)
+    {
+        c.Check("goto " + cell, pilot.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, cell)));
+        for (int i = 0; i < 600 && pilot.Position != cell; i++) yield return false;
+        if (pilot.Position != cell) throw new InvalidOperationException("Pilot did not reach " + cell);
+    }
+
+    private void CheckOccupant(Context c, Map map, string stage)
+    {
+        var pilot = map.mapPawns.FreeColonistsSpawned.Single(p => p.thingIDNumber == pilotId);
+        if (pilot.Position != stranded || !stranded.WalkableBy(map, pilot))
+            throw new InvalidOperationException("Unsafe landing at " + stage);
+        c.Check(stage + " original pilot safe", !pilot.Dead && stranded.GetTerrain(map) == ABDefOf.AB_OrbitalLanding
+            && pilot.pather.TryRecoverFromUnwalkablePosition() && pilot.Position == stranded);
     }
 
     private static void LogWork(Context c, Pawn p, IntVec3 cell) =>
@@ -760,7 +861,24 @@ public class GravshipFloors : Rwtf.Scenario
                 Find.World.info.initialMapSize, map.Parent.def) == map);
             var extra = bands.RectOfBand(0);
             c.Check(stage + " orbital layout", bands.basementBiome == null && bands.bandHeight == map.Size.x);
-            if (construction)
+            if (occupied)
+            {
+                CheckOccupant(c, map, stage);
+                if (stage == "reload")
+                {
+                    // AfterReload has no native frame loop. Vacate the saved cell
+                    // in the fixture and run only the landing cleanup.
+                    var pilot = map.mapPawns.FreeColonistsSpawned.Single(p => p.thingIDNumber == pilotId);
+                    var bridge = stranded + IntVec3.East;
+                    map.terrainGrid.SetTerrain(bridge, c.Def<TerrainDef>("HeavyBridge"));
+                    pilot.Position = bridge;
+                    pilot.Notify_Teleported();
+                    Traverse.Create(ABPlannedLandings.Of(map)).Method("ReleaseVacatedLandings").GetValue();
+                    c.Check("vacated after reload", stranded.GetTerrain(map) == TerrainDefOf.Space
+                        && bridge.GetTerrain(map) == c.Def<TerrainDef>("HeavyBridge") && pilot.Spawned);
+                }
+            }
+            else if (construction)
                 CheckBuild(c, map, stage);
             else if (Layers)
                 CheckLayers(c, map, bands, stage);
@@ -772,6 +890,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
         foreach (int id in new[] { pilotId, engineId })
         {
+            if (occupied && id == pilotId) continue;
             var thing = map.listerThings.AllThings.Single(t => t.thingIDNumber == id);
             c.Check(stage + " on surface " + id, !bands.Banded || bands.BandOf(thing.Position) == bands.surfaceBand, new { position = thing.Position.ToString() });
         }

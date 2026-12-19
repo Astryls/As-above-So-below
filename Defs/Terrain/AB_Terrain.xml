@@ -28,7 +28,7 @@
   <TerrainDef>
     <defName>AB_OrbitalLanding</defName>
     <label>orbital landing</label>
-    <description>The walking surface of a vertical link over open space. It goes away with the link.</description>
+    <description>The walking surface of a vertical link over open space. When the link is removed, occupied tiles remain until the last pawn leaves.</description>
     <texturePath>Terrain/Surfaces/GenericFloorTile</texturePath>
     <color>(0.32, 0.32, 0.32)</color>
     <edgeType>Hard</edgeType>
