@@ -12,6 +12,8 @@ using Verse.AI.Group;
 
 // RWTF 1.7, rendered native frames, foundation-0. Start at the pilot console
 // after the ritual. Exercise the picker callbacks and let Odyssey fly and land.
+// Set TO to ground (default), basic, asteroid, station, or open. The station
+// case uses the actual opportunity quest, which can prevent auto-settlement.
 public sealed class GravshipTravelSave : GravshipFloors
 {
     public override string Id => "floors.gravship.travel";
@@ -39,6 +41,10 @@ public class GravshipFloors : Rwtf.Scenario
     public override string ProgressionMode => "native-frames-v1";
     public override FixtureProvider Fixture => new HomeFixture();
 
+    private string target;
+    private int questId;
+    private int clearedThreats;
+    private int siteId;
     private PlanetTile destination;
     private Map home;
     private int frame;
@@ -116,8 +122,9 @@ public class GravshipFloors : Rwtf.Scenario
         ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 1;
         ABMod.Settings.allowMoreFloors = false;
 
+        target = c.Parameter("TO", "ground");
         IntVec3 center = home.Center;
-        foreach (var cell in CellRect.CenteredOn(center, 11).Cells)
+        foreach (var cell in CellRect.CenteredOn(center, 15).Cells)
         {
             foreach (var thing in cell.GetThingList(home).ToList())
                 if (thing.def.destroyable)
@@ -143,8 +150,10 @@ public class GravshipFloors : Rwtf.Scenario
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
         engineId = engine.thingIDNumber;
         console = Spawn("PilotConsole", 0, 4).TryGetComp<CompPilotConsole>();
-        Spawn("ChemfuelTank", 4, 0).TryGetComp<CompRefuelable>().Refuel(250);
-        Spawn("SmallThruster", 0, -6);
+        foreach (int x in new[] { -4, 4 })
+            Spawn("LargeChemfuelTank", x, 0).TryGetComp<CompRefuelable>().Refuel(750);
+        for (int x = -6; x <= 4; x += 2)
+            Spawn("LargeThruster", x, -6);
         engine.ForceSubstructureDirty();
         destination = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
             .OrderBy(t => (Find.WorldGrid.GetTileCenter(t) - Find.WorldGrid.GetTileCenter(home.Tile)).sqrMagnitude)
@@ -171,7 +180,17 @@ public class GravshipFloors : Rwtf.Scenario
     private void Exclusions(Context c)
     {
         CheckExcluded(c, home.Tile, "existing map");
-        CheckExcluded(c, Find.WorldGrid.Orbit.GetClosestTile_NewTemp(home.Tile), "orbital production gate");
+        var stash = (MapParent)WorldObjectMaker.MakeWorldObject(c.Def<WorldObjectDef>("OrbitalItemStash"));
+        stash.Tile = EmptyOrbitTile();
+        Find.WorldObjects.Add(stash);
+        try
+        {
+            CheckExcluded(c, stash.Tile, "orbital item stash");
+        }
+        finally
+        {
+            Find.WorldObjects.Remove(stash);
+        }
         foreach (var parent in new MapParent[]
         {
             (Camp)WorldObjectMaker.MakeWorldObject(WorldObjectDefOf.Camp),
@@ -189,6 +208,51 @@ public class GravshipFloors : Rwtf.Scenario
                 Find.WorldObjects.Remove(parent);
             }
         }
+    }
+
+    private PlanetTile EmptyOrbitTile()
+    {
+        var orbit = Find.WorldGrid.Orbit;
+        // The tile directly overhead arrives in one tick, during reload.
+        var launchTile = orbit.GetClosestTile_NewTemp(home.Tile);
+        return Enumerable.Range(0, orbit.TilesCount).Select(i => new PlanetTile(i, orbit))
+            .Where(t => (!SaveInFlight || t != launchTile) && !Find.WorldObjects.AnyWorldObjectAt(t))
+            .OrderBy(t => (Find.WorldGrid.GetTileCenter(t) - Find.WorldGrid.GetTileCenter(home.Tile)).sqrMagnitude)
+            .First();
+    }
+
+    private void PrepareTarget(Context c)
+    {
+        if (target == "ground")
+            return;
+        if (target == "station")
+        {
+            var slate = new RimWorld.QuestGen.Slate();
+            slate.Set("map", home);
+            slate.Set("points", 150f);
+            var quest = QuestUtility.GenerateQuestAndMakeAvailable(c.Def<QuestScriptDef>("OpportunitySite_AbandonedPlatform"), slate);
+            var site = quest.PartsListForReading.OfType<QuestPart_SpawnWorldObject>().Select(p => p.worldObject).OfType<Site>().Single();
+            c.Check("active platform quest", site.Spawned && quest.State == QuestState.Ongoing && !site.CanBeSettled);
+            questId = quest.id;
+            siteId = site.ID;
+            destination = site.Tile;
+            return;
+        }
+        destination = EmptyOrbitTile();
+        if (target == "open")
+            return;
+        string def = target switch
+        {
+            "basic" => "AsteroidBasic",
+            "asteroid" => "AsteroidMiningSite",
+            _ => throw new ArgumentException(target)
+        };
+        var asteroid = (SpaceMapParent)WorldObjectMaker.MakeWorldObject(c.Def<WorldObjectDef>(def));
+        asteroid.Tile = destination;
+        asteroid.Name = "Kestrel";
+        asteroid.preciousResource = c.Def<ThingDef>("MineableGold");
+        Find.WorldObjects.Add(asteroid);
+        siteId = asteroid.ID;
     }
 
     private void CheckFailure(Context c)
@@ -217,13 +281,23 @@ public class GravshipFloors : Rwtf.Scenario
         if (frame == 1)
         {
             var pilot = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
+            if (target != "ground")
+            {
+                pilot.apparel.DestroyAll();
+                foreach (string def in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
+                    pilot.apparel.Wear((Apparel)ThingMaker.MakeThing(c.Def<ThingDef>(def)));
+            }
             GenSpawn.Spawn(pilot, home.Center + IntVec3.South * 3, home);
             pilot.drafter.Drafted = true;
             pilotId = pilot.thingIDNumber;
             engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
             Exclusions(c);
             CheckFailure(c);
+            PrepareTarget(c);
             fuel = engine.TotalFuel;
+            if (!GravshipUtility.TryGetPathFuelCost(home.Tile, destination, out float cost, out int distance,
+                    10f, engine.FuelUseageFactor) || cost > fuel || distance * destination.LayerDef.rangeDistanceFactor > engine.MaxLaunchDistance)
+                throw new InvalidOperationException($"Unreachable fixture destination {destination}, distance {distance}, fuel {cost}/{fuel}");
             c.Check("single deck ready", console.engine == engine && engine.CanLaunch(console).Accepted
                 && engine.ValidSubstructure.Contains(pilot.Position), new { fuel, engine.MaxLaunchDistance, reason = engine.CanLaunch(console).Reason });
             console.StartChoosingDestination_NewTemp();
@@ -239,8 +313,8 @@ public class GravshipFloors : Rwtf.Scenario
         }
         if (frame == 43 || frame == 97)
         {
-            c.Check("one floor prompt " + frame, !Find.TilePicker.Active &&
-                Find.WindowStack.Windows.Count(w => w.GetType().Name == "DestinationDialog") == 1);
+            if (Find.TilePicker.Active || Find.WindowStack.Windows.Count(w => w.GetType().Name == "DestinationDialog") != 1)
+                throw new InvalidOperationException("Expected a single floor prompt on frame " + frame);
             press = SurfaceOnly ? "AB_SurfaceOnly".Translate() : "−";
         }
         if (frame == 52 || frame == 80)
@@ -250,7 +324,8 @@ public class GravshipFloors : Rwtf.Scenario
         if (frame == 65)
         {
             c.Check("Back returns to picker without fuel or map", Find.TilePicker.Active && engine.TotalFuel == fuel
-                && !Find.WorldObjects.AnyMapParentAt(destination) && engine.Spawned && Choice(engine.launchInfo) == null);
+                && Current.Game.FindMap(destination) == null && (Find.WorldObjects.MapParentAt(destination)?.ID ?? 0) == siteId
+                && engine.Spawned && Choice(engine.launchInfo) == null);
         }
         if (frame == 105)
         {
@@ -276,13 +351,33 @@ public class GravshipFloors : Rwtf.Scenario
         if (!landing)
         {
             var marker = map.listerThings.AllThings.OfType<GravshipLandingMarker>().Single();
-            c.Check("native marker", marker.gravship.Engine == engine);
+            var bands = map.GetComponent<ABBandMap>();
+            c.Check("native marker", marker.gravship.Engine == engine && (!bands.Banded ||
+                marker.GravshipCells.All(cell => bands.RectOfBand(bands.surfaceBand).Contains(marker.Position + cell))));
             press = "ConfirmLandGravship".Translate();
             landing = true;
             return false;
         }
         if (Current.Game.Gravship != null || !engine.Spawned)
             return false;
+        if (target == "station")
+        {
+            // Remove the combat challenge in this fixture. Let Site.Tick send the
+            // normal completion signal and the quest decide its own outcome.
+            if (GenHostility.AnyHostileActiveThreatTo(map, Faction.OfPlayer, out var threat, true, true))
+            {
+                if (++clearedThreats > 100)
+                    throw new InvalidOperationException("Could not clear platform threats");
+                if (threat.Thing is Pawn pawn)
+                    pawn.Kill(null);
+                else
+                    threat.Thing.Destroy();
+                return false;
+            }
+            if (Find.QuestManager.QuestsListForReading.Single(q => q.id == questId).State == QuestState.Ongoing)
+                return false;
+            c.Event("platform-cleared", new { clearedThreats });
+        }
         c.Check("confirmed launch spent fuel", engine.TotalFuel < fuel);
         Current.Game.CurrentMap = home;
         c.AcquireNativeMap();
@@ -310,6 +405,7 @@ public class GravshipFloors : Rwtf.Scenario
             var choice = Choice(ship.Engine.launchInfo);
             c.Check(stage + " trip selection", choice != null
                 && Traverse.Create(choice).Field("tile").GetValue<PlanetTile>() == destination
+                && Traverse.Create(choice).Field("parentId").GetValue<int>() == (siteId == 0 ? -1 : siteId)
                 && Traverse.Create(choice).Field("above").GetValue<int>() == 0
                 && Traverse.Create(choice).Field("below").GetValue<int>() == 1);
             return;
@@ -319,7 +415,36 @@ public class GravshipFloors : Rwtf.Scenario
         var bands = map.GetComponent<ABBandMap>();
         c.Check(stage + " selected layout, original settings",
             (SurfaceOnly ? !bands.Banded : bands.bandCount == 2 && bands.surfaceBand == 1)
-            && ABMod.Settings.upperLevels == 1 && ABMod.Settings.lowerLevels == 1 && map.IsPlayerHome);
+            && ABMod.Settings.upperLevels == 1 && ABMod.Settings.lowerLevels == 1);
+        if (target == "station")
+        {
+            var quest = Find.QuestManager.QuestsListForReading.Single(q => q.id == questId);
+            c.Check(stage + " platform retained", map.Parent is Site site && site.ID == siteId
+                && quest.State == QuestState.EndedSuccess && site.CanBeSettled && site.Faction != Faction.OfPlayer
+                && map.IsPlayerHome && map.generatorDef == MapGeneratorDefOf.Space
+                && map.Size.x >= 200 && map.AllCells.Any(x => x.GetTerrain(map) == TerrainDefOf.OrbitalPlatform),
+                new { state = quest.State.ToString(), parent = map.Parent.def.defName, map.IsPlayerHome });
+        }
+        else
+            c.Check(stage + " vanilla settlement", map.Parent is Settlement && map.IsPlayerHome);
+        if (target is "asteroid" or "basic")
+            c.Check(stage + " asteroid resources", map.Size.x == 250
+                && map.generatorDef.defName == (target == "basic" ? "AsteroidBasic" : "Asteroid")
+                && map.listerThings.ThingsOfDef(ThingDefOf.Vacstone).Any()
+                && map.listerThings.AllThings.Any(t => t.def.defName == "MineableGold"));
+        if (target == "open")
+            c.Check(stage + " open space", map.Size.x == 100 && map.generatorDef == MapGeneratorDefOf.Space);
+        if (target != "ground" && bands.Banded)
+        {
+            c.Check(stage + " revisit keeps map", GetOrGenerateMapUtility.GetOrGenerateMap(destination,
+                Find.World.info.initialMapSize, map.Parent.def) == map);
+            var extra = bands.RectOfBand(0);
+            c.Check(stage + " empty vacuum", bands.basementBiome == null && bands.bandHeight == map.Size.x
+                && extra.Cells.All(x => x.GetTerrain(map) == TerrainDefOf.Space && !x.Roofed(map))
+                && !map.listerThings.AllThings.Any(t => extra.Contains(t.Position)));
+            c.Check(stage + " landing bounds", map.landingBlockers.Any(r => r.Contains(extra.Min) && r.Contains(extra.Max))
+                && !map.landingBlockers.Any(r => r.Overlaps(bands.RectOfBand(bands.surfaceBand))));
+        }
         foreach (int id in new[] { pilotId, engineId })
         {
             var thing = map.listerThings.AllThings.Single(t => t.thingIDNumber == id);

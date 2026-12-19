@@ -32,10 +32,12 @@ internal static class ABFloorChooser
         public Vector2 position;
     }
 
+    internal static bool Available => ABV2.Enabled && ABMod.Settings != null && ABOrbitRules.SupportsStart();
+
     private static void Prefix(Dialog_AdvancedGameConfig __instance, ref Rect inRect, out bool __state)
     {
         __state = false;
-        if (!ABV2.Enabled || ABMod.Settings == null)
+        if (!Available)
             return;
 
         // Leave the close button outside the scroll view. Give vanilla its original listing
@@ -60,20 +62,19 @@ internal static class ABFloorChooser
 
     private static void Postfix(Rect inRect)
     {
-        if (!ABV2.Enabled || ABMod.Settings is not ABSettings settings)
+        if (!Available)
             return;
 
-        bool orbit = ABOrbitRules.OrbitStartExpected();
+        ABSettings settings = ABMod.Settings;
         bool allowMore = settings.allowMoreFloors;
-        var (above, below) = ABFloorPlan.Normalize(settings.upperLevels, orbit ? 0 : settings.lowerLevels, allowMore);
+        var (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
         var initial = (above, below, allowMore);
         Widgets.DrawLineHorizontal(0f, FloorsTop, inRect.width);
-        DrawControls(FloorsTop, inRect.width, ref above, ref below, ref allowMore, orbit, configureLimit: true);
+        DrawControls(FloorsTop, inRect.width, ref above, ref below, ref allowMore, configureLimit: true);
         if ((above, below, allowMore) != initial)
         {
             settings.upperLevels = above;
-            if (!orbit)
-                settings.lowerLevels = below;
+            settings.lowerLevels = below;
             settings.allowMoreFloors = allowMore;
             settings.Write();
             MapPreviewCompat.RefreshFloorPlan();
@@ -92,7 +93,7 @@ internal static class ABFloorChooser
     }
 
     internal static void DrawControls(float y, float width, ref int above, ref int below,
-        ref bool allowMore, bool orbit, bool configureLimit)
+        ref bool allowMore, bool configureLimit)
     {
         int limit = ABFloorPlan.Limit(allowMore);
         GameFont font = Text.Font;
@@ -106,9 +107,7 @@ internal static class ABFloorChooser
         float row = FloorRowHeight();
         above = DrawCount(y, FloorWidth, row, "AB_LevelsAbove".Translate(), above, limit - 1 - below);
         y += row;
-        below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, orbit ? 0 : limit - 1 - above);
-        if (orbit)
-            TooltipHandler.TipRegion(new Rect(0f, y, FloorWidth, row), "AB_LevelsBelowOrbit".Translate());
+        below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, limit - 1 - above);
 
         y += row;
 
@@ -200,7 +199,7 @@ internal static class ABFloorChooserWindowSize
 {
     private static void Postfix(ref Vector2 __result)
     {
-        if (ABV2.Enabled && ABMod.Settings != null)
+        if (ABFloorChooser.Available)
         {
             __result.x = Mathf.Min(__result.x, UI.screenWidth);
             __result.y = Mathf.Min(__result.y + ABFloorChooser.ExtraWindowHeight, UI.screenHeight);

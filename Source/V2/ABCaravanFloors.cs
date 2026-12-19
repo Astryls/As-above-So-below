@@ -30,7 +30,7 @@ internal sealed class Dialog_ABSettlementFloors : Window
     public override void DoWindowContents(Rect inRect)
     {
         ABFloorChooser.DrawControls(0f, inRect.width, ref above, ref below, ref allowMore,
-            orbit: false, configureLimit: false);
+            configureLimit: false);
         if (Widgets.ButtonText(new Rect(0f, inRect.yMax - 96f, inRect.width, 36f), "AB_SurfaceOnly".Translate()))
             above = below = 0;
 

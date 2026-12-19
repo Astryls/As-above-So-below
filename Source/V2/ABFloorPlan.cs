@@ -21,12 +21,11 @@ internal static class ABFloorPlan
 
     internal static (int above, int below) CountsFor(PlanetTile tile)
     {
-        if (!ABV2.Enabled)
+        if (!ABV2.Enabled || (ABOrbitRules.IsSpaceTile(tile) && !ABOrbitRules.SupportsStart()))
             return (0, 0);
 
         ABSettings settings = ABMod.Settings;
-        return Normalize(settings?.upperLevels ?? 1,
-            tile.Valid && ABOrbitRules.IsSpaceTile(tile) ? 0 : settings?.lowerLevels ?? 1,
+        return Normalize(settings?.upperLevels ?? 1, settings?.lowerLevels ?? 1,
             settings?.allowMoreFloors ?? false);
     }
 }
