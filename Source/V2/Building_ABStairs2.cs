@@ -281,10 +281,8 @@ namespace AsAboveSoBelow
         /// <summary>Why the last connection attempt was refused (runtime only, not saved).</summary>
         private string lastBlock;
 
-        /// <summary>Spawn (or adopt) the far end on one band of an already validated landing:
-        /// clear ruins on the footprint (building plans were already refused), carve the apron with mining yield,
-        /// spawn with matching rotation and an explicit FullRefund wipe, unfog. Returns null on
-        /// failure.</summary>
+        /// <summary>Spawn or adopt the far end on a validated footprint. Only terrestrial
+        /// landings clear ruins and excavate rock.</summary>
         private Building_ABStairs2 EstablishEnd(Map map, ABBandMap bands, int targetBand, Building_ABStairs2 adopt)
         {
             IntVec3 intVec = bands.Translate(Position, targetBand);
@@ -302,11 +300,23 @@ namespace AsAboveSoBelow
 
             Building_ABStairs2 building_ABStairs = adopt;
             CellRect footprint = building_ABStairs?.OccupiedRect() ?? GenAdj.OccupiedRect(intVec, Rotation, thingDef.Size);
-            if (building_ABStairs == null)
+            bool orbital = ABOrbitRules.OrbitalLanding(map);
+            if (orbital)
             {
-                ABLinkLanding.ClearFootprint(map, bands, footprint, targetBand, thingDef, Faction);
+                // Only the endpoint itself spans space. Leave existing ground and roofs alone.
+                foreach (IntVec3 c in footprint)
+                {
+                    if (c.GetTerrain(map) == TerrainDefOf.Space)
+                        map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
+                    map.fogGrid.Unfog(c);
+                }
             }
-            CarveLanding(map, bands, footprint, targetBand, building_ABStairs?.def ?? thingDef, this.OccupiedRect());
+            else
+            {
+                if (building_ABStairs == null)
+                    ABLinkLanding.ClearFootprint(map, bands, footprint, targetBand, thingDef, Faction);
+                CarveLanding(map, bands, footprint, targetBand, building_ABStairs?.def ?? thingDef, this.OccupiedRect());
+            }
             if (building_ABStairs == null)
             {
                 Thing outer = counterpartInSpawn;
@@ -335,7 +345,7 @@ namespace AsAboveSoBelow
             map.fogGrid.Unfog(intVec);
             try
             {
-                CellRect pocket = (building_ABStairs?.OccupiedRect() ?? GenAdj.OccupiedRect(intVec, Rotation, thingDef.Size)).ExpandedBy(2).ClipInsideMap(map);
+                CellRect pocket = orbital ? footprint : footprint.ExpandedBy(2).ClipInsideMap(map);
                 ABFogReveal.RevealBreach(map, bands, targetBand, pocket);
             }
             catch (Exception ex)
@@ -433,7 +443,11 @@ namespace AsAboveSoBelow
             {
                 cps[i]?.counterparts.Remove(this);
             }
+            CellRect footprint = this.OccupiedRect();
             base.DeSpawn(mode);
+            foreach (IntVec3 c in footprint)
+                if (c.GetTerrain(map) == ABDefOf.AB_OrbitalLanding)
+                    map.terrainGrid.SetTerrain(c, TerrainDefOf.Space);
             // A link is one structure: destroying any end takes its counterparts with it (every
             // member of a shaft). The latch stops each cascading DeSpawn from re-entering.
             if (collapsingShaft)
