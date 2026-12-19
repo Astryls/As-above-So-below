@@ -33,10 +33,10 @@ Colonists can still use existing ramps on a load order without Vehicle Framework
 
 ## Release build
 
-Build [the core project](../Source/ModSource.csproj) first. Then run the command
-below with a path to a supported Vehicle Framework installation. Both projects
-target RimWorld 1.7. The optional build uses compile-only VF references and
-ships `AASBVehicleRamps.dll` under `1.7/VehicleFramework/Assemblies/`.
+Follow the [build guide](BUILD.md) to compile both DLLs and package the mod.
+For a local ramps-only rebuild, build [the core project](../Source/ModSource.csproj)
+first, then point the command below at a supported Vehicle Framework installation.
+It writes `AASBVehicleRamps.dll` under `1.7/VehicleFramework/Assemblies/`.
 
 ```sh
 dotnet build Source/VehicleRamps/AASBVehicleRamps.csproj -c Release \

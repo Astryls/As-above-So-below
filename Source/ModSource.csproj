@@ -1,7 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <RimWorldManagedDir Condition="'$(RimWorldManagedDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\RimWorld\RimWorldWin64_Data\Managed</RimWorldManagedDir>
-    <WorkshopDir Condition="'$(WorkshopDir)' == ''">C:\Program Files (x86)\Steam\steamapps\workshop\content\294100</WorkshopDir>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>AsAboveSoBelow</AssemblyName>
     <RootNamespace>AsAboveSoBelow</RootNamespace>
@@ -13,79 +11,13 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Publish hygiene: emit only the dll, never a pdb, into the shipped Assemblies folder. -->
     <GenerateDependencyFile>false</GenerateDependencyFile>
-    <!-- The DLLs are committed with their source, so embedding the preceding
-         checkout's commit would make rebuilding this commit change the DLLs. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="VehicleRamps/**" />
-    <Reference Include="Assembly-CSharp">
-      <HintPath>$(RimWorldManagedDir)/Assembly-CSharp.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityStubs">
-      <HintPath>$(RimWorldManagedDir)/UnityStubs.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Waylith">
-      <HintPath>$(RimWorldManagedDir)/Waylith.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <!-- The Waylith host and its Vulkan bindings, for stacked rendering (ABStackedWaylith). -->
-    <Reference Include="RimWorld">
-      <HintPath>$(RimWorldManagedDir)/RimWorld.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Brutal.Vulkan">
-      <HintPath>$(RimWorldManagedDir)/Brutal.Vulkan.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Brutal.Vulkan.Abstractions">
-      <HintPath>$(RimWorldManagedDir)/Brutal.Vulkan.Abstractions.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Brutal.Vulkan.Vma">
-      <HintPath>$(RimWorldManagedDir)/Brutal.Vulkan.Vma.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Brutal.Core.Common">
-      <HintPath>$(RimWorldManagedDir)/Brutal.Core.Common.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Brutal.Core.Memory">
-      <HintPath>$(RimWorldManagedDir)/Brutal.Core.Memory.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Brutal.Core.Numerics">
-      <HintPath>$(RimWorldManagedDir)/Brutal.Core.Numerics.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="0Harmony">
-      <HintPath>$(WorkshopDir)/2009463077/1.7/Assemblies/0Harmony.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <!-- Soft compat references: compile-time only, never shipped, runtime gated on ModsConfig.IsActive. -->
-    <Reference Include="BadHygiene">
-      <HintPath>$(WorkshopDir)/836308268/1.7/Assemblies/BadHygiene.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="0DubCore">
-      <HintPath>$(WorkshopDir)/836308268/1.7/Assemblies/0DubCore.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="PipeSystem">
-      <HintPath>$(WorkshopDir)/2023507013/1.7/Assemblies/PipeSystem.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Rimefeller">
-      <HintPath>$(WorkshopDir)/1321849735/1.7/Assemblies/Rimefeller.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="CombatExtended">
-      <HintPath>$(WorkshopDir)/2890901044/Assemblies/CombatExtended.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
+    <PackageReference Include="Krafs.Rimworld.Ref" Version="1.7.5028" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="Lib.Harmony" Version="3.0.0-rc.11" PrivateAssets="all" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
