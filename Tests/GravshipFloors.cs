@@ -906,33 +906,62 @@ public class GravshipFloors : Rwtf.Scenario
         var grid = map.terrainGrid;
         var original = grid.TerrainAt(origin);
         var stairs = c.Def<ThingDef>("AB2_StairsUp");
-        var edge = GenAdj.OccupiedRect(origin, Rot4.North, stairs.Size).Cells.Single(x => x != origin);
-        grid.SetTerrain(edge, TerrainDefOf.Space);
-        c.Check("unsupported second stair cell", !Allowed(stairs));
-        grid.SetTerrain(edge, original);
         var up = c.Def<ThingDef>("AB2_LadderUp");
         var down = c.Def<ThingDef>("AB2_LadderDown");
-        bool Allowed(ThingDef def, bool throughFog = true) =>
-            ABLinkLanding.Check(map, def, origin, Rot4.North, throughFog, null, Faction.OfPlayer).Ok;
+        LandingReport Landing(ThingDef def, bool throughFog = true) =>
+            ABLinkLanding.Check(map, def, origin, Rot4.North, throughFog, null, Faction.OfPlayer);
+        bool Allowed(ThingDef def, bool throughFog = true) => Landing(def, throughFog).Ok;
+
+        void CheckTerrain(string label, ThingDef link, IntVec3 cell, bool vanilla, LandingBlock expected)
+        {
+            var placed = cell == origin ? link : ABLinkLanding.CounterpartDefFor(link);
+            bool buildable = GenConstruct.CanBuildOnTerrain(placed, cell, map, Rot4.North, stuffDef: ThingDefOf.Steel);
+            var reason = Landing(link).Reason;
+            c.Check(label + " " + placed.defName, buildable == vanilla && reason == expected,
+                new { buildable, landing = reason.ToString() });
+        }
+        void CheckSource(string label, bool vanilla, LandingBlock expected)
+        {
+            CheckTerrain(label, up, origin, vanilla, expected);
+            CheckTerrain(label, down, origin, vanilla, expected);
+        }
+        void CheckFoundation(TerrainDef foundation, bool vanilla, LandingBlock expected)
+        {
+            grid.SetFoundation(origin, foundation);
+            CheckSource("foundation " + foundation, vanilla, expected);
+            grid.RemoveFoundation(origin, false);
+        }
+
+        var edge = GenAdj.OccupiedRect(origin, Rot4.North, stairs.Size).Cells.Single(x => x != origin);
+        grid.SetTerrain(edge, TerrainDefOf.Space);
+        CheckTerrain("unsupported second stair cell", stairs, origin, false, LandingBlock.NeedsPlatform);
+        grid.SetTerrain(edge, original);
+        grid.SetTerrain(origin, TerrainDefOf.Soil);
+        c.Check("soil at source", grid.BaseTerrainAt(origin) == TerrainDefOf.Soil);
+        CheckSource("soil", true, LandingBlock.NeedsPlatform);
         foreach (var terrain in new[] { TerrainDefOf.Vacstone_Rough, TerrainDefOf.Vacstone_RoughHewn,
             TerrainDefOf.Vacstone_Rough.smoothedTerrain, TerrainDefOf.OrbitalPlatform, TerrainDefOf.MechanoidPlatform })
         {
             grid.SetTerrain(origin, terrain);
-            c.Check("supported " + terrain, Allowed(up) && Allowed(down));
+            CheckSource("supported " + terrain, true, LandingBlock.None);
             grid.SetTerrain(origin, TerrainDefOf.MetalTile);
-            c.Check("floored " + terrain, Allowed(up) && Allowed(down));
+            CheckSource("floored " + terrain, true, LandingBlock.None);
         }
         grid.SetTerrain(origin, TerrainDefOf.Space);
-        c.Check("no bare space", !Allowed(up) && !Allowed(down));
-        foreach (var foundation in new[] { TerrainDefOf.Substructure, c.Def<TerrainDef>("Bridge"), c.Def<TerrainDef>("HeavyBridge") })
-        {
-            grid.SetFoundation(origin, foundation);
-            bool heavy = foundation.defName == "HeavyBridge";
-            c.Check("foundation " + foundation, Allowed(up) == heavy && Allowed(down) == heavy);
-            grid.RemoveFoundation(origin, false);
-        }
+        CheckSource("bare space", false, LandingBlock.NeedsPlatform);
+        CheckFoundation(TerrainDefOf.Substructure, true, LandingBlock.NeedsPlatform);
+        CheckFoundation(c.Def<TerrainDef>("Bridge"), false, LandingBlock.NeedsPlatform);
+        CheckFoundation(c.Def<TerrainDef>("HeavyBridge"), true, LandingBlock.None);
         grid.SetTerrain(origin, original);
+
         var far = bands.Translate(origin, bands.surfaceBand + 1);
+        grid.SetTerrain(far, TerrainDefOf.Soil);
+        CheckTerrain("destination soil", up, far, true, LandingBlock.UnsupportedLanding);
+        grid.SetTerrain(far, TerrainDefOf.Space);
+        grid.SetFoundation(far, TerrainDefOf.Substructure);
+        CheckTerrain("destination substructure", up, far, true, LandingBlock.UnsupportedLanding);
+        grid.RemoveFoundation(far, false);
+        CheckTerrain("destination space", up, far, false, LandingBlock.None);
         var elevator = c.Def<ThingDef>("AB2_Elevator");
         c.Check("clear shaft", Allowed(elevator));
         var obstruction = GenSpawn.Spawn(ThingDefOf.Vacstone, far, map);
