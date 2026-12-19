@@ -1,4 +1,6 @@
-# Build artifacts (versioned Assemblies DLLs are committed as shipped artifacts)
+# Build artifacts
+/1.7/Assemblies/AsAboveSoBelow.dll
+/1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll
 Source/obj/
 Source/bin/
 Source/VehicleRamps/obj/

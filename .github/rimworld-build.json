@@ -3,12 +3,22 @@
     "1.7/Assemblies/AsAboveSoBelow.dll",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll"
   ],
-  "assemblyMode": "committed",
-  "commands": [],
-  "defaultBranch": "main",
-  "dependencyNotes": [
-    "The core DLL needs Workshop compat references and the ramps DLL needs Vehicle Framework to rebuild, so CI packages the committed DLLs (see #106)."
+  "assemblyMode": "compile",
+  "commands": [
+    [
+      "dotnet",
+      "build",
+      "Source/ModSource.csproj",
+      "-c",
+      "Release",
+      "--no-incremental"
+    ],
+    [
+      "python3",
+      "Tools/build_vehicle_ramps.py"
+    ]
   ],
+  "defaultBranch": "main",
   "include": [
     "About",
     "1.7",
@@ -18,12 +28,9 @@
     "LoadFolders.xml",
     "LICENSE"
   ],
+  "needsDotnet": true,
   "schemaVersion": 1,
   "slug": "AsAboveSoBelow",
-  "sourceGlobs": [
-    "Source/**/*.cs",
-    "Source/**/*.csproj"
-  ],
   "supportedVersions": [
     "1.7"
   ],
