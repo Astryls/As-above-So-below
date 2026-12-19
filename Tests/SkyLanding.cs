@@ -2893,7 +2893,7 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             var raw = anchor + e.pos;
             if (!floor.Contains(raw)) return false;
             var at = ABSkyLanding.Resolve(Map, bands, raw);
-            if (!OneFloor(Map, e.OccupiedRect.MovedBy(at - e.pos)) || e.IsSpawningBlocked(at, Map)) return false;
+            if (!OneFloor(Map, e.OccupiedRect.MovedBy(at - e.pos))) return false;
         }
         if (sk.pawns != null)
             foreach (var pawn in sk.pawns)
@@ -2901,7 +2901,7 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
                 var raw = anchor + pawn.position;
                 if (!floor.Contains(raw)) return false;
                 var at = ABSkyLanding.Resolve(Map, bands, raw);
-                if (!SL.Landing(Map, at) || !at.Standable(Map)) return false;
+                if (!SL.Landing(Map, at)) return false;
             }
         return true;
     }
@@ -3138,6 +3138,27 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
             var kind = c.Def<PawnKindDef>("Mech_Scyther");
             var pawns = Enumerable.Range(-6, 12).Select(x => new MechClusterSketch.Mech(kind)
                 { position = new IntVec3(x, 0, -8) }).ToList();
+            // A usable floor can still have obstacles. Vanilla retries individual members.
+            var flat = new IntVec3(110, 0, 95);
+            var offset = new IntVec3(3, 0, 0);
+            var small = new MechClusterSketch(lights, new List<MechClusterSketch.Mech>
+                { new MechClusterSketch.Mech(kind) { position = offset } }, true);
+            var bag = RF.Spawn(c, "Sandbags", flat + offset);
+            var lightBag = RF.Spawn(c, "Sandbags", flat);
+            c.Check("sandbags block both members on usable ground",
+                bag.Spawned && lightBag.Spawned && SL.Landing(Map, flat) && SL.Landing(Map, flat + offset)
+                && lights.Entities.First().IsSpawningBlocked(flat, Map) && !(flat + offset).Standable(Map));
+            int flatStart = Rec.Spawns.Count;
+            MechClusterUtility.SpawnCluster(flat, Map, small);
+            var retry = Rec.Spawns.Skip(flatStart).Select(s => s.cell).ToArray();
+            c.Check("both members retry nearby without moving the sandbags",
+                retry.Length == 2 && bag.Spawned && lightBag.Spawned && retry.Select((cell, i) =>
+                {
+                    var delta = cell - (i == 0 ? flat : flat + offset);
+                    return cell != flat && cell != flat + offset && Math.Abs(delta.x) <= 12
+                        && Math.Abs(delta.z) <= 12 && SL.Landing(Map, cell);
+                }).All(ok => ok), retry.Select(x => x.ToString()).ToArray());
+
             var seam = new MechClusterSketch(lights, pawns, true);
             c.Check("all seam mechs start over air with standable ground beneath", pawns.All(p =>
                 !(anchor + p.position).Standable(Map) && (anchor + p.position - new IntVec3(0, 0, SL.Slot)).Standable(Map)));
