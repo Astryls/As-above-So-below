@@ -527,3 +527,55 @@ public sealed class SkyFlightScenario : SkyLandingCase
         }
     }
 }
+
+public sealed class SkyBlockedImpact : SkyLandingCase
+{
+    public override string Id => "aasb.sky-landing.blocked-impact";
+    public override string Intent => "A wall appears after commitment. Vanilla impacts on schedule and places the receiver beside it.";
+
+    protected override void Arrange(Context c)
+    {
+        var aim = new IntVec3(104, 0, 96);
+        DropPodIncoming pod = null;
+        ActiveTransporter receiver = null;
+        Pawn passenger = null;
+        int due = 0;
+        Do(() =>
+        {
+            RF.SetMode("AllFloors");
+            SL.Build(c);
+            passenger = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
+            Track(passenger);
+            var info = new ActiveTransporterInfo { openDelay = 110 };
+            info.innerContainer.TryAdd(passenger);
+            DropPodUtility.MakeDropPodAt(aim, Map, info);
+            pod = Rec.Spawns.Select(s => s.thing).OfType<DropPodIncoming>().Single();
+            receiver = (ActiveTransporter)pod.innerContainer.Single();
+            due = Find.TickManager.TicksGame + pod.ticksToImpact;
+            c.Check("the committed pod starts above exposed ground with its passenger",
+                pod.Position == aim && SL.Landing(Map, aim) && info.innerContainer.Contains(passenger));
+        });
+        Hold(10);
+        Do(() =>
+        {
+            RF.Spawn(c, "Wall", aim);
+            // No other explored landing is available. Vanilla Near can still place the receiver.
+            Map.fogGrid.Refog(CellRect.WholeMap(Map));
+            Map.fogGrid.Unfog(aim);
+            c.Check("the wall blocks the column before the final roof check",
+                pod.Spawned && pod.ticksToImpact > 15 && !aim.Fogged(Map)
+                && !ABSkyTrace.Column(Map, SL.Bands(Map), aim, true).Lands);
+        });
+        Until("impact by the original deadline", () => !pod.Spawned || Find.TickManager.TicksGame > due, 1000);
+        Do(() => c.Check("impact kept the original column and vanilla placed the receiver beside the wall",
+            !pod.Spawned && pod.Position == aim && aim.GetEdifice(Map)?.def == ThingDefOf.Wall
+            && receiver.Spawned && receiver.Position.AdjacentTo8Way(aim) && receiver.Contents.innerContainer.Contains(passenger),
+            new { due, tick = Find.TickManager.TicksGame, pod.ticksToImpact, at = pod.Position.ToString(), receiver = receiver.Position.ToString() }));
+        Until("the passenger emerges", () => passenger.Spawned || Find.TickManager.TicksGame > due + 130, 1000);
+        Do(() => c.Check("the same living passenger emerged on the wall's floor",
+            passenger.Spawned && passenger.Map == Map && !passenger.Dead && SL.BandOf(Map, passenger.Position) == 1,
+            new { passenger.ThingID, at = passenger.Position.ToString() }));
+    }
+
+    protected override void Verify(Context c) { }
+}

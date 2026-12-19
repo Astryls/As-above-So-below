@@ -67,7 +67,7 @@ Each row is a reviewable unit. Combine related changes where that improves clari
 The matched single-layer diagnostic on RimWorld 1.7.5028 reproduced all five tested loss cases with AASB absent. The ordinary finder independently selected the same centre for the two single-slot cases and the competing-steel case. Dense and mixed wood-first deliveries used controlled coordinates. These results establish vanilla release limitations. They do not establish correct AASB routing.
 
 - Exclude `CargoFits`, placement replay, stack prediction, reservations, cargo-driven map searches, inventory holds and the proposed `abCallerCell` and `abPickedLanding` save fields.
-- Keep the original geometry-only guard provisionally for an already committed flight with no physical endpoint. Characterize the ordinary path before removing it. If a genuine post-transfer obstruction has no valid solution, bring the evidence to the owner before adding any new custody, retry or fallback rule.
+- Once committed, a pod keeps its horizontal aim and its original countdown. Stop at a new physical surface in that column. If a bare wall blocks it, impact on the wall’s own floor and let vanilla place the receiver nearby. No search across floors, suspension, retry or special cargo policy. Vanilla can lose the contents if even the receiver cannot be placed.
 - Retain #219's proven nested-permission fix until a simpler endpoint rule is shown to preserve the relevant crossings. A search preference alone does not prove a permanent prohibition on vanilla roof impact.
 - Treat seam spills or failures caused by AASB moving an already valid target as elevation defects. Correct the first wrong coordinate or boundary decision. Do not guarantee cargo survival, reposition for accessibility or change vanilla AI.
 
@@ -100,7 +100,7 @@ An unexpected instruction shape leaves the original method in place. The existin
 
 ## Placement hook record for RimWorld 1.7.5028
 
-- The existing pod spawn and flight checks use geometry for the column endpoint. The stricter terrain preference remains for a replacement site in another column and for the cluster fit check. No new flight state or cargo checks.
+- The pod spawn hook handles explicit destinations and initializes the existing flight cursor and permission. The tick hook rechecks the remaining layers and never suppresses vanilla ticking. A blocked column is still refused by ordinary selection. For a committed arrival the obstruction itself determines the impact floor. No new flight state.
 - The existing `ShipJob_Arrive.TryStart` hook checks the incoming and landed footprints before passenger transfer. If either footprint extends over a non-landing cell or the initial north-facing spawn would leave the map, it asks vanilla's private `GenPlace.TryFindPlaceSpotNear` for a same-floor alternative. A missing signature, exception or failed search leaves the column endpoint for vanilla. This does not patch placement. The original job hook still depends on the cell-selection call and the per-class patch failure handler.
 - `DropTravellingDropPods` receives a sky aim. Using the hidden ground as the reach origin made a plateau arrival scatter onto the ground beyond the cliff. A prefix translates that argument before vanilla scatters. Other patches on this worker can see the translated aim. A signature mismatch skips the class at startup. The shared near finder still preserves physical origins such as beacons.
 
@@ -108,7 +108,7 @@ An unexpected instruction shape leaves the original method in place. The existin
 
 - Vanilla checks the landing roof 15 ticks before impact. The existing pod tick hook handles only the additional layers and physical obstructions. A pod crossing the floor above that roof leaves the view on the same tick. Each further storey adds 18 ticks. Departures, other skyfallers and ground-only rendering keep their existing timing.
 - The trade and group call sites still distinguish the successful no-punch search from vanilla's relaxed retry. The saved permission and next upper roof remain necessary to continue that route through reload. No additional save data or timer is introduced.
-- Remove the prefix that suppressed the whole of `Skyfaller.HitRoof`. The live flight check already handles a blocked no-punch route. A switch to Ground Floor Only now leaves the actual ground roof to vanilla. Keep the existing call-site filter on vanilla's expanded hole to protect adjacent supported surfaces and separators. If the collapse call changes, the per-class patch handler reports the mismatch and vanilla retains its own roof effects.
+- Keep vanilla Skyfaller.HitRoof running. The existing collapse filter protects supported surfaces and separators and respects a no-punch flight when a blocked column has no rooftop. Ground Floor Only leaves the roof to vanilla. If the collapse call changes, the per-class patch handler reports the mismatch and vanilla retains its own roof effects.
 
 ## Groups and formations on RimWorld 1.7.5028
 
