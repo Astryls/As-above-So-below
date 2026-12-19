@@ -1118,6 +1118,35 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(MechClusterUtility), nameof(MechClusterUtility.SpawnCluster))]
     internal static class Patch_MechClusterUtility_ABSpawnCluster
     {
+        // An off-cliff mech retries on the sketch's plane. Adjacent bands are
+        // opposite horizontal edges, even when their raw rows are close together.
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = instructions.ToList();
+            var near = ABSkySearch.VanillaNear;
+            if (near == null || code.Count(i => i.Calls(near)) != 1)
+            {
+                Log.Error("[AASB] Unexpected mech cluster pawn search. Keeping vanilla's search.");
+                return code;
+            }
+            code.First(i => i.Calls(near)).operand =
+                AccessTools.Method(typeof(Patch_MechClusterUtility_ABSpawnCluster), nameof(NearOnFloor));
+            return code;
+        }
+
+        private static bool NearOnFloor(IntVec3 root, Map map, int radius, Predicate<IntVec3> validator,
+            out IntVec3 result, int maxTries)
+        {
+            var bands = ABSkyLanding.ClusterBands(map);
+            if (bands != null)
+            {
+                var floor = bands.RectOfBand(bands.BandOf(root));
+                var original = validator;
+                validator = cell => floor.Contains(cell) && (original == null || original(cell));
+            }
+            return CellFinder.TryFindRandomCellNear(root, map, radius, validator, out result, maxTries);
+        }
+
         private static bool Prefix(ref IntVec3 center, Map map, MechClusterSketch sketch, bool dropInPods,
             ref List<Thing> __result)
         {

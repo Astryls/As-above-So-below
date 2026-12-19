@@ -3115,6 +3115,33 @@ public sealed class SkyLandingMechClusterScenario : SkyLandingCase
                 def = t.def.defName, spawned = t.Spawned, position = t.Position.ToString(),
             }).ToArray());
             Ctx.Event("cleared", SL2.ClearMechs(Map));
+
+            // The row just over the cliff is three rows from a separator. Vanilla's
+            // 12-cell retry must not wrap to the opposite horizontal edge.
+            var anchor = new IntVec3(40, 0, 139);
+            var lights = new Sketch();
+            lights.AddThing(c.Def<ThingDef>("Gloomlight"), IntVec3.Zero, Rot4.North);
+            var kind = c.Def<PawnKindDef>("Mech_Scyther");
+            var pawns = Enumerable.Range(-6, 12).Select(x => new MechClusterSketch.Mech(kind)
+                { position = new IntVec3(x, 0, -8) }).ToList();
+            var seam = new MechClusterSketch(lights, pawns, true);
+            c.Check("all seam mechs start over air with standable ground beneath", pawns.All(p =>
+                !(anchor + p.position).Standable(Map) && (anchor + p.position - new IntVec3(0, 0, SL.Slot)).Standable(Map)));
+            int start = Rec.Spawns.Count;
+            Rand.PushState(16303);
+            try
+            {
+                MechClusterUtility.SpawnCluster(anchor, Map, seam);
+            }
+            finally
+            {
+                Rand.PopState();
+            }
+            var arrivals = Rec.Spawns.Skip(start).Select(s => s.cell).ToArray();
+            c.Check("all twelve retry cells stay within the native search square in floor coordinates",
+                arrivals.Length == 13 && arrivals[0] == anchor && arrivals.Skip(1).Select((cell, i) =>
+                    Math.Abs(cell.z % SL.Slot - 3) <= 12 && Math.Abs(cell.x - (anchor.x + pawns[i].position.x)) <= 12
+                    && !SL.Bands(Map).InGutter(cell)).All(ok => ok), arrivals.Select(x => x.ToString()).ToArray());
         });
     }
 
