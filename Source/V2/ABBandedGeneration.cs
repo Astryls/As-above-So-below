@@ -218,6 +218,7 @@ namespace AsAboveSoBelow
                     if (ShouldBand(parent, isPocketMap))
                     {
                         ABBandPlan layout = ABCaravanFloors.TakeLayout(parent, mapSize)
+                            ?? ABGravshipFloors.TakeLayout(parent, mapSize)
                             ?? PlanLayout(parent.Tile, mapSize.x, mapSize.z);
                         if (!layout.Banded)
                         {
