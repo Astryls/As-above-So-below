@@ -651,14 +651,33 @@ namespace AsAboveSoBelow
 
         private static void Carve(Map map, ABBandMap bands)
         {
-            // GenStep_Space already filled every floor with vacuum. Leave the
-            // surface and Odyssey's landing marker alone, and isolate the seams.
-            if (ABOrbitRules.IsSpaceTile(map.Tile))
+            // The spawn guards and sky projection must stand down while we
+            // deliberately place rock outside the surface band.
+            bool wasSuspended = ABSkySync.Suspended;
+            Map previousMap = CarvingMap;
+            ABSkySync.Suspended = true;
+            CarvingMap = map;
+            try
             {
-                CarveGutters(map, bands);
-                return;
-            }
+                if (ABOrbitRules.IsSpaceTile(map.Tile))
+                {
+                    CarveGutters(map, bands);
+                    ABAsteroidLayers.Generate(map, bands);
+                    return;
+                }
 
+                CarveGround(map, bands, syncDressing: !wasSuspended);
+            }
+            finally
+            {
+                ABBandDressing.ClearFloraFallbacks();
+                CarvingMap = previousMap;
+                ABSkySync.Suspended = wasSuspended;
+            }
+        }
+
+        private static void CarveGround(Map map, ABBandMap bands, bool syncDressing)
+        {
             // §99.A: the palette is now resolved PER BAND, from the band's own biome, so a
             // basement running a cavern biome is built from that biome's stone rather than
             // the surface tile's. Reset here rather than lazily - the cache is keyed on
@@ -677,36 +696,7 @@ namespace AsAboveSoBelow
             }
             List<Perlin> noises = ABRockGen.MakeNoises(rocks.Count);
 
-            // Each sky pass reads the band just generated below it. Only dressing can
-            // change those supports after the fact, while the carve is still suspended.
-            bool wasSuspended = ABSkySync.Suspended;
-            ABSkySync.Suspended = true;
-            // ⚠⚠ §57: AND THE SPAWN GUARDS MUST STAND DOWN TOO.
-            //
-            // When the carve moved inside the generation window it gained a side effect
-            // nobody costed: `bands.Setup` now runs BEFORE it, so `bands.Banded` is true
-            // while the carve runs and every Banded-gated hook is live - including the
-            // GenSpawn interceptors whose entire job is to move things OUT of non-surface
-            // bands. The carve spawns basement rock into exactly those bands on purpose, so
-            // an armed guard relocates the basement onto the surface, block by block.
-            // Measured at run #46 before this flag existed: +18,075 edifices in the surface
-            // band, 512 open cells left of 36,100.
-            //
-            // The carve is the authority on where band content goes. Nothing may second-
-            // guess it while it runs.
-            Map previousMap = CarvingMap;
-            CarvingMap = map;
-            try
-            {
-                CarveInner(map, bands, rocks, noises, carveBasements, syncDressing: !wasSuspended);
-            }
-            finally
-            {
-                // The sky generators can register callbacks before dressing is reached.
-                ABBandDressing.ClearFloraFallbacks();
-                CarvingMap = previousMap;
-                ABSkySync.Suspended = wasSuspended;
-            }
+            CarveInner(map, bands, rocks, noises, carveBasements, syncDressing);
         }
 
         private static void CarveInner(Map map, ABBandMap bands, List<ThingDef> rocks,

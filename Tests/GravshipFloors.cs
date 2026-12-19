@@ -42,6 +42,11 @@ public class GravshipFloors : Rwtf.Scenario
     public override FixtureProvider Fixture => new HomeFixture();
 
     private string target;
+    private bool Layers => !SaveInFlight && !SurfaceOnly && target is ("asteroid" or "basic");
+    private int InitialAbove => Layers ? 3 : 1;
+    private int InitialBelow => Layers && target == "asteroid" ? 2 : 1;
+    private readonly Dictionary<int, int> counts = new();
+    private readonly HashSet<IntVec3> mined = new();
     private int questId;
     private int clearedThreats;
     private int siteId;
@@ -119,10 +124,11 @@ public class GravshipFloors : Rwtf.Scenario
         Prefs.MaxNumberOfPlayerSettlements = 5;
         Prefs.GravshipCutscenes = false;
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
-        ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 1;
+        target = c.Parameter("TO", "ground");
+        ABMod.Settings.upperLevels = InitialAbove;
+        ABMod.Settings.lowerLevels = InitialBelow;
         ABMod.Settings.allowMoreFloors = false;
 
-        target = c.Parameter("TO", "ground");
         IntVec3 center = home.Center;
         foreach (var cell in CellRect.CenteredOn(center, 15).Cells)
         {
@@ -280,7 +286,8 @@ public class GravshipFloors : Rwtf.Scenario
         frame++;
         if (frame == 1)
         {
-            var pilot = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
+            var pilot = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+                validatorPostGear: p => !Layers || !StatDefOf.MiningYield.Worker.IsDisabledFor(p)));
             if (target != "ground")
             {
                 pilot.apparel.DestroyAll();
@@ -354,6 +361,11 @@ public class GravshipFloors : Rwtf.Scenario
             var bands = map.GetComponent<ABBandMap>();
             c.Check("native marker", marker.gravship.Engine == engine && (!bands.Banded ||
                 marker.GravshipCells.All(cell => bands.RectOfBand(bands.surfaceBand).Contains(marker.Position + cell))));
+            if (Layers)
+            {
+                CheckInset(c, map, bands.RectOfBand(bands.surfaceBand));
+                CheckLayers(c, map, bands, "generated");
+            }
             press = "ConfirmLandGravship".Translate();
             landing = true;
             return false;
@@ -378,11 +390,83 @@ public class GravshipFloors : Rwtf.Scenario
                 return false;
             c.Event("platform-cleared", new { clearedThreats });
         }
+        if (Layers)
+            Mine(c, map, map.GetComponent<ABBandMap>());
         c.Check("confirmed launch spent fuel", engine.TotalFuel < fuel);
         Current.Game.CurrentMap = home;
         c.AcquireNativeMap();
         Configure(c);
         return true;
+    }
+
+    private static void CheckInset(Context c, Map map, CellRect surface)
+    {
+        var validate = AccessTools.Method(typeof(Designator_MoveGravship), "IsValidCell");
+        AcceptanceReport At(int z) => (AcceptanceReport)validate.Invoke(null, new object[] { new IntVec3(25, 0, z), map });
+        foreach (int edge in new[] { surface.minZ, surface.maxZ })
+        {
+            var report = At(edge);
+            c.Check("manual landing inset " + edge, !report.Accepted && report.Reason == At(0).Reason
+                && At(edge == surface.minZ ? edge + 1 : edge - 1).Accepted, new { edge, report.Reason });
+        }
+    }
+
+    private void CheckLayers(Context c, Map map, ABBandMap bands, string stage)
+    {
+        TerrainDef rock = ThingDefOf.Vacstone.building.naturalTerrain;
+        TerrainDef Expected(IntVec3 cell) => mined.Contains(cell) ? ThingDefOf.Vacstone.building.leaveTerrain : rock;
+        var surface = bands.RectOfBand(bands.surfaceBand);
+        foreach (int direction in new[] { -1, 1 })
+        {
+            int previous = surface.Cells.Count(x => map.terrainGrid.BaseTerrainAt(x) == rock);
+            for (int band = bands.surfaceBand + direction; bands.BandExists(band); band += direction)
+            {
+                int count = 0;
+                int invalid = 0;
+                foreach (var cell in bands.RectOfBand(band))
+                {
+                    var things = cell.GetThingList(map);
+                    if (cell.GetTerrain(map) == TerrainDefOf.Space)
+                    {
+                        if (things.Count != 0 || cell.Roofed(map))
+                            invalid++;
+                        continue;
+                    }
+                    count++;
+                    var nearer = bands.Translate(cell, band - direction);
+                    bool intact = things.Count == 1 && things[0] is Mineable && things[0].def == ThingDefOf.Vacstone;
+                    if (cell.GetTerrain(map) != Expected(cell) || cell.Roofed(map)
+                        || map.terrainGrid.BaseTerrainAt(nearer) != Expected(nearer)
+                        || (mined.Contains(cell) ? cell.GetEdifice(map) != null : !intact))
+                        invalid++;
+                }
+                int level = band - bands.surfaceBand;
+                c.Check(stage + " asteroid level " + level, invalid == 0 && count < previous && count > 0
+                    && (stage == "generated" || counts[level] == count), new { previous, level, count, invalid });
+                counts[level] = count;
+                previous = count;
+            }
+        }
+    }
+
+    // Exercise the vanilla mining hits and final yield without requiring
+    // stairs, pathing or a mining schedule on an otherwise sealed floor.
+    private void Mine(Context c, Map map, ABBandMap bands)
+    {
+        var pilot = map.mapPawns.AllPawnsSpawned.Single(p => p.thingIDNumber == pilotId);
+        var driver = new JobDriver_Mine { pawn = pilot };
+        var hit = AccessTools.Method(typeof(JobDriver_Mine), "DoDamage");
+        var toil = new Verse.AI.Toil { actor = pilot };
+        foreach (int level in new[] { -1, 1 })
+        {
+            var cell = bands.RectOfBand(bands.BandForLevel(level)).Cells.First(x => x.GetEdifice(map) is Mineable
+                && GenAdj.CardinalDirections.All(d => (x + d).GetEdifice(map) is Mineable));
+            var wall = cell.GetEdifice(map);
+            for (int i = 0; i < 100 && wall.Spawned; i++)
+                hit.Invoke(driver, new object[] { wall, toil, pilot, cell });
+            c.Check("mined " + level, wall.Destroyed && cell.GetEdifice(map) == null, new { level, cell = cell.ToString() });
+            mined.Add(cell);
+        }
     }
 
     private static object Choice(LaunchInfo launch)
@@ -414,8 +498,8 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check(stage + " choice consumed", Choice(landed.launchInfo) == null);
         var bands = map.GetComponent<ABBandMap>();
         c.Check(stage + " selected layout, original settings",
-            (SurfaceOnly ? !bands.Banded : bands.bandCount == 2 && bands.surfaceBand == 1)
-            && ABMod.Settings.upperLevels == 1 && ABMod.Settings.lowerLevels == 1);
+            (SurfaceOnly ? !bands.Banded : bands.bandCount == InitialAbove + InitialBelow && bands.surfaceBand == InitialBelow)
+            && ABMod.Settings.upperLevels == InitialAbove && ABMod.Settings.lowerLevels == InitialBelow);
         if (target == "station")
         {
             var quest = Find.QuestManager.QuestsListForReading.Single(q => q.id == questId);
@@ -430,8 +514,8 @@ public class GravshipFloors : Rwtf.Scenario
         if (target is "asteroid" or "basic")
             c.Check(stage + " asteroid resources", map.Size.x == 250
                 && map.generatorDef.defName == (target == "basic" ? "AsteroidBasic" : "Asteroid")
-                && map.listerThings.ThingsOfDef(ThingDefOf.Vacstone).Any()
-                && map.listerThings.AllThings.Any(t => t.def.defName == "MineableGold"));
+                && map.listerThings.ThingsOfDef(ThingDefOf.Vacstone).Any(t => !bands.Banded || bands.LevelOf(t.Position) == 0)
+                && map.listerThings.AllThings.Any(t => t.def.defName == "MineableGold" && (!bands.Banded || bands.LevelOf(t.Position) == 0)));
         if (target == "open")
             c.Check(stage + " open space", map.Size.x == 100 && map.generatorDef == MapGeneratorDefOf.Space);
         if (target != "ground" && bands.Banded)
@@ -439,9 +523,12 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check(stage + " revisit keeps map", GetOrGenerateMapUtility.GetOrGenerateMap(destination,
                 Find.World.info.initialMapSize, map.Parent.def) == map);
             var extra = bands.RectOfBand(0);
-            c.Check(stage + " empty vacuum", bands.basementBiome == null && bands.bandHeight == map.Size.x
-                && extra.Cells.All(x => x.GetTerrain(map) == TerrainDefOf.Space && !x.Roofed(map))
-                && !map.listerThings.AllThings.Any(t => extra.Contains(t.Position)));
+            c.Check(stage + " orbital layout", bands.basementBiome == null && bands.bandHeight == map.Size.x);
+            if (Layers)
+                CheckLayers(c, map, bands, stage);
+            else
+                c.Check(stage + " empty vacuum", extra.Cells.All(x => x.GetTerrain(map) == TerrainDefOf.Space && !x.Roofed(map))
+                    && !map.listerThings.AllThings.Any(t => extra.Contains(t.Position)));
             c.Check(stage + " landing bounds", map.landingBlockers.Any(r => r.Contains(extra.Min) && r.Contains(extra.Max))
                 && !map.landingBlockers.Any(r => r.Overlaps(bands.RectOfBand(bands.surfaceBand))));
         }
