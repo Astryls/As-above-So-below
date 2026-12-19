@@ -251,8 +251,8 @@ namespace AsAboveSoBelow
     /// <summary>
     /// Per map: the planned-landing markers indexed by their source, and the link frames whose
     /// completion was refused (and which this mod therefore forbade). Those few frames are re-checked
-    /// every 250 ticks and released once their landing is clear; nothing else is checked during
-    /// construction.
+    /// every 250 ticks and released once their landing is clear. Occupied orbital landing cells
+    /// are tracked separately until the last pawn leaves.
     /// </summary>
     public class ABPlannedLandings : MapComponent
     {
@@ -528,8 +528,37 @@ namespace AsAboveSoBelow
 
         internal void Forget(Frame f) => refused.Remove(f);
 
+        private List<IntVec3> occupiedLandings = new List<IntVec3>();
+
+        internal void ReleaseLanding(IntVec3 cell)
+        {
+            if (!TryReleaseLanding(cell) && !occupiedLandings.Contains(cell))
+                occupiedLandings.Add(cell);
+        }
+
+        private bool TryReleaseLanding(IntVec3 cell)
+        {
+            // A replacement link takes ownership even if the pawn is still here.
+            if (cell.GetTerrain(map) != ABDefOf.AB_OrbitalLanding || cell.GetEdifice(map) is Building_ABStairs2)
+                return true;
+            if (cell.GetFirstPawn(map) != null)
+                return false;
+
+            map.terrainGrid.SetTerrain(cell, TerrainDefOf.Space);
+            return true;
+        }
+
+        private void ReleaseVacatedLandings()
+        {
+            for (int i = occupiedLandings.Count - 1; i >= 0; i--)
+                if (TryReleaseLanding(occupiedLandings[i]))
+                    occupiedLandings.RemoveAt(i);
+        }
+
         public override void MapComponentTick()
         {
+            ReleaseVacatedLandings();
+
             if (refused.Count == 0 || Find.TickManager.TicksGame % 250 != 0)
             {
                 return;
@@ -575,6 +604,8 @@ namespace AsAboveSoBelow
         public override void ExposeData()
         {
             base.ExposeData();
+            Scribe_Collections.Look(ref occupiedLandings, "AB_occupiedLandings", LookMode.Value);
+            occupiedLandings ??= new List<IntVec3>();
             Scribe_Collections.Look(ref refused, "AB_refusedLinkFrames", LookMode.Reference);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {

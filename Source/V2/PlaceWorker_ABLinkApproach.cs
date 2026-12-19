@@ -44,7 +44,7 @@ namespace AsAboveSoBelow
     /// far footprint must not hold a player building or frame, a protected structure, another
     /// paired link or a steam geyser (see <see cref="ABLinkLanding"/>); those cells are tinted
     /// red on the ghost. Only cells the player can see are checked: an unexplored landing is
-    /// never refused, only hinted, and rock and ruins there are cleared when it is built.
+    /// only hinted at. In orbit, rock and ruins block the landing at completion.
     /// Approaches on the far side stay unvalidated on purpose: the counterpart lands in a band
     /// that is usually still solid rock - opening it is the entire point of building the link -
     /// so requiring clear approaches over there would reject the normal case.

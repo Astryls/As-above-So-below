@@ -26,6 +26,20 @@
   </TerrainDef>
 
   <TerrainDef>
+    <defName>AB_OrbitalLanding</defName>
+    <label>orbital landing</label>
+    <description>The walking surface of a vertical link over open space. When the link is removed, occupied tiles remain until the last pawn leaves.</description>
+    <texturePath>Terrain/Surfaces/GenericFloorTile</texturePath>
+    <color>(0.32, 0.32, 0.32)</color>
+    <edgeType>Hard</edgeType>
+    <renderPrecedence>230</renderPrecedence>
+    <layerable>false</layerable>
+    <changeable>false</changeable>
+    <passability>Standable</passability>
+    <fertility>0</fertility>
+  </TerrainDef>
+
+  <TerrainDef>
     <defName>AB_RoofSurface</defName>
     <label>rooftop</label>
     <description>The tiled steel top side of a roof on the level below. Sturdy enough to walk on and build on.</description>
