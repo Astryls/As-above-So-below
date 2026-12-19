@@ -16,13 +16,15 @@ internal sealed class ABGravshipFloors
 {
     private readonly LaunchInfo trip;
     private readonly PlanetTile tile;
+    private readonly int parentId;
     private readonly Action launch;
     private readonly Action back;
 
-    private ABGravshipFloors(LaunchInfo trip, PlanetTile tile, Action launch, Action back)
+    private ABGravshipFloors(LaunchInfo trip, PlanetTile tile, MapParent parent, Action launch, Action back)
     {
         this.trip = trip;
         this.tile = tile;
+        parentId = parent?.ID ?? -1;
         this.launch = launch;
         this.back = back;
     }
@@ -44,19 +46,17 @@ internal sealed class ABGravshipFloors
         else if (tile.LayerDef != PlanetLayerDefOf.Orbit || !SupportsOrbit(parent))
             return;
 
-        settleAction = new ABGravshipFloors(gravEngine.launchInfo, tile, settleAction, cancelAction).Prompt;
+        settleAction = new ABGravshipFloors(gravEngine.launchInfo, tile, parent, settleAction, cancelAction).Prompt;
     }
 
-    // Enable only once orbital generation can honor the selection.
     private static bool SupportsOrbit(MapParent parent)
     {
-#if AASB_TEST_ORBITAL_PROMPTS
-        return parent is null or ResourceAsteroidMapParent or BasicAsteroidMapParent
+        // OrbitalItemStash also uses BasicAsteroidMapParent.
+        return parent == null && PlanetLayerDefOf.Orbit.DefaultWorldObject.defName == "Space"
+            || parent is ResourceAsteroidMapParent && parent.def.defName == "AsteroidMiningSite"
+            || parent is BasicAsteroidMapParent && parent.def.defName == "AsteroidBasic"
             || parent is Site site && site.def == WorldObjectDefOf.ClaimableSpaceSite
-                && site.MainSitePartDef.defName == "Opportunity_AbandonedPlatform";
-#else
-        return false;
-#endif
+                && site.MainSitePartDef?.defName == "Opportunity_AbandonedPlatform";
     }
 
     private void Prompt() => Find.WindowStack.Add(new DestinationDialog(this, null));
@@ -105,7 +105,7 @@ internal sealed class ABGravshipFloors
             float width = ABFloorChooser.FloorWidth;
             float height = ControlsHeight;
             Widgets.BeginGroup(new Rect((inRect.width - width) / 2, 0, width, height));
-            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, false, false);
+            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, configureLimit: false);
             if (Widgets.ButtonText(new Rect(0, height - 48, width, 36), "AB_SurfaceOnly".Translate()))
                 above = below = 0;
             Widgets.EndGroup();
@@ -120,7 +120,11 @@ internal sealed class ABGravshipFloors
 
     private void Confirm(int above, int below)
     {
-        Choices.Add(trip, new Choice { tile = tile, above = above, below = below });
+        Choices.Add(trip, new Choice
+        {
+            tile = tile, above = above, below = below,
+            parentId = this.parentId
+        });
         try
         {
             launch();
@@ -138,12 +142,14 @@ internal sealed class ABGravshipFloors
     private sealed class Choice : IExposable
     {
         public PlanetTile tile;
+        public int parentId = -1;
         public int above;
         public int below;
 
         public void ExposeData()
         {
             Scribe_Values.Look(ref tile, "tile", PlanetTile.Invalid);
+            Scribe_Values.Look(ref parentId, "parentId", -1);
             Scribe_Values.Look(ref above, "above");
             Scribe_Values.Look(ref below, "below");
         }
@@ -194,6 +200,16 @@ internal sealed class ABGravshipFloors
         if (arriving is not { } choice || choice.tile != parent.Tile || Find.WorldObjects.MapParentAt(parent.Tile) != parent)
             return null;
         arriving = null;
+        if (parent.Tile.LayerDef == PlanetLayerDefOf.Orbit)
+        {
+            if (choice.parentId < 0)
+            {
+                if (parent.def != PlanetLayerDefOf.Orbit.DefaultWorldObject)
+                    return null;
+            }
+            else if (parent.ID != choice.parentId || !SupportsOrbit(parent))
+                return null;
+        }
         return new ABBandPlan(size.x, size.z, choice.above + choice.below + 1, choice.below);
     }
 }

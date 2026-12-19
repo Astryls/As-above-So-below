@@ -109,34 +109,22 @@ internal static class ABOrbitRules
         return a != null && t.affordances != null && t.affordances.Contains(a);
     }
 
-    internal static bool OrbitStartExpected()
+    internal static bool SupportsStart()
     {
-        try
+        if (!ModsConfig.OdysseyActive)
+            return true;
+
+        GameInitData init = Find.GameInitData;
+        if (init != null && init.startingTile.Valid)
+            return !IsSpaceTile(init.startingTile) || init.mapGeneratorDef == MapGeneratorDefOf.OrbitalRelay;
+
+        // Advanced settings can open before the forced map has picked its tile.
+        if (Find.Scenario != null)
         {
-            GameInitData gameInitData = Find.GameInitData;
-            if (gameInitData != null && gameInitData.startingTile.Valid)
-            {
-                return IsSpaceTile(gameInitData.startingTile);
-            }
-
-            Scenario scenario = Find.Scenario;
-            if (scenario == null)
-            {
-                return false;
-            }
-
-            foreach (ScenPart allPart in scenario.AllParts)
-            {
-                if (allPart is ScenPart_ForcedMap { layerDef: not null } scenPart_ForcedMap && scenPart_ForcedMap.layerDef.isSpace)
-                {
-                    return true;
-                }
-            }
+            foreach (ScenPart part in Find.Scenario.AllParts)
+                if (part is ScenPart_ForcedMap forced && forced.layerDef?.isSpace == true)
+                    return forced.mapGenerator == MapGeneratorDefOf.OrbitalRelay;
         }
-        catch
-        {
-        }
-
-        return false;
+        return true;
     }
 }
