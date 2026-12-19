@@ -46,10 +46,7 @@ namespace AsAboveSoBelow
     /// </summary>
     public static class ABSkyfallerRelay
     {
-        /// <summary>How long a pod appears to spend crossing one level. Purely a feel
-        /// number: large enough that the pod clears the screen edge before it would have
-        /// touched our floor, small enough that a pod one level down is on screen for most
-        /// of its descent.</summary>
+        /// <summary>Ticks between upper roof crossings, shared by pod flight and its visual relay.</summary>
         internal const int PassThroughTicksPerLevel = 18;
 
         /// <summary>One layer above WorldClipper, which is where the band curtain and
