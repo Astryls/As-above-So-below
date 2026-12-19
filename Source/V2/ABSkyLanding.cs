@@ -44,8 +44,6 @@ namespace AsAboveSoBelow
             return Math.Min(ABSkyTrace.Column(map, bands, x, localZ, true).Band, bands.bandCount - 1);
         }
 
-        private static int LocalZ(ABBandMap bands, IntVec3 c) => ABSkyTrace.LocalZ(bands, c);
-
         /// <summary>The landing of a column with the given roof permission. False for a blocked column, whose stop is not a landing.</summary>
         internal static bool TryLandColumn(Map map, ABBandMap bands, int x, int localZ, out IntVec3 cell, bool punch = true)
         {
@@ -56,7 +54,9 @@ namespace AsAboveSoBelow
 
         /// <summary>True when a drop at this cell's column lands on this cell. Never true in the
         /// basement or a gap. Always true on a map that is not banded.</summary>
-        public static bool IsLanding(Map map, ABBandMap bands, IntVec3 c)
+        public static bool IsLanding(Map map, ABBandMap bands, IntVec3 c) => LandsAt(map, bands, c, true);
+
+        internal static bool LandsAt(Map map, ABBandMap bands, IntVec3 c, bool canRoofPunch)
         {
             if (bands == null || !bands.Banded)
             {
@@ -71,7 +71,7 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, true);
+            ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, canRoofPunch);
             return r.Lands && r.Band == band;
         }
 
@@ -94,8 +94,9 @@ namespace AsAboveSoBelow
             {
                 return c;
             }
-            int localZ = LocalZ(bands, c);
-            return new IntVec3(c.x, 0, HitBand(map, bands, c.x, localZ) * bands.Slot + localZ);
+            var trace = ABSkyTrace.Column(map, bands, c, true);
+            // A roof above the highest floor has no represented cell above it.
+            return trace.Cell.IsValid ? trace.Cell : ABSkyTrace.OnBand(bands, c, bands.bandCount - 1);
         }
 
         /// <summary>Every cell of the rect is a landing, all on one floor.</summary>
@@ -223,44 +224,19 @@ namespace AsAboveSoBelow
             return false;
         }
 
-        /// <summary>
-        /// The backstop's test for pods, and for every skyfaller with "Ground floor only": true
-        /// when an incoming skyfaller at <paramref name="c"/> could not have fallen there. That is
-        /// a cell in the basement or a gap, on open air, under a surface that stops drops, or
-        /// (with sky floors off) on any floor but the ground.
-        /// </summary>
+        /// <summary>Whether the aim needs projection. A forced blocked column can stay where asked.</summary>
         public static bool CannotFallTo(Map map, ABBandMap bands, IntVec3 c)
         {
-            if (!c.InBounds(map))
-            {
-                return false;
-            }
-            if (bands.InGutter(c))
-            {
-                return true;
-            }
+            if (!c.InBounds(map)) return false;
             int band = bands.BandOf(c);
-            if (band < bands.surfaceBand)
-            {
-                return true;
-            }
-            if (band > bands.surfaceBand)
-            {
-                if (!SkyFloorsLand(map) || map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
-                {
-                    return true;
-                }
-            }
-            // Only a real surface above refuses the cell. A blocked column (a wall top, or a top
-            // floor roof that cannot be crossed) has no landing to move to, so a deliberately
-            // placed skyfaller stays where it was asked.
-            ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, true);
-            return r.Lands && r.Band > band;
+            if (bands.InGutter(c) || band < bands.surfaceBand) return true;
+            if (!SkyFloorsLand(map)) return band != bands.surfaceBand;
+            return FallEnd(map, bands, c, throughOpenAir: true) != c
+                || (band > bands.surfaceBand && c.GetTerrain(map) == ABDefOf.AB_OpenAir);
         }
 
-        /// <summary>The landing in this cell's column, or a standable landing near it on the
-        /// same floor, or a standable ground-floor cell near the column. Used by the backstop for
-        /// pods, with "Ground floor only", and for a skyfaller spawned in a gap.</summary>
+        /// <summary>Compatibility fallback for a shuttle projected from another floor
+        /// before its passengers leave the world in Ground Floor Only.</summary>
         public static IntVec3 ResolveStandable(Map map, ABBandMap bands, IntVec3 c)
         {
             IntVec3 r = Resolve(map, bands, c);
@@ -296,11 +272,11 @@ namespace AsAboveSoBelow
             {
                 return c;
             }
-            if (bands.InGutter(c))
-            {
-                return ResolveStandable(map, bands, c);
-            }
+            if (!SkyFloorsLand(map))
+                return ABSkyTrace.OnBand(bands, c, bands.surfaceBand);
             ABSkyTraceResult r = ABSkyTrace.Column(map, bands, c, true);
+            if (bands.InGutter(c))
+                return r.Lands ? r.Cell : ABSkyTrace.OnBand(bands, c, r.Band - 1);
             if (!r.Lands)
             {
                 return c;
@@ -442,7 +418,7 @@ namespace AsAboveSoBelow
             cell = IntVec3.Invalid;
             if (x < 0 || x >= map.Size.x || localZ < 0 || localZ >= bands.bandHeight
                 || !ABSkyLanding.TryLandColumn(map, bands, x, localZ, out IntVec3 landing)
-                || !ABSkyLanding.FootprintIsLanding(map, bands, GenAdj.OccupiedRect(landing, Rot4.North, size))
+                || (size != IntVec2.One && !ABSkyLanding.FootprintIsLanding(map, bands, GenAdj.OccupiedRect(landing, Rot4.North, size)))
                 || !validator(landing))
             {
                 return false;
@@ -698,30 +674,32 @@ namespace AsAboveSoBelow
 
         internal static IntVec3 RandomLanding(Predicate<IntVec3> validator, Map map, int maxTries, bool punch)
         {
-            if (!Projects(map))
+            var bands = ProjectionBands(map);
+            if (bands == null)
                 return VanillaRandomCellWith(validator, map, maxTries);
-            Draw(validator, map, maxTries, out IntVec3 cell, punch);
+            Draw(validator, map, bands, maxTries, out IntVec3 cell, punch);
             return cell;
         }
 
-        private static bool Projects(Map map)
+        private static ABBandMap ProjectionBands(Map map)
         {
             ABBandMap bands = ABBands.CompOf(map);
-            return bands != null && bands.Banded && ABRandomFloors.AnyFloor(map);
+            return bands != null && bands.Banded && ABRandomFloors.AnyFloor(map) ? bands : null;
         }
 
         /// <summary>`CellFinderLoose.TryGetRandomCellWith` with landed columns as its candidates. Off a
         /// banded map, or with ground-only floors, it is vanilla's search.</summary>
         internal static bool TryLandedCellWith(Predicate<IntVec3> validator, Map map, int maxTries, out IntVec3 result)
         {
-            return Draw(validator, map, maxTries, out result, true);
+            var bands = ProjectionBands(map);
+            return bands == null
+                ? CellFinderLoose.TryGetRandomCellWith(validator, map, maxTries, out result)
+                : Draw(validator, map, bands, maxTries, out result, true);
         }
 
-        private static bool Draw(Predicate<IntVec3> validator, Map map, int maxTries, out IntVec3 result, bool punch)
+        private static bool Draw(Predicate<IntVec3> validator, Map map, ABBandMap bands, int maxTries,
+            out IntVec3 result, bool punch)
         {
-            if (!Projects(map))
-                return CellFinderLoose.TryGetRandomCellWith(validator, map, maxTries, out result);
-            var bands = ABBands.CompOf(map);
             for (int i = 0; i < maxTries; i++)
             {
                 if (ABSkyLanding.TryLandColumn(map, bands, Rand.Range(0, map.Size.x), Rand.Range(0, bands.bandHeight),
@@ -771,9 +749,8 @@ namespace AsAboveSoBelow
     /// purpose (dev tools, other mods) gets vanilla's result. Vanilla callers that pick cells
     /// without the gates rely on the move: ship landing beacon zones, flying animals, quest cells
     /// from walkable or buildable searches. Shuttle arrivals are settled earlier, open air
-    /// included (Patch_ShipJob_Arrive_ABCell). With "Ground floor only", and for pods, the older
-    /// rule applies (`CannotFallTo`, `ResolveStandable`); with sky floors on, ABPodDescent places
-    /// pods. Leaving skyfallers, gravship landings, loads and generation are left alone.
+    /// included (Patch_ShipJob_Arrive_ABCell). Ground-only spawns keep their horizontal aim.
+    /// ABPodDescent places pods with sky floors. Leave departures, gravships, loads and generation alone.
     /// </summary>
     [HarmonyPatch(typeof(GenSpawn), nameof(GenSpawn.Spawn), new Type[]
     {
@@ -799,29 +776,16 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                IntVec3 moved;
                 bool pod = newThing is DropPodIncoming;
                 if (pod && ABPodDescent.BandsWithSky(map) != null)
-                {
                     return;
-                }
-                if (pod || !ABSkyLanding.SkyFloorsLand(map))
-                {
-                    if (!ABSkyLanding.CannotFallTo(map, bands, loc))
-                    {
-                        return;
-                    }
-                    moved = ABSkyLanding.ResolveStandable(map, bands, loc);
-                }
-                else
-                {
-                    moved = ABSkyLanding.FallEnd(map, bands, loc, throughOpenAir: false);
-                    if (moved == loc)
-                    {
-                        return;
-                    }
-                }
-                ABLog.Dev("Incoming " + newThing.def.defName + " moved to a landing: " + loc + " -> " + moved + ".");
+                // Without a sky floor even a blocked pod column ends on ground, never in a basement.
+                IntVec3 moved = pod && bands.bandCount == bands.surfaceBand + 1 && loc.InBounds(map)
+                    ? ABSkyTrace.OnBand(bands, loc, bands.surfaceBand)
+                    : ABSkyLanding.FallEnd(map, bands, loc, throughOpenAir: pod);
+                if (moved == loc)
+                    return;
+                ABLog.Dev("Incoming " + newThing.def.defName + " moved to its column stop: " + loc + " -> " + moved + ".");
                 loc = moved;
             }
             catch (Exception e)
@@ -866,7 +830,7 @@ namespace AsAboveSoBelow
         }
 
         // Use the same near-placement search that Skyfaller.SpawnThings uses.
-        // Keep the anchor when both footprints fit. Never move to a different band.
+        // Both footprints must fit and the initial north-facing spawn must be in bounds.
         private delegate bool FindSpot(IntVec3 center, Rot4 rotation, Map map, Thing thing,
             bool allowStacking, out IntVec3 spot, Predicate<IntVec3> extraValidator);
 
@@ -899,9 +863,12 @@ namespace AsAboveSoBelow
             {
                 Map map = mapParent?.Map;
                 ABBandMap bands = map == null ? null : ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || ABRandomFloors.Generating(map) || !ABSkyLanding.SkyFloorsLand(map)
-                    || !job.cell.IsValid)
+                if (bands == null || !bands.Banded || !job.cell.InBounds(map) || ABRandomFloors.Generating(map))
+                    return;
+                if (!ABSkyLanding.SkyFloorsLand(map))
                 {
+                    if (ABSkyLanding.CannotFallTo(map, bands, job.cell))
+                        job.cell = ABSkyLanding.ResolveStandable(map, bands, job.cell);
                     return;
                 }
                 job.cell = ABSkyLanding.FallEnd(map, bands, job.cell, throughOpenAir: true);
@@ -1223,10 +1190,12 @@ namespace AsAboveSoBelow
             bool canAssaultColony, string questTag, ref IntVec3 spawnedCenter)
         {
             ABBandMap bands = ABSkyLanding.ClusterBands(map);
-            if (bands != null)
+            if (bands == null)
             {
-                center = ABSkyLanding.FitCluster(map, bands, sketch, center, dropInPods);
+                MechClusterUtility.SpawnCluster(center, map, sketch, dropInPods, canAssaultColony, questTag);
+                return true;
             }
+            center = ABSkyLanding.FitCluster(map, bands, sketch, center, dropInPods);
             if (!center.IsValid || MechClusterUtility.SpawnCluster(center, map, sketch, dropInPods, canAssaultColony, questTag).Count == 0)
             {
                 spawnedCenter = IntVec3.Invalid;
@@ -1251,12 +1220,17 @@ namespace AsAboveSoBelow
             }
 
             Label failed = generator.DefineLabel();
-            code[call + 1] = new CodeInstruction(OpCodes.Callvirt, AccessTools.PropertyGetter(typeof(List<Thing>), nameof(List<Thing>.Count)))
-                .MoveLabelsFrom(code[call + 1]);
-            code.Insert(call + 2, new CodeInstruction(OpCodes.Brfalse, failed));
+            code[call + 1] = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[call + 1]);
+            code.Insert(call + 2, new CodeInstruction(OpCodes.Call,
+                AccessTools.Method(typeof(Patch_Verb_MechCluster_ABSpawn), nameof(Succeeded))));
+            code.Insert(call + 3, new CodeInstruction(OpCodes.Brfalse, failed));
             code.Add(new CodeInstruction(OpCodes.Ldc_I4_0).WithLabels(failed));
             code.Add(new CodeInstruction(OpCodes.Ret));
             return code;
         }
+
+        // Vanilla ignores the returned list and consumes the charge even if it is empty.
+        private static bool Succeeded(List<Thing> spawned, Verb_MechCluster verb) =>
+            ABSkyLanding.ClusterBands(verb.caster.Map) == null || spawned.Count != 0;
     }
 }

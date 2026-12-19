@@ -25,18 +25,9 @@ namespace AsAboveSoBelow
             return bands != null && bands.Banded && bands.bandCount > bands.surfaceBand + 1 ? bands : null;
         }
 
-        /// <summary>The footprint's landing in its column, or Invalid when the fall is blocked or the
-        /// footprint would straddle floors or rest partly on a wall top or open air.</summary>
-        internal static IntVec3 Resolve(Map map, ABBandMap bands, IntVec3 c, Rot4 rot, IntVec2 size, bool canRoofPunch)
-        {
-            ABSkyTraceResult r = ABSkyTrace.Footprint(map, bands, c, rot, size, canRoofPunch);
-            return r.Lands ? r.Cell : IntVec3.Invalid;
-        }
-
         internal static bool IsLanding(Map map, ABBandMap bands, IntVec3 c, bool canRoofPunch)
         {
-            return AllowsLandingBand(map, bands, c) && HasLandingSurface(map, bands, c)
-                && Resolve(map, bands, c, Rot4.North, IntVec2.One, canRoofPunch) == c;
+            return HasLandingSurface(map, bands, c) && ABSkyLanding.LandsAt(map, bands, c, canRoofPunch);
         }
 
         private static bool AllowsLandingBand(Map map, ABBandMap bands, IntVec3 c)
@@ -49,9 +40,6 @@ namespace AsAboveSoBelow
             return c.InBounds(map) && !bands.InGutter(c) && bands.BandOf(c) >= bands.surfaceBand
                 && c.GetTerrain(map) != ABDefOf.AB_OpenAir && c.GetTerrain(map) != ABDefOf.AB_WallTop;
         }
-
-        private static bool CanCrossRoofLayer(Map map, ABBandMap bands, IntVec3 c, bool canRoofPunch) =>
-            ABSkyTrace.Crosses(map, bands, c, canRoofPunch);
 
         private static bool LandingFits(Map map, ABBandMap bands, IntVec3 center, Rot4 rot, IntVec2 size,
             bool canRoofPunch, bool crossedLandingRoof = false)
@@ -67,10 +55,10 @@ namespace AsAboveSoBelow
                 {
                     return false;
                 }
-                bool blocked = crossedLandingRoof ? c.Roofed(map) : !CanCrossRoofLayer(map, bands, c, canRoofPunch);
+                bool blocked = crossedLandingRoof ? c.Roofed(map) : !ABSkyTrace.Crosses(map, bands, c, canRoofPunch);
                 // A finished floor can become a bare, punchable roof during flight.
                 if (blocked || (band > bands.surfaceBand
-                    && CanCrossRoofLayer(map, bands, c - new IntVec3(0, 0, bands.Slot), canRoofPunch)))
+                    && ABSkyTrace.Crosses(map, bands, c - new IntVec3(0, 0, bands.Slot), canRoofPunch)))
                 {
                     return false;
                 }
@@ -80,8 +68,9 @@ namespace AsAboveSoBelow
 
         internal static bool CanLandAt(Map map, ABBandMap bands, IntVec3 cell, Rot4 rotation, IntVec2 size, bool canRoofPunch)
         {
-            return LandingFits(map, bands, cell, rotation, size, canRoofPunch)
-                && Resolve(map, bands, cell, rotation, size, canRoofPunch) == cell;
+            if (!LandingFits(map, bands, cell, rotation, size, canRoofPunch)) return false;
+            var trace = ABSkyTrace.Footprint(map, bands, cell, rotation, size, canRoofPunch);
+            return trace.Lands && trace.Cell == cell;
         }
 
         // A committed pod still impacts when a wall blocks its column. Use the wall's
@@ -356,7 +345,7 @@ namespace AsAboveSoBelow
                     {
                         IntVec3 roofCell = c + new IntVec3(0, 0, offset);
                         if (!roofCell.InBounds(map) || bands.BandOf(roofCell) != roofBand || bands.InGutter(roofCell)
-                            || !CanCrossRoofLayer(map, bands, roofCell, canRoofPunch))
+                            || !ABSkyTrace.Crosses(map, bands, roofCell, canRoofPunch))
                         {
                             pod.Position = ImpactCell(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, roofBand);
                             return;
@@ -368,7 +357,7 @@ namespace AsAboveSoBelow
                         IntVec3 roofCell = c + new IntVec3(0, 0, offset);
                         // Recheck after mutations, including another pod opening this roof first.
                         RoofDef roof = roofCell.GetRoof(map);
-                        if (roof != null && canRoofPunch && CanCrossRoofLayer(map, bands, roofCell, true))
+                        if (roof != null && canRoofPunch && ABSkyTrace.Crosses(map, bands, roofCell, true))
                         {
                             if (!roof.soundPunchThrough.NullOrUndefined())
                             {
@@ -413,7 +402,7 @@ namespace AsAboveSoBelow
                 foreach (IntVec3 c in cells)
                 {
                     if (bands.BandOf(c) == band && !bands.InGutter(c) && c.Roofed(map)
-                        && CanCrossRoofLayer(map, bands, c, true))
+                        && ABSkyTrace.Crosses(map, bands, c, true))
                     {
                         eligible.Add(c);
                     }
