@@ -41,18 +41,12 @@ namespace AsAboveSoBelow
     /// brightness through the night-time lighting overlay - a worse bug than the one being
     /// fixed, and one that only shows up after dark.
     ///
-    /// PASS-THROUGH TIMING. A pod aimed n levels below the viewed one is shown for all but
-    /// the last n * PassThroughTicksPerLevel ticks of its flight, so it visibly sinks out of
-    /// the level instead of appearing to land on our floor and vanish. Outgoing skyfallers
-    /// (reversed) get the mirror rule off ageTicks: they become visible on the levels above
-    /// only once they have had time to rise past them.
+    /// Incoming pods leave a viewed floor when they cross the roof beneath it.
+    /// Other skyfallers use elapsed or remaining flight time per floor.
     /// </summary>
     public static class ABSkyfallerRelay
     {
-        /// <summary>How long a pod appears to spend crossing one level. Purely a feel
-        /// number: large enough that the pod clears the screen edge before it would have
-        /// touched our floor, small enough that a pod one level down is on screen for most
-        /// of its descent.</summary>
+        /// <summary>Ticks between upper roof crossings, shared by pod flight and its visual relay.</summary>
         internal const int PassThroughTicksPerLevel = 18;
 
         /// <summary>One layer above WorldClipper, which is where the band curtain and
@@ -254,6 +248,11 @@ namespace AsAboveSoBelow
             if (s.def.skyfaller != null && s.def.skyfaller.reversed)
             {
                 return s.ageTicks >= budget; // leaving: it has to climb to us first
+            }
+            if (s is DropPodIncoming && ABPodDescent.BandsWithSky(s.Map) != null)
+            {
+                // The floor we see is the roof of the band immediately below.
+                budget = ABPodDescent.RoofTicks(levelsAbove - 1);
             }
             return s.ticksToImpact > budget; // arriving: it sinks past us before it lands
         }
