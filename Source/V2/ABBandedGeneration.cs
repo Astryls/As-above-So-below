@@ -217,7 +217,8 @@ namespace AsAboveSoBelow
                 {
                     if (ShouldBand(parent, isPocketMap))
                     {
-                        ABBandPlan layout = PlanLayout(parent.Tile, mapSize.x, mapSize.z);
+                        ABBandPlan layout = ABCaravanFloors.TakeLayout(parent, mapSize)
+                            ?? PlanLayout(parent.Tile, mapSize.x, mapSize.z);
                         if (!layout.Banded)
                         {
                             ABLog.Dev("V2: generating an ordinary single-floor map.");
