@@ -588,11 +588,25 @@ public sealed class SkyLandingNeverBelowScenario : SkyLandingCase
                 withLadder.Report());
             var conduitCell = SL.BuiltOn;
 
-            // The backstop: incoming skyfallers spawned where nothing could fall.
+            // A forced separator aim maps to the last row of the same floor.
+            // The fixture seals that row with rock. Ordinary targeting must refuse it.
+            var gapAim = new IntVec3(100, 0, 126);
+            var stop = new IntVec3(100, 0, 125);
+            var layout = SL.Bands(Map);
+            c.Check("the gap borders an exposed rock column that cannot be selected",
+                layout.InGutter(gapAim) && !layout.InGutter(stop) && stop.GetEdifice(Map)?.def.building?.isNaturalRock == true
+                && !stop.Standable(Map) && !SL.Landing(Map, stop));
+            int beforeGap = Rec.Spawns.Count;
+            DropPodUtility.MakeDropPodAt(gapAim, Map, SL.Pod(c, 5));
+            var forced = Rec.Spawns.Skip(beforeGap).Single();
+            c.Check("a forced separator pod stops on the rock in its column without searching for a neighbour",
+                forced.thing is DropPodIncoming && forced.cell == stop, forced.cell.ToString());
+            forced.thing.Destroy();
+
+            // The remaining columns have valid landings.
             var cases = new (string name, IntVec3 at, string want)[]
             {
                 ("basement room", new IntVec3(150, 0, 30), "ground"),
-                ("gap", new IntVec3(100, 0, 126), "ground"),
                 ("under the plateau", new IntVec3(45, 0, 95), "plateau"),
                 ("open air", new IntVec3(100, 0, 160), "ground"),
                 ("under the mountaintop (inside rock)", new IntVec3(160, 0, 108), "mountaintop"),
