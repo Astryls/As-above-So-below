@@ -68,7 +68,9 @@ namespace AsAboveSoBelow
                     return false;
                 }
                 bool blocked = crossedLandingRoof ? c.Roofed(map) : !CanCrossRoofLayer(map, bands, c, canRoofPunch);
-                if (blocked)
+                // A finished floor can become a bare, punchable roof during flight.
+                if (blocked || (band > bands.surfaceBand
+                    && CanCrossRoofLayer(map, bands, c - new IntVec3(0, 0, bands.Slot), canRoofPunch)))
                 {
                     return false;
                 }
@@ -304,7 +306,7 @@ namespace AsAboveSoBelow
         [HarmonyPatch(typeof(Skyfaller), "Tick")]
         private static class CrossUpperRoofs
         {
-            private static void Prefix(Skyfaller __instance, bool ___hasHitRoof)
+            private static void Prefix(Skyfaller __instance, ref bool ___hasHitRoof)
             {
                 if (!(__instance is DropPodIncoming pod) || !pod.Spawned || pod.def.skyfaller.reversed)
                 {
@@ -326,6 +328,22 @@ namespace AsAboveSoBelow
                     // start it from the time left.
                     int levelsRemaining = Math.Max(0, ticks - LandingRoofTicks) / ABSkyfallerRelay.PassThroughTicksPerLevel;
                     flight.nextUpperBand = Math.Min(bands.bandCount - 1, landing + levelsRemaining + 1);
+                }
+
+                // A lost landing can expose more roofs even after vanilla checked
+                // the original one. Cross the remaining layers before this tick's impact.
+                if (ticks <= LandingRoofTicks && (!___hasHitRoof || ticks <= 0)
+                    && !LandingFits(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, ___hasHitRoof))
+                {
+                    var endpoint = ImpactCell(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, landing);
+                    int target = bands.BandOf(endpoint);
+                    if (target < landing && ___hasHitRoof)
+                    {
+                        flight.nextUpperBand = landing - 1;
+                        ___hasHitRoof = false;
+                    }
+                    pod.Position = endpoint;
+                    landing = target;
                 }
 
                 CellRect footprint = pod.OccupiedRect();
@@ -360,14 +378,6 @@ namespace AsAboveSoBelow
                         }
                     }
                 }
-
-                // At impact, recheck only the remaining path in the same column.
-                bool approachingImpact = ticks <= LandingRoofTicks && (!___hasHitRoof || ticks <= 0);
-                if (approachingImpact
-                    && !LandingFits(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, ___hasHitRoof))
-                {
-                    pod.Position = ImpactCell(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, landing);
-                }
             }
         }
 
@@ -398,8 +408,6 @@ namespace AsAboveSoBelow
                     RoofCollapserImmediate.DropRoofInCells(cells, map, crushed);
                     return;
                 }
-                if (flights.TryGetValue((DropPodIncoming)skyfaller, out Flight flight) && !flight.canRoofPunch)
-                    return;
                 int band = bands.BandOf(skyfaller.Position);
                 List<IntVec3> eligible = new List<IntVec3>();
                 foreach (IntVec3 c in cells)

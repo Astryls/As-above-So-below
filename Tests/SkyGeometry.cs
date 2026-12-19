@@ -506,6 +506,43 @@ public sealed class SkyFlightScenario : SkyLandingCase
         c.Check("overlapping flights finish in their column after both roofs open",
             pair.All(p => !p.Spawned && p.Position == shared) && !shared.Roofed(map) && !(shared + Up).Roofed(map));
 
+        // Two flights change after launch. A roof above the highest floor has
+        // no rooftop to catch a trade pod. The other pod loses its landing
+        // after vanilla has already checked that floor's roof.
+        var high = new IntVec3(41, 0, 222);
+        var below = new IntVec3(130, 0, 89);
+        var above = below + Up * 2;
+        var gravel = c.Def<TerrainDef>("Gravel");
+        map.terrainGrid.SetTerrain(high, gravel);
+        map.terrainGrid.SetTerrain(above, gravel);
+        TradeUtility.SpawnDropPod(high, map, PodPerm.Steel(14));
+        DropPodUtility.MakeDropPodAt(above, map, SL.Pod(c, 15));
+        var incoming = map.listerThings.AllThings.OfType<DropPodIncoming>().ToList();
+        var late = incoming.Single(x => x.Position == high);
+        var fall = incoming.Single(x => x.Position == above);
+        map.roofGrid.SetRoof(high, RoofDefOf.RoofConstructed);
+        map.roofCollapseBuffer.Clear();
+        c.Check("the trade target gained a thin roof at the top of the map", high.Roofed(map)
+            && SL.Bands(map).BandOf(high) == SL.Bands(map).bandCount - 1);
+        for (int j = 0; j < 600 && fall.Spawned && fall.ticksToImpact > 10; j++)
+            Find.TickManager.DoSingleTick();
+        c.Check("the pod is still aimed above the intact room with ten ticks left",
+            fall.Spawned && fall.ticksToImpact == 10 && fall.Position == above && below.Roofed(map));
+        map.terrainGrid.SetTerrain(above, c.Def<TerrainDef>("AB_OpenAir"));
+        map.roofGrid.SetRoof(below + Up, RoofDefOf.RoofConstructed);
+        map.roofCollapseBuffer.Clear();
+        c.Check("both new layers can be crossed", below.Roofed(map) && (below + Up).Roofed(map)
+            && SG.PodResolve(map, above, Rot4.North, IntVec2.One, true) == below);
+        for (int j = 0; j < 10; j++)
+            Find.TickManager.DoSingleTick();
+        c.Check("the falling pod opens both lower roofs and impacts on time",
+            !fall.Spawned && fall.Position == below && !below.Roofed(map) && !(below + Up).Roofed(map),
+            new { cell = fall.Position.ToString(), lower = below.Roofed(map), middle = (below + Up).Roofed(map) });
+        for (int j = 0; j < 600 && late.Spawned; j++)
+            Find.TickManager.DoSingleTick();
+        c.Check("vanilla opens the new top-floor roof where no higher landing exists",
+            !late.Spawned && late.Position == high && !high.Roofed(map));
+
         // The selected ground cell gains a roof after a trade pod commits. Changing
         // mode must leave that roof to the game's normal impact rule.
         var ground = new IntVec3(110, 0, 96);

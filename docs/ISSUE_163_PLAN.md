@@ -108,7 +108,8 @@ An unexpected instruction shape leaves the original method in place. The existin
 
 - Vanilla checks the landing roof 15 ticks before impact. The existing pod tick hook handles only the additional layers and physical obstructions. A pod crossing the floor above that roof leaves the view on the same tick. Each further storey adds 18 ticks. Departures, other skyfallers and ground-only rendering keep their existing timing.
 - The trade and group call sites still distinguish the successful no-punch search from vanilla's relaxed retry. The saved permission and next upper roof remain necessary to continue that route through reload. No additional save data or timer is introduced.
-- Keep vanilla Skyfaller.HitRoof running. The existing collapse filter protects supported surfaces and separators and respects a no-punch flight when a blocked column has no rooftop. Ground Floor Only leaves the roof to vanilla. If the collapse call changes, the per-class patch handler reports the mismatch and vanilla retains its own roof effects.
+- Keep vanilla Skyfaller.HitRoof running. The collapse filter protects supported surfaces and separators. A no-punch route stops on an available rooftop. If a late thin roof has no surface above it, leave the impact to vanilla. Ground Floor Only leaves the roof to vanilla. If the collapse call changes, the per-class patch handler reports the mismatch and vanilla retains its own roof effects.
+- If the original surface disappears or becomes a punchable roof, re-evaluate the remaining column before crossing roofs. A lower endpoint after the original roof check gives vanilla a new final roof to check on its own tick. The existing cursor handles intervening storeys. No additional tick, patch or save field is needed.
 
 ## Groups and formations on RimWorld 1.7.5028
 
