@@ -176,7 +176,7 @@ namespace AsAboveSoBelow
             {
                 var at = Landing(center + entity.pos);
                 var footprint = entity.OccupiedRect.MovedBy(at - entity.pos);
-                if (!FootprintIsLanding(map, bands, footprint) || entity.IsSpawningBlocked(at, map)
+                if (!FootprintIsLanding(map, bands, footprint)
                     || (entity is SketchThing thing && !FitsPod(at, thing.rot)))
                     return -100f;
                 foreach (var cell in footprint)
@@ -187,7 +187,7 @@ namespace AsAboveSoBelow
                 foreach (var pawn in sketch.pawns)
                 {
                     var at = Landing(center + pawn.position);
-                    if (!IsLanding(map, bands, at) || !at.Standable(map) || !FitsPod(at, Rot4.North))
+                    if (!IsLanding(map, bands, at) || !FitsPod(at, Rot4.North))
                         return -100f;
                 }
             }
