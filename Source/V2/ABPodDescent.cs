@@ -25,8 +25,6 @@ namespace AsAboveSoBelow
             return bands != null && bands.Banded && bands.bandCount > bands.surfaceBand + 1 ? bands : null;
         }
 
-        private static IntVec3 OnBand(ABBandMap bands, IntVec3 c, int band) => ABSkyTrace.OnBand(bands, c, band);
-
         /// <summary>The footprint's landing in its column, or Invalid when the fall is blocked or the
         /// footprint would straddle floors or rest partly on a wall top or open air.</summary>
         internal static IntVec3 Resolve(Map map, ABBandMap bands, IntVec3 c, Rot4 rot, IntVec2 size, bool canRoofPunch)
@@ -86,27 +84,22 @@ namespace AsAboveSoBelow
                 && Resolve(map, bands, cell, rotation, size, canRoofPunch) == cell;
         }
 
-        private static IntVec3 FindOpenLanding(Map map, ABBandMap bands, IntVec3 near, Rot4 rot, IntVec2 size)
+        // A committed pod still impacts when a wall blocks its column. Use the wall's
+        // own floor, not the impassable top above it. Vanilla places the receiver nearby.
+        private static IntVec3 ImpactCell(Map map, ABBandMap bands, IntVec3 aim, Rot4 rot, IntVec2 size,
+            bool canRoofPunch, int fromBand)
         {
-            bool allowFogged = near.Fogged(map);
-            bool IsOpen(IntVec3 c) => CanLandAt(map, bands, c, rot, size, false)
-                && (allowFogged || !c.Fogged(map));
-
-            // Try the surface in this column, then exposed land nearby on each floor.
-            IntVec3 exposed = Resolve(map, bands, near, rot, size, false);
-            if (LandingFits(map, bands, exposed, rot, size, false) && (allowFogged || !exposed.Fogged(map)))
+            IntVec3 ground = ABSkyTrace.OnBand(bands, aim, bands.surfaceBand);
+            int stop = bands.surfaceBand;
+            foreach (IntVec3 c in GenAdj.OccupiedRect(ground, rot, size))
             {
-                return exposed;
+                if (!c.InBounds(map) || bands.InGutter(c) || bands.BandOf(c) != bands.surfaceBand)
+                    return ground;
+                var hit = ABSkyTrace.ColumnFrom(map, bands, c.x, c.z - bands.surfaceBand * bands.Slot,
+                    canRoofPunch, fromBand);
+                stop = Math.Max(stop, hit.Lands ? hit.Band : hit.Band - 1);
             }
-            for (int band = bands.bandCount - 1; band >= bands.surfaceBand; band--)
-            {
-                if (CellFinder.TryFindRandomCellNear(OnBand(bands, near, band), map, 16,
-                    c => bands.BandOf(c) == band && IsOpen(c), out IntVec3 found))
-                {
-                    return found;
-                }
-            }
-            return CellFinder.TryFindRandomCell(map, IsOpen, out IntVec3 fallback) ? fallback : IntVec3.Invalid;
+            return ABSkyTrace.OnBand(bands, ground, stop);
         }
 
         // The contents of the pod being created without roof punching. Only the pod that
@@ -119,7 +112,6 @@ namespace AsAboveSoBelow
         {
             internal bool canRoofPunch = true;
             internal int nextUpperBand = -1;
-            internal int retryAt;
         }
 
         private static readonly ConditionalWeakTable<DropPodIncoming, Flight> flights =
@@ -283,20 +275,7 @@ namespace AsAboveSoBelow
                 Flight flight = flights.GetOrCreateValue(pod);
                 flight.canRoofPunch = pod.def.skyfaller.hitRoof && !ForbidsRoofPunch(pod);
                 flight.nextUpperBand = bands.bandCount - 1;
-                IntVec3 resolved = Resolve(map, bands, loc, landingRotation, pod.def.size, flight.canRoofPunch);
-                if (!resolved.IsValid)
-                {
-                    resolved = FindOpenLanding(map, bands, loc, landingRotation, pod.def.size);
-                }
-                if (resolved.IsValid)
-                {
-                    loc = resolved;
-                }
-                else
-                {
-                    // Keep a blocked flight ticking until the impact guard finds a legal route.
-                    loc = ABSkyLanding.Resolve(map, bands, loc);
-                }
+                loc = ImpactCell(map, bands, loc, landingRotation, pod.def.size, flight.canRoofPunch, flight.nextUpperBand);
             }
         }
 
@@ -327,17 +306,17 @@ namespace AsAboveSoBelow
         [HarmonyPatch(typeof(Skyfaller), "Tick")]
         private static class CrossUpperRoofs
         {
-            private static bool Prefix(Skyfaller __instance, bool ___hasHitRoof)
+            private static void Prefix(Skyfaller __instance, bool ___hasHitRoof)
             {
                 if (!(__instance is DropPodIncoming pod) || !pod.Spawned || pod.def.skyfaller.reversed)
                 {
-                    return true;
+                    return;
                 }
                 Map map = pod.Map;
                 ABBandMap bands = BandsWithSky(map);
                 if (bands == null)
                 {
-                    return true;
+                    return;
                 }
                 Flight flight = flights.GetOrCreateValue(pod);
                 bool canRoofPunch = flight.canRoofPunch && pod.def.skyfaller.hitRoof;
@@ -363,7 +342,8 @@ namespace AsAboveSoBelow
                         if (!roofCell.InBounds(map) || bands.BandOf(roofCell) != roofBand || bands.InGutter(roofCell)
                             || !CanCrossRoofLayer(map, bands, roofCell, canRoofPunch))
                         {
-                            return Redirect(pod, bands, flight);
+                            pod.Position = ImpactCell(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, roofBand);
+                            return;
                         }
                     }
                     flight.nextUpperBand--;
@@ -389,35 +369,14 @@ namespace AsAboveSoBelow
                 if (approachingImpact
                     && !LandingFits(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, ___hasHitRoof))
                 {
-                    return Redirect(pod, bands, flight);
+                    pod.Position = ImpactCell(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, landing);
                 }
-                return true;
-            }
-
-            private static bool Redirect(DropPodIncoming pod, ABBandMap bands, Flight flight)
-            {
-                int now = Find.TickManager.TicksGame;
-                if (now < flight.retryAt)
-                {
-                    return false;
-                }
-                IntVec3 safe = FindOpenLanding(pod.Map, bands, pod.Position, pod.Rotation, pod.def.size);
-                if (!safe.IsValid)
-                {
-                    flight.retryAt = now + GenTicks.TicksPerRealSecond;
-                    return false;
-                }
-                pod.Position = safe;
-                flight.nextUpperBand = bands.bandCount - 1;
-                return true;
             }
         }
 
         [HarmonyPatch(typeof(Skyfaller), "HitRoof")]
         private static class GuardVanillaRoofPunch
         {
-            // The flight check already requires an exposed endpoint for a no-punch
-            // pod. Let vanilla handle the final impact, including after a mode change.
             // Vanilla can expand the final hole beyond the pod. Protect any neighboring
             // thick roof, finished floor or occupied rooftop in that expansion.
             private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
@@ -442,6 +401,8 @@ namespace AsAboveSoBelow
                     RoofCollapserImmediate.DropRoofInCells(cells, map, crushed);
                     return;
                 }
+                if (flights.TryGetValue((DropPodIncoming)skyfaller, out Flight flight) && !flight.canRoofPunch)
+                    return;
                 int band = bands.BandOf(skyfaller.Position);
                 List<IntVec3> eligible = new List<IntVec3>();
                 foreach (IntVec3 c in cells)

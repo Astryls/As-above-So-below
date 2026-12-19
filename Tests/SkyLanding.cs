@@ -370,10 +370,9 @@ public sealed class SkyLandingRaycastScenario : SkyLandingCase
             }
             c.Event("raycast-probes", rows);
             c.Check("HitBand, IsLanding and Resolve give the expected answer on every probe column", wrong == 0, rows);
-            c.Check("a bare rooftop counts as a roof; a floored or built-on rooftop counts as a floor",
-                ABSkyLanding.IsBareRooftop(Map, new IntVec3(129, 0, 150)) && !ABSkyLanding.IsBareRooftop(Map, new IntVec3(124, 0, 146))
-                && !ABSkyLanding.IsBareRooftop(Map, SL.BuiltOn));
-            c.Check("a bare thin rock rooftop counts as a roof", ABSkyLanding.IsBareRooftop(Map, thinAbove));
+            c.Check("without punching, both bare roofs stop the drop on the rooftop",
+                ABSkyTrace.Column(Map, bands, new IntVec3(129, 0, 86), false).Cell == new IntVec3(129, 0, 150)
+                && ABSkyTrace.Column(Map, bands, thinBelow, false).Cell == thinAbove);
             // Resolve never answers a basement or gap cell, from any cell of the map. Only a blocked column (a wall top)
             // answers a cell that is not a landing.
             int resolveBad = 0, blocked = 0;

@@ -30,34 +30,6 @@ namespace AsAboveSoBelow
     /// </summary>
     public static class ABSkyLanding
     {
-        /// <summary>Rooftop terrain: the top side of a roof on the floor below, built or thin
-        /// rock.</summary>
-        public static bool IsRooftopTerrain(TerrainDef t)
-        {
-            return ABBands.IsRooftop(t);
-        }
-
-        /// <summary>A rooftop with no floor laid on it and nothing built on it. It counts as
-        /// the roof of the cell below, so a drop passes through to that cell.</summary>
-        public static bool IsBareRooftop(Map map, IntVec3 c)
-        {
-            return IsBareRooftop(map, c, map.terrainGrid.TerrainAt(c));
-        }
-
-        private static bool IsBareRooftop(Map map, IntVec3 c, TerrainDef terrain)
-        {
-            return IsRooftopTerrain(terrain) && c.GetFirstBuilding(map) == null;
-        }
-
-        /// <summary>True when a drop that can break thin roofs falls through this sky cell to the
-        /// floor below.</summary>
-        public static bool Passes(Map map, IntVec3 c)
-        {
-            ABBandMap bands = ABBands.CompOf(map);
-            return bands.BandOf(c) > bands.surfaceBand
-                && ABSkyTrace.Crosses(map, bands, c - new IntVec3(0, 0, bands.Slot), true);
-        }
-
         /// <summary>True when sky floors can take drops: "All floors" mode, and not while the map
         /// is being generated.</summary>
         public static bool SkyFloorsLand(Map map)

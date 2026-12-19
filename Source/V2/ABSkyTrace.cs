@@ -124,7 +124,11 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>The fall in one column: x and the row within a floor.</summary>
-        public static ABSkyTraceResult Column(Map map, ABBandMap bands, int x, int localZ, bool canRoofPunch)
+        public static ABSkyTraceResult Column(Map map, ABBandMap bands, int x, int localZ, bool canRoofPunch) =>
+            ColumnFrom(map, bands, x, localZ, canRoofPunch, bands.bandCount - 1);
+
+        internal static ABSkyTraceResult ColumnFrom(Map map, ABBandMap bands, int x, int localZ,
+            bool canRoofPunch, int fromBand)
         {
             int slot = bands.Slot;
             if (!ABRandomFloors.AnyFloor(map))
@@ -133,7 +137,7 @@ namespace AsAboveSoBelow
                     new IntVec3(x, 0, bands.surfaceBand * slot + localZ), 0);
             }
             int punches = 0;
-            for (int band = bands.bandCount - 1; band >= bands.surfaceBand; band--)
+            for (int band = fromBand; band >= bands.surfaceBand; band--)
             {
                 IntVec3 c = new IntVec3(x, 0, band * slot + localZ);
                 switch (LayerAbove(map, bands, c, canRoofPunch))
