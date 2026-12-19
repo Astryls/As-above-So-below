@@ -213,3 +213,20 @@ internal sealed class ABGravshipFloors
         return new ABBandPlan(size.x, size.z, choice.above + choice.below + 1, choice.below);
     }
 }
+
+// Manual placement has a one-cell inset even in orbit. Automatic reservation
+// uses landingBlockers too, but deliberately has no such inset.
+[HarmonyPatch(typeof(Designator_MoveGravship), "IsValidCell")]
+internal static class ABGravshipSurfaceEdge
+{
+    private static void Postfix(IntVec3 cell, Map map, ref AcceptanceReport __result)
+    {
+        if (!__result.Accepted || ABBands.CompOf(map) is not { Banded: true } bands
+            || !ABOrbitRules.IsSpaceTile(map.Tile))
+            return;
+
+        CellRect surface = bands.RectOfBand(bands.surfaceBand);
+        if (cell.z == surface.minZ || cell.z == surface.maxZ)
+            __result = "GravshipInNoBuildArea".Translate();
+    }
+}
