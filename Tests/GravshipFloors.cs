@@ -70,6 +70,11 @@ public class GravshipFloors : Rwtf.Scenario
 
     public override void Teardown(Context c)
     {
+        if (environment)
+        {
+            ABMod.Settings.skyTempOffsets[0] = oldSky;
+            ABMod.Settings.deepTempOffsets[0] = oldDeep;
+        }
         press = null;
         buttons.UnpatchAll(buttons.Id);
     }
@@ -128,6 +133,15 @@ public class GravshipFloors : Rwtf.Scenario
         construction = c.Parameter("LINK", "") != "";
         target = c.Parameter("TO", "ground");
         occupied = construction && target == "station" && c.Parameter("OCCUPIED", "") == "true";
+        environment = construction && !occupied && target == "station" && c.Parameter("ENV", "") == "true";
+        if (environment)
+        {
+            // Enable the optional ground climate patch so its orbital exclusion is exercised.
+            oldSky = ABMod.Settings.skyTempOffsets[0];
+            oldDeep = ABMod.Settings.deepTempOffsets[0];
+            ABMod.Settings.skyTempOffsets[0] = -7;
+            ABMod.Settings.deepTempOffsets[0] = -6;
+        }
         ABMod.Settings.upperLevels = InitialAbove;
         ABMod.Settings.lowerLevels = InitialBelow;
         ABMod.Settings.allowMoreFloors = false;
@@ -441,7 +455,8 @@ public class GravshipFloors : Rwtf.Scenario
                 if (Layers && (Far(cell) + IntVec3.East).GetEdifice(map)?.def != ThingDefOf.Vacstone)
                     return false;
                 return GenAdj.OccupiedRect(cell, Rot4.North, def.Size).Cells.All(x => Far(x).GetTerrain(map) == TerrainDefOf.Space)
-                    && CellRect.CenteredOn(cell, 2).Cells.All(x => x.GetEdifice(map) == null && x.GetTerrain(map) == cell.GetTerrain(map)
+                    && (environment && delta == 1 ? Shell(cell, def) : CellRect.CenteredOn(cell, 2)).Cells.All(x =>
+                        x.GetEdifice(map) == null && x.GetTerrain(map) == cell.GetTerrain(map)
                         && map.terrainGrid.FoundationAt(x) == null && !x.Fogged(map));
             }
             var origin = bands.RectOfBand(bands.surfaceBand).ContractedBy(5).Cells.First(Suitable);
@@ -514,6 +529,160 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check("walked back " + delta, pilot.Position == start);
             ABBandView.SetBand(map, bands.surfaceBand, false);
         }
+        if (environment)
+            foreach (var wait in EnvironmentTest(c, map, bands, pilot)) yield return wait;
+    }
+
+    // ENV=true on a station LINK run. After paid construction of each link
+    // and its first bridge, place the shell and equipment directly. Let the
+    // game tick power, heat, pressure and exposure throughout.
+    private bool environment;
+    private float oldSky, oldDeep;
+
+    private static CellRect Shell(IntVec3 center, ThingDef link) =>
+        GenAdj.OccupiedRect(center, Rot4.North, link.Size).ExpandedBy(2);
+
+    // The portal is a doorway room. Sample the habitable space beside it.
+    private static IntVec3 Interior(IntVec3 center) => center + IntVec3.East;
+    private IntVec3[] Centers => new[] { built[0].source, built[0].end, built[1].end };
+
+    private static Thing Install(Map map, ThingDef def, IntVec3 pos)
+    {
+        var stuff = def.MadeFromStuff ? ThingDefOf.Steel : null;
+        var report = GenConstruct.CanPlaceBlueprintAt(def, pos, Rot4.North, map, stuffDef: stuff);
+        if (!report.Accepted) throw new InvalidOperationException($"{def} at {pos}: {report.Reason}");
+        var thing = ThingMaker.MakeThing(def, stuff);
+        thing.SetFactionDirect(Faction.OfPlayer);
+        return GenSpawn.Spawn(thing, pos, map);
+    }
+
+    private void CheckRooms(Context c, Map map, string stage)
+    {
+        foreach (var center in Centers)
+        {
+            var room = Interior(center).GetRoom(map);
+            var link = center.GetEdifice(map);
+            int area = Shell(center, link.def).ContractedBy(1).Area - link.OccupiedRect().Area;
+            c.Check(stage + " sealed " + center, room.CellCount == area && !room.ExposedToSpace
+                && room.Vacuum < .05f && room.Temperature > 10 && center.Roofed(map)
+                && GenTemperature.GetTemperatureForCell(Interior(center), map) == room.Temperature,
+                new { room.CellCount, room.Vacuum, room.Temperature, room.ExposedToSpace });
+        }
+    }
+
+    private IEnumerable<bool> EnvironmentTest(Context c, Map map, ABBandMap bands, Pawn pilot)
+    {
+        pilot.drafter.Drafted = true;
+        c.Check("ground climate patch active", ABPatchLifecycle.Applied);
+        var bridge = c.Def<TerrainDef>("HeavyBridge");
+        var wall = ThingDefOf.Wall;
+        var centers = Centers;
+        var surface = centers[0];
+        var upper = centers[1];
+        pilot.Position = Interior(surface);
+        pilot.Notify_Teleported();
+        var lower = centers[2];
+        var power = new List<CompPowerTrader>();
+        foreach (var center in centers)
+        {
+            var outside = bands.RectOfBand(bands.BandOf(center)).ContractedBy(10).Cells
+                .First(x => x.GetTerrain(map) == TerrainDefOf.Space && x.GetRoom(map)?.UsesOutdoorTemperature == true);
+            float actual = GenTemperature.GetTemperatureForCell(outside, map);
+            c.Check("orbital outdoor temperature " + outside, actual == outside.GetRoom(map).Temperature
+                && outside.GetVacuum(map) == 1, new { actual, outside.GetRoom(map).Temperature, map.mapTemperature.OutdoorTemp });
+            var shell = Shell(center, center.GetEdifice(map).def);
+            foreach (var cell in shell.Cells.OrderBy(x => x.DistanceToSquared(center)))
+            {
+                if (cell.GetTerrain(map) != TerrainDefOf.Space) continue;
+                var report = GenConstruct.CanPlaceBlueprintAt(bridge, cell, Rot4.North, map);
+                if (!report.Accepted) throw new InvalidOperationException($"Bridge at {cell}: {report.Reason}");
+                map.terrainGrid.SetFoundation(cell, bridge);
+            }
+            foreach (var cell in shell.EdgeCells) Install(map, wall, cell);
+            c.Check("unroofed vacuum " + center, Interior(center).GetVacuum(map) == 1);
+            foreach (var cell in shell.Cells)
+                map.roofGrid.SetRoof(cell, RoofDefOf.RoofConstructed);
+            c.Check("supported " + center, shell.Cells.All(x => RoofCollapseUtility.WithinRangeOfRoofHolder(x, map)
+                && RoofUtility.FirstBlockingThing(x, map) == null));
+            Install(map, c.Def<ThingDef>("VanometricPowerCell"), center + IntVec3.West + IntVec3.South);
+            var mount = new IntVec3(center.x - 1, 0, shell.maxZ - 1);
+            power.Add(Install(map, c.Def<ThingDef>("OxygenPump"), mount).TryGetComp<CompPowerTrader>());
+            foreach (var offset in new[] { IntVec3.North + IntVec3.East, IntVec3.South + IntVec3.East, IntVec3.South })
+                power.Add(Install(map, c.Def<ThingDef>("Heater"), center + offset).TryGetComp<CompPowerTrader>());
+        }
+        void Sample(string stage) => c.Event("habitat", new { stage, tick = c.Tick, power = power.Select(x => x.PowerOn).ToArray(),
+            rooms = centers.Select(Interior).Select(x => new { cell = x.ToString(), x.GetRoom(map).CellCount, x.GetRoom(map).Temperature,
+                x.GetRoom(map).Vacuum, x.GetRoom(map).ExposedToSpace }).ToArray() });
+        IEnumerable<bool> Capture(string name, IntVec3 cell)
+        {
+            int band = bands.BandOf(cell);
+            ABBandView.SetBand(map, band, false);
+            Find.CameraDriver.SetRootPosAndSize(cell.ToVector3Shifted(), 10f);
+            for (int i = 0; i < 10; i++) yield return false;
+            c.Check("viewport " + name, ABBandView.CurrentBand(map) == band && Find.CameraDriver.CurrentViewRect.Contains(cell));
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, name + ".png"));
+            yield return false;
+        }
+        Sample("sealed");
+        c.Check("three separate evacuated rooms", centers.Select(Interior).Select(x => x.GetRoom(map)).Distinct().Count() == 3
+            && centers.Select(Interior).All(x => !x.GetRoom(map).ExposedToSpace && x.GetVacuum(map) == 1));
+        Find.PlaySettings.showVacuumOverlay = true;
+        foreach (var wait in Capture("evacuated", upper)) yield return wait;
+        for (int i = 0; i < 1500; i++)
+        {
+            if (i % 250 == 0) Sample("warming");
+            yield return false;
+        }
+        Sample("powered");
+        c.Check("vanilla power", power.All(x => x.PowerOn));
+        CheckRooms(c, map, "powered");
+        foreach (var center in centers)
+            foreach (var wait in Capture("sealed" + bands.LevelOf(center), center)) yield return wait;
+        Find.PlaySettings.showVacuumOverlay = false;
+        Find.PlaySettings.showRoofOverlay = true;
+        foreach (var wait in Capture("roof", upper)) yield return wait;
+        Find.PlaySettings.showRoofOverlay = false;
+        foreach (var wait in Walk(c, pilot, Interior(upper))) yield return wait;
+        CheckRooms(c, map, "crossed");
+        foreach (var wait in Walk(c, pilot, Interior(surface))) yield return wait;
+        var observer = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            forceGenerateNewPawn: true, canGeneratePawnRelations: false,
+            validatorPostGear: p => p.DevelopmentalStage == DevelopmentalStage.Adult));
+        observer.apparel.DestroyAll();
+        GenSpawn.Spawn(observer, Interior(upper), map);
+        observer.drafter.Drafted = true;
+        float Exposure() => observer.health.hediffSet.GetFirstHediffOfDef(HediffDefOf.VacuumExposure)?.Severity ?? 0;
+        for (int i = 0; i < 100; i++) yield return false;
+        c.Check("unsuited in air", Exposure() == 0 && observer.GetStatValue(StatDefOf.VacuumResistance) < 1);
+        var breach = upper + IntVec3.East * 2;
+        breach.GetEdifice(map).Destroy();
+        c.Check("hull opening exposes only upper room", Interior(upper).GetVacuum(map) == 1
+            && Interior(lower).GetVacuum(map) == 0 && Interior(surface).GetVacuum(map) == 0);
+        map.roofGrid.SetRoof(Interior(lower), null);
+        for (int i = 0; i < 300; i++) yield return false;
+        Sample("breached");
+        c.Check("unsuited exposure", Exposure() > 0, new { severity = Exposure() });
+        Find.PlaySettings.showVacuumOverlay = true;
+        foreach (var wait in Capture("breach", upper)) yield return wait;
+        Find.PlaySettings.showVacuumOverlay = false;
+        c.Check("breaches isolated", Interior(upper).GetVacuum(map) == 1
+            && Interior(lower).GetVacuum(map) == 1 && Interior(surface).GetVacuum(map) == 0);
+        Install(map, wall, breach);
+        map.roofGrid.SetRoof(Interior(lower), RoofDefOf.RoofConstructed);
+        for (int i = 0; i < 1500; i++) yield return false;
+        Sample("repaired");
+        c.Check("recovered in air", observer.Spawned && !observer.Dead && Exposure() == 0);
+        foreach (var wait in Capture("repaired", upper)) yield return wait;
+
+        CheckRooms(c, map, "repaired");
+        var gap = Interior(lower);
+        map.terrainGrid.RemoveFoundation(gap, false);
+        yield return false;
+        c.Check("missing floor exposes roofed cabin", gap.GetTerrain(map) == TerrainDefOf.Space
+            && gap.Roofed(map) && (gap + IntVec3.North).GetVacuum(map) == 1 && Interior(surface).GetVacuum(map) == 0);
+        map.terrainGrid.SetFoundation(gap, bridge);
+        for (int i = 0; i < 900 && gap.GetVacuum(map) > 0; i++) yield return false;
+        ABBandView.SetBand(map, bands.surfaceBand, false);
     }
 
     // OCCUPIED=true with a station LINK. Start with a fixture link on the
@@ -658,6 +827,7 @@ public class GravshipFloors : Rwtf.Scenario
 
     private void CheckBuild(Context c, Map map, string stage)
     {
+        if (environment) CheckRooms(c, map, stage);
         c.Check(stage + " both directions", built.Count == 2);
         foreach (var site in built)
         {
@@ -665,7 +835,7 @@ public class GravshipFloors : Rwtf.Scenario
                 && link.thingIDNumber == site.id && link.Counterparts.Single().Position == site.end
                 && site.end.Walkable(map) && site.target.GetEdifice(map) == null
                 && site.target.GetTerrain(map) == (Layers ? TerrainDefOf.Vacstone_RoughHewn : c.Def<TerrainDef>("HeavyBridge")));
-            if (stage == "reload")
+            if (!environment && stage == "reload")
             {
                 var source = (Building_ABStairs2)site.source.GetEdifice(map);
                 var footprint = source.Counterparts.Single().OccupiedRect();
