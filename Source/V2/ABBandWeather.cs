@@ -637,41 +637,8 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>
-    /// THE TOP-RIGHT TEMPERATURE READOUT, PER BAND.
-    ///
-    /// Reported: "the temp overlay shows it getting cooler but the right side widget stays
-    /// at 12C". Both observations were correct and they are different code paths. The
-    /// overlay asks <c>GenTemperature.TryGetTemperatureForCell</c>, which this mod patches,
-    /// so it was already band-aware. <c>GlobalControls.TemperatureString</c> does NOT: when
-    /// the cell under the mouse is outdoors it reads <c>mapTemperature.OutdoorTemp</c>, a
-    /// MAP-WIDE scalar (the §1 slicing shape again), so it reported the surface's weather
-    /// from the top of the mountain.
-    ///
-    /// That single wrong number is also why weather "looked the same on every level": the
-    /// readout is the only place a player can see the temperature they are standing in, so
-    /// with it pinned to the surface there was no visible evidence that altitude did
-    /// anything at all.
-    ///
-    /// ⚠ THE FIRST FIX FOR THIS MISSED, AND THE REASON IS WORTH KEEPING. It scoped a postfix
-    /// onto <c>MapTemperature.OutdoorTemp</c> for the duration of this method - and that
-    /// getter is NEVER REACHED. Vanilla's line is
-    /// <c>(room == null || c.Fogged()) ? OutdoorTemp : room.Temperature</c>, and in RimWorld
-    /// an OUTDOOR CELL STILL BELONGS TO A ROOM (the big psychologically-outdoors one), so
-    /// <c>room</c> is non-null and the ternary always takes the second branch.
-    /// <c>Room.Temperature</c> then returns <c>tempTracker.temperatureInt</c> - a plain
-    /// stored field, no call to OutdoorTemp anywhere. The patch applied cleanly, fired never.
-    ///
-    /// (That also means <c>Room.Temperature</c> itself is band-blind. It does not matter for
-    /// gameplay: <c>Thing.AmbientTemperature</c> goes through
-    /// <c>GenTemperature.GetTemperatureForCell</c>, so pawns really do feel the altitude.)
-    ///
-    /// So the readout is rebuilt in a postfix instead, from
-    /// <c>GenTemperature.TryGetTemperatureForCell</c> - the API this mod already patches and
-    /// which the temperature OVERLAY was already using, which is exactly why the overlay was
-    /// right while the widget was wrong. Vanilla's own string is computed and discarded;
-    /// that is cheap and keeps us off its private caching statics.
-    /// </summary>
+    // Vanilla reads room or map temperatures directly. Only terrestrial bands
+    // need the cell temperature patch and a level offset beyond the map edge.
     [HarmonyPatch(typeof(GlobalControls), "TemperatureString")]
     public static class Patch_GlobalControls_ABBandTemperature
     {
@@ -680,7 +647,7 @@ namespace AsAboveSoBelow
             try
             {
                 Map map = Find.CurrentMap;
-                if (map == null || !ABBands.Banded(map))
+                if (map == null || !ABBands.Banded(map) || ABOrbitRules.InVacuum(map))
                 {
                     return;
                 }
@@ -689,7 +656,6 @@ namespace AsAboveSoBelow
                 string label;
                 if (!c.InBounds(map))
                 {
-                    // Mouse is over the UI, not the map: answer for the level being viewed.
                     label = "Outdoors".Translate().CapitalizeFirst();
                     temp = map.mapTemperature.OutdoorTemp
                         + ABBandEnv.TempOffsetForLevel(ABBands.CompOf(map),

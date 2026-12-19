@@ -40,6 +40,14 @@ internal static class ABOrbitRules
         }
     }
 
+    internal static bool OrbitalLanding(Map map) => InVacuum(map) && IsSpaceTile(map.Tile);
+
+    internal static bool CanLandAt(Map map, IntVec3 cell)
+    {
+        TerrainDef terrain = cell.GetTerrain(map);
+        return terrain == TerrainDefOf.Space || terrain == ABDefOf.AB_OrbitalLanding || PlatformGround(map, cell);
+    }
+
     internal static bool ProjectsUpperLevel(Map map, IntVec3 below)
     {
         return !InVacuum(map) || PlatformGround(map, below);
@@ -81,12 +89,11 @@ internal static class ABOrbitRules
         }
 
         TerrainGrid terrainGrid = map.terrainGrid;
-        if (terrainGrid.FoundationAt(c) != null)
-        {
-            return false;
-        }
+        TerrainDef foundation = terrainGrid.FoundationAt(c);
+        if (foundation != null)
+            return foundation.bridge && !foundation.IsSubstructure && HasAffordance(foundation, TerrainAffordanceDefOf.Heavy);
 
-        return IsPlatformDef(terrainGrid.TerrainAt(c)) || IsPlatformDef(terrainGrid.UnderTerrainAt(c));
+        return IsPlatformDef(terrainGrid.BaseTerrainAt(c));
     }
 
     internal static bool IsPlatformDef(TerrainDef t)
@@ -95,6 +102,12 @@ internal static class ABOrbitRules
         {
             return false;
         }
+
+        // Odyssey generates these from the stone def. Hewn and smooth stone
+        // need not be natural, and rough stone can be terraformable.
+        if (ModsConfig.OdysseyActive && (t == TerrainDefOf.Vacstone_Rough
+            || t == TerrainDefOf.Vacstone_RoughHewn || t == TerrainDefOf.Vacstone_Rough.smoothedTerrain))
+            return true;
 
         if (t.natural && !t.canEverTerraform && !t.layerable && HasAffordance(t, TerrainAffordanceDefOf.Walkable) && HasAffordance(t, TerrainAffordanceDefOf.Heavy))
         {
@@ -109,34 +122,22 @@ internal static class ABOrbitRules
         return a != null && t.affordances != null && t.affordances.Contains(a);
     }
 
-    internal static bool OrbitStartExpected()
+    internal static bool SupportsStart()
     {
-        try
+        if (!ModsConfig.OdysseyActive)
+            return true;
+
+        GameInitData init = Find.GameInitData;
+        if (init != null && init.startingTile.Valid)
+            return !IsSpaceTile(init.startingTile) || init.mapGeneratorDef == MapGeneratorDefOf.OrbitalRelay;
+
+        // Advanced settings can open before the forced map has picked its tile.
+        if (Find.Scenario != null)
         {
-            GameInitData gameInitData = Find.GameInitData;
-            if (gameInitData != null && gameInitData.startingTile.Valid)
-            {
-                return IsSpaceTile(gameInitData.startingTile);
-            }
-
-            Scenario scenario = Find.Scenario;
-            if (scenario == null)
-            {
-                return false;
-            }
-
-            foreach (ScenPart allPart in scenario.AllParts)
-            {
-                if (allPart is ScenPart_ForcedMap { layerDef: not null } scenPart_ForcedMap && scenPart_ForcedMap.layerDef.isSpace)
-                {
-                    return true;
-                }
-            }
+            foreach (ScenPart part in Find.Scenario.AllParts)
+                if (part is ScenPart_ForcedMap forced && forced.layerDef?.isSpace == true)
+                    return forced.mapGenerator == MapGeneratorDefOf.OrbitalRelay;
         }
-        catch
-        {
-        }
-
-        return false;
+        return true;
     }
 }

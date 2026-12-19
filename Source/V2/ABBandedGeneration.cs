@@ -195,29 +195,40 @@ namespace AsAboveSoBelow
             return new ABBandPlan(x, z, above + below + 1, below);
         }
 
-        private static bool ShouldBand(MapParent parent, bool isPocketMap)
+        private static ABBandPlan LayoutFor(MapParent parent, IntVec3 size, MapGeneratorDef generator, bool isPocketMap)
         {
             if (!ABV2.Enabled || isPocketMap || parent == null)
             {
-                return false;
+                return null;
             }
-            // Only the player's own colony maps. Raid-target maps, caravan ambushes and
-            // every pocket map stay ordinary - banding those would triple their cost for
-            // no benefit and would drag the whole world into V2 semantics.
-            return parent is Settlement s && s.Faction != null && s.Faction.IsPlayer;
+            bool colony = parent is Settlement && parent.Faction?.IsPlayer == true;
+            if (ABOrbitRules.IsSpaceTile(parent.Tile))
+            {
+                if (colony && generator == MapGeneratorDefOf.OrbitalRelay && Find.GameInitData?.startingTile == parent.Tile)
+                    return PlanLayout(parent.Tile, size.x, size.z);
+
+                // Only a confirmed trip authorizes banding a non-settlement.
+                return ABGravshipFloors.TakeLayout(parent, size);
+            }
+            if (!colony)
+                return null;
+
+            return ABCaravanFloors.TakeLayout(parent, size)
+                ?? ABGravshipFloors.TakeLayout(parent, size)
+                ?? PlanLayout(parent.Tile, size.x, size.z);
         }
 
         [HarmonyPatch(typeof(MapGenerator), "GenerateMap")]
         public static class Patch_MapGenerator_GenerateMap
         {
-            private static void Prefix(ref IntVec3 mapSize, MapParent parent, bool isPocketMap)
+            private static void Prefix(ref IntVec3 mapSize, MapParent parent, MapGeneratorDef mapGenerator, bool isPocketMap)
             {
                 pending = null;
                 try
                 {
-                    if (ShouldBand(parent, isPocketMap))
+                    ABBandPlan layout = LayoutFor(parent, mapSize, mapGenerator, isPocketMap);
+                    if (layout != null)
                     {
-                        ABBandPlan layout = PlanLayout(parent.Tile, mapSize.x, mapSize.z);
                         if (!layout.Banded)
                         {
                             ABLog.Dev("V2: generating an ordinary single-floor map.");
@@ -274,7 +285,8 @@ namespace AsAboveSoBelow
                     }
 
                     Stopwatch stopwatch2 = Stopwatch.StartNew();
-                    FixPlayerStartSpot(__result, component);
+                    if (!ABOrbitRules.IsSpaceTile(__result.Tile))
+                        FixPlayerStartSpot(__result, component);
                     ABGenProfile.Report(__result, carveMs, stopwatch2.Elapsed.TotalMilliseconds);
                     ABAirSpawnGuard.ArmDecorationWindow(__result);
                 }
@@ -343,10 +355,27 @@ namespace AsAboveSoBelow
         [HarmonyPatch(typeof(MapGenerator), "GenerateContentsIntoMap")]
         public static class Patch_GenerateContents_ABCarveInWindow
         {
-            private static void Prefix(IEnumerable<GenStepWithParams> genStepDefs)
+            private static void Prefix(IEnumerable<GenStepWithParams> genStepDefs, Map map)
             {
-                if (pending != null)
+                if (pending == null)
+                    return;
+
+                if (!ABOrbitRules.IsSpaceTile(map.Tile))
+                {
                     ABBandDressing.CaptureSteps(genStepDefs);
+                    return;
+                }
+
+                // Odyssey checks these rectangles for both the initial reservation
+                // and manual marker placement. Orbit ignores the normal edge strip.
+                if (map == MapGenerator.mapBeingGenerated && TryPendingSurfaceRect(map, out var surface, out _))
+                {
+                    if (surface.minZ > 0)
+                        map.landingBlockers.Add(new CellRect(0, 0, map.Size.x, surface.minZ));
+                    int north = surface.maxZ + 1;
+                    if (north < map.Size.z)
+                        map.landingBlockers.Add(new CellRect(0, north, map.Size.x, map.Size.z - north));
+                }
             }
 
             private static void Postfix(Map map)
@@ -622,6 +651,33 @@ namespace AsAboveSoBelow
 
         private static void Carve(Map map, ABBandMap bands)
         {
+            // The spawn guards and sky projection must stand down while we
+            // deliberately place rock outside the surface band.
+            bool wasSuspended = ABSkySync.Suspended;
+            Map previousMap = CarvingMap;
+            ABSkySync.Suspended = true;
+            CarvingMap = map;
+            try
+            {
+                if (ABOrbitRules.IsSpaceTile(map.Tile))
+                {
+                    CarveGutters(map, bands);
+                    ABAsteroidLayers.Generate(map, bands);
+                    return;
+                }
+
+                CarveGround(map, bands, syncDressing: !wasSuspended);
+            }
+            finally
+            {
+                ABBandDressing.ClearFloraFallbacks();
+                CarvingMap = previousMap;
+                ABSkySync.Suspended = wasSuspended;
+            }
+        }
+
+        private static void CarveGround(Map map, ABBandMap bands, bool syncDressing)
+        {
             // §99.A: the palette is now resolved PER BAND, from the band's own biome, so a
             // basement running a cavern biome is built from that biome's stone rather than
             // the surface tile's. Reset here rather than lazily - the cache is keyed on
@@ -640,36 +696,7 @@ namespace AsAboveSoBelow
             }
             List<Perlin> noises = ABRockGen.MakeNoises(rocks.Count);
 
-            // Each sky pass reads the band just generated below it. Only dressing can
-            // change those supports after the fact, while the carve is still suspended.
-            bool wasSuspended = ABSkySync.Suspended;
-            ABSkySync.Suspended = true;
-            // ⚠⚠ §57: AND THE SPAWN GUARDS MUST STAND DOWN TOO.
-            //
-            // When the carve moved inside the generation window it gained a side effect
-            // nobody costed: `bands.Setup` now runs BEFORE it, so `bands.Banded` is true
-            // while the carve runs and every Banded-gated hook is live - including the
-            // GenSpawn interceptors whose entire job is to move things OUT of non-surface
-            // bands. The carve spawns basement rock into exactly those bands on purpose, so
-            // an armed guard relocates the basement onto the surface, block by block.
-            // Measured at run #46 before this flag existed: +18,075 edifices in the surface
-            // band, 512 open cells left of 36,100.
-            //
-            // The carve is the authority on where band content goes. Nothing may second-
-            // guess it while it runs.
-            Map previousMap = CarvingMap;
-            CarvingMap = map;
-            try
-            {
-                CarveInner(map, bands, rocks, noises, carveBasements, syncDressing: !wasSuspended);
-            }
-            finally
-            {
-                // The sky generators can register callbacks before dressing is reached.
-                ABBandDressing.ClearFloraFallbacks();
-                CarvingMap = previousMap;
-                ABSkySync.Suspended = wasSuspended;
-            }
+            CarveInner(map, bands, rocks, noises, carveBasements, syncDressing);
         }
 
         private static void CarveInner(Map map, ABBandMap bands, List<ThingDef> rocks,

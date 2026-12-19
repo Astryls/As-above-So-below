@@ -13,7 +13,7 @@ namespace AsAboveSoBelow
     /// ("Could not resolve cross-reference" / a null static that fails much later), so the
     /// class has to shrink in lockstep with the XML.
     ///
-    /// What survives is exactly what V2 reads: the three terrain defs the band renderer and
+    /// What survives is exactly what V2 reads: the terrain defs the band renderer and
     /// generators key off. The two view keybinds are deliberately NOT here - ABBandInput
     /// resolves them with GetNamedSilentFail so a missing keybind degrades to "hotkey does
     /// nothing" rather than a hard startup failure.
@@ -27,6 +27,8 @@ namespace AsAboveSoBelow
 
         /// <summary>Walkable rooftop above a built roof on the level below.</summary>
         public static TerrainDef AB_RoofSurface;
+
+        public static TerrainDef AB_OrbitalLanding;
 
         /// <summary>Walkable rooftop above a thin rock roof on the level below (#68). Same
         /// properties as AB_RoofSurface; test for either with ABBands.IsRooftop.</summary>

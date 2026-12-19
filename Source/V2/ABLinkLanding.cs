@@ -29,12 +29,13 @@ namespace AsAboveSoBelow
         NotBanded,
         /// <summary>There is no level in the link's direction (or, for a shaft, no other level).</summary>
         NoLevel,
-        /// <summary>In vacuum, a link that reaches upward must stand on platform.</summary>
+        /// <summary>In vacuum, every source cell needs permanent support.</summary>
         NeedsPlatform,
         /// <summary>A far footprint would leave its level (into a gutter or off the map).</summary>
         OutOfBand,
         /// <summary>Another link's planned landing (<see cref="PlannedLanding"/>) is here.</summary>
         Planned,
+        UnsupportedLanding,
     }
 
     /// <summary>The result of <see cref="ABLinkLanding.Check"/>.</summary>
@@ -116,6 +117,8 @@ namespace AsAboveSoBelow
                     return (NoLevelAbove ? "AB_NoLevelAbove" : "AB_NoLevelBelow").Translate();
                 case LandingBlock.NeedsPlatform:
                     return "AB_OrbitLinkNeedsPlatform".Translate();
+                case LandingBlock.UnsupportedLanding:
+                    return "AB_OrbitLandingUnsupported".Translate(level);
                 case LandingBlock.Planned:
                     return (Blocker as PlannedLanding)?.Describe() ?? "AB_LandingBlocked".Translate(level, label);
                 case LandingBlock.OutOfBand:
@@ -137,6 +140,7 @@ namespace AsAboveSoBelow
     /// unpaired end of exactly the right link), leave it (items, pawns, plants, filth, conduits)
     /// or BLOCK.
     ///
+    /// Orbital links additionally refuse excavation, clearing and terrain plans.
     /// Candidates for blocking are exactly the things vanilla's own spawn would wipe
     /// (<see cref="GenSpawn.SpawningWipes"/>), so modded edifices are covered with no list. Steam
     /// geysers are not edifices and are never wiped, but a link over one wastes it, so they block
@@ -278,7 +282,7 @@ namespace AsAboveSoBelow
         /// player is never refused, and never accepted, on what fog hides. With it true (frame
         /// completion, spawn) every cell counts. In order:
         ///   1. the map has levels; 2. a level exists in the link's direction (a shaft needs any other
-        ///   level); 3. in vacuum, a rising link stands on platform (<see cref="Rises"/>); 4. every far
+        ///   level); 3. in vacuum, the source stands on supported terrain; 4. every far
         ///   footprint lies wholly inside its level and the map; 5. no steam geyser under the link's own
         ///   footprint; 6. every far footprint is classified (<see cref="Classify"/>).
         /// All destinations are checked before the caller creates any endpoint, so a refusal never leaves
@@ -306,7 +310,7 @@ namespace AsAboveSoBelow
             }
 
             CellRect own = GenAdj.OccupiedRect(origin, rot, linkDef.Size);
-            if (Rises(linkDef) && !ABOrbitRules.LinkMayRise(map, own, visibleOnly: !seeThroughFog))
+            if (!ABOrbitRules.LinkMayRise(map, own, visibleOnly: !seeThroughFog))
             {
                 report.Reason = LandingBlock.NeedsPlatform;
                 report.BlockedBand = from;
@@ -314,6 +318,7 @@ namespace AsAboveSoBelow
                 return;
             }
 
+            bool orbital = ABOrbitRules.OrbitalLanding(map);
             for (int b = 0; b < report.Bands.Count; b++)
             {
                 int band = report.Bands[b];
@@ -417,6 +422,18 @@ namespace AsAboveSoBelow
                     {
                         continue;
                     }
+                    if (orbital && !ABOrbitRules.CanLandAt(map, c))
+                    {
+                        if (report.Reason == LandingBlock.None)
+                        {
+                            report.Reason = LandingBlock.UnsupportedLanding;
+                            report.BlockedBand = band;
+                            report.BlockedCell = c;
+                        }
+                        report.AddBlocked(c);
+                        if (!collectAll)
+                            return;
+                    }
                     List<Thing> things = c.GetThingList(map);
                     for (int i = 0; i < things.Count; i++)
                     {
@@ -431,6 +448,12 @@ namespace AsAboveSoBelow
                             report.Adopt[band] = adopt;
                             continue;
                         }
+                        // Never excavate an asteroid, clear a station ruin or displace a
+                        // bridge plan from another level. Mine from beside the landing.
+                        if (orbital && why == LandingBlock.None && (IsDiggable(t)
+                            || (t is Building && GenSpawn.SpawningWipes(cpDef, t.def))
+                            || t.def.entityDefToBuild is TerrainDef))
+                            why = LandingBlock.Protected;
                         if (why == LandingBlock.None)
                         {
                             continue;

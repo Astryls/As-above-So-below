@@ -1,0 +1,1124 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using AsAboveSoBelow;
+using HarmonyLib;
+using RimWorld;
+using RimWorld.Planet;
+using Rwtf;
+using UnityEngine;
+using Verse;
+using Verse.AI.Group;
+using Verse.AI;
+
+// RWTF 1.7, rendered native frames, foundation-0. Start at the pilot console
+// after the ritual. Exercise the picker callbacks and let Odyssey fly and land.
+// Set TO to ground (default), basic, asteroid, station, or open. The station
+// case uses the actual opportunity quest, which can prevent auto-settlement.
+public sealed class GravshipTravelSave : GravshipFloors
+{
+    public override string Id => "floors.gravship.travel";
+    protected override bool SaveInFlight => true;
+}
+
+public sealed class GravshipSurface : GravshipFloors
+{
+    public override string Id => "floors.gravship.surface";
+    protected override bool SurfaceOnly => true;
+}
+
+public class GravshipFloors : Rwtf.Scenario
+{
+    public override string Id => "floors.gravship";
+    protected virtual bool SaveInFlight => false;
+    protected virtual bool SurfaceOnly => false;
+    private CompPilotConsole console;
+    private Building_GravEngine engine;
+    private float fuel;
+    private int pilotId;
+    private int engineId;
+    private bool landing;
+    public override string[] SupportedGameVersions => new[] { "1.7" };
+    public override string ProgressionMode => "native-frames-v1";
+    public override FixtureProvider Fixture => new HomeFixture();
+
+    private string target;
+    private bool Layers => !SaveInFlight && !SurfaceOnly && target is ("asteroid" or "basic");
+    private int InitialAbove => construction ? 2 : Layers ? 3 : 1;
+    private int InitialBelow => !construction && Layers && target == "asteroid" ? 2 : 1;
+    private readonly Dictionary<int, int> counts = new();
+    private readonly HashSet<IntVec3> mined = new();
+    private int questId;
+    private int clearedThreats;
+    private int siteId;
+    private PlanetTile destination;
+    private Map home;
+    private int frame;
+    private static string press;
+    private readonly Harmony buttons = new("aasb.tests.gravship");
+
+    // Simulate a single enabled button press. All handlers, including validation,
+    // marker cleanup and the two long events, run on the normal GUI path.
+    private static void Press(string label, bool active, ref bool __result)
+    {
+        if (press != null && active && label == press && Event.current.type == EventType.Repaint)
+        {
+            press = null;
+            __result = true;
+        }
+    }
+
+    public override void Teardown(Context c)
+    {
+        if (environment)
+        {
+            ABMod.Settings.skyTempOffsets[0] = oldSky;
+            ABMod.Settings.deepTempOffsets[0] = oldDeep;
+        }
+        press = null;
+        hover = null;
+        buttons.UnpatchAll(buttons.Id);
+    }
+
+    private static void Configure(Context c) => c.ConfigureEnvironment(new EnvironmentPolicy
+    {
+        Weather = "Clear", OutdoorC = 21, Storyteller = false, RandomDiseases = false,
+        RandomMentalStates = false, SuppressWildlife = true
+    });
+
+    private sealed class HomeFixture : FixtureProvider
+    {
+        public override FixtureContract Contract => new()
+        {
+            Id = "foundation-0", Intent = "generated desert functional fixture", HorizonTicks = 10000,
+            Capabilities = new[] { "generated-map", "named-subjects", "environment", "save-reload" },
+            Interventions = new[] { "storyteller-disabled", "random-diseases-disabled", "random-mental-states-disabled",
+                "fixed-weather-temperature", "setup-pawn-world-retirement", "ambient-wildlife-disabled" },
+            Invariants = new Dictionary<string, double> { { "population", 0 }, { "mapSize", 100 }, { "outdoorC", 21 } }
+        };
+
+        public override void Setup(Context c)
+        {
+            ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 0;
+            new MapRecipe { Seed = 43210, Size = 100, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
+            Configure(c);
+            foreach (var pawn in c.Map.mapPawns.AllPawnsSpawned.ToList())
+            {
+                pawn.GetLord()?.Notify_PawnLost(pawn, PawnLostCondition.ExitedMap);
+                pawn.ownership?.UnclaimAll();
+                pawn.jobs?.StopAll();
+                pawn.DeSpawn();
+                Find.WorldPawns.PassToWorld(pawn, PawnDiscardDecideMode.KeepForever);
+            }
+        }
+
+        public override void Validate(Context c, string stage)
+        {
+            bool pass = c.Map.Size.x == 100 && c.Map.Size.z == 100 && c.Map.Biome.defName == "Desert"
+                && !c.Map.GetComponent<ABBandMap>().Banded && c.Map.mapPawns.AllPawnsSpawned.Count == 0
+                && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
+            c.Check("original surface colony unchanged " + stage, pass);
+            c.Event("fixture-validation", new { stage, supported = true, passed = pass, invariants = Contract.Invariants });
+        }
+    }
+
+    public override void Setup(Context c)
+    {
+        buttons.Patch(AccessTools.Method(typeof(Widgets), "ButtonText", new[] { typeof(Rect), typeof(string),
+            typeof(bool), typeof(bool), typeof(bool), typeof(TextAnchor?) }),
+            postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(Press)));
+        home = c.Map;
+        Prefs.MaxNumberOfPlayerSettlements = 5;
+        Prefs.GravshipCutscenes = false;
+        Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
+        construction = c.Parameter("LINK", "") != "";
+        target = c.Parameter("TO", "ground");
+        occupied = construction && target == "station" && c.Parameter("OCCUPIED", "") == "true";
+        environment = construction && !occupied && target == "station" && c.Parameter("ENV", "") == "true";
+        if (environment)
+        {
+            buttons.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseCell)),
+                postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(HoverCell)));
+            buttons.Patch(AccessTools.Method(typeof(GlobalControls), "TemperatureString"),
+                postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(ObserveTemperature)));
+            // Enable the optional ground climate patch so its orbital exclusion is exercised.
+            oldSky = ABMod.Settings.skyTempOffsets[0];
+            oldDeep = ABMod.Settings.deepTempOffsets[0];
+            ABMod.Settings.skyTempOffsets[0] = -7;
+            ABMod.Settings.deepTempOffsets[0] = -6;
+        }
+        ABMod.Settings.upperLevels = InitialAbove;
+        ABMod.Settings.lowerLevels = InitialBelow;
+        ABMod.Settings.allowMoreFloors = false;
+
+        IntVec3 center = home.Center;
+        foreach (var cell in CellRect.CenteredOn(center, 15).Cells)
+        {
+            foreach (var thing in cell.GetThingList(home).ToList())
+                if (thing.def.destroyable)
+                    thing.Destroy();
+            home.roofGrid.SetRoof(cell, null);
+            home.terrainGrid.SetTerrain(cell, TerrainDefOf.Sand);
+            home.fogGrid.Unfog(cell);
+        }
+        foreach (var cell in CellRect.CenteredOn(center, 6).Cells)
+        {
+            home.terrainGrid.SetFoundation(cell, TerrainDefOf.Substructure);
+            home.terrainGrid.SetTerrain(cell, TerrainDefOf.MetalTile);
+        }
+
+        Thing Spawn(string def, int x, int z)
+        {
+            var thing = GenSpawn.Spawn(c.Def<ThingDef>(def), center + new IntVec3(x, 0, z), home);
+            thing.SetFaction(Faction.OfPlayer);
+            return thing;
+        }
+
+        Spawn("GravAnchor", 10, 0);
+        engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
+        engineId = engine.thingIDNumber;
+        console = Spawn("PilotConsole", 0, 4).TryGetComp<CompPilotConsole>();
+        foreach (int x in new[] { -4, 4 })
+            Spawn("LargeChemfuelTank", x, 0).TryGetComp<CompRefuelable>().Refuel(750);
+        for (int x = -6; x <= 4; x += 2)
+            Spawn("LargeThruster", x, -6);
+        engine.ForceSubstructureDirty();
+        destination = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
+            .OrderBy(t => (Find.WorldGrid.GetTileCenter(t) - Find.WorldGrid.GetTileCenter(home.Tile)).sqrMagnitude)
+            .First(t => t != home.Tile && !Find.WorldObjects.AnyWorldObjectAt(t)
+                && t.Tile.hilliness == Hilliness.Flat && TileFinder.IsValidTileForNewSettlement(t, forGravship: true));
+    }
+
+    // Probe the confirmation boundary without committing any of these trips.
+    private void CheckExcluded(Context c, PlanetTile tile, string name)
+    {
+        bool called = false;
+        SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => called = true, () => { }, engine);
+        if (!called)
+        {
+            var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Last();
+            c.Check(name + " vanilla warning", warning.GetType() == typeof(Dialog_MessageBox));
+            warning.buttonBAction();
+            warning.Close();
+        }
+        c.Check(name + " no selector", !Find.WindowStack.Windows.Any(w => w.GetType().Name == "DestinationDialog")
+            && Choice(engine.launchInfo) == null);
+    }
+
+    private void Exclusions(Context c)
+    {
+        CheckExcluded(c, home.Tile, "existing map");
+        var stash = (MapParent)WorldObjectMaker.MakeWorldObject(c.Def<WorldObjectDef>("OrbitalItemStash"));
+        stash.Tile = EmptyOrbitTile();
+        Find.WorldObjects.Add(stash);
+        try
+        {
+            CheckExcluded(c, stash.Tile, "orbital item stash");
+        }
+        finally
+        {
+            Find.WorldObjects.Remove(stash);
+        }
+        foreach (var parent in new MapParent[]
+        {
+            (Camp)WorldObjectMaker.MakeWorldObject(WorldObjectDefOf.Camp),
+            SiteMaker.MakeSite(c.Def<SitePartDef>("ItemStash"), destination, Faction.OfAncients, threatPoints: 150)
+        })
+        {
+            parent.Tile = destination;
+            Find.WorldObjects.Add(parent);
+            try
+            {
+                CheckExcluded(c, destination, parent.def.defName);
+            }
+            finally
+            {
+                Find.WorldObjects.Remove(parent);
+            }
+        }
+    }
+
+    private PlanetTile EmptyOrbitTile()
+    {
+        var orbit = Find.WorldGrid.Orbit;
+        // The tile directly overhead arrives in one tick, during reload.
+        var launchTile = orbit.GetClosestTile_NewTemp(home.Tile);
+        return Enumerable.Range(0, orbit.TilesCount).Select(i => new PlanetTile(i, orbit))
+            .Where(t => (!SaveInFlight || t != launchTile) && !Find.WorldObjects.AnyWorldObjectAt(t))
+            .OrderBy(t => (Find.WorldGrid.GetTileCenter(t) - Find.WorldGrid.GetTileCenter(home.Tile)).sqrMagnitude)
+            .First();
+    }
+
+    private void PrepareTarget(Context c)
+    {
+        if (target == "ground")
+            return;
+        if (target == "station")
+        {
+            var slate = new RimWorld.QuestGen.Slate();
+            slate.Set("map", home);
+            slate.Set("points", 150f);
+            var quest = QuestUtility.GenerateQuestAndMakeAvailable(c.Def<QuestScriptDef>("OpportunitySite_AbandonedPlatform"), slate);
+            var site = quest.PartsListForReading.OfType<QuestPart_SpawnWorldObject>().Select(p => p.worldObject).OfType<Site>().Single();
+            c.Check("active platform quest", site.Spawned && quest.State == QuestState.Ongoing && !site.CanBeSettled);
+            questId = quest.id;
+            siteId = site.ID;
+            destination = site.Tile;
+            return;
+        }
+        destination = EmptyOrbitTile();
+        if (target == "open")
+            return;
+        string def = target switch
+        {
+            "basic" => "AsteroidBasic",
+            "asteroid" => "AsteroidMiningSite",
+            _ => throw new ArgumentException(target)
+        };
+        var asteroid = (SpaceMapParent)WorldObjectMaker.MakeWorldObject(c.Def<WorldObjectDef>(def));
+        asteroid.Tile = destination;
+        asteroid.Name = "Kestrel";
+        asteroid.preciousResource = c.Def<ThingDef>("MineableGold");
+        Find.WorldObjects.Add(asteroid);
+        siteId = asteroid.ID;
+    }
+
+    private void CheckFailure(Context c)
+    {
+        var expected = new InvalidOperationException();
+        SettlementProximityGoodwillUtility.CheckConfirmSettle(destination, () => throw expected, () => { }, engine);
+        var dialog = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single(w => w.GetType().Name == "DestinationDialog");
+        try
+        {
+            dialog.buttonAAction();
+            throw new Exception("Launch failure was swallowed");
+        }
+        catch (InvalidOperationException e) when (e == expected)
+        {
+            c.Check("failed launch cleared", Choice(engine.launchInfo) == null);
+        }
+        finally
+        {
+            dialog.Close();
+        }
+    }
+
+    public override bool AdvanceNative(Context c)
+    {
+        frame++;
+        if (frame == 1)
+        {
+            var pilot = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+                validatorPostGear: p => (!Layers || !StatDefOf.MiningYield.Worker.IsDisabledFor(p))
+                    && (!construction || (!p.WorkTypeIsDisabled(WorkTypeDefOf.Construction)
+                        && !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling) && p.DevelopmentalStage == DevelopmentalStage.Adult))));
+            if (target != "ground")
+            {
+                pilot.apparel.DestroyAll();
+                foreach (string def in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
+                    pilot.apparel.Wear((Apparel)ThingMaker.MakeThing(c.Def<ThingDef>(def)));
+            }
+            GenSpawn.Spawn(pilot, home.Center + IntVec3.South * 3, home);
+            pilot.drafter.Drafted = true;
+            pilotId = pilot.thingIDNumber;
+            engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
+            Exclusions(c);
+            CheckFailure(c);
+            PrepareTarget(c);
+            fuel = engine.TotalFuel;
+            if (!GravshipUtility.TryGetPathFuelCost(home.Tile, destination, out float cost, out int distance,
+                    10f, engine.FuelUseageFactor) || cost > fuel || distance * destination.LayerDef.rangeDistanceFactor > engine.MaxLaunchDistance)
+                throw new InvalidOperationException($"Unreachable fixture destination {destination}, distance {distance}, fuel {cost}/{fuel}");
+            c.Check("single deck ready", console.engine == engine && engine.CanLaunch(console).Accepted
+                && engine.ValidSubstructure.Contains(pilot.Position), new { fuel, engine.MaxLaunchDistance, reason = engine.CanLaunch(console).Reason });
+            console.StartChoosingDestination_NewTemp();
+        }
+        if (frame == 10 || frame == 70)
+        {
+            Find.WorldInterface.SelectedTile = destination;
+            Find.WorldCameraDriver.JumpTo(Find.WorldGrid.GetTileCenter(destination));
+        }
+        if (frame == 35 || frame == 90)
+        {
+            press = "Next".Translate();
+        }
+        if (frame == 43 || frame == 97)
+        {
+            if (Find.TilePicker.Active || Find.WindowStack.Windows.Count(w => w.GetType().Name == "DestinationDialog") != 1)
+                throw new InvalidOperationException("Expected a single floor prompt on frame " + frame);
+            press = SurfaceOnly ? "AB_SurfaceOnly".Translate() : "−";
+        }
+        if (frame == 52 || frame == 80)
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, frame == 52 ? "prompt.png" : "back.png"));
+        if (frame == 60)
+            press = "GoBack".Translate();
+        if (frame == 65)
+        {
+            c.Check("Back returns to picker without fuel or map", Find.TilePicker.Active && engine.TotalFuel == fuel
+                && Current.Game.FindMap(destination) == null && (Find.WorldObjects.MapParentAt(destination)?.ID ?? 0) == siteId
+                && engine.Spawned && Choice(engine.launchInfo) == null);
+        }
+        if (frame == 105)
+        {
+            c.ReleaseForNativeTransition();
+            press = "Confirm".Translate();
+        }
+        if (frame <= 105)
+            return false;
+
+        if (SaveInFlight)
+        {
+            if (Find.CurrentGravship?.Spawned != true)
+                return false;
+            Current.Game.CurrentMap = home;
+            c.AcquireNativeMap();
+            Configure(c);
+            return true;
+        }
+
+        var map = Current.Game.FindMap(destination);
+        if (map == null)
+            return false;
+        if (!landing)
+        {
+            var marker = map.listerThings.AllThings.OfType<GravshipLandingMarker>().Single();
+            var bands = map.GetComponent<ABBandMap>();
+            c.Check("native marker", marker.gravship.Engine == engine && (!bands.Banded ||
+                marker.GravshipCells.All(cell => bands.RectOfBand(bands.surfaceBand).Contains(marker.Position + cell))));
+            if (Layers)
+            {
+                CheckInset(c, map, bands.RectOfBand(bands.surfaceBand));
+                CheckLayers(c, map, bands, "generated");
+            }
+            press = "ConfirmLandGravship".Translate();
+            landing = true;
+            return false;
+        }
+        if (Current.Game.Gravship != null || !engine.Spawned)
+            return false;
+        if (target == "station" && work == null)
+        {
+            // Remove the combat challenge in this fixture. Let Site.Tick send the
+            // normal completion signal and the quest decide its own outcome.
+            if (GenHostility.AnyHostileActiveThreatTo(map, Faction.OfPlayer, out var threat, true, true))
+            {
+                if (++clearedThreats > 100)
+                    throw new InvalidOperationException("Could not clear platform threats");
+                if (threat.Thing is Pawn pawn)
+                    pawn.Kill(null);
+                else
+                    threat.Thing.Destroy();
+                return false;
+            }
+            if (Find.QuestManager.QuestsListForReading.Single(q => q.id == questId).State == QuestState.Ongoing)
+                return false;
+            c.Event("platform-cleared", new { clearedThreats });
+        }
+        if (construction)
+        {
+            work ??= Build(c, map).GetEnumerator();
+            if (work.MoveNext())
+                return false;
+        }
+        else if (Layers)
+            Mine(c, map, map.GetComponent<ABBandMap>());
+        c.Check("confirmed launch spent fuel", engine.TotalFuel < fuel);
+        Current.Game.CurrentMap = home;
+        c.AcquireNativeMap();
+        Configure(c);
+        return true;
+    }
+
+    // Optional LINK=Ladder or Stairs. Work on the generated surface with the
+    // suited pilot and stock steel. Use vanilla placement, work givers and jobs.
+    private bool construction;
+    private IEnumerator<bool> work;
+    private readonly List<(IntVec3 source, IntVec3 end, IntVec3 target, int id)> built = new();
+
+    private IEnumerable<bool> Build(Context c, Map map)
+    {
+        var bands = map.GetComponent<ABBandMap>();
+        var pilot = map.mapPawns.FreeColonistsSpawned.Single(p => p.thingIDNumber == pilotId);
+        Current.Game.CurrentMap = map;
+        pilot.drafter.Drafted = false;
+        pilot.jobs.StopAll();
+        pilot.skills.GetSkill(SkillDefOf.Construction).Level = 20;
+        pilot.skills.GetSkill(SkillDefOf.Mining).Level = 20;
+        foreach (string project in new[] { "AB2_Ladders", "AB2_Stairs", "HeavyBridges" })
+            Find.ResearchManager.FinishProject(c.Def<ResearchProjectDef>(project), doCompletionLetter: false);
+        foreach (int delta in new[] { 1, -1 })
+        {
+            if (occupied && delta > 0) continue;
+            var def = c.Def<ThingDef>("AB2_" + c.Parameter("LINK", "") + (delta > 0 ? "Up" : "Down"));
+            int band = bands.surfaceBand + delta;
+            IntVec3 Far(IntVec3 cell) => bands.Translate(cell, band);
+            bool Suitable(IntVec3 cell)
+            {
+                if (Far(cell).GetTerrain(map) != TerrainDefOf.Space || cell.GetEdifice(map) != null
+                    || cell.GetTerrain(map) != (Layers ? TerrainDefOf.Vacstone_Rough : TerrainDefOf.OrbitalPlatform))
+                    return false;
+                if (Layers && (Far(cell) + IntVec3.East).GetEdifice(map)?.def != ThingDefOf.Vacstone)
+                    return false;
+                return GenAdj.OccupiedRect(cell, Rot4.North, def.Size).Cells.All(x => Far(x).GetTerrain(map) == TerrainDefOf.Space)
+                    && (environment && delta == 1 ? Shell(cell, def) : CellRect.CenteredOn(cell, 2)).Cells.All(x =>
+                        x.GetEdifice(map) == null && x.GetTerrain(map) == cell.GetTerrain(map)
+                        && map.terrainGrid.FoundationAt(x) == null && !x.Fogged(map));
+            }
+            var origin = bands.RectOfBand(bands.surfaceBand).ContractedBy(5).Cells.First(Suitable);
+            var end = Far(origin);
+            var targetCell = end + IntVec3.East;
+            if (!Layers && delta == 1)
+                CheckSupport(c, map, bands, origin, pilot);
+            var roof = origin.GetRoof(map);
+            var start = origin + IntVec3.West;
+            pilot.Position = start;
+            pilot.Notify_Teleported();
+            var steel = ThingMaker.MakeThing(ThingDefOf.Steel);
+            steel.stackCount = 75;
+            GenSpawn.Spawn(steel, start + IntVec3.West, map);
+            steel.SetForbidden(false);
+            if (!Layers && def.costStuffCount == 75)
+            {
+                var extra = ThingMaker.MakeThing(ThingDefOf.Steel);
+                extra.stackCount = 14;
+                GenSpawn.Spawn(extra, start + IntVec3.South, map);
+                extra.SetForbidden(false);
+            }
+            c.Check("suited builder " + delta, pilot.GetStatValue(StatDefOf.VacuumResistance) >= 1);
+            if (occupied)
+            {
+                foreach (var wait in RemoveOccupied(c, map, pilot, def, origin, start)) yield return wait;
+                yield break;
+            }
+            c.Event("site", new { delta, origin = origin.ToString(), end = end.ToString(), pilot.Drafted, tick = c.Tick,
+                suit = pilot.GetStatValue(StatDefOf.VacuumResistance), fog = end.Fogged(map) });
+            foreach (var wait in Construct(c, map, pilot, def, origin))
+                yield return wait;
+            c.Check("finished from surface " + delta, bands.BandOf(pilot.Position) == bands.surfaceBand);
+            var source = (Building_ABStairs2)origin.GetEdifice(map);
+            var far = source.Counterparts.Single();
+            c.Check("walkable first landing " + delta, far.Position == end && far.Faction == Faction.OfPlayer && origin.GetRoof(map) == roof
+                && far.OccupiedRect().Cells.All(x => x.Walkable(map) && !x.Fogged(map))
+                && GenAdj.CellsAdjacentCardinal(far).All(x => x.GetTerrain(map) != ABDefOf.AB_OrbitalLanding));
+            ABBandView.SetBand(map, band, false);
+            float minZoom = Find.CameraDriver.config.sizeRange.min;
+            Find.CameraDriver.config.sizeRange.min = 3;
+            Find.CameraDriver.SetRootPosAndSize(end.ToVector3Shifted(), 4f);
+            if (Layers)
+            {
+                var wall = targetCell.GetEdifice(map);
+                c.Check("intact asteroid " + delta, wall?.def == ThingDefOf.Vacstone && !targetCell.Fogged(map));
+                map.designationManager.AddDesignation(new Designation(targetCell, DesignationDefOf.Mine));
+                var job = MineAIUtility.JobOnThing(pilot, wall, true);
+                c.Check("ordered mine " + delta, job?.def == JobDefOf.Mine && pilot.jobs.TryTakeOrderedJob(job));
+                for (int i = 0; !wall.Destroyed && i < 1500; i++)
+                {
+                    if (i % 100 == 0) LogWork(c, pilot, targetCell);
+                    yield return false;
+                }
+                c.Check("mined from landing " + delta, wall.Destroyed && bands.BandOf(pilot.Position) == band);
+            }
+            else
+            {
+                foreach (var wait in Construct(c, map, pilot, c.Def<TerrainDef>("HeavyBridge"), targetCell))
+                    yield return wait;
+            }
+            c.Check("worked on destination " + delta, bands.BandOf(pilot.Position) == band);
+            built.Add((origin, end, targetCell, source.thingIDNumber));
+            for (int i = 0; i < 12; i++) yield return false;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, $"landing{delta}.png"));
+            yield return false;
+            Find.CameraDriver.config.sizeRange.min = minZoom;
+            c.Check("return order " + delta, pilot.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, start)));
+            for (int i = 0; i < 600 && pilot.Position != start; i++) yield return false;
+            c.Check("walked back " + delta, pilot.Position == start);
+            ABBandView.SetBand(map, bands.surfaceBand, false);
+        }
+        if (environment)
+            foreach (var wait in EnvironmentTest(c, map, bands, pilot)) yield return wait;
+    }
+
+    // ENV=true on a station LINK run. After paid construction of each link
+    // and its first bridge, place the shell and equipment directly. Let the
+    // game tick power, heat, pressure and exposure throughout.
+    private bool environment;
+    private float oldSky, oldDeep;
+
+    // Supply the cursor cell and observe the final label during the game's own repaint.
+    private static IntVec3? hover;
+    private static string readout;
+
+    private static void HoverCell(ref IntVec3 __result)
+    {
+        if (hover.HasValue) __result = hover.Value;
+    }
+
+    [HarmonyPriority(Priority.Last)]
+    private static void ObserveTemperature(string __result)
+    {
+        if (hover.HasValue && Event.current.type == EventType.Repaint && UI.MouseCell() == hover.Value)
+            readout = __result;
+    }
+
+    private IEnumerable<bool> CheckReadout(Context c, Map map, IntVec3 cell, string name, string expected)
+    {
+        hover = cell;
+        readout = null;
+        try
+        {
+            for (int i = 0; i < 5 && readout == null; i++) yield return false;
+            c.Check("temperature widget " + name, readout == expected && Find.CurrentMap == map
+                && Find.CameraDriver.CurrentViewRect.Contains(cell),
+                new { cell = cell.ToString(), expected, readout, level = ABBandView.CurrentLevel(map) });
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, name + ".png"));
+            yield return false;
+        }
+        finally { hover = null; }
+    }
+
+    private static CellRect Shell(IntVec3 center, ThingDef link) =>
+        GenAdj.OccupiedRect(center, Rot4.North, link.Size).ExpandedBy(2);
+
+    // The portal is a doorway room. Sample the habitable space beside it.
+    private static IntVec3 Interior(IntVec3 center) => center + IntVec3.East;
+    private IntVec3[] Centers => new[] { built[0].source, built[0].end, built[1].end };
+
+    private static Thing Install(Map map, ThingDef def, IntVec3 pos)
+    {
+        var stuff = def.MadeFromStuff ? ThingDefOf.Steel : null;
+        var report = GenConstruct.CanPlaceBlueprintAt(def, pos, Rot4.North, map, stuffDef: stuff);
+        if (!report.Accepted) throw new InvalidOperationException($"{def} at {pos}: {report.Reason}");
+        var thing = ThingMaker.MakeThing(def, stuff);
+        thing.SetFactionDirect(Faction.OfPlayer);
+        return GenSpawn.Spawn(thing, pos, map);
+    }
+
+    private void CheckRooms(Context c, Map map, string stage)
+    {
+        foreach (var center in Centers)
+        {
+            var room = Interior(center).GetRoom(map);
+            var link = center.GetEdifice(map);
+            int area = Shell(center, link.def).ContractedBy(1).Area - link.OccupiedRect().Area;
+            c.Check(stage + " sealed " + center, room.CellCount == area && !room.ExposedToSpace
+                && room.Vacuum < .05f && room.Temperature > 10 && center.Roofed(map)
+                && GenTemperature.GetTemperatureForCell(Interior(center), map) == room.Temperature,
+                new { room.CellCount, room.Vacuum, room.Temperature, room.ExposedToSpace });
+        }
+    }
+
+    private IEnumerable<bool> EnvironmentTest(Context c, Map map, ABBandMap bands, Pawn pilot)
+    {
+        pilot.drafter.Drafted = true;
+        c.Check("ground climate patch active", ABPatchLifecycle.Applied);
+        var bridge = c.Def<TerrainDef>("HeavyBridge");
+        var wall = ThingDefOf.Wall;
+        var centers = Centers;
+        var surface = centers[0];
+        var upper = centers[1];
+        pilot.Position = Interior(surface);
+        pilot.Notify_Teleported();
+        var lower = centers[2];
+        var power = new List<CompPowerTrader>();
+        foreach (var center in centers)
+        {
+            var outside = bands.RectOfBand(bands.BandOf(center)).ContractedBy(10).Cells
+                .First(x => x.GetTerrain(map) == TerrainDefOf.Space && x.GetRoom(map)?.UsesOutdoorTemperature == true);
+            float actual = GenTemperature.GetTemperatureForCell(outside, map);
+            c.Check("orbital outdoor temperature " + outside, actual == outside.GetRoom(map).Temperature
+                && outside.GetVacuum(map) == 1, new { actual, outside.GetRoom(map).Temperature, map.mapTemperature.OutdoorTemp });
+            var shell = Shell(center, center.GetEdifice(map).def);
+            foreach (var cell in shell.Cells.OrderBy(x => x.DistanceToSquared(center)))
+            {
+                if (cell.GetTerrain(map) != TerrainDefOf.Space) continue;
+                var report = GenConstruct.CanPlaceBlueprintAt(bridge, cell, Rot4.North, map);
+                if (!report.Accepted) throw new InvalidOperationException($"Bridge at {cell}: {report.Reason}");
+                map.terrainGrid.SetFoundation(cell, bridge);
+            }
+            foreach (var cell in shell.EdgeCells) Install(map, wall, cell);
+            c.Check("unroofed vacuum " + center, Interior(center).GetVacuum(map) == 1);
+            foreach (var cell in shell.Cells)
+                map.roofGrid.SetRoof(cell, RoofDefOf.RoofConstructed);
+            c.Check("supported " + center, shell.Cells.All(x => RoofCollapseUtility.WithinRangeOfRoofHolder(x, map)
+                && RoofUtility.FirstBlockingThing(x, map) == null));
+            Install(map, c.Def<ThingDef>("VanometricPowerCell"), center + IntVec3.West + IntVec3.South);
+            var mount = new IntVec3(center.x - 1, 0, shell.maxZ - 1);
+            power.Add(Install(map, c.Def<ThingDef>("OxygenPump"), mount).TryGetComp<CompPowerTrader>());
+            foreach (var offset in new[] { IntVec3.North + IntVec3.East, IntVec3.South + IntVec3.East, IntVec3.South })
+                power.Add(Install(map, c.Def<ThingDef>("Heater"), center + offset).TryGetComp<CompPowerTrader>());
+        }
+        void Sample(string stage) => c.Event("habitat", new { stage, tick = c.Tick, power = power.Select(x => x.PowerOn).ToArray(),
+            rooms = centers.Select(Interior).Select(x => new { cell = x.ToString(), x.GetRoom(map).CellCount, x.GetRoom(map).Temperature,
+                x.GetRoom(map).Vacuum, x.GetRoom(map).ExposedToSpace }).ToArray() });
+        IEnumerable<bool> Capture(string name, IntVec3 cell)
+        {
+            int band = bands.BandOf(cell);
+            ABBandView.SetBand(map, band, false);
+            Find.CameraDriver.SetRootPosAndSize(cell.ToVector3Shifted(), 10f);
+            for (int i = 0; i < 10; i++) yield return false;
+            c.Check("viewport " + name, ABBandView.CurrentBand(map) == band && Find.CameraDriver.CurrentViewRect.Contains(cell));
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, name + ".png"));
+            yield return false;
+        }
+        Sample("sealed");
+        c.Check("three separate evacuated rooms", centers.Select(Interior).Select(x => x.GetRoom(map)).Distinct().Count() == 3
+            && centers.Select(Interior).All(x => !x.GetRoom(map).ExposedToSpace && x.GetVacuum(map) == 1));
+        Find.PlaySettings.showVacuumOverlay = true;
+        foreach (var wait in Capture("evacuated", upper)) yield return wait;
+        for (int i = 0; i < 1500; i++)
+        {
+            if (i % 250 == 0) Sample("warming");
+            yield return false;
+        }
+        Sample("powered");
+        c.Check("vanilla power", power.All(x => x.PowerOn));
+        CheckRooms(c, map, "powered");
+        foreach (var center in centers)
+        {
+            foreach (var wait in Capture("sealed" + bands.LevelOf(center), center)) yield return wait;
+            int level = bands.LevelOf(center);
+            if (level == 0) continue;
+            var inside = Interior(center);
+            string indoor = "Indoors".Translate() + " " + inside.GetRoom(map).Temperature.ToStringTemperature("F0");
+            foreach (var wait in CheckReadout(c, map, inside, "indoor" + level, indoor)) yield return wait;
+
+            var edge = new IntVec3(0, 0, center.z);
+            Find.CameraDriver.SetRootPosAndSize(edge.ToVector3Shifted(), 15f);
+            c.Check("outdoor map edge " + level, ABBandView.CurrentLevel(map) == level
+                && edge.GetRoom(map)?.UsesOutdoorTemperature == true
+                && !(edge + IntVec3.West).InBounds(map) && map.mapTemperature.OutdoorTemp == -75f);
+            string outdoor = "Outdoors".Translate().CapitalizeFirst() + " " + (-75f).ToStringTemperature("F0");
+            foreach (var wait in CheckReadout(c, map, edge, "edge" + level, outdoor)) yield return wait;
+            foreach (var wait in CheckReadout(c, map, edge + IntVec3.West, "beyond" + level, outdoor)) yield return wait;
+        }
+        Find.PlaySettings.showVacuumOverlay = false;
+        Find.PlaySettings.showRoofOverlay = true;
+        foreach (var wait in Capture("roof", upper)) yield return wait;
+        Find.PlaySettings.showRoofOverlay = false;
+        foreach (var wait in Walk(c, pilot, Interior(upper))) yield return wait;
+        CheckRooms(c, map, "crossed");
+        foreach (var wait in Walk(c, pilot, Interior(surface))) yield return wait;
+        var observer = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            forceGenerateNewPawn: true, canGeneratePawnRelations: false,
+            validatorPostGear: p => p.DevelopmentalStage == DevelopmentalStage.Adult));
+        observer.apparel.DestroyAll();
+        GenSpawn.Spawn(observer, Interior(upper), map);
+        observer.drafter.Drafted = true;
+        float Exposure() => observer.health.hediffSet.GetFirstHediffOfDef(HediffDefOf.VacuumExposure)?.Severity ?? 0;
+        for (int i = 0; i < 100; i++) yield return false;
+        c.Check("unsuited in air", Exposure() == 0 && observer.GetStatValue(StatDefOf.VacuumResistance) < 1);
+        var breach = upper + IntVec3.East * 2;
+        breach.GetEdifice(map).Destroy();
+        c.Check("hull opening exposes only upper room", Interior(upper).GetVacuum(map) == 1
+            && Interior(lower).GetVacuum(map) == 0 && Interior(surface).GetVacuum(map) == 0);
+        map.roofGrid.SetRoof(Interior(lower), null);
+        for (int i = 0; i < 300; i++) yield return false;
+        Sample("breached");
+        c.Check("unsuited exposure", Exposure() > 0, new { severity = Exposure() });
+        Find.PlaySettings.showVacuumOverlay = true;
+        foreach (var wait in Capture("breach", upper)) yield return wait;
+        Find.PlaySettings.showVacuumOverlay = false;
+        c.Check("breaches isolated", Interior(upper).GetVacuum(map) == 1
+            && Interior(lower).GetVacuum(map) == 1 && Interior(surface).GetVacuum(map) == 0);
+        Install(map, wall, breach);
+        map.roofGrid.SetRoof(Interior(lower), RoofDefOf.RoofConstructed);
+        for (int i = 0; i < 1500; i++) yield return false;
+        Sample("repaired");
+        c.Check("recovered in air", observer.Spawned && !observer.Dead && Exposure() == 0);
+        foreach (var wait in Capture("repaired", upper)) yield return wait;
+
+        CheckRooms(c, map, "repaired");
+        var gap = Interior(lower);
+        map.terrainGrid.RemoveFoundation(gap, false);
+        yield return false;
+        c.Check("missing floor exposes roofed cabin", gap.GetTerrain(map) == TerrainDefOf.Space
+            && gap.Roofed(map) && (gap + IntVec3.North).GetVacuum(map) == 1 && Interior(surface).GetVacuum(map) == 0);
+        map.terrainGrid.SetFoundation(gap, bridge);
+        for (int i = 0; i < 900 && gap.GetVacuum(map) > 0; i++) yield return false;
+        ABBandView.SetBand(map, bands.surfaceBand, false);
+    }
+
+    // OCCUPIED=true with a station LINK. Start with a fixture link on the
+    // lower level, beyond vanilla's recovery radius from the station.
+    private bool occupied;
+    private IntVec3 stranded;
+
+    private IEnumerable<bool> RemoveOccupied(Context c, Map map, Pawn pilot, ThingDef def, IntVec3 origin, IntVec3 start)
+    {
+        Building_ABStairs2 SpawnLink()
+        {
+            var link = ThingMaker.MakeThing(def, ThingDefOf.Steel);
+            link.SetFaction(Faction.OfPlayer);
+            return (Building_ABStairs2)GenSpawn.Spawn(link, origin, map, Rot4.North);
+        }
+
+        var source = SpawnLink();
+        var far = source.Counterparts.Single();
+        var footprint = far.OccupiedRect();
+        stranded = footprint.Cells.Last();
+        c.Check("isolated footprint", !GenRadial.RadialPattern.Any(d =>
+            !footprint.Contains(stranded + d) && (stranded + d).WalkableBy(map, pilot)));
+        pilot.drafter.Drafted = true;
+        foreach (var wait in Walk(c, pilot, stranded)) yield return wait;
+
+        var builder = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            validatorPostGear: p => !p.WorkTypeIsDisabled(WorkTypeDefOf.Construction)
+                && !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling) && p.DevelopmentalStage == DevelopmentalStage.Adult));
+        builder.apparel.DestroyAll();
+        foreach (string item in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
+            builder.apparel.Wear((Apparel)ThingMaker.MakeThing(c.Def<ThingDef>(item)));
+        GenSpawn.Spawn(builder, start, map);
+        builder.skills.GetSkill(SkillDefOf.Construction).Level = 20;
+        c.Check("suited rescuer", builder.GetStatValue(StatDefOf.VacuumResistance) >= 1);
+
+        void CheckRemoval(string label)
+        {
+            c.Check(label, source.Destroyed && far.Destroyed && origin.GetTerrain(map) == TerrainDefOf.OrbitalPlatform
+                && footprint.Cells.All(x => x.GetEdifice(map) == null && x.GetTerrain(map) ==
+                    (x == stranded ? ABDefOf.AB_OrbitalLanding : TerrainDefOf.Space)));
+            CheckOccupant(c, map, label);
+        }
+
+        map.designationManager.AddDesignation(new Designation(source, DesignationDefOf.Deconstruct));
+        var giver = (WorkGiver_Scanner)c.Def<WorkGiverDef>("Deconstruct").Worker;
+        c.Check("ordered source deconstruction", giver.HasJobOnThing(builder, source, true)
+            && builder.jobs.TryTakeOrderedJob(giver.JobOnThing(builder, source, true)));
+        for (int i = 0; i < 2000 && !source.Destroyed; i++) yield return false;
+        CheckRemoval("source deconstruction");
+        foreach (var wait in Construct(c, map, builder, def, origin)) yield return wait;
+        source = (Building_ABStairs2)origin.GetEdifice(map);
+        far = source.Counterparts.Single();
+        foreach (var wait in Walk(c, pilot, start)) yield return wait;
+        c.Check("replacement owns full landing", footprint.Cells.All(x => x.GetTerrain(map) == ABDefOf.AB_OrbitalLanding));
+        foreach (var wait in Walk(c, pilot, stranded)) yield return wait;
+
+        far.Destroy(DestroyMode.Deconstruct);
+        CheckRemoval("far deconstruction");
+        source = SpawnLink();
+        far = source.Counterparts.Single();
+        source.Destroy();
+        CheckRemoval("forced source removal");
+
+        // Give the pilot a separate supported exit and let ordinary movement
+        // vacate the tile. Only the temporary surface should disappear.
+        var exit = stranded + IntVec3.East;
+        var bridge = c.Def<TerrainDef>("HeavyBridge");
+        map.terrainGrid.SetTerrain(exit, bridge);
+        foreach (var wait in Walk(c, pilot, exit)) yield return wait;
+        for (int i = 0; i < 10 && stranded.GetTerrain(map) != TerrainDefOf.Space; i++) yield return false;
+        c.Check("vacated by walking", stranded.GetTerrain(map) == TerrainDefOf.Space && exit.GetTerrain(map) == bridge);
+        source = SpawnLink();
+        foreach (var wait in Walk(c, pilot, stranded)) yield return wait;
+        map.terrainGrid.RemoveFoundation(exit, doLeavings: false);
+        far = source.Counterparts.Single();
+        far.Destroy();
+        CheckRemoval("forced far removal");
+        for (int i = 0; i < 30; i++) yield return false;
+    }
+
+    private static IEnumerable<bool> Walk(Context c, Pawn pilot, IntVec3 cell)
+    {
+        c.Check("goto " + cell, pilot.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, cell)));
+        for (int i = 0; i < 600 && pilot.Position != cell; i++) yield return false;
+        if (pilot.Position != cell) throw new InvalidOperationException("Pilot did not reach " + cell);
+    }
+
+    private void CheckOccupant(Context c, Map map, string stage)
+    {
+        var pilot = map.mapPawns.FreeColonistsSpawned.Single(p => p.thingIDNumber == pilotId);
+        if (pilot.Position != stranded || !stranded.WalkableBy(map, pilot))
+            throw new InvalidOperationException("Unsafe landing at " + stage);
+        c.Check(stage + " original pilot safe", !pilot.Dead && stranded.GetTerrain(map) == ABDefOf.AB_OrbitalLanding
+            && pilot.pather.TryRecoverFromUnwalkablePosition() && pilot.Position == stranded);
+    }
+
+    private static void LogWork(Context c, Pawn p, IntVec3 cell) =>
+        c.Event("work", new { tick = c.Tick, job = p.CurJob?.ToString(), at = p.Position.ToString(),
+            things = cell.GetThingList(p.Map).Select(t => t.ToString()).ToArray(),
+            progress = cell.GetThingList(p.Map).OfType<Frame>().FirstOrDefault()?.workDone });
+
+    private static IEnumerable<bool> Construct(Context c, Map map, Pawn pilot, BuildableDef def, IntVec3 cell)
+    {
+        var stuff = def is ThingDef ? ThingDefOf.Steel : null;
+        var report = GenConstruct.CanPlaceBlueprintAt(def, cell, Rot4.North, map, stuffDef: stuff);
+        c.Check("place " + def.defName, report.Accepted, new { report.Reason });
+        if (!report.Accepted) throw new InvalidOperationException(report.Reason);
+        GenConstruct.PlaceBlueprintForBuild(def, cell, map, Rot4.North, Faction.OfPlayer, stuff);
+        bool supplied = false;
+        for (int i = 0; i < 3000; i++)
+        {
+            if (cell.GetEdifice(map)?.def == def || cell.GetTerrain(map) == def)
+            {
+                c.Check("paid for " + def.defName, supplied);
+                yield break;
+            }
+            if (cell.GetThingList(map).OfType<Frame>().FirstOrDefault(f => f.def.entityDefToBuild == def) is Frame frame
+                && frame.IsCompleted() && frame.resourceContainer.TotalStackCountOfDef(ThingDefOf.Steel)
+                    == (def is ThingDef link ? link.costStuffCount : 14))
+                supplied = true;
+            if (i % 100 == 0) LogWork(c, pilot, cell);
+            if (pilot.CurJob?.playerForced != true && i % 5 == 0)
+            {
+                var plan = cell.GetThingList(map).FirstOrDefault(t => t.def.entityDefToBuild == def);
+                if (plan != null && pilot.CurJob?.targetA.Thing != plan && pilot.CurJob?.targetB.Thing != plan)
+                {
+                    string name = plan is Blueprint ? "ConstructDeliverResourcesToBlueprints"
+                        : ((Frame)plan).IsCompleted() ? "ConstructFinishFrames" : "ConstructDeliverResourcesToFrames";
+                    var giver = (WorkGiver_Scanner)c.Def<WorkGiverDef>(name).Worker;
+                    var job = giver.JobOnThing(pilot, plan, true);
+                    if (job != null)
+                    {
+                        job.workGiverDef = giver.def;
+                        c.Check("ordered " + name, pilot.jobs.TryTakeOrderedJob(job));
+                    }
+                }
+            }
+            yield return false;
+        }
+        throw new InvalidOperationException("Timed out building " + def);
+    }
+
+    private void CheckBuild(Context c, Map map, string stage)
+    {
+        if (environment) CheckRooms(c, map, stage);
+        c.Check(stage + " both directions", built.Count == 2);
+        foreach (var site in built)
+        {
+            c.Check(stage + " connected " + site.id, site.source.GetEdifice(map) is Building_ABStairs2 link
+                && link.thingIDNumber == site.id && link.Counterparts.Single().Position == site.end
+                && site.end.Walkable(map) && site.target.GetEdifice(map) == null
+                && site.target.GetTerrain(map) == (Layers ? TerrainDefOf.Vacstone_RoughHewn : c.Def<TerrainDef>("HeavyBridge")));
+            if (!environment && stage == "reload")
+            {
+                var source = (Building_ABStairs2)site.source.GetEdifice(map);
+                var footprint = source.Counterparts.Single().OccupiedRect();
+                var terrain = site.target.GetTerrain(map);
+                source.Destroy();
+                c.Check("removed only landing " + site.id,
+                    footprint.Cells.All(x => x.GetTerrain(map) == TerrainDefOf.Space && x.GetEdifice(map) == null)
+                    && site.target.GetTerrain(map) == terrain);
+            }
+        }
+    }
+
+    private static void CheckSupport(Context c, Map map, ABBandMap bands, IntVec3 origin, Pawn pilot)
+    {
+        var grid = map.terrainGrid;
+        var original = grid.TerrainAt(origin);
+        var stairs = c.Def<ThingDef>("AB2_StairsUp");
+        var edge = GenAdj.OccupiedRect(origin, Rot4.North, stairs.Size).Cells.Single(x => x != origin);
+        grid.SetTerrain(edge, TerrainDefOf.Space);
+        c.Check("unsupported second stair cell", !Allowed(stairs));
+        grid.SetTerrain(edge, original);
+        var up = c.Def<ThingDef>("AB2_LadderUp");
+        var down = c.Def<ThingDef>("AB2_LadderDown");
+        bool Allowed(ThingDef def, bool throughFog = true) =>
+            ABLinkLanding.Check(map, def, origin, Rot4.North, throughFog, null, Faction.OfPlayer).Ok;
+        foreach (var terrain in new[] { TerrainDefOf.Vacstone_Rough, TerrainDefOf.Vacstone_RoughHewn,
+            TerrainDefOf.Vacstone_Rough.smoothedTerrain, TerrainDefOf.OrbitalPlatform, TerrainDefOf.MechanoidPlatform })
+        {
+            grid.SetTerrain(origin, terrain);
+            c.Check("supported " + terrain, Allowed(up) && Allowed(down));
+            grid.SetTerrain(origin, TerrainDefOf.MetalTile);
+            c.Check("floored " + terrain, Allowed(up) && Allowed(down));
+        }
+        grid.SetTerrain(origin, TerrainDefOf.Space);
+        c.Check("no bare space", !Allowed(up) && !Allowed(down));
+        foreach (var foundation in new[] { TerrainDefOf.Substructure, c.Def<TerrainDef>("Bridge"), c.Def<TerrainDef>("HeavyBridge") })
+        {
+            grid.SetFoundation(origin, foundation);
+            bool heavy = foundation.defName == "HeavyBridge";
+            c.Check("foundation " + foundation, Allowed(up) == heavy && Allowed(down) == heavy);
+            grid.RemoveFoundation(origin, false);
+        }
+        grid.SetTerrain(origin, original);
+        var far = bands.Translate(origin, bands.surfaceBand + 1);
+        var elevator = c.Def<ThingDef>("AB2_Elevator");
+        c.Check("clear shaft", Allowed(elevator));
+        var obstruction = GenSpawn.Spawn(ThingDefOf.Vacstone, far, map);
+        map.fogGrid.Refog(CellRect.SingleCell(far));
+        c.Check("hidden obstruction", Allowed(up, false) && !Allowed(up) && !Allowed(elevator) && far.Fogged(map));
+        // Force a stocked frame through the completion check while the wall is hidden.
+        var frame = (Frame)ThingMaker.MakeThing(up.frameDef, ThingDefOf.Steel);
+        frame.SetFactionDirect(Faction.OfPlayer);
+        GenSpawn.Spawn(frame, origin, map, Rot4.North);
+        var supplies = ThingMaker.MakeThing(ThingDefOf.Steel);
+        supplies.stackCount = up.costStuffCount;
+        frame.resourceContainer.TryAdd(supplies);
+        frame.workDone = frame.WorkToBuild;
+        frame.CompleteConstruction(pilot);
+        c.Check("hidden rock pauses stocked frame", frame.Spawned && frame.IsForbidden(Faction.OfPlayer)
+            && frame.IsCompleted() && !far.Fogged(map) && obstruction.Spawned && far.GetEdifice(map) == obstruction);
+        frame.Destroy(DestroyMode.Vanish);
+        c.Check("visible obstruction", !Allowed(up, false) && obstruction.Spawned);
+        obstruction.Destroy();
+        grid.SetTerrain(far, TerrainDefOf.Space);
+        var column = c.Def<ThingDef>("AB_ColumnPower");
+        c.Check("column on platform only", GenConstruct.CanPlaceBlueprintAt(column, origin, Rot4.North, map).Accepted
+            && !GenConstruct.CanPlaceBlueprintAt(column, far, Rot4.North, map).Accepted);
+    }
+
+
+    private static void CheckInset(Context c, Map map, CellRect surface)
+    {
+        var validate = AccessTools.Method(typeof(Designator_MoveGravship), "IsValidCell");
+        AcceptanceReport At(int z) => (AcceptanceReport)validate.Invoke(null, new object[] { new IntVec3(25, 0, z), map });
+        foreach (int edge in new[] { surface.minZ, surface.maxZ })
+        {
+            var report = At(edge);
+            c.Check("manual landing inset " + edge, !report.Accepted && report.Reason == At(0).Reason
+                && At(edge == surface.minZ ? edge + 1 : edge - 1).Accepted, new { edge, report.Reason });
+        }
+    }
+
+    private void CheckLayers(Context c, Map map, ABBandMap bands, string stage)
+    {
+        TerrainDef rock = ThingDefOf.Vacstone.building.naturalTerrain;
+        TerrainDef Expected(IntVec3 cell) => mined.Contains(cell) ? ThingDefOf.Vacstone.building.leaveTerrain : rock;
+        var surface = bands.RectOfBand(bands.surfaceBand);
+        foreach (int direction in new[] { -1, 1 })
+        {
+            int previous = surface.Cells.Count(x => map.terrainGrid.BaseTerrainAt(x) == rock);
+            for (int band = bands.surfaceBand + direction; bands.BandExists(band); band += direction)
+            {
+                int count = 0;
+                int invalid = 0;
+                foreach (var cell in bands.RectOfBand(band))
+                {
+                    var things = cell.GetThingList(map);
+                    if (cell.GetTerrain(map) == TerrainDefOf.Space)
+                    {
+                        if (things.Count != 0 || cell.Roofed(map))
+                            invalid++;
+                        continue;
+                    }
+                    count++;
+                    var nearer = bands.Translate(cell, band - direction);
+                    bool intact = things.Count == 1 && things[0] is Mineable && things[0].def == ThingDefOf.Vacstone;
+                    if (cell.GetTerrain(map) != Expected(cell) || cell.Roofed(map)
+                        || map.terrainGrid.BaseTerrainAt(nearer) != Expected(nearer)
+                        || (mined.Contains(cell) ? cell.GetEdifice(map) != null : !intact))
+                        invalid++;
+                }
+                int level = band - bands.surfaceBand;
+                c.Check(stage + " asteroid level " + level, invalid == 0 && count < previous && count > 0
+                    && (stage == "generated" || counts[level] == count), new { previous, level, count, invalid });
+                counts[level] = count;
+                previous = count;
+            }
+        }
+    }
+
+    // Exercise the vanilla mining hits and final yield without requiring
+    // stairs, pathing or a mining schedule on an otherwise sealed floor.
+    private void Mine(Context c, Map map, ABBandMap bands)
+    {
+        var pilot = map.mapPawns.AllPawnsSpawned.Single(p => p.thingIDNumber == pilotId);
+        var driver = new JobDriver_Mine { pawn = pilot };
+        var hit = AccessTools.Method(typeof(JobDriver_Mine), "DoDamage");
+        var toil = new Verse.AI.Toil { actor = pilot };
+        foreach (int level in new[] { -1, 1 })
+        {
+            var cell = bands.RectOfBand(bands.BandForLevel(level)).Cells.First(x => x.GetEdifice(map) is Mineable
+                && GenAdj.CardinalDirections.All(d => (x + d).GetEdifice(map) is Mineable));
+            var wall = cell.GetEdifice(map);
+            for (int i = 0; i < 100 && wall.Spawned; i++)
+                hit.Invoke(driver, new object[] { wall, toil, pilot, cell });
+            c.Check("mined " + level, wall.Destroyed && cell.GetEdifice(map) == null, new { level, cell = cell.ToString() });
+            mined.Add(cell);
+        }
+    }
+
+    private static object Choice(LaunchInfo launch)
+    {
+        var type = AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors");
+        var choices = AccessTools.Field(type, "Choices").GetValue(null);
+        object[] args = { launch, null };
+        AccessTools.Method(choices.GetType(), "TryGetValue").Invoke(choices, args);
+        return args[1];
+    }
+
+    private void Verify(Context c, string stage)
+    {
+        var map = Current.Game.FindMap(destination);
+        if (SaveInFlight)
+        {
+            var ship = Find.CurrentGravship;
+            c.Check(stage + " in transit", ship.Spawned && ship.destinationTile == destination && map == null
+                && ship.Engine.thingIDNumber == engineId && ship.Pawns.Any(p => p.thingIDNumber == pilotId));
+            var choice = Choice(ship.Engine.launchInfo);
+            c.Check(stage + " trip selection", choice != null
+                && Traverse.Create(choice).Field("tile").GetValue<PlanetTile>() == destination
+                && Traverse.Create(choice).Field("parentId").GetValue<int>() == (siteId == 0 ? -1 : siteId)
+                && Traverse.Create(choice).Field("above").GetValue<int>() == 0
+                && Traverse.Create(choice).Field("below").GetValue<int>() == 1);
+            return;
+        }
+        var landed = map.listerThings.AllThings.OfType<Building_GravEngine>().Single();
+        c.Check(stage + " choice consumed", Choice(landed.launchInfo) == null);
+        var bands = map.GetComponent<ABBandMap>();
+        c.Check(stage + " selected layout, original settings",
+            (SurfaceOnly ? !bands.Banded : bands.bandCount == InitialAbove + InitialBelow && bands.surfaceBand == InitialBelow)
+            && ABMod.Settings.upperLevels == InitialAbove && ABMod.Settings.lowerLevels == InitialBelow);
+        if (target == "station")
+        {
+            var quest = Find.QuestManager.QuestsListForReading.Single(q => q.id == questId);
+            c.Check(stage + " platform retained", map.Parent is Site site && site.ID == siteId
+                && quest.State == QuestState.EndedSuccess && site.CanBeSettled && site.Faction != Faction.OfPlayer
+                && map.IsPlayerHome && map.generatorDef == MapGeneratorDefOf.Space
+                && map.Size.x >= 200 && map.AllCells.Any(x => x.GetTerrain(map) == TerrainDefOf.OrbitalPlatform),
+                new { state = quest.State.ToString(), parent = map.Parent.def.defName, map.IsPlayerHome });
+        }
+        else
+            c.Check(stage + " vanilla settlement", map.Parent is Settlement && map.IsPlayerHome);
+        if (target is "asteroid" or "basic")
+            c.Check(stage + " asteroid resources", map.Size.x == 250
+                && map.generatorDef.defName == (target == "basic" ? "AsteroidBasic" : "Asteroid")
+                && map.listerThings.ThingsOfDef(ThingDefOf.Vacstone).Any(t => !bands.Banded || bands.LevelOf(t.Position) == 0)
+                && map.listerThings.AllThings.Any(t => t.def.defName == "MineableGold" && (!bands.Banded || bands.LevelOf(t.Position) == 0)));
+        if (target == "open")
+            c.Check(stage + " open space", map.Size.x == 100 && map.generatorDef == MapGeneratorDefOf.Space);
+        if (target != "ground" && bands.Banded)
+        {
+            c.Check(stage + " revisit keeps map", GetOrGenerateMapUtility.GetOrGenerateMap(destination,
+                Find.World.info.initialMapSize, map.Parent.def) == map);
+            var extra = bands.RectOfBand(0);
+            c.Check(stage + " orbital layout", bands.basementBiome == null && bands.bandHeight == map.Size.x);
+            if (occupied)
+            {
+                CheckOccupant(c, map, stage);
+                if (stage == "reload")
+                {
+                    // AfterReload has no native frame loop. Vacate the saved cell
+                    // in the fixture and run only the landing cleanup.
+                    var pilot = map.mapPawns.FreeColonistsSpawned.Single(p => p.thingIDNumber == pilotId);
+                    var bridge = stranded + IntVec3.East;
+                    map.terrainGrid.SetTerrain(bridge, c.Def<TerrainDef>("HeavyBridge"));
+                    pilot.Position = bridge;
+                    pilot.Notify_Teleported();
+                    Traverse.Create(ABPlannedLandings.Of(map)).Method("ReleaseVacatedLandings").GetValue();
+                    c.Check("vacated after reload", stranded.GetTerrain(map) == TerrainDefOf.Space
+                        && bridge.GetTerrain(map) == c.Def<TerrainDef>("HeavyBridge") && pilot.Spawned);
+                }
+            }
+            else if (construction)
+                CheckBuild(c, map, stage);
+            else if (Layers)
+                CheckLayers(c, map, bands, stage);
+            else
+                c.Check(stage + " empty vacuum", extra.Cells.All(x => x.GetTerrain(map) == TerrainDefOf.Space && !x.Roofed(map))
+                    && !map.listerThings.AllThings.Any(t => extra.Contains(t.Position)));
+            c.Check(stage + " landing bounds", map.landingBlockers.Any(r => r.Contains(extra.Min) && r.Contains(extra.Max))
+                && !map.landingBlockers.Any(r => r.Overlaps(bands.RectOfBand(bands.surfaceBand))));
+        }
+        foreach (int id in new[] { pilotId, engineId })
+        {
+            if (occupied && id == pilotId) continue;
+            var thing = map.listerThings.AllThings.Single(t => t.thingIDNumber == id);
+            c.Check(stage + " on surface " + id, !bands.Banded || bands.BandOf(thing.Position) == bands.surfaceBand, new { position = thing.Position.ToString() });
+        }
+    }
+
+    public override void Assert(Context c) => Verify(c, SaveInFlight ? "travel" : "landed");
+    public override void AfterReload(Context c) => Verify(c, "reload");
+}

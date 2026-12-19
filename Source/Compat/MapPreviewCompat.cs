@@ -763,8 +763,8 @@ namespace AsAboveSoBelow
             return Banding && layout != null && layout.IsStack(x, z) ? layout : null;
         }
 
-        /// <summary>Only PLAYER COLONY maps are banded, mirroring
-        /// <c>ABBandedGeneration.ShouldBand</c>. A null parent is the pre-game landing site
+        /// <summary>Preview only colony layouts. Gravship choices belong to a specific trip.
+        /// A null parent is the pre-game landing site
         /// (which will become a player settlement); a quest Site is not banded and must keep
         /// its own PreferredMapSize or its preview would be garbage.</summary>
         internal static bool ShouldInflateFor(MapParent parent)

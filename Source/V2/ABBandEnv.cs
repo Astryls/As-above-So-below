@@ -289,9 +289,9 @@ namespace AsAboveSoBelow
                     return;
                 }
                 int level = bands.LevelOf(c);
-                if (level == 0)
+                if (level == 0 || ABOrbitRules.InVacuum(map))
                 {
-                    return; // the surface, which is the overwhelming majority of calls
+                    return; // Odyssey supplies the outdoor temperature on every orbital level.
                 }
                 Room room = c.GetRoom(map);
                 if (room != null && !room.UsesOutdoorTemperature)

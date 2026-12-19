@@ -50,7 +50,8 @@
   <AB_LinkConnected>{0} is connected.</AB_LinkConnected>
   <AB_RetryConnection>Retry connection</AB_RetryConnection>
   <AB_RetryConnectionDesc>Try again to connect this link to the other level. Its landing must be clear of buildings, protected structures, other links and steam geysers.</AB_RetryConnectionDesc>
-  <AB_OrbitLinkNeedsPlatform>In orbit, only orbital platform ground carries a level above. Gravship decks and open space do not.</AB_OrbitLinkNeedsPlatform>
+  <AB_OrbitLinkNeedsPlatform>In orbit, build on a platform, heavy bridge or vacstone. Gravship decks and open space cannot support a link.</AB_OrbitLinkNeedsPlatform>
+  <AB_OrbitLandingUnsupported>The landing on level {0} needs clear space, a platform, a heavy bridge or vacstone.</AB_OrbitLandingUnsupported>
 
   <AB_GoDown>Go down the stairs</AB_GoDown>
   <AB_GoUp>Go up the stairs</AB_GoUp>
@@ -96,13 +97,13 @@
 
   <!-- Colony floors -->
   <AB_FloorsHeading>Floors</AB_FloorsHeading>
+  <AB_SurfaceOnly>Surface only</AB_SurfaceOnly>
   <AB_FloorsTotal>Total floors (includes surface)</AB_FloorsTotal>
   <AB_FloorsSurfaceOnly>Total floors (surface only)</AB_FloorsSurfaceOnly>
   <AB_FloorsAllowMore>Allow more than {0} floors</AB_FloorsAllowMore>
   <AB_FloorsPerformanceWarning>Extra floors can slow the game and use more memory.</AB_FloorsPerformanceWarning>
   <AB_LevelsAbove>Above surface</AB_LevelsAbove>
   <AB_LevelsBelow>Below surface</AB_LevelsBelow>
-  <AB_LevelsBelowOrbit>Orbital colonies have no basement floors.</AB_LevelsBelowOrbit>
   <AB_NaturalPeaks>Naturalistic mountain peaks on new sky levels</AB_NaturalPeaks>
   <AB_NaturalPeaksTip>Mountain tops on newly generated sky levels come out as walkable highland plateaus: natural terrain with patches of soil and vegetation, rocky outcrops, and a cliff rim of solid rock whose depth wanders naturally. Off restores the classic fully solid peak. Existing sky levels are unchanged either way.</AB_NaturalPeaksTip>
   <AB_PeakMeadowCutoff>Meadow threshold: {0}</AB_PeakMeadowCutoff>
