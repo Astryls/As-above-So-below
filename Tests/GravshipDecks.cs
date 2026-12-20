@@ -424,6 +424,20 @@ public class GravshipDecks : Rwtf.Scenario
         choose(tile);
     }
 
+    private static bool CanDepartAgain(Designator_MoveGravship designator, GravshipLandingMarker marker,
+        Map target, ABBandMap bands, IntVec3 cursor)
+    {
+        var adjusted = Traverse.Create(designator).Method("GetSizeRotAdjustedCell", cursor).GetValue<IntVec3>();
+        var root = PrefabUtility.GetRoot(adjusted, marker.gravship.Bounds.Size, marker.GravshipRotation);
+        if (!marker.ThrusterCells.Select(local => root + local).All(cell =>
+            cell.InBounds(target) && cell.GetEdifice(target) == null && !cell.Roofed(target)))
+            return false;
+        var air = TerrainDef.Named("AB_OpenAir");
+        var upper = marker.GravshipCells.Select(local => bands.Translate(root + local, bands.surfaceBand + 1)).ToHashSet();
+        return upper.All(cell => GenAdj.CardinalDirections.All(delta => upper.Contains(cell + delta)
+            || (cell + delta).InBounds(target) && (cell + delta).GetTerrain(target) == air));
+    }
+
     public override bool AdvanceNative(Context c)
     {
         ++frame;
@@ -608,7 +622,11 @@ public class GravshipDecks : Rwtf.Scenario
                     warning.buttonAAction();
                     warning.Close();
                 }
-                c.Check("existing destination leaves the tile picker", !Find.TilePicker.Active);
+                var rejections = Traverse.Create(typeof(Messages)).Field("liveMessages")
+                    .GetValue<List<Message>>().Select(message => message.text).ToList();
+                c.Check("existing destination leaves the tile picker", !Find.TilePicker.Active, rejections);
+                if (Find.TilePicker.Active)
+                    throw new InvalidOperationException("The destination was rejected: " + string.Join(" | ", rejections));
                 phase = 5;
             }
             else
@@ -700,7 +718,8 @@ public class GravshipDecks : Rwtf.Scenario
             var rect = bands.RectOfBand(bands.surfaceBand).ContractedBy(10);
             var center = rect.CenterCell;
             var selected = rect.Cells.OrderBy(cell => cell.DistanceToSquared(center))
-                .First(cell => designator.CanDesignateCell(cell).Accepted);
+                .First(cell => designator.CanDesignateCell(cell).Accepted
+                    && (!Return || CanDepartAgain(designator, marker, target, bands, cell)));
             designator.DesignateSingleCell(selected);
             landedRoot = marker.Position;
 
@@ -790,7 +809,11 @@ public class GravshipDecks : Rwtf.Scenario
             engine.cooldownCompleteTick = -1;
             engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
             beforeFuel = engine.TotalFuel;
-            c.Check("returned passenger upstairs and ship ready again", engine.CanLaunch(console).Accepted);
+            var ready = engine.CanLaunch(console);
+            c.Check("returned passenger upstairs and ship ready again", ready.Accepted,
+                new { ready.Reason, fuel = engine.TotalFuel, engine.MaxLaunchDistance });
+            if (!ready.Accepted)
+                throw new InvalidOperationException(ready.Reason);
             console.StartChoosingDestination_NewTemp();
             phase = 1;
             return false;
