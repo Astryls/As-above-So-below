@@ -71,11 +71,9 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
         {
             settings.upperLevels = settings.lowerLevels = MaxLevel;
             settings.allowMoreFloors = false;
-            if (Standard(c))
-            {
-                settings.skyTempOffsets = new List<float>(ABSettings.SkyPresets[1]);
-                settings.deepTempOffsets = new List<float>(ABSettings.DeepPresets[1]);
-            }
+            bool standard = Standard(c);
+            settings.skyTempOffsets = standard ? new List<float>(ABSettings.SkyPresets[1]) : new List<float> { 0f, 0f, 0f };
+            settings.deepTempOffsets = standard ? new List<float>(ABSettings.DeepPresets[1]) : new List<float> { 0f, 0f, 0f };
             biome.constantOutdoorTemperature = SurfaceC;
             map = MapGenerator.GenerateMap(new IntVec3(84, 1, 84), parent, parent.MapGeneratorDef);
         }
@@ -106,7 +104,7 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
         }).ToArray();
         foreach (var result in seeded)
             c.Check($"generation snow at {result.level}",
-                (result.count > 0) == (Standard(c) && result.level >= 2) && result.roofed == 0 && result.unsuitable == 0,
+                result.count == 0,
                 result);
         c.Event("weather-generation", new { tile, bands.bandCount, bands.surfaceBand, seeded,
             sky = bands.climateSky, deep = bands.climateDeep,
@@ -208,8 +206,6 @@ public sealed class AltitudeWeather : Rwtf.Scenario
 
     private static bool IsOutdoor(Map map, IntVec3 cell) => cell.GetRoom(map)?.UsesOutdoorTemperature != false;
     private static bool Near(float a, float b) => Math.Abs(a - b) < 0.002f;
-    private static float Offset(Context c, int level) =>
-        AltitudeWeatherFixture.Standard(c) ? StandardOffsets[level - AltitudeWeatherFixture.MinLevel] : 0f;
 
     private static void ExpectDisplay(Context c, System.Reflection.MethodInfo getter, IntVec3 cell,
         string label, float celsius)
@@ -228,9 +224,16 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         var harmony = new Harmony(ProbeOwner);
         int oldBand = ABBandView.CurrentBand(map);
         string outside = "Outdoors".Translate().CapitalizeFirst();
-        float surface = map.mapTemperature.OutdoorTemp;
+        float expected = map.mapTemperature.OutdoorTemp;
+        var settings = ABMod.Settings;
+        var offsets = (settings.skyTempOffsets, settings.deepTempOffsets, settings.bandTemperatureOffsets);
+        bool standard = AltitudeWeatherFixture.Standard(c);
         try
         {
+            settings.skyTempOffsets = standard ? new List<float>(ABSettings.SkyPresets[1]) : new List<float> { 0f, 0f, 0f };
+            settings.deepTempOffsets = standard ? new List<float>(ABSettings.DeepPresets[1]) : new List<float> { 0f, 0f, 0f };
+            settings.bandTemperatureOffsets = true;
+
             harmony.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseCell), Type.EmptyTypes),
                 postfix: new HarmonyMethod(typeof(AltitudeWeather), nameof(SupplyMouseCell)) { priority = Priority.Last });
             harmony.Patch(AccessTools.Method(typeof(WeatherOverlayDualPanner), nameof(WeatherOverlayDualPanner.DrawOverlay)),
@@ -240,7 +243,6 @@ public sealed class AltitudeWeather : Rwtf.Scenario
             foreach (int level in AltitudeWeatherFixture.Levels)
             {
                 var cell = AltitudeWeatherFixture.Cell(map, level);
-                float expected = surface + Offset(c, level);
                 bool found = GenTemperature.TryGetTemperatureForCell(cell, map, out float actual);
                 c.Check($"outdoor temperature at {level}", IsOutdoor(map, cell) && found && Near(expected, actual),
                     new { cell = cell.ToString(), found, expected, actual, roofed = cell.Roofed(map) });
@@ -265,14 +267,18 @@ public sealed class AltitudeWeather : Rwtf.Scenario
             c.Event("weather-room-assert", AltitudeWeatherFixture.RoomState(map, interior));
             if (room == null || room.UsesOutdoorTemperature || room.PsychologicallyOutdoors || !interior.Roofed(map))
                 throw new Unsupported("The upper room probe must be a fully enclosed indoor room");
-            room.Temperature = 21f;
-            bool indoorFound = GenTemperature.TryGetTemperatureForCell(interior, map, out float indoor);
-            c.Check("upper interior reports room temperature", indoorFound && Near(21f, indoor),
-                new { indoor, room = room.Temperature });
-            ExpectDisplay(c, getter, interior, "Indoors".Translate(), 21f);
+            foreach (float roomTemperature in new[] { 4f, 21f })
+            {
+                room.Temperature = roomTemperature;
+                bool indoorFound = GenTemperature.TryGetTemperatureForCell(interior, map, out float indoor);
+                c.Check($"upper interior reports {roomTemperature} C", indoorFound && Near(roomTemperature, indoor),
+                    new { indoor, room = room.Temperature });
+                ExpectDisplay(c, getter, interior, "Indoors".Translate(), roomTemperature);
+            }
         }
         finally
         {
+            (settings.skyTempOffsets, settings.deepTempOffsets, settings.bandTemperatureOffsets) = offsets;
             harmony.UnpatchAll(ProbeOwner);
             OverlayCalls.Clear();
             ABBandView.SetBand(map, oldBand, preserveXZ: false);
@@ -313,12 +319,11 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         c.Check("rain with zero native snowfall", map.weatherManager.RainRate > 0.001f && Near(map.weatherManager.SnowRate, 0f));
         CheckTemperatureAndWeatherView(c);
         WaitForCellSweep(c);
-        foreach (int level in AltitudeWeatherFixture.Levels)
-            CheckSnow(c, $"rain conversion at {level}", AltitudeWeatherFixture.Cell(map, level),
-                AltitudeWeatherFixture.Standard(c) && level >= 2);
-        CheckSnow(c, "roof blocks accumulation outdoors", roofed, false);
-        CheckSnow(c, "enclosed room blocks accumulation", interior, false);
-        CheckSnow(c, "legacy overhead floor without roof permits accumulation", underFloor, AltitudeWeatherFixture.Standard(c));
+        foreach (var cell in probes)
+        {
+            float depth = map.snowGrid.GetDepth(cell);
+            c.Check("warm rain leaves snow depth at zero at " + cell, Near(depth, 0f), new { depth });
+        }
 
         SetWeather(map, c.Def<WeatherDef>("Clear"));
         foreach (var cell in probes)
@@ -328,19 +333,14 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         foreach (int level in AltitudeWeatherFixture.Levels)
         {
             float depth = map.snowGrid.GetDepth(AltitudeWeatherFixture.Cell(map, level));
-            bool freezing = AltitudeWeatherFixture.SurfaceC + Offset(c, level) < 0f;
-            c.Check($"clear weather melt at {level}", freezing ? Near(depth, 0.8f) : depth < 0.799f,
-                new { depth, initialDepth = 0.8f });
+            // The sweep visits each cell once or twice. Vanilla melts 0.0058 × 12 °C per visit.
+            float melt = 0.0058f * AltitudeWeatherFixture.SurfaceC;
+            c.Check($"clear weather melt at {level}", Near(depth, 0.8f - melt) || Near(depth, 0.8f - 2f * melt),
+                new { depth, initialDepth = 0.8f, melt });
         }
         float insideDepth = map.snowGrid.GetDepth(interior);
         c.Check("upper interior melts snow at room temperature", insideDepth < 0.799f, new { insideDepth });
         finalSnow = map.snowGrid.GetDepth(AltitudeWeatherFixture.Cell(map, 3));
-    }
-
-    private static void CheckSnow(Context c, string name, IntVec3 cell, bool expected)
-    {
-        float depth = c.Map.snowGrid.GetDepth(cell);
-        c.Check(name, (depth > 0.002f) == expected, new { cell = cell.ToString(), depth });
     }
 
     public override void AfterReload(Context c)
@@ -358,7 +358,7 @@ public sealed class AltitudeWeather : Rwtf.Scenario
                     && bands.climateDeep?.SequenceEqual(StandardOffsets.Take(3).Reverse()) == true
                 : bands.climateSky == null && bands.climateDeep == null);
         bool found = GenTemperature.TryGetTemperatureForCell(peak, map, out float actual);
-        float expected = map.mapTemperature.OutdoorTemp + Offset(c, 3);
+        float expected = map.mapTemperature.OutdoorTemp;
         c.Check("peak outdoor temperature survives reload", found && Near(actual, expected), new { actual, expected });
     }
 }

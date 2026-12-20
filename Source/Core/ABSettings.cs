@@ -33,41 +33,20 @@ namespace AsAboveSoBelow
         /// be slightly longer. See ABPathBandScope for the heuristic policy.</summary>
         public float pathHeuristic = 1f;
 
-        // ---- climate -------------------------------------------------------
-        //
-        // Per-level temperature offsets and wind factors. SNAPSHOTTED onto ABBandMap at
-        // generation (see ABBandMap.SnapshotClimate) so changing them never re-climates an
-        // existing colony. Always three entries each: the level plan tops out at 3 up and
-        // 3 down, and showing all six regardless of the current plan lets a player tune a
-        // layout before they choose it.
-
-        /// <summary>Master switch for altitude temperature (B of the 2026-08 perf pass).
-        /// OFF does not merely zero the effect - ABPatchLifecycle REMOVES the
-        /// GenTemperature postfix entirely, so the 174k+ calls/window pay nothing. The
-        /// lifecycle also auto-idles the patch when every offset is zero (the shipped
-        /// default) or no banded map exists, so this toggle is the manual override on
-        /// top of that automatic behaviour, not the only gate.</summary>
+        // Temperature fields retain their legacy serialization keys.
         public bool bandTemperatureOffsets = true;
 
-        /// <summary>⚠ ALTITUDE TEMPERATURE SHIPS OFF: these default to all-zero via
-        /// <see cref="OffTempDefaults"/> in EnsureClimateLists. The classic curves live
-        /// on as the presets below; ABBandEnv.Default* remain only as FromTable's
-        /// last-ditch fallback for a null settings object. Existing installs keep
-        /// whatever their config XML already scribes.</summary>
         public List<float> skyTempOffsets;
 
         public List<float> deepTempOffsets;
 
         public List<float> skyWindFactors;
 
-        /// <summary>Climate presets. Not just convenience: they give the numbers a story, so
-        /// a player who does not want to reason about lapse rates still gets a coherent
-        /// mountain rather than whatever the sliders happened to be left at.</summary>
         public static readonly float[][] SkyPresets =
         {
-            new[] { -4f, -9f, -18f },   // Gentle - the peak is cold, not lethal
-            new[] { -7f, -16f, -35f },  // Standard - +2 is the seasonal line, +3 a permanent cap
-            new[] { -10f, -24f, -50f }  // Alpine - only the surface is comfortable
+            new[] { -4f, -9f, -18f },
+            new[] { -7f, -16f, -35f },
+            new[] { -10f, -24f, -50f }
         };
 
         public static readonly float[][] DeepPresets =
@@ -77,10 +56,6 @@ namespace AsAboveSoBelow
             new[] { -8f, -10f, -12f }
         };
 
-        /// <summary>Rebuild any climate list that is missing or the wrong length. Called on
-        /// load and before every read: a hand-edited config or a version that shipped a
-        /// different level cap must not produce an index-out-of-range deep inside the
-        /// temperature patch.</summary>
         private static readonly float[] OffTempDefaults = { 0f, 0f, 0f };
 
         public void EnsureClimateLists()
@@ -575,25 +550,6 @@ namespace AsAboveSoBelow
 
         // ---- climate tab -----------------------------------------------------
 
-        /// <summary>A concrete surface temperature to show the offsets against. The live map
-        /// when there is one, otherwise a plain 20 C - an offset alone ("-35") means nothing
-        /// to most players, but "20 C surface becomes -15 C here" does.</summary>
-        private static float ReferenceTemp()
-        {
-            Map m = Current.ProgramState == ProgramState.Playing ? Find.CurrentMap : null;
-            if (m != null)
-            {
-                try
-                {
-                    return m.mapTemperature.OutdoorTemp;
-                }
-                catch
-                {
-                }
-            }
-            return 20f;
-        }
-
         private void DoClimate(Listing_Standard list)
         {
             Text.Font = GameFont.Medium;
@@ -622,12 +578,6 @@ namespace AsAboveSoBelow
 
             list.CheckboxLabeled("AB_ClimateMaster".Translate(), ref bandTemperatureOffsets,
                 "AB_ClimateMasterTip".Translate());
-            GUI.color = NoteDim;
-            list.Label((ABPatchLifecycle.Applied
-                ? "AB_ClimatePatchActive"
-                : "AB_ClimatePatchDormant").Translate());
-            list.Label("AB_ClimateOffHint".Translate());
-            GUI.color = old;
             list.Gap(4f);
 
             Rect presetRow = list.GetRect(30f);
@@ -654,14 +604,11 @@ namespace AsAboveSoBelow
             }
             list.Gap(10f);
 
-            float reference = ReferenceTemp();
-
             list.Label("AB_ClimateSkyHeading".Translate());
             for (int i = 0; i < skyTempOffsets.Count; i++)
             {
                 list.Label("AB_ClimateLevelTemp".Translate("+" + (i + 1),
-                    skyTempOffsets[i].ToString("0"),
-                    (reference + skyTempOffsets[i]).ToString("0")));
+                    skyTempOffsets[i].ToString("0")));
                 skyTempOffsets[i] = Mathf.Round(list.Slider(skyTempOffsets[i], -60f, 0f));
             }
 
@@ -670,8 +617,7 @@ namespace AsAboveSoBelow
             for (int i = 0; i < deepTempOffsets.Count; i++)
             {
                 list.Label("AB_ClimateLevelTemp".Translate("-" + (i + 1),
-                    deepTempOffsets[i].ToString("0"),
-                    (reference + deepTempOffsets[i]).ToString("0")));
+                    deepTempOffsets[i].ToString("0")));
                 deepTempOffsets[i] = Mathf.Round(list.Slider(deepTempOffsets[i], -30f, 15f));
             }
 

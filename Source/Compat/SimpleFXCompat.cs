@@ -7,39 +7,7 @@ using Verse;
 
 namespace AsAboveSoBelow
 {
-    /// <summary>
-    /// §95 TIER B - SIMPLEFX FAMILY, THE PARTS THE FLECK-MIRROR SEAM CANNOT FIX.
-    ///
-    /// The seam move in ABFleckMirrorBoot already repairs SimpleFX SMOKE (its CompFlecker
-    /// bypassed the manager; the system-level seam catches it - nothing to do here) and
-    /// leaves SHINIES alone on purpose (its producer only fires for view-rect cells, so
-    /// through-hole glints structurally never spawn; fixing that means transpiling their
-    /// loop - accepted degradation, w17 scan). What remains are two producers whose SPAWN
-    /// LOGIC asks the wrong question on a banded map:
-    ///
-    /// 1. SPLASHES (Owlchemist.SimpleFX.Splashes): rain-splash flecks on hard unroofed
-    ///    terrain, self-gated to the camera rect - which on a banded map means the VIEWED
-    ///    band. Two wrong answers remain: splashes while the player watches an underground
-    ///    band (rain does not fall through a hundred metres of stone - the same sentence
-    ///    that justified Patch_WeatherManager_ABBandOverlays clause (a)), and splashes on
-    ///    a freezing sky band where that same patch is busy drawing the rain AS SNOW.
-    ///    → GateSplashes skips ProcessSplashes on exactly those two verdicts, using the
-    ///    SAME predicates as the overlay patch (rule 52: ask the question the draw asks).
-    ///
-    /// 2. VAPOR/FREEZERS (Atlas.SimpleFX.Vapor.Revaporized): cold-air glow flecks from a
-    ///    transpiler into DoCellSteadyEffects. Its "consider outdoors" bail reads the
-    ///    WORLD-TILE temperature - so a -10°C sky band over a warm tile gets no vapor, and
-    ///    a cold tile would put vapor on every band regardless of level. Its room-temp
-    ///    argument has the same defect for roofless cells (outdoor room temp = tile temp,
-    ///    not band temp). And its view-rect check is expanded by 64 cells, which can cross
-    ///    the gutter into the neighbouring band's rows. ColdGlow is a public static with
-    ///    a tiny tail, so on banded maps we own it: VaporColdGlow returns false and re-runs
-    ///    the tail with band-aware temperature, a same-band check, and their own FleckDefs
-    ///    resolved by defName. Non-banded maps fall straight through to their original.
-    ///    Install fails open: if their defs or settings field are missing, no patch, their
-    ///    (tile-based) behavior stands - degraded, not broken.
-    /// </summary>
-    [StaticConstructorOnStartup]
+    /// <summary>Filters SimpleFX splash and vapor effects on banded maps.</summary>
     public static class SimpleFXCompat
     {
         private static FieldInfo fConsiderOutdoors;
@@ -82,8 +50,7 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Once per tick for the current map - CompOf is memoized and the band
-        /// temp only computes on sky-band views.</summary>
+        /// <summary>Suppresses splashes underground and where the overlay draws snow.</summary>
         public static bool GateSplashes(Map map)
         {
             try
@@ -102,7 +69,7 @@ namespace AsAboveSoBelow
                 {
                     return false; // underground: no rain to splash
                 }
-                if (level > 0 && ABBandWeather.BandOutdoorTemp(map, bands, level) < 0f)
+                if (level > 0 && map.mapTemperature.OutdoorTemp < 0f)
                 {
                     return false; // the overlay patch is drawing this rain as snow
                 }
@@ -151,13 +118,7 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Banded maps only: reimplements ColdGlow's tail with the band's outdoor
-        /// temperature where the original read the world tile's. Mirrored constants
-        /// (thresholds, jitter, y, speed) are THEIR values - if their tuning drifts, this
-        /// drifts behind it, which is the accepted cost of owning the tail (the seam offers
-        /// no narrower purchase; a prefix cannot rewrite a bail mid-method).
-        /// Runs on the steady-effects tick path: ordered so the common case exits on
-        /// arg compares and one grid read before touching camera state.</summary>
+        /// <summary>Applies the current-floor and camera gates before drawing vapor.</summary>
         public static bool VaporColdGlow(IntVec3 c, float temperature, Map map)
         {
             try
@@ -185,14 +146,12 @@ namespace AsAboveSoBelow
                 {
                     return false; // their +64 rect expansion can cross the gutter
                 }
-                int level = bands.LevelOf(c);
-                float eff = roofed
-                    ? temperature
-                    : ABBandWeather.BandOutdoorTemp(map, bands, level);
-                if (fConsiderOutdoors != null && fConsiderOutdoors.GetValue(null) is bool co
-                    && co && ABBandWeather.BandOutdoorTemp(map, bands, level) >= 0f)
+                float outdoorTemperature = map.mapTemperature.OutdoorTemp;
+                float eff = roofed ? temperature : outdoorTemperature;
+                if (fConsiderOutdoors != null && fConsiderOutdoors.GetValue(null) is bool considerOutdoors
+                    && considerOutdoors && outdoorTemperature >= 0f)
                 {
-                    return false; // their setting, answered with the BAND's outdoors
+                    return false;
                 }
                 if (eff >= 0f)
                 {
