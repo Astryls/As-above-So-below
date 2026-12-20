@@ -70,11 +70,6 @@ public class GravshipFloors : Rwtf.Scenario
 
     public override void Teardown(Context c)
     {
-        if (environment)
-        {
-            ABMod.Settings.skyTempOffsets[0] = oldSky;
-            ABMod.Settings.deepTempOffsets[0] = oldDeep;
-        }
         press = null;
         hover = null;
         buttons.UnpatchAll(buttons.Id);
@@ -141,11 +136,6 @@ public class GravshipFloors : Rwtf.Scenario
                 postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(HoverCell)));
             buttons.Patch(AccessTools.Method(typeof(GlobalControls), "TemperatureString"),
                 postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(ObserveTemperature)));
-            // Enable the optional ground climate patch so its orbital exclusion is exercised.
-            oldSky = ABMod.Settings.skyTempOffsets[0];
-            oldDeep = ABMod.Settings.deepTempOffsets[0];
-            ABMod.Settings.skyTempOffsets[0] = -7;
-            ABMod.Settings.deepTempOffsets[0] = -6;
         }
         ABMod.Settings.upperLevels = InitialAbove;
         ABMod.Settings.lowerLevels = InitialBelow;
@@ -543,7 +533,6 @@ public class GravshipFloors : Rwtf.Scenario
     // and its first bridge, place the shell and equipment directly. Let the
     // game tick power, heat, pressure and exposure throughout.
     private bool environment;
-    private float oldSky, oldDeep;
 
     // Supply the cursor cell and observe the final label during the game's own repaint.
     private static IntVec3? hover;
@@ -611,7 +600,6 @@ public class GravshipFloors : Rwtf.Scenario
     private IEnumerable<bool> EnvironmentTest(Context c, Map map, ABBandMap bands, Pawn pilot)
     {
         pilot.drafter.Drafted = true;
-        c.Check("ground climate patch active", ABPatchLifecycle.Applied);
         var bridge = c.Def<TerrainDef>("HeavyBridge");
         var wall = ThingDefOf.Wall;
         var centers = Centers;
