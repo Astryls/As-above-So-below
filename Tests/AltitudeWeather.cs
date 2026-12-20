@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using AsAboveSoBelow;
 using HarmonyLib;
 using RimWorld;
@@ -8,7 +9,7 @@ using RimWorld.Planet;
 using Rwtf;
 using Verse;
 
-public sealed class AltitudeWeatherFixture : FixtureProvider
+public class AltitudeWeatherFixture : FixtureProvider
 {
     internal const float SurfaceC = 12f;
     internal const float ColdC = -12f;
@@ -434,5 +435,233 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         bool found = GenTemperature.TryGetTemperatureForCell(peak, map, out float actual);
         float expected = map.mapTemperature.OutdoorTemp;
         c.Check("peak outdoor temperature survives reload", found && Near(actual, expected), new { actual, expected });
+    }
+}
+
+public sealed class SimpleFXWeatherFixture : AltitudeWeatherFixture
+{
+    public override FixtureContract Contract
+    {
+        get
+        {
+            var contract = base.Contract;
+            contract.Id = "aasb-simplefx-weather";
+            contract.Intent = "Exercise the registered SimpleFX hooks on a generated settlement";
+            contract.Interventions = contract.Interventions.Concat(new[]
+            {
+                "controlled-camera-rectangle", "controlled-world-tile-temperature",
+                "temporary-nonbanded-map", "scoped-simplefx-settings-and-observers",
+            }).ToArray();
+            return contract;
+        }
+    }
+}
+
+public sealed class SimpleFXWeather : Rwtf.Scenario
+{
+    private const string ProbeOwner = "rwtf.aasb.simplefx-weather";
+    private const string ModOwner = "astryl.asabovesobelow";
+    private const string VaporType = "SimpleFxVapor.Patch_DoCellSteadyEffects";
+    private const string SplashesType = "SimpleFxSplashes.SplashesUtility";
+
+    private static CellRect cameraRect;
+    private static bool ranOriginal;
+    private static readonly List<string> glow = new();
+
+    public override string Id => "aasb.simplefx-weather";
+    public override string Intent => "Check floor filtering and Vapor cold-glow dispatch through installed patches";
+    public override string[] SupportedGameVersions => new[] { "1.7" };
+    public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2", "brrainz.harmony" };
+    public override string[] RequiredCapabilities => new[] { "generated-map", "environment", "save-reload" };
+    public override FixtureProvider Fixture => new SimpleFXWeatherFixture();
+
+    private static void SupplyView(ref CellRect __result) => __result = cameraRect;
+    private static void ObserveOriginal(bool __runOriginal) => ranOriginal = __runOriginal;
+
+    private static void ObserveFleck(FleckCreationData fleckData)
+    {
+        string def = fleckData.def.defName;
+        if (def == "Owl_ColdGlow" || def == "Owl_VeryColdGlow")
+            glow.Add(def);
+    }
+
+    private static MethodInfo FindHook(Context c, string typeName, string methodName, params Type[] args)
+    {
+        var type = c.OptionalType(typeName);
+        if (type == null)
+            throw new Unsupported("Missing optional package type " + typeName);
+        var method = AccessTools.Method(type, methodName, args);
+        if (method == null)
+            throw new Unsupported("Missing optional package method " + methodName);
+        var prefixes = Harmony.GetPatchInfo(method)?.Prefixes
+            .Where(p => p.owner == ModOwner)
+            .Select(p => p.PatchMethod).ToArray() ?? Array.Empty<MethodInfo>();
+        c.Check("normal startup prefix for " + methodName,
+            prefixes.Length == 1 && prefixes[0].DeclaringType == typeof(SimpleFXCompat),
+            new { assembly = type.Assembly.GetName().Name, target = method.ToString(),
+                prefixes = prefixes.Select(p => p.ToString()).ToArray() });
+        return method;
+    }
+
+    private static void ProbeVapor(Context c, string label, Action trigger, bool original, string expected = null)
+    {
+        glow.Clear();
+        ranOriginal = false;
+        trigger();
+        c.Check(label, ranOriginal == original && (expected == null ? glow.Count == 0 :
+            glow.Count == 1 && glow[0] == expected),
+            new { ranOriginal, expectedOriginal = original, flecks = glow.ToArray(), expected });
+    }
+
+    private static void ProbeSplashes(Context c, MethodInfo splashes, Map map, string label, bool original)
+    {
+        ranOriginal = false;
+        splashes.Invoke(null, new object[] { map });
+        c.Check(label, ranOriginal == original, new { ranOriginal, expectedOriginal = original });
+    }
+
+    private static Map GenerateNonbandedMap(BiomeDef biome)
+    {
+        var tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).First(i =>
+            Find.WorldGrid[i].PrimaryBiome == biome && !Find.WorldObjects.AnyWorldObjectAt(i));
+        var parent = (MapParent)WorldObjectMaker.MakeWorldObject(WorldObjectDefOf.Settlement);
+        parent.Tile = tile;
+        parent.SetFaction(Faction.OfPlayer);
+        Find.WorldObjects.Add(parent);
+        var settings = ABMod.Settings;
+        var floors = (settings.upperLevels, settings.lowerLevels);
+        try
+        {
+            settings.upperLevels = settings.lowerLevels = 0;
+            return MapGenerator.GenerateMap(new IntVec3(84, 1, 84), parent, parent.MapGeneratorDef);
+        }
+        finally
+        {
+            (settings.upperLevels, settings.lowerLevels) = floors;
+        }
+    }
+
+    public override void Assert(Context c)
+    {
+        if (c.Parameter("simplefx") == "absent")
+        {
+            c.Check("both SimpleFX packages absent", c.OptionalType(VaporType) == null && c.OptionalType(SplashesType) == null);
+            c.Check("weather remains enabled with SimpleFX absent", ABGuard.On(ABGuard.Weather));
+            return;
+        }
+
+        var vapor = FindHook(c, VaporType, "ColdGlow", typeof(IntVec3), typeof(float), typeof(Map));
+        var splashes = FindHook(c, SplashesType, "ProcessSplashes", typeof(Map));
+        var considerOutdoors = AccessTools.Field(c.OptionalType("SimpleFxVapor.ModSettings_SimpleFxVapor"), "considerOutdoors");
+        var steady = AccessTools.Method(typeof(SteadyEnvironmentEffects), "DoCellSteadyEffects", new[] { typeof(IntVec3) });
+        c.Check("real Vapor steady-effects transpiler registered",
+            Harmony.GetPatchInfo(steady)?.Transpilers.Any(p => p.PatchMethod.DeclaringType == vapor.DeclaringType) == true);
+        c.Def<FleckDef>("Owl_ColdGlow");
+        c.Def<FleckDef>("Owl_VeryColdGlow");
+
+        var map = c.Map;
+        var bands = AltitudeWeatherFixture.Bands(map);
+        var flat = GenerateNonbandedMap(c.Def<BiomeDef>("Desert"));
+        c.Check("generated nonbanded map", flat != map && !AltitudeWeatherFixture.Bands(flat).Banded);
+        Current.Game.CurrentMap = map;
+        int priorBand = ABBandView.CurrentBand(map);
+        bool savedSetting = (bool)considerOutdoors.GetValue(null);
+        var tile = Find.WorldGrid[map.Tile];
+        float savedTileC = tile.temperature;
+        var tileTemps = Find.World.GetComponent<TileTemperaturesComp>();
+        var roomCell = AltitudeWeatherFixture.Interior(map);
+        var room = roomCell.GetRoom(map);
+        if (room == null || room.UsesOutdoorTemperature || !roomCell.Roofed(map))
+            throw new Unsupported("Expected a fully enclosed room for the steady-effects probe");
+        float savedRoomC = room.Temperature;
+
+        var harmony = new Harmony(ProbeOwner);
+        HarmonyMethod Observer(string method) => new HarmonyMethod(typeof(SimpleFXWeather), method) { priority = Priority.Last };
+        Action ColdGlow(Map target, IntVec3 cell, float temperature) =>
+            () => vapor.Invoke(null, new object[] { cell, temperature, target });
+        try
+        {
+            harmony.Patch(AccessTools.PropertyGetter(typeof(CameraDriver), nameof(CameraDriver.CurrentViewRect)),
+                postfix: Observer(nameof(SupplyView)));
+            harmony.Patch(AccessTools.Method(typeof(FleckManager), nameof(FleckManager.CreateFleck)),
+                postfix: Observer(nameof(ObserveFleck)));
+            harmony.Patch(vapor, postfix: Observer(nameof(ObserveOriginal)));
+            harmony.Patch(splashes, postfix: Observer(nameof(ObserveOriginal)));
+
+            int upper = bands.surfaceBand + AltitudeWeatherFixture.MaxLevel;
+            ABBandView.SetBand(map, upper, preserveXZ: false);
+            var floor = bands.RectOfBand(upper);
+            var visible = AltitudeWeatherFixture.Exposed(map, AltitudeWeatherFixture.MaxLevel);
+            var hidden = new IntVec3(visible.x, 0, bands.RectOfBand(upper - 1).maxZ);
+            var gutter = new IntVec3(visible.x, 0, floor.maxZ + 1);
+            var outOfBounds = new IntVec3(-1, 0, floor.minZ);
+            var offCamera = new IntVec3(floor.maxX, 0, floor.minZ);
+            cameraRect = CellRect.FromLimits(1, floor.minZ, roomCell.x, roomCell.z);
+            c.Check("visible and adjacent floor probes inside expanded camera",
+                ABBandView.CurrentBand(map) == upper && !visible.Roofed(map) && hidden.InBounds(map) && !bands.InGutter(hidden) &&
+                bands.BandOf(hidden) != upper && gutter.InBounds(map) && bands.BandOf(gutter) == upper &&
+                bands.InGutter(gutter) && !outOfBounds.InBounds(map) &&
+                new[] { visible, hidden, gutter, outOfBounds }.All(cell =>
+                    Find.CameraDriver.CurrentViewRect.ExpandedBy(64).Contains(cell)));
+            considerOutdoors.SetValue(null, false);
+            ProbeVapor(c, "cold visible outdoors", ColdGlow(map, visible, -4f), true, "Owl_ColdGlow");
+            ProbeVapor(c, "very cold visible outdoors", ColdGlow(map, visible, -12f), true, "Owl_VeryColdGlow");
+            ProbeVapor(c, "warm visible outdoors", ColdGlow(map, visible, 12f), true);
+            ProbeVapor(c, "cold hidden floor", ColdGlow(map, hidden, -12f), false);
+            ProbeVapor(c, "warm hidden floor", ColdGlow(map, hidden, 12f), false);
+            ProbeVapor(c, "gutter", ColdGlow(map, gutter, -12f), false);
+            ProbeVapor(c, "out of bounds", ColdGlow(map, outOfBounds, -12f), false);
+
+            cameraRect = new CellRect(1, floor.minZ, 1, 1);
+            c.Check("off-camera probe is on the visible floor outside Vapor's expanded camera",
+                offCamera.InBounds(map) && bands.BandOf(offCamera) == upper &&
+                !Find.CameraDriver.CurrentViewRect.ExpandedBy(64).Contains(offCamera));
+            ProbeVapor(c, "off camera on visible floor", ColdGlow(map, offCamera, -12f), true);
+
+            cameraRect = CellRect.CenteredOn(roomCell, 1);
+            var steadyEffects = new SteadyEnvironmentEffects(map);
+            Action sampleRoom = () => steady.Invoke(steadyEffects, new object[] { roomCell });
+            room.Temperature = 4f;
+            ProbeVapor(c, "warm room through steady effects", sampleRoom, true);
+            room.Temperature = -12f;
+            ProbeVapor(c, "cold room through steady effects", sampleRoom, true, "Owl_VeryColdGlow");
+
+            considerOutdoors.SetValue(null, true);
+            foreach (float worldC in new[] { 50f, -50f })
+            {
+                tile.temperature = worldC;
+                tileTemps.ClearCaches();
+                float actual = tileTemps.GetOutdoorTemp(new PlanetTile(map.Tile.tileId));
+                c.Check("world tile matches requested sign " + worldC, (actual > 0f) == (worldC > 0f),
+                    new { actual, worldC, mapOutdoor = map.mapTemperature.OutdoorTemp });
+                ProbeVapor(c, "considerOutdoors with tile temperature " + worldC, sampleRoom, true,
+                    worldC > 0f ? "Owl_VeryColdGlow" : null);
+            }
+
+            considerOutdoors.SetValue(null, false);
+            Current.Game.CurrentMap = flat;
+            cameraRect = CellRect.CenteredOn(flat.Center, 1);
+            ProbeVapor(c, "noncurrent banded map", ColdGlow(map, roomCell, -12f), false);
+            ProbeVapor(c, "nonbanded current map", ColdGlow(flat, flat.Center, -4f), true, "Owl_ColdGlow");
+            ProbeSplashes(c, splashes, flat, "splashes pass on a nonbanded map", true);
+            Current.Game.CurrentMap = map;
+            ProbeSplashes(c, splashes, map, "splashes pass on the upper floor", true);
+            ABBandView.SetBand(map, bands.surfaceBand, preserveXZ: false);
+            ProbeSplashes(c, splashes, map, "splashes pass on the surface", true);
+            bands.Open(bands.surfaceBand - 1);
+            c.Check("viewing underground", ABBandView.SetBand(map, bands.surfaceBand - 1, preserveXZ: false));
+            ProbeSplashes(c, splashes, map, "splashes are suppressed underground", false);
+        }
+        finally
+        {
+            harmony.UnpatchAll(ProbeOwner);
+            glow.Clear();
+            considerOutdoors.SetValue(null, savedSetting);
+            tile.temperature = savedTileC;
+            tileTemps.ClearCaches();
+            room.Temperature = savedRoomC;
+            Current.Game.CurrentMap = map;
+            ABBandView.SetBand(map, priorBand, preserveXZ: false);
+        }
     }
 }
