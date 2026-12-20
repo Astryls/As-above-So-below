@@ -8,7 +8,7 @@ Use the [membership fixture](GravshipMembership.md), `Tests/GravshipFloors.cs`, 
 | `floors.gravship.landing` | `{"flightView":"surface","rotation":"1","abandon":"true"}` |
 | `floors.gravship.landing` | `{"flightView":"upper","rotation":"0","abandon":"true"}` |
 
-The fixture starts after the ritual. It drives the pilot console and enabled picker and confirmation buttons with native cutscenes on. It skips nearby settlement candidates so world travel spans multiple ticks. The stacked landing fixture still exercises the move designator and obstruction checks. Flight leaves Odyssey's thruster list intact. The upper thruster travels as cargo.
+The fixture starts after the ritual. It drives the pilot console and enabled picker and confirmation buttons with native cutscenes on. It skips nearby settlement candidates so world travel spans multiple ticks. The stacked landing fixture still exercises the move designator and obstruction checks. Flight leaves Odyssey's thruster list intact. The landing preview checks the packed upper thruster in all four orientations.
 
 For the upper run the adapter supplies a Page Up event directly to the floor input component on the source map and selects +1 before confirming the landing marker. During each stacked cutscene it supplies a floor key while the camera is locked. Check that the key is left unconsumed. The normal landing marker jumps to the engine floor before the cutscene.
 
@@ -16,4 +16,4 @@ Inspect the `flight` events in `events.jsonl` for tick, ship ID, endpoints, nati
 
 The stacked runs paint the lower steel tiles red and the upper tiles blue. Inspect `departure.png` and `arrival.png` for the ship textures used by Odyssey. The adapter records both native masked images before compositing. It compares all 178 occupied cell centers against the expected source deck and checks that no output pixel is opaque where both sources are transparent. This preserves native hull edges and avoids assuming fixed lighting. It rotates the samples with the landing marker. Check the upper cabin, freight and thruster in the moving image. The gold stack on the upper wing must be visible above the stationary silver. Both items must keep their identities and floors after reload.
 
-This test does not claim active upper propulsion, a player-driven launch ritual or compatibility with third-party camera and scheduling mods.
+Use the [upper equipment landing case](GravshipLanding.md) to isolate upper propulsion. The cutscene cases omit the launch ritual and third-party camera and scheduling mods.

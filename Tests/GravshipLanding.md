@@ -5,6 +5,8 @@ Use the [membership configuration](GravshipMembership.md) with the rendered 1.7 
 | Route | Parameters |
 | --- | --- |
 | New settlement | `{"rotation":"2"}` |
+| Upper equipment only | `{"rotation":"1","abandon":"true","propulsion":"true"}` |
+| Upper equipment and [passengers](GravshipTransport.md) | `{"rotation":"3","abandon":"true","propulsion":"true","passengers":"true"}` |
 | New settlement with extended surface reservation | `{"rotation":"0","longWing":"true"}` |
 | Existing colony | `{"rotation":"3","existing":"true"}` |
 | Existing colony, then abort | `{"rotation":"0","existing":"true","abort":"true"}` |
@@ -22,7 +24,9 @@ The anchored source has 100-cell floors. The destination settlement has 150-cell
 - The selector checks the minimum against zero configured upper floors and forces an invalid count through the callback as a negative control. A synthetic seven-upper-floor request checks the one-trip limit and performance warning flag without creating a tall map.
 - Orbit checks automatic placement separately from manual placement. The latter still requires contact with land. The non-surface blocker rectangles constrain the anchor. The actual upper roof must still block confirmation.
 
-The upper thruster travels as cargo. Native facility linking uses physical distance and may leave it inactive. The adapter records that state, then supplies its own packed position to Odyssey’s thruster dictionary during flight to exercise reservation and preview. Active links, propulsion, cutscene rendering and unsupported site generation remain outside this proof.
+All ground cases check that Odyssey packs the active upper thruster and rotates it in the landing preview. The upper equipment case puts the only console, large tank and thruster on +1. It breaks and repairs the thruster using native breakdown methods, waits for a shield generator to charge from a gravcore power cell, and launches via the upper console. At arrival check the packed pilot console, thrust direction and magnitude, fuel cost, shield power connection and the projected exhaust cells in all four orientations.
+
+Check the rotated equipment after landing and reload. The surface deck beneath the exhaust must allow thrust. After reload, add upper substructure in the exhaust and remove it, calling the thruster’s rare tick after each change. Range must drop to zero and return. Despawn the upper tank and check both fuel and capacity drop to zero. Inspect `propulsion.png` for the landed upper deck in the equipment-only run. With passengers, the adapter checks the stacks immediately after landing and skips the extra camera frames. This checks shield charging and power continuity only. Shield activation, interception and piloting jobs are outside this case.
 
 For generated stacked destinations the adapter observes the real upper natural-rock pass. Room updates must be enabled when Odyssey evaluates roof removal, and the updater must return to its entry state after deferred clearance. Check the game log for disabled region updater warnings as well as the semantic assertion. Existing colonies skip generation.
 
