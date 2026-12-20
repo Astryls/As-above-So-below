@@ -309,6 +309,7 @@ public class GravshipFloors : Rwtf.Scenario
         if (frame == 1)
         {
             var pilot = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+                forceGenerateNewPawn: true, canGeneratePawnRelations: false,
                 validatorPostGear: p => (!Layers || !StatDefOf.MiningYield.Worker.IsDisabledFor(p))
                     && (!construction || (!p.WorkTypeIsDisabled(WorkTypeDefOf.Construction)
                         && !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling) && p.DevelopmentalStage == DevelopmentalStage.Adult))));
@@ -762,6 +763,7 @@ public class GravshipFloors : Rwtf.Scenario
         foreach (var wait in Walk(c, pilot, stranded)) yield return wait;
 
         var builder = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            forceGenerateNewPawn: true, canGeneratePawnRelations: false,
             validatorPostGear: p => !p.WorkTypeIsDisabled(WorkTypeDefOf.Construction)
                 && !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling) && p.DevelopmentalStage == DevelopmentalStage.Adult));
         builder.apparel.DestroyAll();
