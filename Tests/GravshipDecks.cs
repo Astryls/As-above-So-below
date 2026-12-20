@@ -100,6 +100,7 @@ public class GravshipDecks : Rwtf.Scenario
             bands.Setup(2, 126, 0);
             AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBandedGeneration"), "Carve")
                 .Invoke(null, new object[] { c.Map, bands });
+            bands.FinalizeInit();
         }
 
         public override void Validate(Context c, string stage)
@@ -779,17 +780,20 @@ public class GravshipDecks : Rwtf.Scenario
                 ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "landed-upper.png"));
             if (reached < 30 || Find.TickManager.TicksGame < landedTick + 20)
                 return false;
-            if (SingleDeck || returning)
+            if (SingleDeck)
             {
-                if (returning)
-                {
-                    var map = engine.Map;
-                    bool reachable = map.reachability.CanReach(upperLadder.Position, ladder.Position,
-                        PathEndMode.OnCell, TraverseParms.For(TraverseMode.PassDoors, Danger.Deadly));
-                    c.Check("original ladder remains reachable across floors after the return", reachable);
-                }
                 Finish(c);
                 return true;
+            }
+            if (returning)
+            {
+                var map = engine.Map;
+                bool reachable = map.reachability.CanReach(upperLadder.Position, ladder.Position,
+                    PathEndMode.OnCell, TraverseParms.For(TraverseMode.PassDoors, Danger.Deadly));
+                c.Check("original ladder remains reachable across floors after the return", reachable,
+                    reachable ? null : ABWormhole.DebugDump(map));
+                if (!reachable)
+                    throw new InvalidOperationException("Return ladder did not enter the reachability graph");
             }
             var target = At(engine.Map, 0, new IntVec3(4, 0, 4));
             passenger.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, target), JobTag.Misc);
@@ -846,7 +850,7 @@ public class GravshipDecks : Rwtf.Scenario
         if (StopAt is "flight" or "pending")
             InTransit(c, Find.CurrentGravship, StopAt);
         else
-            VerifyLanded(c, "simulation", moved: StopAt != "direct" && !returning);
+            VerifyLanded(c, "simulation", moved: StopAt != "direct");
     }
 
     public override void AfterReload(Context c)
@@ -857,7 +861,7 @@ public class GravshipDecks : Rwtf.Scenario
             c.Check("reload keeps destination", Find.CurrentGravship.destinationTile == destination);
         }
         else
-            VerifyLanded(c, "reload", moved: StopAt != "direct" && !returning);
+            VerifyLanded(c, "reload", moved: StopAt != "direct");
     }
 
     public override void Teardown(Context c)
