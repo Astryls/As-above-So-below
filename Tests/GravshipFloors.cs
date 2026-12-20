@@ -150,7 +150,9 @@ public class GravshipFloors : Rwtf.Scenario
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             if (scenario.abandon && c.Map.Tile == scenario.destination)
             {
-                pass = c.Map.Size.x == 150 && bands.Banded == scenario.LandDecks
+                // Odyssey sizes open space to this ship. Ground uses the configured settlement size.
+                int expectedWidth = scenario.target == "open" ? 100 : 150;
+                pass = c.Map.Size.x == expectedWidth && bands.Banded == scenario.LandDecks
                     && !Find.Maps.Contains(scenario.home)
                     && c.Map.mapPawns.FreeColonistsSpawned.Select(p => p.thingIDNumber).ToHashSet().SetEquals(
                         scenario.LandDecks ? scenario.crew : new[] { scenario.pilotId })
@@ -170,6 +172,9 @@ public class GravshipFloors : Rwtf.Scenario
         Prefs.MaxNumberOfPlayerSettlements = 5;
         flightView = c.Parameter("flightView", "");
         Prefs.GravshipCutscenes = FilmFlight;
+        if (FilmFlight && LandDecks)
+            buttons.Patch(AccessTools.Method(typeof(GravshipCapturer), nameof(GravshipCapturer.Update)),
+                prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(RecordDeck)) { priority = Priority.First });
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
         construction = c.Parameter("LINK", "") != "";
         target = c.Parameter("TO", "ground");
@@ -210,7 +215,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
 
         capacity = SurfaceOnly && c.Parameter("capacity", "false") == "true";
-        abandon = (capacity || FilmFlight && LandDecks) && c.Parameter("abandon", "false") == "true";
+        abandon = (capacity || LandDecks) && c.Parameter("abandon", "false") == "true";
         thick = capacity && c.Parameter("thick", "false") == "true";
         if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
@@ -379,11 +384,70 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check(phase + " initial view", ABBandView.CurrentLevel(map) == level, new { level });
     }
 
+    // Observe Odyssey's masked images before the compositor consumes them.
+    private static readonly List<Color32[]> deckPixels = new();
+    private static void RecordDeck(int ___framesToWait, Capture ___captureInProgress)
+    {
+        if (___framesToWait == 0 && ___captureInProgress?.engine != null)
+            deckPixels.Add(___captureInProgress.capture.Texture.GetPixels32());
+    }
+
+    private int shipImages, wingGold;
+    private Capture lastImage;
+
+    private void CheckShipImage(Context c)
+    {
+        var ship = Traverse.Create(Find.GravshipController).Field("gravship").GetValue<Gravship>();
+        var image = ship?.capture;
+        if (image == null || image == lastImage) return;
+        lastImage = image;
+        shipImages++;
+        string phase = landing ? "arrival" : "departure";
+        var texture = image.capture.Texture;
+        System.IO.File.WriteAllBytes(System.IO.Path.Combine(c.Output, phase + ".png"), texture.EncodeToPNG());
+        var bounds = image.captureBounds;
+        var rotation = landing ? new Rot4(int.Parse(c.Parameter("rotation", "0"))) : Rot4.North;
+        Color Sample(int x, int z)
+        {
+            var offset = PrefabUtility.GetAdjustedLocalPosition(new IntVec3(x, 0, z), rotation);
+            var cell = (landing ? engine.Position : sourceRoot) + offset;
+            return texture.GetPixelBilinear((cell.x - bounds.minX + .5f) / bounds.Width,
+                (cell.z - bounds.minZ + .5f) / bounds.Height);
+        }
+        var output = texture.GetPixels32();
+        if (deckPixels.Count != 2 || deckPixels.Any(d => d.Length != output.Length))
+            throw new InvalidOperationException("Expected two same-size native deck captures");
+        int mismatch = 0, outsideBoth = 0;
+        for (int i = 0; i < output.Length; i++)
+            if (output[i].a != 0 && deckPixels[0][i].a == 0 && deckPixels[1][i].a == 0)
+                outsideBoth++;
+        // Check the centers of all occupied columns against the known fixture geometry.
+        for (int z = -6; z <= 6; z++)
+        for (int x = -6; x <= 7; x++)
+        {
+            bool upper = x >= -1 && z >= -4 && z <= 4;
+            if (!upper && x > 6) continue;
+            var offset = PrefabUtility.GetAdjustedLocalPosition(new IntVec3(x, 0, z), rotation);
+            var cell = (landing ? engine.Position : sourceRoot) + offset;
+            int col = (int)((cell.x - bounds.minX + .5f) * texture.width / bounds.Width);
+            int row = (int)((cell.z - bounds.minZ + .5f) * texture.height / bounds.Height);
+            int i = row * texture.width + col;
+            if (output[i].a == 0 || !output[i].Equals(deckPixels[upper ? 1 : 0][i])) mismatch++;
+        }
+        deckPixels.Clear();
+        var gold = Sample(Wing.x, Wing.z);
+        c.Check(phase + " correct native deck at every occupied center and no added opaque pixels",
+            mismatch == 0 && outsideBoth == 0 && Sample(7, 6).a < .1f,
+            new { mismatch, outsideBoth, bounds = bounds.ToString() });
+        c.Check(phase + " gold on wing", gold.r > gold.b && gold.g > gold.b, new { gold = gold.ToString() });
+    }
+
     private void ObserveFlight(Context c)
     {
         bool capture = false;
         if (WorldComponent_GravshipController.CutsceneInProgress)
         {
+            if (LandDecks) CheckShipImage(c);
             int count = landing ? ++arrivals : ++departures;
             if (count == 1)
                 c.Check(landing ? "landing camera" : "takeoff camera", Find.CurrentMap != null
@@ -484,6 +548,14 @@ public class GravshipFloors : Rwtf.Scenario
                     buttons.Patch(AccessTools.Method(typeof(GravshipPlacementUtility), "ClearArea"),
                         prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(SeedLump)));
                 }
+            }
+            if (LandDecks && !existing)
+            {
+                buttons.Patch(AccessTools.Method("AsAboveSoBelow.ABGravshipReservation:ClearAfterCarve"),
+                    prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(BeginRoomCheck)),
+                    postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(EndRoomCheck)));
+                buttons.Patch(AccessTools.Method(typeof(GravshipPlacementUtility), "ClearArea"),
+                    prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(ObserveRockPass)));
             }
             fuel = engine.TotalFuel;
             if (!GravshipUtility.TryGetPathFuelCost(home.Tile, destination, out float cost, out int distance,
@@ -628,6 +700,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
         else if (Layers)
             Mine(c, map, map.GetComponent<ABBandMap>());
+        if (FilmFlight && LandDecks) c.Check("one ship image per cutscene", shipImages == 2);
         if (FilmFlight)
             c.Check("rendered departure, world travel and arrival", departures > 10 && samples > 1 && arrivals > 10
                 && !observed.Spawned && engine.Map == map, new { departures, samples, arrivals });
@@ -1548,6 +1621,29 @@ public class GravshipFloors : Rwtf.Scenario
         surfaceSeeded = surfaceRock.Spawned && lumpCell.GetRoof(map) == RoofDefOf.RoofRockThick;
     }
 
+    private static bool checkingRooms, originalRooms, roomsRestored, roomsEnabled;
+    private static int rockPasses;
+
+    private static void BeginRoomCheck(Map map)
+    {
+        originalRooms = map.regionAndRoomUpdater.Enabled;
+        checkingRooms = roomsEnabled = true;
+        rockPasses = 0;
+    }
+
+    private static void ObserveRockPass(Map map, GravshipPlacementUtility.ClearMode mode)
+    {
+        if (!checkingRooms || mode != GravshipPlacementUtility.ClearMode.NaturalRockOnly) return;
+        rockPasses++;
+        roomsEnabled &= map.regionAndRoomUpdater.Enabled;
+    }
+
+    private static void EndRoomCheck(Map map)
+    {
+        checkingRooms = false;
+        roomsRestored = map.regionAndRoomUpdater.Enabled == originalRooms;
+    }
+
     private static void SeedMountain(Map map, ABBandMap bands)
     {
         var marker = map.listerThings.AllThings.OfType<GravshipLandingMarker>().Single();
@@ -1571,6 +1667,9 @@ public class GravshipFloors : Rwtf.Scenario
     private IEnumerable<bool> Land(Context c, Map map)
     {
         var bands = ABBands.CompOf(map);
+        if (!existing)
+            c.Check("deferred rock clearance enables and restores room updates", rockPasses > 0 && roomsEnabled && roomsRestored,
+                new { originalRooms, rockPasses, roomsEnabled, roomsRestored });
         var move = Find.GravshipController.MoveDesignator();
         var marker = move.marker;
         var surface = bands.RectOfBand(bands.surfaceBand);
@@ -1715,6 +1814,8 @@ public class GravshipFloors : Rwtf.Scenario
         var thruster = FindId(upperThruster);
         c.Check(stage + " upper thruster", bands.LevelOf(thruster.Position) == 1 && thruster.Rotation == rotation,
             new { upperThruster, position = thruster.Position.ToString() });
+        if (FilmFlight) c.Check(stage + " gold on upper wing",
+            FindId(wingGold).Position == bands.Translate(landed.Position, 2) + Rotate(Wing));
         if (target == "ground") c.Check(stage + " stationary under overhang", FindId(stationary).Position == wingCell
             && map.terrainGrid.FoundationAt(wingCell) == null
             && map.terrainGrid.FoundationAt(bands.Translate(wingCell, 2)) == TerrainDefOf.Substructure,
@@ -1760,6 +1861,21 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check("upper backing starts on roof", ABBands.IsRooftop((upper + Freight).GetTerrain(home)));
         foreach (var cell in CellRect.FromLimits(upper + new IntVec3(-1, 0, -4), upper + Wing).Cells)
             home.terrainGrid.SetFoundation(cell, TerrainDefOf.Substructure);
+        if (FilmFlight && LandDecks)
+        {
+            var stack = GenSpawn.Spawn(ThingDefOf.Gold, upper + Wing, home);
+            stack.stackCount = stack.def.stackLimit;
+            wingGold = stack.thingIDNumber;
+            var red = c.Def<ColorDef>("Structure_Red");
+            var blue = c.Def<ColorDef>("Structure_Blue");
+            foreach (var cell in CellRect.CenteredOn(sourceRoot, 6).Cells)
+                home.terrainGrid.SetTerrainColor(cell, red);
+            foreach (var cell in CellRect.FromLimits(upper + new IntVec3(-1, 0, -4), upper + Wing).Cells)
+            {
+                home.terrainGrid.SetTerrain(cell, TerrainDefOf.MetalTile);
+                home.terrainGrid.SetTerrainColor(cell, blue);
+            }
+        }
         if (LandDecks)
             upperThruster = Install(home, c.Def<ThingDef>("LargeThruster"), upper + new IntVec3(2, 0, -4)).thingIDNumber;
         var cabin = upper + Cabin;

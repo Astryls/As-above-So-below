@@ -23,3 +23,7 @@ The anchored source has 100-cell floors. The destination settlement has 150-cell
 - Orbit checks automatic placement separately from manual placement. The latter still requires contact with land. The non-surface blocker rectangles constrain the anchor. The actual upper roof must still block confirmation.
 
 The upper thruster travels as cargo. Native facility linking uses physical distance and may leave it inactive. The adapter records that state, then supplies its own packed position to Odyssey’s thruster dictionary during flight to exercise reservation and preview. Active links, propulsion, cutscene rendering and unsupported site generation remain outside this proof.
+
+For generated stacked destinations the adapter observes the real upper natural-rock pass. Room updates must be enabled when Odyssey evaluates roof removal, and the updater must return to its entry state after deferred clearance. Check the game log for disabled region updater warnings as well as the semantic assertion. Existing colonies skip generation.
+
+Set `abandon=true` for a new ground or open-space landing without an anchor. This isolates destination clearance from the retained source vacuum rebuild in #273. Validate the destination after source removal. This fixture expects the configured 150-cell settlement width on ground and Odyssey’s ship-sized 100-cell width in open space.

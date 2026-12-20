@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
+using UnityEngine;
 using Verse;
 
 namespace AsAboveSoBelow;
@@ -137,7 +139,7 @@ internal static class ABGravshipTransport
     }
 
     [HarmonyPatch]
-    private static class Capture
+    private static class CaptureBounds
     {
         private static IEnumerable<MethodBase> TargetMethods()
         {
@@ -145,23 +147,119 @@ internal static class ABGravshipTransport
             yield return AccessTools.Method(typeof(GravshipCapturer), nameof(GravshipCapturer.BeginGravshipRender));
         }
 
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
             var bounds = AccessTools.Method(typeof(CellRect), nameof(CellRect.FromCellList));
             var code = instructions.ToList();
             int i = code.FindIndex(c => c.Calls(bounds));
             if (i < 0) throw new InvalidOperationException("Missing gravship capture bounds");
             code.Insert(i, new CodeInstruction(OpCodes.Ldarg_1).MoveLabelsFrom(code[i]));
-            code[i + 1] = CodeInstruction.Call(typeof(Capture), nameof(ProjectedBounds));
+            code.Insert(i + 1, new CodeInstruction(original.IsConstructor ? OpCodes.Ldnull : OpCodes.Ldarg_0));
+            code[i + 2] = CodeInstruction.Call(typeof(CaptureBounds), nameof(ProjectedBounds));
             return code;
         }
 
-        private static CellRect ProjectedBounds(IEnumerable<IntVec3> cells, Building_GravEngine engine)
+        private static CellRect ProjectedBounds(IEnumerable<IntVec3> cells, Building_GravEngine engine,
+            GravshipCapturer capturer)
         {
             var bands = ABBands.CompOf(engine.Map);
             if (bands?.Banded != true) return CellRect.FromCellList(cells);
             int band = bands.BandOf(engine.Position);
-            return CellRect.FromCellList(cells.Select(c => bands.Translate(c, band)));
+            if (capturer != null && Pending.TryGetValue(capturer, out var pending))
+                return pending.NextBounds();
+
+            var bounds = CellRect.FromCellList(cells.Select(c => bands.Translate(c, band)));
+            if (capturer == null) return bounds;
+            var decks = cells.GroupBy(bands.BandOf).OrderBy(g => g.Key).ToArray();
+            if (decks.Length == 1) return bounds;
+            var stack = new StackImage(bounds, decks, bands, band);
+            Pending.Add(capturer, stack);
+            return stack.NextBounds();
+        }
+    }
+
+    private static readonly ConditionalWeakTable<GravshipCapturer, StackImage> Pending = new();
+
+    private sealed class StackImage
+    {
+        private readonly CellRect bounds, padded;
+        private readonly int[] offsets;
+        private readonly int[,] top;
+        private int pass;
+        private Color32[] pixels;
+        private int width, height;
+
+        internal StackImage(CellRect bounds, IGrouping<int, IntVec3>[] decks, ABBandMap bands, int engineBand)
+        {
+            this.bounds = bounds;
+            // BeginGravshipRender adds one cell on all sides after projection.
+            padded = bounds.ExpandedBy(1);
+            offsets = decks.Select(g => (g.Key - engineBand) * bands.Slot).ToArray();
+            top = new int[padded.Width, padded.Height];
+            for (int i = 0; i < decks.Length; i++)
+                foreach (var cell in decks[i])
+                    top[cell.x - padded.minX, cell.z - offsets[i] - padded.minZ] = i + 1;
+        }
+
+        internal CellRect NextBounds() => bounds.MovedBy(0, offsets[pass++]);
+
+        internal bool Overlay(Capture image)
+        {
+            var texture = image.capture.Texture;
+            var deck = texture.GetPixels32();
+            int w = texture.width, h = texture.height;
+            if (pixels != null)
+            {
+                // Choose by occupied column, even when a sprite on a neighbouring
+                // deck spills over its edge. Preserve native masked hull fringes.
+                // Screen size can change between camera passes.
+                bool resized = width != w || height != h;
+                for (int y = 0; y < h; y++)
+                {
+                    int row = (2 * y + 1) * padded.Height / (2 * h);
+                    for (int x = 0; x < w; x++)
+                    {
+                        int owner = top[(2 * x + 1) * padded.Width / (2 * w), row];
+                        int index = y * w + x;
+                        if (owner == pass || (owner == 0 && deck[index].a != 0)) continue;
+                        deck[index] = pixels[resized ? (y * height / h) * width + x * width / w : index];
+                    }
+                }
+            }
+            if (pass == offsets.Length)
+            {
+                texture.SetPixels32(deck);
+                texture.Apply();
+                image.captureBounds = padded;
+                image.captureCenter = image.captureBounds.CenterVector3;
+                GravshipCapturer.GravshipCaptureBounds = image.captureBounds;
+                return true;
+            }
+            pixels = deck;
+            width = w;
+            height = h;
+            image.capture.Dispose();
+            return false;
+        }
+    }
+
+    // Each camera pass uses Odyssey's own mask and chroma key. Hold its
+    // completion callback until the topmost occupied band has rendered.
+    [HarmonyPatch(typeof(GravshipCapturer), nameof(GravshipCapturer.Update))]
+    private static class Compose
+    {
+        private static bool Prefix(GravshipCapturer __instance, ref int ___framesToWait,
+            Capture ___captureInProgress, Action<Capture> ___onComplete)
+        {
+            if (___framesToWait != 0 || !Pending.TryGetValue(__instance, out var stack)) return true;
+            if (stack.Overlay(___captureInProgress))
+            {
+                Pending.Remove(__instance);
+                return true;
+            }
+            ___framesToWait = -1;
+            __instance.BeginGravshipRender(___captureInProgress.engine, ___onComplete);
+            return false;
         }
     }
 }

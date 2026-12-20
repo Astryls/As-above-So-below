@@ -127,7 +127,9 @@ namespace AsAboveSoBelow
 
             Matrix4x4 matrix = default(Matrix4x4);
             matrix.SetTRS(pos.WithYOffset(Altitude), Quaternion.identity, scale);
-            Graphics.DrawMesh(MeshPool.plane10, matrix, mat, 0, null, 0, PropertyBlock);
+            // The gravship camera can be on another floor behind this curtain.
+            int layer = RimWorld.GravshipCapturer.IsGravshipRenderInProgress ? ExteriorRenderLayer : 0;
+            Graphics.DrawMesh(MeshPool.plane10, matrix, mat, layer, null, 0, PropertyBlock);
         }
         private static void DrawExteriorStamp(float centreX, float width, float bottom, float top)
         {
