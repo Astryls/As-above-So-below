@@ -598,7 +598,21 @@ public class GravshipDecks : Rwtf.Scenario
                 c.ReleaseForNativeTransition();
             }
             Choose(c, destination);
-            phase = Existing || returning ? 5 : 2;
+            if (Existing || returning)
+            {
+                var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().FirstOrDefault(dialog =>
+                    dialog.GetType() == typeof(Dialog_MessageBox) && dialog.text.ToString().Contains("ConfirmLand".Translate()));
+                if (warning != null)
+                {
+                    c.Event("settlement-warning", new { destination = destination.ToString(), text = warning.text.ToString() });
+                    warning.buttonAAction();
+                    warning.Close();
+                }
+                c.Check("existing destination leaves the tile picker", !Find.TilePicker.Active);
+                phase = 5;
+            }
+            else
+                phase = 2;
             return false;
         }
         if (phase is 2 or 4)
