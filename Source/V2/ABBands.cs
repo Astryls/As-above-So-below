@@ -28,7 +28,7 @@ namespace AsAboveSoBelow
     /// and falls back to a spike layout when one is registered.
     ///
     /// Everything here must stay allocation-free and cheap: BandOf sits on the movement
-    /// hot path (every StartPath) and inside region/plant/temperature patches.
+    /// hot path and inside region and plant patches.
     /// </summary>
     public static class ABBands
     {
@@ -140,11 +140,7 @@ namespace AsAboveSoBelow
             {
                 return map.GetComponent<ABBandMap>();
             }
-            // Measured motivation: GenTemperature.TryGetTemperatureForCell drove 719,002
-            // calls through here in 2,000 frames and MixedBiomeMapComponent.GetBiomeAt
-            // another 843,350 - and the temperature patch alone probed the table TWICE per
-            // call. A ConditionalWeakTable lookup is a hash probe; a reference compare is
-            // not. In practice every call in a burst is for the same map.
+            // Biome lookups often arrive in bursts for the same map.
             CompMemo m = memo;
             if (m != null && ReferenceEquals(m.map, map))
             {

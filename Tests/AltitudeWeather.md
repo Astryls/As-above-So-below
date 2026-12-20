@@ -1,5 +1,14 @@
 # Altitude weather baseline for #243
 
+The results and reproduction below describe the pre-removal game behavior.
+Use the fixture at commit `caa854b5bb09366a5e2fa40a6ce1bbf9d4ac2425`
+to reproduce those results. The current fixture uses the same config and
+expects every outdoor floor and off-map HUD read to report the 12 °C map
+temperature in both arms. The Standard arm exercises both nonzero saved
+snapshots and live settings. It also checks warm and cool room temperatures,
+zero snow buildup during warm rain, map-temperature melt, and a checkpoint
+reload with the saved snow and climate snapshots.
+
 `aasb.altitude-weather` runs against the production AASB assembly from
 `b25c9557564d90a18e8a84427643430af14082f2`. The adapter creates a seven-floor Desert
 settlement and compares the shipped all-zero defaults with the shipped Standard

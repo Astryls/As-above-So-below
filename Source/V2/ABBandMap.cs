@@ -45,17 +45,7 @@ namespace AsAboveSoBelow
         /// world tile.</summary>
         internal ThingDef defaultTopRock;
 
-        /// <summary>
-        /// THE COLONY'S OWN CLIMATE, copied from the settings at generation and scribed.
-        ///
-        /// Same reasoning as bandCount/bandHeight sitting here rather than being read live:
-        /// a generated world does not change shape because a slider moved. Reading the live
-        /// settings for temperature would silently re-climate every existing save - a player
-        /// tuning the alpine numbers for a NEW colony would melt the snow line and kill the
-        /// crops in the one they have been running for three years. Null on a map generated
-        /// before this existed, which the resolver in ABBandEnv treats as "fall back to
-        /// settings, then defaults".
-        /// </summary>
+        // Legacy temperature snapshots remain serialized for compatibility.
         public List<float> climateSky;
 
         public List<float> climateDeep;
@@ -329,11 +319,6 @@ namespace AsAboveSoBelow
         public override void FinalizeInit()
         {
             base.FinalizeInit();
-            // A banded map just became live (fresh generation or load) - give the patch
-            // lifecycle a chance to apply the band temperature postfix before gameplay
-            // reads temperatures. Self-defers to the main thread when this runs on the
-            // loader thread.
-            ABPatchLifecycle.Recheck("map-finalize");
             // Subscribe the below-view fog gate to vanilla's fog events. Verdicts stay
             // lazy, so anything that happened before this line is simply scanned fresh
             // on first use.
