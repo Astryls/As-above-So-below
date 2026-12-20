@@ -29,7 +29,7 @@ namespace AsAboveSoBelow
         NotBanded,
         /// <summary>There is no level in the link's direction (or, for a shaft, no other level).</summary>
         NoLevel,
-        /// <summary>In vacuum, every source cell needs permanent support.</summary>
+        /// <summary>The orbital source cannot support this link.</summary>
         NeedsPlatform,
         /// <summary>A far footprint would leave its level (into a gutter or off the map).</summary>
         OutOfBand,
@@ -176,6 +176,9 @@ namespace AsAboveSoBelow
             return DefDatabase<ThingDef>.GetNamedSilentFail(name);
         }
 
+        internal static ThingDef CounterpartStuff(ThingDef counterpart, ThingDef stuff) =>
+            stuff ?? GenStuff.DefaultStuffFor(counterpart);
+
         /// <summary>The bands a link at <paramref name="origin"/> would land on, ignoring the
         /// orbit rule (callers check that separately and say so).</summary>
         public static void TargetBands(ABBandMap bands, ThingDef linkDef, IntVec3 origin, List<int> into)
@@ -208,17 +211,20 @@ namespace AsAboveSoBelow
         public static CellRect FarRect(ABBandMap bands, ThingDef counterpartDef, IntVec3 origin, Rot4 rot, int band) =>
             GenAdj.OccupiedRect(bands.Translate(origin, band), rot, counterpartDef.Size);
 
-        /// <summary>Placement-time check, reusing one report (main thread only).</summary>
         /// <summary>
         /// The placement check, shared within a frame: the two <c>AllowsPlacing</c> calls a frame makes,
         /// <c>DrawGhost</c> and the cursor text all ask the same question for the same cell, so it is
-        /// answered once per (map, def, cell, rotation, ignored thing, frame, tick, marker version). A
+        /// answered once per (map, def, cell, rotation, stuff, ignored thing, frame, tick, marker version). A
         /// different cell, a new frame, a game tick or any planned landing appearing or going is a fresh
         /// check, and so is any check made while handling a mouse click: placing a plan (single click or
         /// the end of a drag) always validates fresh, never from the cache.
         /// </summary>
-        internal static LandingReport CheckForUI(Map map, ThingDef linkDef, IntVec3 origin, Rot4 rot, Thing ignore)
+        internal static LandingReport CheckForUI(Map map, ThingDef linkDef, IntVec3 origin, Rot4 rot, Thing ignore,
+            Thing thing = null)
         {
+            ThingDef stuff = thing?.Stuff;
+            if (stuff == null && Find.DesignatorManager.SelectedDesignator is Designator_Build build && build.PlacingDef == linkDef)
+                stuff = build.StuffDef;
             ABPlannedLandings comp = ABPlannedLandings.Of(map);
             LandingReport report = comp?.UiReport ?? new LandingReport();
             int frame = Time.frameCount;
@@ -226,20 +232,21 @@ namespace AsAboveSoBelow
             Event e = Event.current;
             bool clicking = e != null && (e.type == EventType.MouseDown || e.type == EventType.MouseUp);
             if (comp != null && !clicking && linkDef == comp.uiDef && origin == comp.uiOrigin && rot == comp.uiRot
-                && ignore == comp.uiIgnore && frame == comp.uiFrame && tick == comp.uiTick
+                && ignore == comp.uiIgnore && stuff == comp.uiStuff && frame == comp.uiFrame && tick == comp.uiTick
                 && ABPlannedLandings.Version == comp.uiVersion && cacheGeneration == comp.uiGeneration)
             {
                 return report;
             }
             report.Clear();
-            Check(map, linkDef, origin, rot, seeThroughFog: false, ignore, Faction.OfPlayer, report, collectAll: true,
-                wantFogHint: true);
+            CheckCore(map, linkDef, origin, rot, seeThroughFog: false, ignore, Faction.OfPlayer, report, collectAll: true,
+                wantFogHint: true, stuff: stuff);
             if (comp != null)
             {
                 comp.uiDef = linkDef;
                 comp.uiOrigin = origin;
                 comp.uiRot = rot;
                 comp.uiIgnore = ignore;
+                comp.uiStuff = stuff;
                 comp.uiFrame = frame;
                 comp.uiTick = tick;
                 comp.uiVersion = ABPlannedLandings.Version;
@@ -265,9 +272,7 @@ namespace AsAboveSoBelow
             return report;
         }
 
-        /// <summary>Links that reach upward, which in vacuum must stand on platform: a ladder or stairs up, and
-        /// every elevator wherever it stands (its shaft reaches up from every member but the top one, and a shaft
-        /// is one structure).</summary>
+        /// <summary>Upward links and shafts spanning all levels.</summary>
         public static bool Rises(ThingDef linkDef)
         {
             ABBandStairsExt ext = linkDef?.GetModExtension<ABBandStairsExt>();
@@ -290,7 +295,11 @@ namespace AsAboveSoBelow
         /// blocker so the overlay can mark every blocked cell.
         /// </summary>
         public static void Check(Map map, ThingDef linkDef, IntVec3 origin, Rot4 rot, bool seeThroughFog, Thing ignore,
-            Faction owner, LandingReport report, bool collectAll, bool wantFogHint = false)
+            Faction owner, LandingReport report, bool collectAll, bool wantFogHint = false) =>
+            CheckCore(map, linkDef, origin, rot, seeThroughFog, ignore, owner, report, collectAll, wantFogHint, null);
+
+        private static void CheckCore(Map map, ThingDef linkDef, IntVec3 origin, Rot4 rot, bool seeThroughFog, Thing ignore,
+            Faction owner, LandingReport report, bool collectAll, bool wantFogHint, ThingDef stuff)
         {
             ABBandMap bands = ABBands.CompOf(map);
             ThingDef cpDef = CounterpartDefFor(linkDef);
@@ -309,8 +318,13 @@ namespace AsAboveSoBelow
                 return;
             }
 
+            if (ignore?.def.entityDefToBuild == linkDef && ignore is IConstructible construction)
+                stuff = construction.EntityToBuildStuff();
+            else if (ignore?.def == linkDef)
+                stuff = ignore.Stuff;
+
             CellRect own = GenAdj.OccupiedRect(origin, rot, linkDef.Size);
-            if (!ABOrbitRules.LinkMayRise(map, own, visibleOnly: !seeThroughFog))
+            if (!ABOrbitRules.CanStartLink(map, linkDef, origin, rot, own, !seeThroughFog, ignore, stuff))
             {
                 report.Reason = LandingBlock.NeedsPlatform;
                 report.BlockedBand = from;
@@ -335,7 +349,7 @@ namespace AsAboveSoBelow
             }
 
             {
-                foreach (IntVec3 c in GenAdj.OccupiedRect(origin, rot, linkDef.Size))
+                foreach (IntVec3 c in own)
                 {
                     if (!c.InBounds(map) || (!seeThroughFog && c.Fogged(map)))
                     {
@@ -416,24 +430,17 @@ namespace AsAboveSoBelow
                         }
                     }
                 }
+                bool needMaterial = orbital;
+                TerrainAffordanceDef landingNeed = null;
                 foreach (IntVec3 c in far)
                 {
                     if (!seeThroughFog && c.Fogged(map))
                     {
                         continue;
                     }
-                    if (orbital && !ABOrbitRules.CanLandAt(map, c))
-                    {
-                        if (report.Reason == LandingBlock.None)
-                        {
-                            report.Reason = LandingBlock.UnsupportedLanding;
-                            report.BlockedBand = band;
-                            report.BlockedCell = c;
-                        }
-                        report.AddBlocked(c);
-                        if (!collectAll)
-                            return;
-                    }
+                    Building_ABStairs2 matchingEnd = null;
+                    LandingBlock cellReason = LandingBlock.None;
+                    Thing blocker = null;
                     List<Thing> things = c.GetThingList(map);
                     for (int i = 0; i < things.Count; i++)
                     {
@@ -445,7 +452,7 @@ namespace AsAboveSoBelow
                         LandingBlock why = Classify(t, cpDef, farPos, rot, ignore, owner, out Building_ABStairs2 adopt);
                         if (adopt != null)
                         {
-                            report.Adopt[band] = adopt;
+                            matchingEnd = adopt;
                             continue;
                         }
                         // Never excavate an asteroid, clear a station ruin or displace a
@@ -454,23 +461,40 @@ namespace AsAboveSoBelow
                             || (t is Building && GenSpawn.SpawningWipes(cpDef, t.def))
                             || t.def.entityDefToBuild is TerrainDef))
                             why = LandingBlock.Protected;
-                        if (why == LandingBlock.None)
+                        if (why != LandingBlock.None && cellReason == LandingBlock.None)
                         {
-                            continue;
-                        }
-                        if (report.Reason == LandingBlock.None)
-                        {
-                            report.Reason = why;
-                            report.Blocker = t;
-                            report.BlockedBand = band;
-                            report.BlockedCell = c;
-                        }
-                        report.AddBlocked(c);
-                        if (!collectAll)
-                        {
-                            return;
+                            cellReason = why;
+                            blocker = t;
                         }
                     }
+                    // A matching end occupies the whole footprint, so the first visible cell
+                    // identifies the material for this band without looking under fog.
+                    if (needMaterial)
+                    {
+                        ThingDef endStuff = matchingEnd != null ? matchingEnd.Stuff : CounterpartStuff(cpDef, stuff);
+                        landingNeed = cpDef.GetTerrainAffordanceNeed(endStuff);
+                        needMaterial = false;
+                    }
+                    // Preserve terrain priority over things on the same cell.
+                    if (orbital && !ABOrbitRules.CanLandAt(map, c, landingNeed))
+                    {
+                        cellReason = LandingBlock.UnsupportedLanding;
+                        blocker = null;
+                    }
+                    if (matchingEnd != null && (collectAll || cellReason == LandingBlock.None))
+                        report.Adopt[band] = matchingEnd;
+                    if (cellReason == LandingBlock.None)
+                        continue;
+                    if (report.Reason == LandingBlock.None)
+                    {
+                        report.Reason = cellReason;
+                        report.Blocker = blocker;
+                        report.BlockedBand = band;
+                        report.BlockedCell = c;
+                    }
+                    report.AddBlocked(c);
+                    if (!collectAll)
+                        return;
                 }
             }
         }
