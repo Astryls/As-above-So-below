@@ -163,6 +163,8 @@ public class GravshipDecks : Rwtf.Scenario
         sourceTile = source.Tile;
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
         Prefs.MaxNumberOfPlayerSettlements = 5;
+        if (Return)
+            Prefs.GravshipCutscenes = false;
         var bands = source.GetComponent<ABBandMap>();
         origin = bands.RectOfBand(bands.surfaceBand).CenterCell;
         var upper = bands.Translate(origin, bands.surfaceBand + 1);
@@ -777,8 +779,15 @@ public class GravshipDecks : Rwtf.Scenario
                 ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "landed-upper.png"));
             if (reached < 30 || Find.TickManager.TicksGame < landedTick + 20)
                 return false;
-            if (SingleDeck)
+            if (SingleDeck || returning)
             {
+                if (returning)
+                {
+                    var map = engine.Map;
+                    bool reachable = map.reachability.CanReach(upperLadder.Position, ladder.Position,
+                        PathEndMode.OnCell, TraverseParms.For(TraverseMode.PassDoors, Danger.Deadly));
+                    c.Check("original ladder remains reachable across floors after the return", reachable);
+                }
                 Finish(c);
                 return true;
             }
@@ -837,7 +846,7 @@ public class GravshipDecks : Rwtf.Scenario
         if (StopAt is "flight" or "pending")
             InTransit(c, Find.CurrentGravship, StopAt);
         else
-            VerifyLanded(c, "simulation", moved: StopAt != "direct");
+            VerifyLanded(c, "simulation", moved: StopAt != "direct" && !returning);
     }
 
     public override void AfterReload(Context c)
@@ -848,7 +857,7 @@ public class GravshipDecks : Rwtf.Scenario
             c.Check("reload keeps destination", Find.CurrentGravship.destinationTile == destination);
         }
         else
-            VerifyLanded(c, "reload", moved: StopAt != "direct");
+            VerifyLanded(c, "reload", moved: StopAt != "direct" && !returning);
     }
 
     public override void Teardown(Context c)
