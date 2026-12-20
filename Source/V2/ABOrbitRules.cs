@@ -53,31 +53,51 @@ internal static class ABOrbitRules
         return !InVacuum(map) || PlatformGround(map, below);
     }
 
-    internal static bool LinkMayRise(Map map, CellRect footprint) => LinkMayRise(map, footprint, visibleOnly: false);
-
-    /// <summary>With <paramref name="visibleOnly"/>, unexplored cells are skipped: placement and the
-    /// construction gate must not read what the fog hides. Frame completion and the spawn check every cell.
-    /// </summary>
-    internal static bool LinkMayRise(Map map, CellRect footprint, bool visibleOnly)
+    internal static bool CanStartLink(Map map, ThingDef link, IntVec3 origin, Rot4 rotation,
+        CellRect footprint, bool visibleOnly, Thing ignore, ThingDef stuff)
     {
         if (!InVacuum(map))
-        {
             return true;
-        }
 
-        foreach (IntVec3 item in footprint)
+        bool hasFog = false;
+        foreach (IntVec3 cell in footprint)
         {
-            if (visibleOnly && item.InBounds(map) && item.Fogged(map))
+            if (!cell.InBounds(map))
+                return false;
+            if (visibleOnly && cell.Fogged(map))
             {
+                hasFog = true;
                 continue;
             }
 
-            if (!item.InBounds(map) || !PlatformGround(map, item))
-            {
+            if (cell.GetTerrain(map) == TerrainDefOf.Space || map.terrainGrid.FoundationAt(cell)?.IsSubstructure == true)
                 return false;
-            }
         }
 
+        if (ignore?.def.entityDefToBuild == link && ignore is IConstructible construction)
+            stuff = construction.EntityToBuildStuff();
+        else if (ignore?.def == link)
+            stuff = ignore.Stuff;
+
+        if (!hasFog)
+            return GenConstruct.CanBuildOnTerrain(link, origin, map, rotation, ignore, stuff);
+
+        // Vanilla scans the entire rectangle. For a partially explored link, check only
+        // visible affordances and terrain plans until completion can inspect every cell.
+        TerrainAffordanceDef need = link.GetTerrainAffordanceNeed(stuff);
+        if (need == null)
+            return true;
+
+        foreach (IntVec3 cell in footprint)
+        {
+            if (cell.Fogged(map))
+                continue;
+            if (!cell.GetAffordances(map).Contains(need))
+                return false;
+            foreach (Thing plan in cell.GetThingList(map))
+                if (plan != ignore && plan.def.entityDefToBuild is TerrainDef terrain && !terrain.affordances.Contains(need))
+                    return false;
+        }
         return true;
     }
 

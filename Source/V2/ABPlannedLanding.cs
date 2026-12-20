@@ -266,6 +266,7 @@ namespace AsAboveSoBelow
         // of it outlives the map or the game.
         internal readonly LandingReport UiReport = new LandingReport();
         internal ThingDef uiDef;
+        internal ThingDef uiStuff;
         internal IntVec3 uiOrigin;
         internal Rot4 uiRot;
         internal Thing uiIgnore;

@@ -74,11 +74,11 @@ namespace AsAboveSoBelow
                 return new AcceptanceReport("AB_LinkMouthOffLevel".Translate());
             }
             LandingReport landing = def is ThingDef linkDef && ABLinkLanding.IsLinkDef(linkDef)
-                ? ABLinkLanding.CheckForUI(map, linkDef, center, rot, thingToIgnore)
+                ? ABLinkLanding.CheckForUI(map, linkDef, center, rot, thingToIgnore, thing)
                 : null;
             // The shared preflight (ABLinkLanding.Check), explored cells only - the same rules the
             // construction gate, frame completion and the far-end spawn enforce. Refusals about the link
-            // itself (no level, platform, the landing leaving its level) come before the approach check,
+            // itself (no level, unsupported terrain, the landing leaving its level) come before the approach check,
             // refusals about what stands on a landing after it, as before.
             if (landing != null && landing.AboutTheLink)
             {
