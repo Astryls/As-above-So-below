@@ -25,6 +25,16 @@ When you use them:
 - **Flag suspect code; don't delete it.** When you find old code that looks dead, broken or superseded, list it for the owner: file, what it does, why it's suspect, and a suggested fate. The owner decides on removal, so don't delete it on your own.
 - **Fix comments in code you touch.** When a comment there is wrong, fix it or delete it. Write new comments plainly and briefly, and only for things the code doesn't already say.
 
+## Vanilla is the spec
+
+This mod makes vanilla work across multiple floors. It has behaviour of its own, but only where vanilla has none. Where vanilla already defines a behaviour, use vanilla's. A player should see what vanilla would do if vanilla had floors.
+
+Before you write or change a behaviour, read the decompiled vanilla code to see whether vanilla already covers it. If it does, do the same thing across floors. For every check, exclusion, list, fallback or special case you add to it, ask: can I point to the vanilla code that does this? If you can't, don't add it. This applies even when the addition seems safer. If vanilla allows something, allow it. If vanilla errors, error.
+
+Past agents broke this by being cautious. Each extra guard made the mod behave differently from what players expect, and those differences are bugs.
+
+A departure from vanilla is the owner's decision. If vanilla's behaviour can't work across floors, or a case needs behaviour that vanilla doesn't have, stop and ask what it should be.
+
 ## Random number usage
 
 New implementations may consume extra random numbers. They do not need to match the number or order of vanilla's random draws. A different result for the same seed compared with vanilla is acceptable. Don't add bookkeeping or isolate random draws solely to preserve vanilla's sequence, or flag that difference alone in review.
