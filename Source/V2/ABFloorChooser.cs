@@ -81,19 +81,19 @@ internal static class ABFloorChooser
         }
     }
 
-    internal static float ControlsHeight(float width, bool allowMore, bool configureLimit, bool showPerformanceWarning = false)
+    internal static float ControlsHeight(float width, bool allowMore, bool configureLimit)
     {
         GameFont font = Text.Font;
         Text.Font = GameFont.Small;
         float height = HeadingHeight + (configureLimit ? 4f : 3f) * FloorRowHeight();
-        if (allowMore || showPerformanceWarning)
+        if (allowMore)
             height += 2f + Text.CalcHeight("AB_FloorsPerformanceWarning".Translate(), width);
         Text.Font = font;
         return height;
     }
 
     internal static void DrawControls(float y, float width, ref int above, ref int below,
-        ref bool allowMore, bool configureLimit, int minimumAbove = 0, int minimumBelow = 0, bool showPerformanceWarning = false)
+        ref bool allowMore, bool configureLimit)
     {
         int limit = ABFloorPlan.Limit(allowMore);
         GameFont font = Text.Font;
@@ -105,9 +105,9 @@ internal static class ABFloorChooser
         TextAnchor anchor = Text.Anchor;
         Text.Anchor = TextAnchor.MiddleLeft;
         float row = FloorRowHeight();
-        above = DrawCount(y, FloorWidth, row, "AB_LevelsAbove".Translate(), above, minimumAbove, limit - 1 - below);
+        above = DrawCount(y, FloorWidth, row, "AB_LevelsAbove".Translate(), above, limit - 1 - below);
         y += row;
-        below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, minimumBelow, limit - 1 - above);
+        below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, limit - 1 - above);
 
         y += row;
 
@@ -127,7 +127,7 @@ internal static class ABFloorChooser
         Widgets.Label(new Rect(FloorWidth - ControlsWidth, y, ControlsWidth, row),
             total == 1 ? "1" : $"{total} / {ABFloorPlan.Limit(allowMore)}");
         Text.Anchor = anchor;
-        if (allowMore || showPerformanceWarning)
+        if (allowMore)
         {
             Color original = GUI.color;
             GUI.color = new Color(1f, 0.78f, 0.47f);
@@ -176,12 +176,12 @@ internal static class ABFloorChooser
         return pressed;
     }
 
-    private static int DrawCount(float y, float width, float height, string label, int count, int min, int max)
+    private static int DrawCount(float y, float width, float height, string label, int count, int max)
     {
         float x = width - ControlsWidth;
         Widgets.Label(new Rect(0f, y, x, height), label);
         y += (height - ButtonSize) / 2f;
-        if (StepButton(x, y, "−", count > min))
+        if (StepButton(x, y, "−", count > 0))
             count--;
         if (StepButton(x + ControlsWidth - ButtonSize, y, "+", count < max))
             count++;

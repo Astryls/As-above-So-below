@@ -49,7 +49,6 @@ namespace AsAboveSoBelow
         public int upperLevels = 1;
         public int lowerLevels = 1;
         public bool allowMoreFloors;
-        public bool experimentalGravshipDecks;
 
         // ---- camera ---------------------------------------------------------
         //
@@ -238,7 +237,6 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref upperLevels, "upperLevels", 1);
             Scribe_Values.Look(ref lowerLevels, "lowerLevels", 1);
             Scribe_Values.Look(ref allowMoreFloors, "allowMoreFloors", false);
-            Scribe_Values.Look(ref experimentalGravshipDecks, "experimentalGravshipDecks");
             if (Scribe.mode == LoadSaveMode.LoadingVars)
             {
                 bool legacyEnabled = true;
@@ -671,8 +669,6 @@ namespace AsAboveSoBelow
 
             if (ModsConfig.OdysseyActive)
             {
-                list.CheckboxLabeled("AB_GravshipDecksExperimental".Translate(), ref experimentalGravshipDecks,
-                    "AB_GravshipDecksExperimentalTip".Translate());
                 list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMoreFloors,
                     "AB_FloorsPerformanceWarning".Translate());
             }

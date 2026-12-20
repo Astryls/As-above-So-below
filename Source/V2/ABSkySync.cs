@@ -22,21 +22,13 @@ namespace AsAboveSoBelow
         ///
         /// AB_MountainTop is deliberately absent even though Resolve can still return it:
         /// a generated ledge is indistinguishable from a derived one by terrain.</summary>
-        private static bool IsDerived(TerrainDef t, bool orbitalGravshipColumn)
+        private static bool IsDerived(TerrainDef t)
         {
             return t != null
                 && (t == ABDefOf.AB_OpenAir
                     || ABBands.IsRooftop(t)
-                    || t == ABDefOf.AB_WallTop
-                    || orbitalGravshipColumn && t == TerrainDefOf.Space);
+                    || t == ABDefOf.AB_WallTop);
         }
-
-        private static bool OrbitalGravshipColumn(ABBandMap bands, IntVec3 cell, int band) =>
-            band >= bands.surfaceBand
-            && bands.orbitalGravshipSupports?.Contains(bands.Translate(cell, bands.surfaceBand)) == true;
-
-        private static bool VoidTerrain(TerrainDef terrain) =>
-            terrain == ABDefOf.AB_OpenAir || terrain == TerrainDefOf.Space;
 
         /// <summary>
         /// The layer THIS SYSTEM owns at a sky cell, seen THROUGH anything the player laid
@@ -83,7 +75,7 @@ namespace AsAboveSoBelow
             TerrainGrid grid = map.terrainGrid;
             if (grid.UnderTerrainAt(target) != null)
             {
-                if (!VoidTerrain(want))
+                if (want != ABDefOf.AB_OpenAir)
                 {
                     grid.SetUnderTerrain(target, want);
                     return;
@@ -271,8 +263,7 @@ namespace AsAboveSoBelow
 
             TerrainGrid grid = map.terrainGrid;
             TerrainDef current = DerivedLayerAt(grid, target);
-            bool shipColumn = OrbitalGravshipColumn(bands, below, band);
-            if (!IsDerived(current, shipColumn))
+            if (!IsDerived(current))
             {
                 return; // generated summit, or a floor laid on ground that is not ours
             }
@@ -287,19 +278,19 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                want = Resolve(map, below, current, shipColumn);
+                want = Resolve(map, below, current);
                 if (ABBands.IsRooftop(want) && want != current)
                 {
                     WriteDerived(map, target, want);
                 }
                 return;
             }
-            want = Resolve(map, below, current, shipColumn);
+            want = Resolve(map, below, current);
             if (want == null || want == current)
             {
                 return;
             }
-            if (VoidTerrain(want) && RooftopOccupant(map, target) != null)
+            if (want == ABDefOf.AB_OpenAir && RooftopOccupant(map, target) != null)
             {
                 // Ground is never dissolved out from under a standing pawn or building
                 // (§45). This holds the platform for THIS PASS only - a later roof or
@@ -332,12 +323,6 @@ namespace AsAboveSoBelow
             return null;
         }
 
-        private static bool HeavyBridge(TerrainDef foundation) => foundation.bridge && !foundation.IsSubstructure
-            && HasAffordance(foundation, TerrainAffordanceDefOf.Heavy);
-
-        internal static bool CanCarryOrbitalDeck(TerrainDef foundation) =>
-            foundation == null || foundation.IsSubstructure || HeavyBridge(foundation);
-
         // Roof and wall tops use the ground below a floor, independently of link placement.
         internal static bool ProjectsUpperLevel(Map map, IntVec3 below)
         {
@@ -348,28 +333,8 @@ namespace AsAboveSoBelow
 
             TerrainGrid grid = map.terrainGrid;
             TerrainDef foundation = grid.FoundationAt(below);
-            var bands = ABBands.CompOf(map);
-            if (bands is { Banded: true, orbitalGravshipSupports: { Count: > 0 } supports })
-            {
-                int band = bands.BandOf(below);
-                var surface = bands.Translate(below, bands.surfaceBand);
-                if (supports.Contains(surface))
-                {
-                    if (band == bands.surfaceBand && foundation?.IsSubstructure == true)
-                        return true;
-                    if (band > bands.surfaceBand && (foundation == null || foundation.IsSubstructure))
-                    {
-                        var baseTerrain = grid.BaseTerrainAt(below);
-                        var lower = bands.Translate(below, band - 1);
-                        if ((baseTerrain == ABDefOf.AB_RoofSurface && map.roofGrid.RoofAt(lower) == RoofDefOf.RoofConstructed
-                            || baseTerrain == ABDefOf.AB_WallTop && !lower.Roofed(map) && lower.GetEdifice(map)?.def.holdsRoof == true)
-                            && ProjectsUpperLevel(map, lower))
-                            return true;
-                    }
-                }
-            }
             if (foundation != null)
-                return HeavyBridge(foundation);
+                return foundation.bridge && !foundation.IsSubstructure && HasAffordance(foundation, TerrainAffordanceDefOf.Heavy);
 
             return ProjectsRoofInVacuum(grid.BaseTerrainAt(below));
         }
@@ -402,15 +367,14 @@ namespace AsAboveSoBelow
 
         /// <param name="current">The derived layer now at the target, so a thin rock rooftop
         /// already there keeps its rock.</param>
-        private static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current, bool orbitalGravshipColumn)
+        private static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current)
         {
-            TerrainDef empty = orbitalGravshipColumn ? TerrainDefOf.Space : ABDefOf.AB_OpenAir;
             RoofDef roofDef = map.roofGrid.RoofAt(below);
             if (IsRooftopRoof(roofDef))
             {
                 if (!ProjectsUpperLevel(map, below))
                 {
-                    return empty;
+                    return ABDefOf.AB_OpenAir;
                 }
                 if (roofDef != RoofDefOf.RoofRockThin)
                 {
@@ -435,7 +399,7 @@ namespace AsAboveSoBelow
                 return ABRockTops.MountainTopOf(LiveRock(map, below));
             }
 
-            return UnroofedTerrain(map, below) == ABDefOf.AB_WallTop ? ABDefOf.AB_WallTop : empty;
+            return UnroofedTerrain(map, below);
         }
 
         // Only roof holders support a stacked wall (#21). Impassability alone would
@@ -509,8 +473,7 @@ namespace AsAboveSoBelow
             {
                 sb.Append(" (player floor on top: ").Append(floorOnTop.defName).Append(")");
             }
-            bool shipColumn = OrbitalGravshipColumn(bands, below, band);
-            if (!IsDerived(current, shipColumn))
+            if (!IsDerived(current))
             {
                 return sb.Append(" -> STOP: target terrain is NOT ours to rewrite"
                     + " (generated summit, or a floor laid on ground that is not ours)")
@@ -526,7 +489,7 @@ namespace AsAboveSoBelow
                 {
                     return sb.Append(" -> STOP: target carries its own structure").ToString();
                 }
-                TerrainDef swap = Resolve(map, below, current, shipColumn);
+                TerrainDef swap = Resolve(map, below, current);
                 sb.Append(" want=").Append(swap != null ? swap.defName : "null");
                 if (!ABBands.IsRooftop(swap) || swap == current)
                 {
@@ -536,13 +499,13 @@ namespace AsAboveSoBelow
                 return sb.Append(" -> WOULD WRITE ").Append(swap.defName)
                     .Append(" (rooftop under a structure follows the roof below)").ToString();
             }
-            TerrainDef want = Resolve(map, below, current, shipColumn);
+            TerrainDef want = Resolve(map, below, current);
             sb.Append(" want=").Append(want != null ? want.defName : "null");
             if (want == null || want == current)
             {
                 return sb.Append(" -> no change needed (already correct)").ToString();
             }
-            if (VoidTerrain(want) && RooftopOccupant(map, target) != null)
+            if (want == ABDefOf.AB_OpenAir && RooftopOccupant(map, target) != null)
             {
                 return sb.Append(" -> STOP: a pawn or building stands on the target"
                     + " (deferred, not refused - trim again once it moves)").ToString();
@@ -562,30 +525,6 @@ namespace AsAboveSoBelow
             return result.ExpandedBy(1);
         }
 
-    }
-
-    [HarmonyPatch(typeof(TerrainGrid), nameof(TerrainGrid.RemoveFoundation))]
-    internal static class ABOrbitalGravshipFoundationRemoved
-    {
-        private static void Postfix(Map ___map, IntVec3 c)
-        {
-            var supports = ABBands.CompOf(___map)?.orbitalGravshipSupports;
-            if (supports?.Contains(c) == true)
-            {
-                ABSkySync.SyncAbove(___map, c);
-                supports.Remove(c);
-            }
-        }
-    }
-
-    [HarmonyPatch(typeof(TerrainGrid), nameof(TerrainGrid.RemoveGravshipTerrainUnsafe))]
-    internal static class ABOrbitalGravshipFootprintRemoved
-    {
-        private static void Postfix(Map ___map, IntVec3 cell)
-        {
-            if (ABGravshipDeckTransfer.Departing == null)
-                ABBands.CompOf(___map)?.orbitalGravshipSupports?.Remove(cell);
-        }
     }
 
     /// <summary>Roofs: built, removed, or collapsed. SetRoof is the single writer for the
