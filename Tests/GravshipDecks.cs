@@ -291,6 +291,10 @@ public class GravshipDecks : Rwtf.Scenario
             }
         }
 
+        // Resolve debris from clearing the fixture before building roofs in those cells.
+        roofStage = "fixture pad clearing";
+        new RoofCollapseBufferResolver(source).CollapseRoofsMarkedToCollapse();
+
         var floor = new CellRect(origin.x - 7, origin.z - 6, 15, 13);
         foreach (var cell in floor)
         {
@@ -801,6 +805,12 @@ public class GravshipDecks : Rwtf.Scenario
             c.Check("ready to launch", ready.Accepted, new { ready.Reason, fuel = engine.TotalFuel, engine.MaxLaunchDistance });
             c.Check("fixture anchor policy", source.listerThings.AnyThingWithDef(ThingDefOf.GravAnchor) == Anchored);
             var sourceBands = source.GetComponent<ABBandMap>();
+            foreach (var group in roofCells.Distinct().GroupBy(cell => cell.level))
+            {
+                var deckOrigin = sourceBands.Translate(origin, sourceBands.BandForLevel(group.Key));
+                c.Check("fixture source roofs intact on level " + group.Key, group.All(cell =>
+                    source.roofGrid.RoofAt(deckOrigin + cell.local) == RoofDefOf.RoofConstructed));
+            }
             c.Check("fixture unrelated rooftop bed has its own support",
                 source.listerThings.AllThings.Any(thing => thing.thingIDNumber == unrelatedId
                     && sourceBands.LevelOf(thing.Position) == 1
