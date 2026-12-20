@@ -16,10 +16,13 @@ internal static class ABGravshipDeckBoarding
         if (engine.ValidSubstructureAt(cell))
             return true;
         if (ABMod.Settings?.experimentalGravshipDecks != true
-            || ABBands.CompOf(engine.Map) is not { Banded: true } bands || bands.LevelOf(cell) != 1
+            || ABBands.CompOf(engine.Map) is not { Banded: true } bands || bands.LevelOf(cell) <= 0 || bands.InGutter(cell)
             || !engine.ValidSubstructureAt(bands.Translate(cell, bands.surfaceBand)))
             return false;
-        return ABGravshipDeckLayout.Inspect(engine, out var layout) == null && layout?.Decks[1].Contains(cell) == true;
+        var layout = ABGravshipDeckTransfer.Departing;
+        if (layout?.Engine != engine && ABGravshipDeckLayout.Inspect(engine, out layout) != null)
+            return false;
+        return layout != null && layout.Decks.TryGetValue(bands.LevelOf(cell), out var deck) && deck.Contains(cell);
     }
 
     private static IEnumerable<MethodBase> TargetMethods()

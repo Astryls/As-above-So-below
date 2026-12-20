@@ -141,8 +141,7 @@ internal static class ABGravshipDeckTransfer
 
     internal static void RemoveCapturedRoofs(ABGravshipDeckLayout layout)
     {
-        // Odyssey has recorded the surface roofs. Remove both decks' roofs before either
-        // deck loses its holders, so the collapse resolver sees no unsupported ship roofs.
+        // Remove all captured roofs before taking their holders out of the map.
         foreach (var cell in layout.Decks.Values.SelectMany(cells => cells).Concat(layout.Surface))
             if (cell.Roofed(layout.Map))
                 layout.Map.roofGrid.SetRoof(cell, null);
@@ -175,17 +174,22 @@ internal static class ABGravshipDeckTransfer
     {
         foreach (var cell in layout.Surface.Concat(layout.Decks.Values.SelectMany(deck => deck)))
             ABSkySync.SyncAbove(layout.Map, cell);
-        layout.Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+        layout.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+    }
+
+    internal static (int above, int below) AvailableFloors(Map map)
+    {
+        var bands = ABBands.CompOf(map);
+        return bands is { Banded: true } ? (bands.bandCount - bands.surfaceBand - 1, bands.surfaceBand) : (0, 0);
     }
 
     internal static string CheckCapacity(int above, int below, Map map)
     {
-        var bands = ABBands.CompOf(map);
-        int availableBelow = bands is { Banded: true } ? bands.surfaceBand : 0;
-        int availableAbove = bands is { Banded: true } ? bands.bandCount - bands.surfaceBand - 1 : 0;
+        var (availableAbove, availableBelow) = AvailableFloors(map);
         return above <= availableAbove && below <= availableBelow
             ? null
-            : "AB_GravshipDecksCapacity".Translate(above, below, availableAbove, availableBelow);
+            : "AB_GravshipDecksShortage".Translate(above, below, availableAbove, availableBelow,
+                Math.Max(0, above - availableAbove), Math.Max(0, below - availableBelow));
     }
 
     internal static string LandingProblem(Gravship ship, Map map, IntVec3 root, Rot4 rotation)
@@ -194,6 +198,8 @@ internal static class ABGravshipDeckTransfer
             return null;
         if (!map.Tile.Layer.IsRootSurface)
             return "AB_GravshipDecksGroundOnly".Translate();
+        if (payload.Below > 0)
+            return "AB_GravshipDecksBelowSurface".Translate();
         if (CheckCapacity(payload.Above, payload.Below, map) is { } shortage)
             return shortage;
 
@@ -202,15 +208,28 @@ internal static class ABGravshipDeckTransfer
         if (!surface.Contains(root) || ship.Foundations.Keys.Any(local => !surface.Contains(root + local)))
             return "AB_GravshipDecksBoundary".Translate();
 
+        int firstUpper = bands.BandForLevel(1);
+        var surfaceSupports = ship.Roofs.Where(pair => pair.Item2 != null).Select(pair => root + pair.Item1).ToHashSet();
+        foreach (var (thing, position) in ship.ThingPlacements)
+            if (thing.def.holdsRoof)
+                surfaceSupports.UnionWith(GenAdj.OccupiedRect(root + position.local, position.rotation, thing.def.Size).Cells);
+
+        if (surfaceSupports.Any(cell => !surface.Contains(cell)
+            || !EmptyLandingCell(map, bands.Translate(cell, firstUpper))))
+            return "AB_GravshipDecksLandingBlocked".Translate(1);
+
         foreach (var deck in payload.Decks)
         {
             int band = bands.BandForLevel(deck.Offset);
             var origin = bands.Translate(root, band);
-            var rect = bands.RectOfBand(band).ContractedBy(1);
+            var rect = bands.RectOfBand(band);
+            var inset = rect.ContractedBy(1);
             var cells = deck.Cells.Select(saved => At(origin, saved.Local, rotation)).ToHashSet();
-            if (cells.Any(cell => !rect.Contains(cell)))
+            if (cells.Any(cell => !inset.Contains(cell)))
                 return "AB_GravshipDecksBoundary".Translate();
-            if (cells.Any(cell => !EmptyLandingCell(map, cell)))
+            if (cells.Any(cell => !EmptyLandingCell(map, cell) || GenAdj.CardinalDirections.Any(delta =>
+                rect.Contains(cell + delta) && !cells.Contains(cell + delta)
+                && map.terrainGrid.TerrainAt(cell + delta) != ABDefOf.AB_OpenAir)))
                 return "AB_GravshipDecksLandingBlocked".Translate(deck.Offset);
 
             var needsClearAbove = deck.Cells.Where(saved => saved.Roof != null)
@@ -246,7 +265,7 @@ internal static class ABGravshipDeckTransfer
         var rotation = ship.Rotation;
         var areas = new List<(ABGravshipDeckArea saved, Area_Allowed area)>();
         var stockpiles = new List<(ABGravshipDeckZone saved, Zone_Stockpile stockpile)>();
-        foreach (var deck in payload.Decks)
+        foreach (var deck in payload.Decks.OrderBy(deck => deck.Offset))
         {
             int band = bands.BandForLevel(deck.Offset);
             var origin = bands.Translate(root, band);
@@ -346,7 +365,7 @@ internal static class ABGravshipDeckTransfer
             foreach (var saved in deck.Cells)
                 ABSkySync.SyncAbove(map, At(origin, saved.Local, ship.Rotation));
         }
-        map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+        map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
         foreach (var deck in payload.Decks)
         {
             var origin = bands.Translate(root, bands.BandForLevel(deck.Offset));
@@ -361,6 +380,5 @@ internal static class ABGravshipDeckTransfer
                 }
             }
         }
-        map.mapDrawer.RegenerateEverythingNow();
     }
 }

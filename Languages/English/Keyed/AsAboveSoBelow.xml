@@ -97,18 +97,22 @@
 
   <!-- Colony floors -->
   <AB_GravshipDecksExperimental>Experimental multi-deck gravships</AB_GravshipDecksExperimental>
-  <AB_GravshipDecksExperimentalTip>Carry a supported upper deck connected to the ship by player-owned stairs or ladders. Ground travel currently supports the surface and level +1.</AB_GravshipDecksExperimentalTip>
+  <AB_GravshipDecksExperimentalTip>Carry supported upper decks joined by player-owned stairs or ladders. The engine must be on the surface. Each basement uses a floor slot that could otherwise hold an upper deck.</AB_GravshipDecksExperimentalTip>
   <AB_GravshipDecksDisabled>Enable experimental multi-deck gravships to travel with a connected stair or ladder.</AB_GravshipDecksDisabled>
-  <AB_GravshipDecksGroundOnly>Multi-deck gravships require a surface engine and a ground landing site with room for the upper deck.</AB_GravshipDecksGroundOnly>
+  <AB_GravshipDecksGroundOnly>Multi-deck gravships require a surface engine and a ground landing site with room for all carried decks.</AB_GravshipDecksGroundOnly>
   <AB_GravshipDecksBoundary>The gravship must fit within each occupied floor.</AB_GravshipDecksBoundary>
-  <AB_GravshipDecksExternalLink>The link at {0} must connect two complete endpoints on the ship’s surface and upper deck.</AB_GravshipDecksExternalLink>
+  <AB_GravshipDecksExternalLink>The link at {0} must connect two complete ship endpoints on adjacent floors.</AB_GravshipDecksExternalLink>
   <AB_GravshipDecksAmbiguous>The upper deck must rest on the ship roof or walls and have a clear boundary from other construction.</AB_GravshipDecksAmbiguous>
   <AB_GravshipDecksUnsupportedThing>The upper deck cannot carry {0}.</AB_GravshipDecksUnsupportedThing>
   <AB_GravshipDecksPartialThing>The upper deck does not contain the full footprint of {0}.</AB_GravshipDecksPartialThing>
-  <AB_GravshipDecksHeight>Remove construction or cargo above the upper deck before launch.</AB_GravshipDecksHeight>
+  <AB_GravshipDecksDisconnected>Level {0} has construction or cargo disconnected from the ship. Connect it with ship stairs or ladders, or clear it before launch.</AB_GravshipDecksDisconnected>
+  <AB_GravshipDecksBelowSurface>Gravships land at ground level. Disconnect links from the ship to the basement before launch.</AB_GravshipDecksBelowSurface>
   <AB_GravshipDecksZone>The upper deck cannot carry all of zone {0}.</AB_GravshipDecksZone>
   <AB_GravshipDecksRoof>Gravship roofs must be constructed and supported entirely by the ship.</AB_GravshipDecksRoof>
   <AB_GravshipDecksCapacity>This ship needs {0} floors above and {1} below the surface. The destination has {2} above and {3} below.</AB_GravshipDecksCapacity>
+  <AB_GravshipDecksShortage>This ship needs {0} floors above and {1} below the surface. The destination has {2} above and {3} below. Shortfall: {4} above and {5} below.</AB_GravshipDecksShortage>
+  <AB_GravshipDecksOptIn>This ship needs {0} upper floors ({1} total). New maps are currently limited to {2} total floors. Enable extra floors in the mod settings or choose a tall enough existing map.</AB_GravshipDecksOptIn>
+  <AB_GravshipDecksNewCapacity>This ship needs {0} upper floors ({1} total). New maps can fit at most {2} total floors.</AB_GravshipDecksNewCapacity>
   <AB_GravshipDecksLandingBlocked>The gravship needs a clear landing footprint on level {0}.</AB_GravshipDecksLandingBlocked>
   <AB_GravshipDecksMinimum>This ship needs at least {0} above and {1} below the surface.</AB_GravshipDecksMinimum>
   <AB_GravshipDecksDestinationChanged>The ship or destination changed. Choose the landing site again.</AB_GravshipDecksDestinationChanged>

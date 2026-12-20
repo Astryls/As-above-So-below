@@ -62,8 +62,8 @@ internal static class ABGravshipDeckCapture
     {
         // Odyssey clears surface passengers' source restrictions while copying areas.
         var layout = ABGravshipDeckTransfer.Departing;
-        __state = layout?.Map.mapPawns.AllPawnsSpawned
-            .Where(pawn => layout.Surface.Contains(pawn.Position) || layout.Decks.Values.Any(cells => cells.Contains(pawn.Position)))
+        __state = layout?.Surface.Concat(layout.Decks.Values.SelectMany(cells => cells))
+            .SelectMany(cell => cell.GetThingList(layout.Map)).OfType<Pawn>().Distinct()
             .Select(pawn => (pawn, area: pawn.playerSettings?.AreaRestrictionInPawnCurrentMap))
             .Where(entry => entry.area != null)
             .ToDictionary(entry => entry.pawn, entry => entry.area);

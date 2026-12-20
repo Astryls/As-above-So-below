@@ -62,9 +62,64 @@ public sealed class GravshipDecksReturn : GravshipDecks
     protected override bool CaptureMedia => false;
 }
 
+public sealed class GravshipDecksThree : GravshipDecks
+{
+    public override string Id => "gravship.decks.three";
+    protected override int UpperDecks => 2;
+    protected override int SourceBasements => 1;
+    protected override bool Return => true;
+}
+
+public sealed class GravshipDecksStandardMax : GravshipDecks
+{
+    public override string Id => "gravship.decks.standard-max";
+    protected override int UpperDecks => 6;
+    protected override Rot4 LandingRotation => Rot4.South;
+}
+
+public sealed class GravshipDecksExtraMax : GravshipDecks
+{
+    public override string Id => "gravship.decks.extra-max";
+    protected override int UpperDecks => 15;
+    protected override Rot4 LandingRotation => Rot4.West;
+    protected override string StopAt => "pending";
+}
+
+public sealed class GravshipDecksExtraMaxLanded : GravshipDecks
+{
+    public override string Id => "gravship.decks.extra-max-landed";
+    protected override int UpperDecks => 15;
+    protected override Rot4 LandingRotation => Rot4.West;
+    protected override bool CaptureMedia => false;
+}
+
+public sealed class GravshipDeckPerformance2 : GravshipDecks
+{
+    public override string Id => "gravship.decks.perf-2";
+    protected override int PerformanceFloors => 2;
+}
+
+public sealed class GravshipDeckPerformance3 : GravshipDecks
+{
+    public override string Id => "gravship.decks.perf-3";
+    protected override int PerformanceFloors => 3;
+}
+
+public sealed class GravshipDeckPerformance7 : GravshipDecks
+{
+    public override string Id => "gravship.decks.perf-7";
+    protected override int PerformanceFloors => 7;
+}
+
+public sealed class GravshipDeckPerformance16 : GravshipDecks
+{
+    public override string Id => "gravship.decks.perf-16";
+    protected override int PerformanceFloors => 16;
+}
+
 public class GravshipDecks : Rwtf.Scenario
 {
-    private sealed class DeckFixture(bool flight) : FixtureProvider
+    private sealed class DeckFixture(bool flight, int upperDecks, int basements, bool standardWidth) : FixtureProvider
     {
         public override FixtureContract Contract => new()
         {
@@ -72,7 +127,7 @@ public class GravshipDecks : Rwtf.Scenario
             Capabilities = new[] { "generated-map", "named-subjects", "environment", "save-reload" },
             Interventions = new[] { "storyteller-disabled", "random-diseases-disabled", "random-mental-states-disabled",
                 "fixed-weather-temperature", "setup-pawn-world-retirement", "ambient-wildlife-disabled" },
-            Invariants = new Dictionary<string, double> { ["mapSize"] = 256, ["outdoorC"] = 21 }
+            Invariants = new Dictionary<string, double> { ["mapSize"] = standardWidth ? StackWidth : 256, ["outdoorC"] = 21 }
         };
 
         public override void Setup(Context c)
@@ -82,7 +137,24 @@ public class GravshipDecks : Rwtf.Scenario
             ABMod.Settings.upperLevels = 0;
             ABMod.Settings.lowerLevels = 0;
             ABMod.Settings.experimentalGravshipDecks = true;
-            new MapRecipe { Seed = 43210, Size = 256, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
+            if (standardWidth)
+            {
+                ABMod.Settings.allowMoreFloors = upperDecks + basements + 1 > 7;
+                ABMod.Settings.upperLevels = upperDecks;
+                ABMod.Settings.lowerLevels = basements;
+                PlanetTile tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
+                    .First(t => t.Tile.PrimaryBiome == BiomeDefOf.Desert && t.Tile.hilliness == Hilliness.Flat
+                        && !Find.WorldObjects.AnyMapParentAt(t));
+                var parent = SettleUtility.AddNewHome(tile, Faction.OfPlayer);
+                Current.Game.CurrentMap = GetOrGenerateMapUtility.GetOrGenerateMap(tile,
+                    new IntVec3(StackWidth, 1, StackWidth), parent.def);
+                c.Rebind(false);
+                foreach (var placeholder in Find.Maps.Where(map => map != c.Map).ToList())
+                    Current.Game.DeinitAndRemoveMap(placeholder, false);
+                ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 0;
+            }
+            else
+                new MapRecipe { Seed = 43210, Size = 256, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
             Configure(c);
             foreach (Pawn pawn in c.Map.mapPawns.AllPawnsSpawned.ToList())
             {
@@ -93,6 +165,8 @@ public class GravshipDecks : Rwtf.Scenario
                 Find.WorldPawns.PassToWorld(pawn, PawnDiscardDecideMode.KeepForever);
             }
 
+            if (standardWidth)
+                return;
             // MapRecipe checks its unstacked dimensions. Carve the supported fixture
             // layout before adding the ship. Destination maps use normal generation.
             roofStage = "fixture carve";
@@ -106,8 +180,8 @@ public class GravshipDecks : Rwtf.Scenario
         public override void Validate(Context c, string stage)
         {
             var bands = c.Map.GetComponent<ABBandMap>();
-            bool shipMap = (c.Map.Size.x == 256 || c.Map.Size.x == 150) && bands.Banded
-                && bands.BandExists(bands.surfaceBand + 1);
+            bool shipMap = (standardWidth ? c.Map.Size.x == StackWidth : c.Map.Size.x is 256 or 150)
+                && bands.Banded && bands.BandExists(bands.BandForLevel(upperDecks));
             bool flightCheckpoint = flight && c.Map.Size.x == 150 && !bands.Banded;
             bool passed = (shipMap || flightCheckpoint) && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             c.Check("fixture invariants " + stage, passed, new { size = c.Map.Size.ToString(), bands.bandCount });
@@ -123,10 +197,17 @@ public class GravshipDecks : Rwtf.Scenario
     protected virtual bool Ritual => false;
     protected virtual bool Return => false;
     protected virtual bool CaptureMedia => true;
-    private bool CheckAssignments => StopAt is "flight" or "pending" || Existing;
-    public override FixtureProvider Fixture => new DeckFixture(StopAt == "flight");
+    private const int StackWidth = 100;
+    protected virtual int UpperDecks => MeasurePerformance ? PerformanceFloors - 1 : 1;
+    protected virtual Rot4 LandingRotation => Rot4.East;
+    protected virtual int SourceBasements => 0;
+    protected virtual int PerformanceFloors => 0;
+    private bool MeasurePerformance => PerformanceFloors > 0;
+    private bool Tall => UpperDecks > 1;
+    private bool CheckAssignments => StopAt is "flight" or "pending" || Existing || Tall;
+    public override FixtureProvider Fixture => new DeckFixture(StopAt == "flight", UpperDecks, SourceBasements, Tall || MeasurePerformance);
     public override string[] SupportedGameVersions => new[] { "1.7" };
-    public override string ProgressionMode => "native-frames-v1";
+    public override string ProgressionMode => MeasurePerformance ? "manual-v1" : "native-frames-v1";
     private readonly Harmony hooks = new("aasb.tests.gravship.decks");
     private static string press;
     private static string roofStage;
@@ -140,15 +221,19 @@ public class GravshipDecks : Rwtf.Scenario
     private CompPilotConsole console;
     private Pawn pilot, passenger;
     private Building_ABStairs2 ladder, upperLadder;
-    private IntVec3 origin, landedRoot;
+    private IntVec3 origin, landedRoot, returnPad;
     private readonly Dictionary<int, (int level, IntVec3 local)> identities = new();
     private readonly List<(int level, IntVec3 local)> roofCells = new();
+    private readonly List<(int lower, int upper)> stairIdentities = new();
+    private readonly List<(int level, string label, IntVec3 local)> zoneIdentities = new();
+    private readonly IntVec3 highLadderA = new(-2, 0, -1);
+    private readonly IntVec3 highLadderB = new(2, 0, -1);
     private readonly IntVec3 testRoof = new(0, 0, 1);
     private readonly IntVec3 zoneCell = new(3, 0, -3);
     private readonly IntVec3 decoyCell = new(4, 0, -3);
     private readonly IntVec3 areaCell = new(3, 0, 2);
     private readonly Dictionary<int, string> areaAssignments = new();
-    private readonly List<(int bench, string destinationBill, string controlBill)> billAssignments = new();
+    private readonly List<(int bench, int stockLevel, string destinationBill, string controlBill)> billAssignments = new();
     private Rot4 landedRotation;
     private float beforeFuel, expectedFuel;
     private int engineId, passengerId, ladderId, upperId, unrelatedId;
@@ -166,33 +251,40 @@ public class GravshipDecks : Rwtf.Scenario
         roofStage = "fixture ship setup";
         source = c.Map;
         sourceTile = source.Tile;
-        Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
+        int width = Tall || MeasurePerformance ? StackWidth : 150;
+        Find.World.info.initialMapSize = new IntVec3(width, 1, width);
         Prefs.MaxNumberOfPlayerSettlements = 5;
         if (Return)
             Prefs.GravshipCutscenes = false;
         var bands = source.GetComponent<ABBandMap>();
         origin = bands.RectOfBand(bands.surfaceBand).CenterCell;
-        var upper = bands.Translate(origin, bands.surfaceBand + 1);
+        IntVec3 DeckOrigin(int level) => bands.Translate(origin, bands.BandForLevel(level));
+        var upper = DeckOrigin(1);
         TerrainDef air = TerrainDef.Named("AB_OpenAir");
-        var clearing = CellRect.CenteredOn(origin, 16);
-        foreach (var cell in clearing)
+        ClearPad(CellRect.CenteredOn(origin, 16));
+        if (Tall && Return)
         {
-            source.roofGrid.SetRoof(cell, null);
-            source.roofGrid.SetRoof(bands.Translate(cell, bands.surfaceBand + 1), null);
+            returnPad = origin + new IntVec3(24, 0, 23);
+            ClearPad(CellRect.CenteredOn(returnPad, 15));
         }
-        foreach (var cell in clearing)
+
+        void ClearPad(CellRect pad)
         {
-            foreach (var thing in cell.GetThingList(source).ToList())
-                if (thing.def.destroyable)
-                    thing.Destroy();
-            source.terrainGrid.SetTerrain(cell, TerrainDefOf.Sand);
-            source.fogGrid.Unfog(cell);
-            var sky = bands.Translate(cell, bands.surfaceBand + 1);
-            foreach (var thing in sky.GetThingList(source).ToList())
-                if (thing.def.destroyable)
-                    thing.Destroy();
-            source.terrainGrid.SetTerrain(sky, air);
-            source.fogGrid.Unfog(sky);
+            for (int level = 0; level <= UpperDecks; level++)
+            {
+                var cells = pad.Cells.Select(cell => bands.Translate(cell, bands.BandForLevel(level))).ToList();
+                foreach (var cell in cells)
+                    source.roofGrid.SetRoof(cell, null);
+                foreach (var cell in cells)
+                {
+                    foreach (var thing in cell.GetThingList(source).ToList())
+                        if (thing.def.destroyable)
+                            thing.Destroy();
+                    source.terrainGrid.RemoveGravshipTerrainUnsafe(cell, source.cellIndices.CellToIndex(cell));
+                    source.terrainGrid.SetTerrain(cell, level == 0 ? TerrainDefOf.Sand : air);
+                    source.fogGrid.Unfog(cell);
+                }
+            }
         }
 
         var floor = new CellRect(origin.x - 7, origin.z - 6, 15, 13);
@@ -242,6 +334,7 @@ public class GravshipDecks : Rwtf.Scenario
             upperLadder = ladder.Counterparts.Single();
             ladderId = ladder.thingIDNumber;
             upperId = upperLadder.thingIDNumber;
+            stairIdentities.Add((ladderId, upperId));
 
             var cabin = new CellRect(upper.x, upper.z + 2, 4, 4);
             foreach (var cell in cabin.EdgeCells)
@@ -255,7 +348,8 @@ public class GravshipDecks : Rwtf.Scenario
             var weapon = At(ThingDef.Named("Gun_Autopistol"), upper + zoneCell, owned: false);
             passenger = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
             canGeneratePawnRelations: false));
-            GenSpawn.Spawn(passenger, upper + new IntVec3(1, 0, 3), source);
+            IntVec3 seat = new(1, 0, 3);
+            GenSpawn.Spawn(passenger, upper + seat, source);
             passenger.drafter.Drafted = true;
             passengerId = passenger.thingIDNumber;
             foreach (Thing thing in new[] { ownedBed, unownedBed, weapon, passenger, upperLadder })
@@ -268,6 +362,45 @@ public class GravshipDecks : Rwtf.Scenario
             source.areaManager.TryMakeNewAllowed(out var area);
             area.SetLabel("Deck Watch");
             area[upper + areaCell] = true;
+
+            if (Tall)
+            {
+                for (int level = 1; level < UpperDecks; level++)
+                {
+                    var here = DeckOrigin(level);
+                    var next = DeckOrigin(level + 1);
+                    // The upper footprint is asymmetric and smaller than its supporting deck.
+                    var terrace = new CellRect(here.x - 5, here.z - 4, 10, 10);
+                    foreach (int x in new[] { -4, 3 })
+                        At(ThingDef.Named("Column"), here + new IntVec3(x, 0, 0));
+                    foreach (var cell in terrace)
+                        source.roofGrid.SetRoof(cell, RoofDefOf.RoofConstructed);
+                    roofCells.AddRange(terrace.Cells.Select(cell => (level, cell - here)));
+                    IntVec3 linkCell = level % 2 == 1 ? highLadderA : highLadderB;
+                    var link = (Building_ABStairs2)At(ThingDef.Named("AB2_LadderUp"), here + linkCell);
+                    var far = link.Counterparts.Single();
+                    stairIdentities.Add((link.thingIDNumber, far.thingIDNumber));
+                    identities.Add(link.thingIDNumber, (level, link.Position - here));
+                    identities.Add(far.thingIDNumber, (level + 1, far.Position - next));
+                    var cargo = At(ThingDef.Named("Gun_Autopistol"), next + zoneCell, owned: false);
+                    identities.Add(cargo.thingIDNumber, (level + 1, cargo.Position - next));
+                    var deckZone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, source.zoneManager) { label = stock.label };
+                    source.zoneManager.RegisterZone(deckZone);
+                    deckZone.AddCell(next + zoneCell);
+                    zoneIdentities.Add((level + 1, deckZone.label, zoneCell));
+                    area[next + areaCell] = true;
+                    var other = AddUpperPassenger(next + new IntVec3(-3, 0, 3), area);
+                    c.Check("fixture passenger on level " + (level + 1), other.Position == next + new IntVec3(-3, 0, 3));
+                    if (level + 1 == UpperDecks)
+                    {
+                        passenger.Position = next + seat;
+                        identities[passengerId] = (UpperDecks, seat);
+                        AddBills(At(ThingDef.Named("CraftingSpot"), next + new IntVec3(1, 0, -3)), stock, level + 1, next);
+                    }
+                    else
+                        AddBills(At(ThingDef.Named("CraftingSpot"), next + new IntVec3(1, 0, -3)), deckZone, level + 1, next);
+                }
+            }
 
             if (CheckAssignments)
             {
@@ -282,7 +415,8 @@ public class GravshipDecks : Rwtf.Scenario
                 var decoy = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, source.zoneManager) { label = stock.label };
                 source.zoneManager.RegisterZone(decoy);
                 decoy.AddCell(origin + decoyCell);
-                AddBills(Lower("CraftingSpot", 1, -3), stock, 0, origin);
+                var destinationStock = Tall ? (Zone_Stockpile)source.zoneManager.ZoneAt(DeckOrigin(UpperDecks) + zoneCell) : stock;
+                AddBills(Lower("CraftingSpot", 1, -3), destinationStock, 0, origin);
                 AddBills(At(ThingDef.Named("CraftingSpot"), upper + new IntVec3(1, 0, -3)), stock, 1, upper);
             }
 
@@ -299,6 +433,94 @@ public class GravshipDecks : Rwtf.Scenario
             typeof(bool), typeof(bool), typeof(bool), typeof(TextAnchor?) }),
             postfix: new HarmonyMethod(typeof(GravshipDecks), nameof(Press)));
         roofStage = "warmup";
+        if (MeasurePerformance)
+            RunPerformance(c);
+    }
+
+    private void ClearFixtureRubble(Context c)
+    {
+        var bands = source.GetComponent<ABBandMap>();
+        foreach (var cell in engine.ValidSubstructure)
+            for (int level = 1; level <= UpperDecks; level++)
+                foreach (var rubble in bands.Translate(cell, bands.BandForLevel(level)).GetThingList(source)
+                    .Where(thing => thing.def.label == "building rubble").ToList())
+                {
+                    c.Event("fixture-remove-rubble", new { cell = rubble.Position.ToString(), def = rubble.def.defName });
+                    rubble.Destroy();
+                }
+    }
+
+    private void RunPerformance(Context c)
+    {
+        Step(c, 120);
+        ClearFixtureRubble(c);
+        AccessTools.Field(typeof(CompPilotConsole), "engine").SetValue(console, engine);
+        engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
+        var ready = engine.CanLaunch(console);
+        c.Check("performance fixture has a launchable ship", ready.Accepted, new { ready.Reason });
+        if (!ready.Accepted)
+            throw new InvalidOperationException(ready.Reason);
+
+        destination = Targets().First(tile => tile.Tile.PrimaryBiome == BiomeDefOf.Desert);
+        ABMod.Settings.allowMoreFloors = PerformanceFloors > 7;
+        c.ReleaseForNativeTransition();
+        double initialRss = ReadRssMiB();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var target = Generate(destination, PerformanceFloors - 1);
+        double generation = timer.Elapsed.TotalMilliseconds;
+        Current.Game.CurrentMap = target;
+        c.AcquireNativeMap();
+        Configure(c);
+        var bands = target.GetComponent<ABBandMap>();
+        c.Check("performance fixed floor dimensions", target.Size.x == StackWidth
+            && bands.RectOfBand(bands.surfaceBand).Height == StackWidth && bands.bandCount == PerformanceFloors);
+        Step(c, 120);
+        double controlRss = ReadRssMiB();
+        double controlTicks = MeasureTicks(c);
+        timer.Restart();
+        var ship = GravshipUtility.GenerateGravship(engine);
+        double capture = timer.Elapsed.TotalMilliseconds;
+        InTransit(c, ship, "measured capture");
+        landedRotation = ship.Rotation = Rot4.East;
+        var landing = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipDeckTransfer"), "LandingProblem");
+        landedRoot = LandingRoot(ship, target, landedRotation, landing);
+        timer.Restart();
+        GravshipPlacementUtility.PlaceGravshipInMap(ship, landedRoot, target, out var spawned);
+        AccessTools.Method(typeof(GravshipPlacementUtility), "PostSwapMap").Invoke(null, new object[] { ship, spawned });
+        Current.Game.Gravship = null;
+        double placement = timer.Elapsed.TotalMilliseconds;
+        Step(c, 120);
+        double placedRss = ReadRssMiB();
+        double placedTicks = MeasureTicks(c);
+        c.Event("gravship-performance", new
+        {
+            floors = PerformanceFloors, width = StackWidth, bandHeight = StackWidth, surfaceCells = ship.Foundations.Count,
+            generationMs = generation, captureMs = capture, placementMs = placement, initialRssMiB = initialRss,
+            controlRssMiB = controlRss, landedRssMiB = placedRss, controlTicksPerSec = controlTicks,
+            landedTicksPerSec = placedTicks, tickWindow = 300, stabilizationTicks = 120, targetTile = destination.ToString()
+        });
+        VerifyLanded(c, "performance placement");
+    }
+
+    private static void Step(Context c, int count)
+    {
+        for (int i = 0; i < count; i++)
+            c.Step();
+    }
+
+    private static double MeasureTicks(Context c)
+    {
+        const int ticks = 300;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        Step(c, ticks);
+        return ticks / timer.Elapsed.TotalSeconds;
+    }
+
+    private static double ReadRssMiB()
+    {
+        string row = System.IO.File.ReadLines("/proc/self/status").First(line => line.StartsWith("VmRSS:", StringComparison.Ordinal));
+        return double.Parse(row.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)[1],
+            System.Globalization.CultureInfo.InvariantCulture) / 1024;
     }
 
     private void Assign(Pawn pawn, Area area)
@@ -307,15 +529,17 @@ public class GravshipDecks : Rwtf.Scenario
         areaAssignments.Add(pawn.thingIDNumber, area is Area_Home ? null : area.Label);
     }
 
-    private void AddUpperPassenger(IntVec3 cell, Area area)
+    private Pawn AddUpperPassenger(IntVec3 cell, Area area)
     {
         var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
             canGeneratePawnRelations: false));
         GenSpawn.Spawn(pawn, cell, source);
         pawn.drafter.Drafted = true;
         var bands = source.GetComponent<ABBandMap>();
-        identities.Add(pawn.thingIDNumber, (1, cell - bands.Translate(origin, bands.surfaceBand + 1)));
+        int level = bands.LevelOf(cell);
+        identities.Add(pawn.thingIDNumber, (level, cell - bands.Translate(origin, bands.BandForLevel(level))));
         Assign(pawn, area);
+        return pawn;
     }
 
     private void AddBills(Thing bench, Zone_Stockpile stockpile, int level, IntVec3 deckOrigin)
@@ -327,7 +551,8 @@ public class GravshipDecks : Rwtf.Scenario
         stack.AddBill(destinationBill);
         stack.AddBill(controlBill);
         destinationBill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, stockpile.GetSlotGroup());
-        billAssignments.Add((bench.thingIDNumber, destinationBill.GetUniqueLoadID(), controlBill.GetUniqueLoadID()));
+        int stockLevel = source.GetComponent<ABBandMap>().LevelOf(stockpile.Cells.Single());
+        billAssignments.Add((bench.thingIDNumber, stockLevel, destinationBill.GetUniqueLoadID(), controlBill.GetUniqueLoadID()));
         identities.Add(bench.thingIDNumber, (level, bench.Position - deckOrigin));
     }
 
@@ -372,12 +597,13 @@ public class GravshipDecks : Rwtf.Scenario
                 && GravshipUtility.TryGetPathFuelCost(source.Tile, t, out float cost, out int distance, fuelFactor: engine.FuelUseageFactor)
                 && cost <= engine.TotalFuel && distance <= engine.MaxLaunchDistance);
 
-    private Map Generate(PlanetTile tile, int above)
+    private Map Generate(PlanetTile tile, int above, int below = 0)
     {
         ABMod.Settings.upperLevels = above;
+        ABMod.Settings.lowerLevels = below;
         var parent = SettleUtility.AddNewHome(tile, Faction.OfPlayer);
         Map map = GetOrGenerateMapUtility.GetOrGenerateMap(tile, Find.World.info.initialMapSize, parent.def);
-        ABMod.Settings.upperLevels = 0;
+        ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 0;
         return map;
     }
 
@@ -391,12 +617,14 @@ public class GravshipDecks : Rwtf.Scenario
     {
         var payload = Payload(ship);
         c.Check(stage + " deck payload present", payload != null && ship.Engine.thingIDNumber == engineId);
+        c.Check(stage + " highest signed payload offset", Traverse.Create(payload).Property("Above").GetValue<int>() == UpperDecks
+            && Traverse.Create(payload).Property("Below").GetValue<int>() == 0);
         var held = ship.Pawns.Cast<Thing>().Concat(ship.Things).ToList();
         foreach (var (id, expected) in identities)
         {
             var found = held.Where(thing => thing.thingIDNumber == id).ToList();
             c.Check(stage + " unspawned identity " + id, found.Count == 1 && !found[0].Spawned);
-            if (expected.level == 1)
+            if (expected.level > 0)
                 c.Check(stage + " upper object absent from vanilla placements " + id,
                     !ship.PawnPlacements.Keys.Any(thing => thing.thingIDNumber == id)
                     && !ship.ThingPlacements.Keys.Any(thing => thing.thingIDNumber == id));
@@ -414,7 +642,8 @@ public class GravshipDecks : Rwtf.Scenario
                     offset = pos.position.ToString(), deck = data.Field("Offset").GetValue<int>() });
                 if (identities.TryGetValue(thing.thingIDNumber, out var expected))
                     c.Check(stage + " payload offset " + thing.thingIDNumber,
-                        (returning ? PrefabUtility.GetAdjustedLocalPosition(expected.local, Rot4.East) : expected.local) == pos.position);
+                        data.Field("Offset").GetValue<int>() == expected.level
+                        && (returning ? PrefabUtility.GetAdjustedLocalPosition(expected.local, Rot4.East) : expected.local) == pos.position);
             }
         }
     }
@@ -440,9 +669,20 @@ public class GravshipDecks : Rwtf.Scenario
         if (SingleDeck)
             return;
         c.Check(stage + " upper foundation", map.terrainGrid.FoundationAt(At(map, 1, testRoof)) == TerrainDefOf.Substructure);
-        var near = surviving.OfType<Building_ABStairs2>().Single(thing => thing.thingIDNumber == ladderId);
-        var far = surviving.OfType<Building_ABStairs2>().Single(thing => thing.thingIDNumber == upperId);
-        c.Check(stage + " original reciprocal stairs", near.Counterparts.SequenceEqual(new[] { far }) && far.Counterparts.SequenceEqual(new[] { near }));
+        foreach (var (lower, upper) in stairIdentities)
+        {
+            var near = surviving.OfType<Building_ABStairs2>().Single(thing => thing.thingIDNumber == lower);
+            var far = surviving.OfType<Building_ABStairs2>().Single(thing => thing.thingIDNumber == upper);
+            c.Check(stage + " original reciprocal stairs " + lower, near.Counterparts.SequenceEqual(new[] { far })
+                && far.Counterparts.SequenceEqual(new[] { near }));
+        }
+        foreach (var (level, label, local) in zoneIdentities)
+        {
+            c.Check(stage + " stockpile on level " + level,
+                map.zoneManager.ZoneAt(At(map, level, local)) is Zone_Stockpile zone && zone.label == label);
+            c.Check(stage + " allowed area on level " + level,
+                map.areaManager.GetLabeled("Deck Watch") is Area_Allowed allowed && allowed[At(map, level, areaCell)]);
+        }
         c.Check(stage + " upper stockpile", map.zoneManager.ZoneAt(At(map, 1, zoneCell)) is Zone_Stockpile { label: "Deck Stores" });
         c.Check(stage + " upper allowed area", map.areaManager.GetLabeled("Deck Watch") is Area_Allowed area && area[At(map, 1, areaCell)]);
         if (CheckAssignments)
@@ -462,13 +702,14 @@ public class GravshipDecks : Rwtf.Scenario
         var decoy = map.zoneManager.ZoneAt(Cell(0, decoyCell)) as Zone_Stockpile;
         c.Check(stage + " distinct same-name stockpiles on both decks", stock != null && decoy != null
             && stock != decoy && stock.label == decoy.label);
-        foreach (var (bench, destinationBill, controlBill) in billAssignments)
+        foreach (var (bench, stockLevel, destinationBill, controlBill) in billAssignments)
         {
             var stack = ((IBillGiver)map.listerThings.AllThings.Single(thing => thing.thingIDNumber == bench)).BillStack;
+            var expectedStock = (Zone_Stockpile)map.zoneManager.ZoneAt(Cell(stockLevel, zoneCell));
             var bill = stack.Bills.Single(item => item.GetUniqueLoadID() == destinationBill);
             c.Check(stage + " original bill references its upper stockpile " + bench,
-                stock != null && bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile
-                    && ReferenceEquals(bill.GetSlotGroup(), stock.GetSlotGroup()));
+                expectedStock != null && bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile
+                    && ReferenceEquals(bill.GetSlotGroup(), expectedStock.GetSlotGroup()));
             var control = stack.Bills.Single(item => item.GetUniqueLoadID() == controlBill);
             c.Check(stage + " best stockpile bill remains unchanged " + bench,
                 control.GetStoreMode() == BillStoreModeDefOf.BestStockpile && control.GetSlotGroup() == null);
@@ -539,6 +780,7 @@ public class GravshipDecks : Rwtf.Scenario
         {
             AccessTools.Field(typeof(CompPilotConsole), "engine").SetValue(console, engine);
             engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
+            ClearFixtureRubble(c);
             var ready = engine.CanLaunch(console);
             c.Check("ready to launch", ready.Accepted, new { ready.Reason, fuel = engine.TotalFuel, engine.MaxLaunchDistance });
             c.Check("fixture anchor policy", source.listerThings.AnyThingWithDef(ThingDefOf.GravAnchor) == Anchored);
@@ -588,12 +830,38 @@ public class GravshipDecks : Rwtf.Scenario
                 c.Check("switch off refuses linked launch", !engine.CanLaunch(console).Accepted);
                 ABMod.Settings.experimentalGravshipDecks = true;
                 PlanetTile failed = Targets().First(t => t != destination);
-                flightCheckpointMap = Generate(failed, 0);
+                int above = UpperDecks - 1;
+                int below = Tall ? 1 : 0;
+                flightCheckpointMap = Generate(failed, above, below);
                 bool departed = false;
                 bool backed = false;
                 SettlementProximityGoodwillUtility.CheckConfirmSettle(failed, () => departed = true, () => backed = true, engine);
+                var shortBands = flightCheckpointMap.GetComponent<ABBandMap>();
+                string shortage = "AB_GravshipDecksShortage".Translate(UpperDecks, 0, above, below, 1, 0);
                 c.Check("short existing destination refused before launch", backed && !departed && engine.TotalFuel == beforeFuel
-                    && passenger.Spawned && ladder.Spawned && Current.Game.FindMap(failed).GetComponent<ABBandMap>().bandCount == 1);
+                    && passenger.Spawned && ladder.Spawned && shortBands.bandCount == above + below + 1
+                    && shortBands.surfaceBand == below && HasMessage(shortage), new { shortage });
+                if (Tall)
+                {
+                    var capacity = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipDeckTransfer"), "CheckCapacity");
+                    c.Check("capacity compares lower and upper slots separately",
+                        (string)capacity.Invoke(null, new object[] { above, below + 1, flightCheckpointMap })
+                            == "AB_GravshipDecksShortage".Translate(above, below + 1, above, below, 0, 1).ToString());
+                    CheckLayoutRejections(c);
+                }
+                if (UpperDecks > 6)
+                {
+                    ABMod.Settings.allowMoreFloors = false;
+                    departed = backed = false;
+                    SettlementProximityGoodwillUtility.CheckConfirmSettle(destination,
+                        () => departed = true, () => backed = true, engine);
+                    string optIn = "AB_GravshipDecksOptIn".Translate(UpperDecks, UpperDecks + 1, 7);
+                    c.Check("extra floors require explicit opt-in before fuel", backed && !departed
+                        && !ABMod.Settings.allowMoreFloors && Current.Game.FindMap(destination) == null
+                        && engine.TotalFuel == beforeFuel && HasMessage(optIn));
+                    ABMod.Settings.allowMoreFloors = true;
+                    ABMod.Settings.lowerLevels = 1;
+                }
             }
             if (StopAt == "direct")
             {
@@ -607,9 +875,7 @@ public class GravshipDecks : Rwtf.Scenario
                 c.Check("destination generation and placement share the tick", (bool)AccessTools.Method(typeof(ABAirSpawnGuard),
                     "DecorationWindowOpenFor").Invoke(null, new object[] { target }));
                 landedRotation = ship.Rotation = Rot4.East;
-                landedRoot = bands.RectOfBand(bands.surfaceBand).ContractedBy(12).Cells.First(cell =>
-                    landing.Invoke(null, new object[] { ship, target, cell, landedRotation }) == null
-                    && ship.Foundations.Keys.All(local => (cell + local).GetThingList(target).Count == 0 && !(cell + local).Roofed(target)));
+                landedRoot = LandingRoot(ship, target, landedRotation, landing);
                 int before = ABAirSpawnGuard.decorMoved;
                 roofStage = "direct placement";
                 GravshipPlacementUtility.PlaceGravshipInMap(ship, landedRoot, target, out var spawned);
@@ -640,8 +906,10 @@ public class GravshipDecks : Rwtf.Scenario
             }
 
             if (Existing)
-                Generate(destination, 1);
-            ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 0;
+                Generate(destination, UpperDecks);
+            ABMod.Settings.upperLevels = 0;
+            if (UpperDecks <= 6)
+                ABMod.Settings.lowerLevels = 0;
             if (Ritual)
             {
                 engine.launchInfo = null;
@@ -787,12 +1055,16 @@ public class GravshipDecks : Rwtf.Scenario
             if (!SingleDeck)
                 InTransit(c, marker.gravship, "pending");
             var bands = target.GetComponent<ABBandMap>();
-            c.Check("selected destination floors", SingleDeck ? !bands.Banded : bands.Banded && bands.bandCount == 2);
+            int destinationBasements = returning ? SourceBasements : 0;
+            c.Check("selected destination floors", SingleDeck ? !bands.Banded : bands.Banded
+                && bands.bandCount == UpperDecks + destinationBasements + 1 && bands.surfaceBand == destinationBasements);
             float actualFuel = marker.gravship.Things
                 .Where(thing => thing.TryGetComp<CompGravshipFacility>()?.Props.providesFuel == true)
                 .Sum(thing => thing.TryGetComp<CompRefuelable>()?.Fuel ?? 0f);
             c.Check("fuel spent once at launch", Math.Abs(actualFuel - expectedFuel) < 0.1f,
                 new { beforeFuel, expectedFuel, actualFuel });
+            if (Tall)
+                CheckLandingRotations(c, marker, target);
             if (StopAt == "pending")
             {
                 Finish(c);
@@ -801,13 +1073,28 @@ public class GravshipDecks : Rwtf.Scenario
 
             var designator = Find.GravshipController.MoveDesignator();
             Find.DesignatorManager.Select(designator);
-            marker.GravshipRotation = returning ? Rot4.North : Rot4.East;
-            landedRotation = Rot4.East;
+            marker.GravshipRotation = returning ? Rot4.North : LandingRotation;
+            landedRotation = LandingRotation;
             var rect = bands.RectOfBand(bands.surfaceBand).ContractedBy(10);
-            var center = rect.CenterCell;
-            var selected = rect.Cells.OrderBy(cell => cell.DistanceToSquared(center))
-                .First(cell => designator.CanDesignateCell(cell).Accepted
-                    && (!Return || CanDepartAgain(designator, marker, target, bands, cell)));
+            var center = returning && Tall ? returnPad : rect.CenterCell;
+            var rejections = new Dictionary<string, int>();
+            IntVec3 selected = IntVec3.Invalid;
+            foreach (var cell in rect.Cells.OrderBy(cell => cell.DistanceToSquared(center)))
+            {
+                AcceptanceReport report = designator.CanDesignateCell(cell);
+                if (report.Accepted && (!Return || returning || CanDepartAgain(designator, marker, target, bands, cell)))
+                {
+                    selected = cell;
+                    break;
+                }
+                string reason = report.Accepted ? "Fixture return exhaust clearance" : report.Reason ?? "Native designator rejected cell";
+                rejections[reason] = rejections.GetValueOrDefault(reason) + 1;
+            }
+            if (!selected.IsValid)
+            {
+                c.Event("landing-search-rejections", new { returning, center = center.ToString(), rejections });
+                throw new InvalidOperationException("No legal native landing cell on the fixture map");
+            }
             designator.DesignateSingleCell(selected);
             landedRoot = marker.Position;
 
@@ -863,7 +1150,16 @@ public class GravshipDecks : Rwtf.Scenario
             }
             if (!SingleDeck && reached == 24)
                 ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "landed-upper.png"));
-            if (reached < 30 || Find.TickManager.TicksGame < landedTick + 20)
+            if (Tall && reached == 36)
+            {
+                var bands = engine.Map.GetComponent<ABBandMap>();
+                int band = bands.BandForLevel(UpperDecks);
+                ABBandView.SetBand(engine.Map, band, false);
+                Find.CameraDriver.SetRootPosAndSize(bands.Translate(landedRoot, band).ToVector3Shifted(), 18f);
+            }
+            if (Tall && reached == 46)
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "landed-top.png"));
+            if (reached < (Tall ? 54 : 30) || Find.TickManager.TicksGame < landedTick + 20)
                 return false;
             if (SingleDeck)
             {
@@ -889,7 +1185,7 @@ public class GravshipDecks : Rwtf.Scenario
             c.Check("same passenger traversed restored ladder", passenger.Map == engine.Map && passenger.thingIDNumber == passengerId);
             if (Return && !returning)
             {
-                var upperSeat = At(engine.Map, 1, identities[passengerId].local);
+                var upperSeat = At(engine.Map, UpperDecks, identities[passengerId].local);
                 passenger.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, upperSeat), JobTag.Misc);
                 phase = 11;
                 return false;
@@ -900,7 +1196,7 @@ public class GravshipDecks : Rwtf.Scenario
         }
         if (phase == 11)
         {
-            if (passenger.Position != At(engine.Map, 1, identities[passengerId].local))
+            if (passenger.Position != At(engine.Map, UpperDecks, identities[passengerId].local))
                 return false;
             returning = true;
             destination = sourceTile;
@@ -935,7 +1231,7 @@ public class GravshipDecks : Rwtf.Scenario
         if (StopAt is "flight" or "pending")
             InTransit(c, Find.CurrentGravship, StopAt);
         else
-            VerifyLanded(c, "simulation", moved: StopAt != "direct");
+            VerifyLanded(c, "simulation", moved: StopAt != "direct" && !MeasurePerformance);
     }
 
     public override void AfterReload(Context c)
@@ -950,7 +1246,7 @@ public class GravshipDecks : Rwtf.Scenario
             PlaceReloadedShip(c, ship);
         }
         else
-            VerifyLanded(c, "reload", moved: StopAt != "direct");
+            VerifyLanded(c, "reload", moved: StopAt != "direct" && !MeasurePerformance);
     }
 
     private void PlaceReloadedShip(Context c, Gravship ship)
@@ -958,13 +1254,12 @@ public class GravshipDecks : Rwtf.Scenario
         var target = Current.Game.FindMap(destination);
         var bands = target.GetComponent<ABBandMap>();
         var marker = Traverse.Create(Find.GravshipController).Field("landingMarker").GetValue<GravshipLandingMarker>();
-        c.Check("reload reaches the intended pending landing", marker?.gravship == ship && bands.bandCount == 2);
+        c.Check("reload reaches the intended pending landing", marker?.gravship == ship && bands.bandCount == UpperDecks + 1);
         // Exercise native placement synchronously after the framework's final reload.
         var landing = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipDeckTransfer"), "LandingProblem");
-        landedRotation = ship.Rotation = Rot4.East;
-        landedRoot = bands.RectOfBand(bands.surfaceBand).ContractedBy(12).Cells.First(cell =>
-            landing.Invoke(null, new object[] { ship, target, cell, landedRotation }) == null
-            && ship.Foundations.Keys.All(local => (cell + local).GetThingList(target).Count == 0 && !(cell + local).Roofed(target)));
+        landedRotation = ship.Rotation = LandingRotation;
+        landedRoot = LandingRoot(ship, target, landedRotation, landing);
+        c.Event("fixture-landing-root", new { root = landedRoot.ToString(), rotation = landedRotation.AsInt });
         if (marker?.Spawned == true)
             marker.Destroy();
         Traverse.Create(Find.GravshipController).Field("landingMarker").SetValue(null);
@@ -972,6 +1267,99 @@ public class GravshipDecks : Rwtf.Scenario
         AccessTools.Method(typeof(GravshipPlacementUtility), "PostSwapMap").Invoke(null, new object[] { ship, spawned });
         Current.Game.Gravship = null;
         VerifyLanded(c, "landing after " + StopAt + " reload");
+    }
+
+    private static bool HasMessage(string text) => Traverse.Create(typeof(Messages)).Field("liveMessages")
+        .GetValue<List<Message>>().Any(message => message.text == text);
+
+    private void CheckLayoutRejections(Context c)
+    {
+        var bands = source.GetComponent<ABBandMap>();
+        var top = bands.Translate(origin, bands.BandForLevel(UpperDecks));
+        var shipEndId = stairIdentities.Last().upper;
+        var end = source.listerThings.AllThings.OfType<Building_ABStairs2>().Single(link => link.thingIDNumber == shipEndId);
+        var lower = end.Counterparts.Single();
+        var shaft = (Building_ABStairs2)ThingMaker.MakeThing(ThingDef.Named("AB2_LadderUp"), ThingDefOf.Steel);
+        shaft.SetFaction(Faction.OfPlayer);
+        GenSpawn.Spawn(shaft, origin + new IntVec3(15, 0, -4), source);
+        var foreign = shaft.Counterparts.Single();
+        var links = Traverse.Create(lower).Field("counterparts").GetValue<List<Building_ABStairs2>>();
+        links[0] = foreign;
+        var offship = engine.CanLaunch(console);
+        c.Check("refuses a link leaving the upper ship boundary", !offship.Accepted
+            && offship.Reason == "AB_GravshipDecksExternalLink".Translate(lower.LabelCap).ToString());
+        links[0] = end;
+        shaft.Destroy();
+
+        var isolatedBelow = bands.Translate(top + new IntVec3(6, 0, -2), bands.BandForLevel(1));
+        var support = ThingMaker.MakeThing(ThingDef.Named("Column"), ThingDefOf.Steel);
+        support.SetFaction(Faction.OfPlayer);
+        GenSpawn.Spawn(support, isolatedBelow, source);
+        source.roofGrid.SetRoof(isolatedBelow, RoofDefOf.RoofConstructed);
+        var isolated = ThingMaker.MakeThing(ThingDef.Named("Gun_Autopistol"));
+        GenSpawn.Spawn(isolated, bands.Translate(isolatedBelow, bands.BandForLevel(2)), source);
+        var disconnected = engine.CanLaunch(console);
+        c.Check("refuses disconnected construction above a carried deck", !disconnected.Accepted
+            && disconnected.Reason == "AB_GravshipDecksDisconnected".Translate(2).ToString());
+        isolated.Destroy();
+        source.roofGrid.SetRoof(isolatedBelow, null);
+        support.Destroy();
+
+        if (SourceBasements > 0)
+        {
+            var below = (Building_ABStairs2)ThingMaker.MakeThing(ThingDef.Named("AB2_LadderDown"), ThingDefOf.Steel);
+            below.SetFaction(Faction.OfPlayer);
+            GenSpawn.Spawn(below, origin + new IntVec3(-4, 0, 4), source);
+            c.Check("refuses a basement link with no lower landing rule", below.Counterparts.Count == 1
+                && engine.CanLaunch(console).Reason == "AB_GravshipDecksBelowSurface".Translate().ToString());
+            below.Destroy();
+        }
+        c.Check("layout valid again after non-destructive refusal", engine.CanLaunch(console).Accepted);
+    }
+
+    private static IntVec3 LandingRoot(Gravship ship, Map target, Rot4 rotation, System.Reflection.MethodInfo landing)
+    {
+        var surface = target.GetComponent<ABBandMap>().RectOfBand(target.GetComponent<ABBandMap>().surfaceBand);
+        var roots = surface.ContractedBy(12).Cells.OrderBy(cell => cell.DistanceToSquared(surface.CenterCell));
+        IntVec3 fallback = IntVec3.Invalid;
+        foreach (var root in roots)
+        {
+            if (landing.Invoke(null, new object[] { ship, target, root, rotation }) != null)
+                continue;
+            if (!fallback.IsValid)
+                fallback = root;
+            if (ship.Foundations.Keys.All(local => (root + local).GetThingList(target).Count == 0 && !(root + local).Roofed(target)))
+                return root;
+        }
+        return fallback.IsValid ? fallback : throw new InvalidOperationException("No suitable landing root on the generated map");
+    }
+
+    private void CheckLandingRotations(Context c, GravshipLandingMarker marker, Map target)
+    {
+        var ship = marker.gravship;
+        Rot4 prior = ship.Rotation;
+        var bands = target.GetComponent<ABBandMap>();
+        var landing = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipDeckTransfer"), "LandingProblem");
+        foreach (var rotation in new[] { Rot4.North, Rot4.East, Rot4.South, Rot4.West })
+        {
+            ship.Rotation = rotation;
+            var root = LandingRoot(ship, target, rotation, landing);
+            var local = new IntVec3(-4, 0, -2);
+            if (returning)
+                local = PrefabUtility.GetAdjustedLocalPosition(local, Rot4.East);
+            int blockedLevel = Math.Max(1, UpperDecks / 2);
+            var cell = bands.Translate(root, bands.BandForLevel(blockedLevel))
+                + PrefabUtility.GetAdjustedLocalPosition(local, rotation);
+            target.roofGrid.SetRoof(cell, RoofDefOf.RoofConstructed);
+            string blocked = (string)landing.Invoke(null, new object[] { ship, target, root, rotation });
+            target.roofGrid.SetRoof(cell, null);
+            c.Check("intermediate obstruction refused at rotation " + rotation.AsInt,
+                blocked == "AB_GravshipDecksLandingBlocked".Translate(blockedLevel).ToString(),
+                new { cell = cell.ToString(), blocked });
+            c.Check("same rotated landing legal once clear " + rotation.AsInt,
+                landing.Invoke(null, new object[] { ship, target, root, rotation }) == null);
+        }
+        ship.Rotation = prior;
     }
 
     public override void Teardown(Context c)

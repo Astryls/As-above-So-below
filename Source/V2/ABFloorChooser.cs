@@ -81,19 +81,19 @@ internal static class ABFloorChooser
         }
     }
 
-    internal static float ControlsHeight(float width, bool allowMore, bool configureLimit)
+    internal static float ControlsHeight(float width, bool allowMore, bool configureLimit, bool showPerformanceWarning = false)
     {
         GameFont font = Text.Font;
         Text.Font = GameFont.Small;
         float height = HeadingHeight + (configureLimit ? 4f : 3f) * FloorRowHeight();
-        if (allowMore)
+        if (allowMore || showPerformanceWarning)
             height += 2f + Text.CalcHeight("AB_FloorsPerformanceWarning".Translate(), width);
         Text.Font = font;
         return height;
     }
 
     internal static void DrawControls(float y, float width, ref int above, ref int below,
-        ref bool allowMore, bool configureLimit, int minimumAbove = 0, int minimumBelow = 0)
+        ref bool allowMore, bool configureLimit, int minimumAbove = 0, int minimumBelow = 0, bool showPerformanceWarning = false)
     {
         int limit = ABFloorPlan.Limit(allowMore);
         GameFont font = Text.Font;
@@ -127,7 +127,7 @@ internal static class ABFloorChooser
         Widgets.Label(new Rect(FloorWidth - ControlsWidth, y, ControlsWidth, row),
             total == 1 ? "1" : $"{total} / {ABFloorPlan.Limit(allowMore)}");
         Text.Anchor = anchor;
-        if (allowMore)
+        if (allowMore || showPerformanceWarning)
         {
             Color original = GUI.color;
             GUI.color = new Color(1f, 0.78f, 0.47f);

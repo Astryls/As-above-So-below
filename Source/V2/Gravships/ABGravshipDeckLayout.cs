@@ -7,6 +7,7 @@ namespace AsAboveSoBelow;
 
 internal sealed class ABGravshipDeckLayout
 {
+    internal Building_GravEngine Engine { get; }
     internal Map Map { get; }
     internal IntVec3 Origin { get; }
     internal HashSet<IntVec3> Surface { get; }
@@ -15,6 +16,7 @@ internal sealed class ABGravshipDeckLayout
 
     private ABGravshipDeckLayout(Building_GravEngine engine)
     {
+        Engine = engine;
         Map = engine.Map;
         Origin = engine.Position;
         Surface = new HashSet<IntVec3>(engine.ValidSubstructure);
@@ -28,104 +30,138 @@ internal sealed class ABGravshipDeckLayout
             return null;
 
         var surface = engine.ValidSubstructure;
-        var ends = surface.SelectMany(cell => cell.GetThingList(map)).OfType<Building_ABStairs2>().Distinct().ToList();
-        if (ends.Count == 0)
-            return null;
+        var ends = StairsAt(map, surface);
         if (ABMod.Settings?.experimentalGravshipDecks != true)
-            return "AB_GravshipDecksDisabled".Translate();
-        if (!map.Tile.Layer.IsRootSurface || bands.LevelOf(engine.Position) != 0 || !bands.BandExists(bands.surfaceBand + 1))
-            return "AB_GravshipDecksGroundOnly".Translate();
+            return ends.Count == 0 ? null : "AB_GravshipDecksDisabled".Translate();
+        if (!map.Tile.Layer.IsRootSurface || bands.LevelOf(engine.Position) != 0)
+            return ends.Count == 0 ? null : "AB_GravshipDecksGroundOnly".Translate();
+        if (!surface.All(bands.RectOfBand(bands.surfaceBand).Contains))
+            return ends.Count == 0 ? null : "AB_GravshipDecksBoundary".Translate();
 
         var candidate = new ABGravshipDeckLayout(engine);
-        var surfaceRect = bands.RectOfBand(bands.surfaceBand);
-        if (!surface.All(surfaceRect.Contains))
-            return "AB_GravshipDecksBoundary".Translate();
-
-        int upperBand = bands.surfaceBand + 1;
-        var projected = surface.Select(cell => bands.Translate(cell, upperBand)).ToHashSet();
-        var upper = new HashSet<IntVec3>();
-        var pending = new Queue<IntVec3>();
-        foreach (var end in ends)
+        var incoming = new HashSet<Building_ABStairs2>();
+        var lower = candidate.Surface;
+        for (int band = bands.surfaceBand; ; band++)
         {
-            if (end.Faction != Faction.OfPlayer || end.LinksAllLevels || end.LevelDelta != 1
-                || end.Counterparts.Count != 1 || !end.OccupiedRect().Cells.All(surface.Contains))
-                return "AB_GravshipDecksExternalLink".Translate(end.LabelCap);
-            var far = end.Counterparts[0];
-            if (far == null || !far.Spawned || far.Map != map || far.Faction != Faction.OfPlayer
-                || far.LevelDelta != -1 || far.Counterparts.Count != 1 || far.Counterparts[0] != end
-                || far.Position != bands.Translate(end.Position, upperBand)
-                || !far.OccupiedRect().Cells.All(projected.Contains))
-                return "AB_GravshipDecksExternalLink".Translate(end.LabelCap);
+            var pending = new Queue<IntVec3>();
+            var outgoing = new HashSet<Building_ABStairs2>();
+            foreach (var end in ends)
+            {
+                if (incoming.Contains(end))
+                    continue;
+                if (band == bands.surfaceBand && !end.LinksAllLevels && end.LevelDelta < 0)
+                    return "AB_GravshipDecksBelowSurface".Translate();
+                if (!bands.BandExists(band + 1) || !TryLink(end, map, bands, band + 1, lower, out var far)
+                    || !outgoing.Add(far))
+                    return "AB_GravshipDecksExternalLink".Translate(end.LabelCap);
 
-            candidate.Links.Add(new ABGravshipStairPair { Lower = end, Upper = far });
-            foreach (var cell in far.OccupiedRect())
-                pending.Enqueue(cell);
+                candidate.Links.Add(new ABGravshipStairPair { Lower = end, Upper = far });
+                foreach (var cell in far.OccupiedRect())
+                    pending.Enqueue(cell);
+            }
+            if (!bands.BandExists(band + 1))
+                break;
+
+            var upper = new HashSet<IntVec3>();
+            var error = FindUpperDeck(map, bands, band + 1, lower, pending, upper);
+            if (error != null)
+                return error;
+            if (upper.Count == 0)
+                break;
+
+            var things = upper.SelectMany(cell => cell.GetThingList(map)).Distinct();
+            foreach (var thing in things)
+            {
+                if (Transient(thing))
+                    continue;
+                if (!thing.def.bringAlongOnGravship || thing is Plant || thing.def.category == ThingCategory.Filth
+                    || thing is Building_GravEngine || thing.TryGetComp<CompGravshipFacility>() != null
+                    || thing.def.building?.isAttachment == true)
+                    return "AB_GravshipDecksUnsupportedThing".Translate(thing.LabelCap);
+                if (!thing.OccupiedRect().Cells.All(upper.Contains))
+                    return "AB_GravshipDecksPartialThing".Translate(thing.LabelCap);
+            }
+
+            foreach (var zone in upper.Select(cell => map.zoneManager.ZoneAt(cell)).OfType<Zone>().Distinct())
+                if (zone is not Zone_Stockpile && zone is not Zone_Growing || !zone.Cells.All(upper.Contains))
+                    return "AB_GravshipDecksZone".Translate(zone.label);
+
+            if (!RoofsTravelWithSupports(map, upper))
+                return "AB_GravshipDecksRoof".Translate();
+
+            candidate.Decks.Add(band + 1 - bands.surfaceBand, upper);
+            lower = upper;
+            incoming = outgoing;
+            ends = StairsAt(map, upper);
         }
 
-        // The carried deck is the part of the supported roof reachable from a ship link.
-        // A solid edge into a neighboring platform makes the ownership ambiguous.
+        if (candidate.Decks.Count == 0)
+            return null;
+        if (!RoofsTravelWithSupports(map, surface))
+            return "AB_GravshipDecksRoof".Translate();
+        layout = candidate;
+        return null;
+    }
+
+    private static List<Building_ABStairs2> StairsAt(Map map, HashSet<IntVec3> cells) =>
+        cells.Select(cell => cell.GetEdifice(map)).OfType<Building_ABStairs2>().Distinct().ToList();
+
+    private static bool TryLink(Building_ABStairs2 end, Map map, ABBandMap bands, int targetBand,
+        HashSet<IntVec3> lower, out Building_ABStairs2 far)
+    {
+        far = end.Counterparts.Count == 1 ? end.Counterparts[0] : null;
+        var target = bands.RectOfBand(targetBand);
+        return end.Faction == Faction.OfPlayer && !end.LinksAllLevels && end.LevelDelta == 1
+            && end.OccupiedRect().Cells.All(lower.Contains)
+            && far is { Spawned: true, LinksAllLevels: false, LevelDelta: -1 } && far.Map == map
+            && far.Faction == Faction.OfPlayer && far.Counterparts.Count == 1 && far.Counterparts[0] == end
+            && far.Position == bands.Translate(end.Position, targetBand)
+            && far.OccupiedRect().Cells.All(cell => target.Contains(cell)
+                && lower.Contains(bands.Translate(cell, targetBand - 1)));
+    }
+
+    private static string FindUpperDeck(Map map, ABBandMap bands, int band, HashSet<IntVec3> lower,
+        Queue<IntVec3> pending, HashSet<IntVec3> upper)
+    {
         var grid = map.terrainGrid;
+        var rect = bands.RectOfBand(band);
+        // Follow the supported roof from each link. A solid edge into another platform
+        // makes the boundary ambiguous, even when that platform is empty.
         while (pending.TryDequeue(out IntVec3 cell))
         {
-            var below = bands.Translate(cell, bands.surfaceBand);
-            var derived = grid.BaseTerrainAt(cell);
-            bool builtRoof = map.roofGrid.RoofAt(below) == RoofDefOf.RoofConstructed;
-            bool builtWall = ABSkySync.UnroofedTerrain(map, below) == ABDefOf.AB_WallTop;
-            if (!projected.Contains(cell) || grid.TempTerrainAt(cell) != null || (derived != ABDefOf.AB_RoofSurface || !builtRoof)
-                && (derived != ABDefOf.AB_WallTop || !builtWall))
+            if (upper.Contains(cell))
+                continue;
+            IntVec3 below = bands.Translate(cell, band - 1);
+            var terrain = grid.BaseTerrainAt(cell);
+            if (!lower.Contains(below) || grid.TempTerrainAt(cell) != null
+                || (terrain != ABDefOf.AB_RoofSurface || map.roofGrid.RoofAt(below) != RoofDefOf.RoofConstructed)
+                && (terrain != ABDefOf.AB_WallTop || !TravelingWall(map, below, lower)))
                 return "AB_GravshipDecksAmbiguous".Translate();
 
-            if (!upper.Add(cell))
-                continue;
-            foreach (IntVec3 delta in GenAdj.CardinalDirections)
+            upper.Add(cell);
+            foreach (var delta in GenAdj.CardinalDirections)
             {
-                var neighbor = cell + delta;
-                if (neighbor.InBounds(map) && bands.BandOf(neighbor) == upperBand && !bands.InGutter(neighbor)
-                    && grid.TerrainAt(neighbor) != ABDefOf.AB_OpenAir && !upper.Contains(neighbor))
+                IntVec3 neighbor = cell + delta;
+                if (rect.Contains(neighbor) && !upper.Contains(neighbor) && grid.TerrainAt(neighbor) != ABDefOf.AB_OpenAir)
                     pending.Enqueue(neighbor);
             }
         }
 
-        var upperThings = upper.SelectMany(cell => cell.GetThingList(map)).Distinct();
-        var farEnds = candidate.Links.Select(link => link.Upper).ToHashSet();
-        foreach (var thing in upperThings)
+        foreach (var below in lower)
         {
-            if (Transient(thing))
-                continue;
-            if (thing is Building_ABStairs2 up && !farEnds.Contains(up))
-                return "AB_GravshipDecksExternalLink".Translate(thing.LabelCap);
-            if (!thing.def.bringAlongOnGravship || thing is Plant || thing.def.category == ThingCategory.Filth
-                || thing is Building_GravEngine || thing.TryGetComp<CompGravshipFacility>() != null
-                || thing.def.building?.isAttachment == true)
-                return "AB_GravshipDecksUnsupportedThing".Translate(thing.LabelCap);
-            if (!thing.OccupiedRect().Cells.All(upper.Contains))
-                return "AB_GravshipDecksPartialThing".Translate(thing.LabelCap);
+            IntVec3 cell = bands.Translate(below, band);
+            if (!upper.Contains(cell) && (band > bands.surfaceBand + 1
+                || map.roofGrid.RoofAt(below) == RoofDefOf.RoofConstructed || TravelingWall(map, below, lower))
+                && (cell.GetThingList(map).Any(OccupiesDeck) || cell.Roofed(map) || grid.FoundationAt(cell) != null
+                || grid.UnderTerrainAt(cell) != null || grid.TempTerrainAt(cell) != null || map.zoneManager.ZoneAt(cell) != null))
+                return "AB_GravshipDecksDisconnected".Translate(band - bands.surfaceBand);
         }
-        if (projected.Except(upper).Any(cell =>
-            (map.roofGrid.RoofAt(bands.Translate(cell, bands.surfaceBand)) == RoofDefOf.RoofConstructed
-                || ABSkySync.UnroofedTerrain(map, bands.Translate(cell, bands.surfaceBand)) == ABDefOf.AB_WallTop)
-            && cell.GetThingList(map).Any(OccupiesDeck)))
-            return "AB_GravshipDecksAmbiguous".Translate();
-
-        if (bands.BandExists(upperBand + 1) && upper.Any(cell =>
-        {
-            IntVec3 higher = bands.Translate(cell, upperBand + 1);
-            return higher.GetThingList(map).Any(OccupiesDeck) || higher.Roofed(map)
-                || grid.FoundationAt(higher) != null || grid.UnderTerrainAt(higher) != null;
-        }))
-            return "AB_GravshipDecksHeight".Translate();
-
-        foreach (var zone in upper.Select(cell => map.zoneManager.ZoneAt(cell)).OfType<Zone>().Distinct())
-            if (zone is not Zone_Stockpile && zone is not Zone_Growing || !zone.Cells.All(upper.Contains))
-                return "AB_GravshipDecksZone".Translate(zone.label);
-
-        if (!RoofsTravelWithSupports(map, surface) || !RoofsTravelWithSupports(map, upper))
-            return "AB_GravshipDecksRoof".Translate();
-
-        candidate.Decks.Add(1, upper);
-        layout = candidate;
         return null;
     }
+
+    private static bool TravelingWall(Map map, IntVec3 cell, HashSet<IntVec3> deck) =>
+        ABSkySync.UnroofedTerrain(map, cell) == ABDefOf.AB_WallTop && cell.GetEdifice(map) is { } holder
+        && holder.def.bringAlongOnGravship && holder.OccupiedRect().Cells.All(deck.Contains);
 
     internal static bool Transient(Thing thing) => thing is Mote or Skyfaller
         || thing.def.category == ThingCategory.Ethereal && thing is not Blueprint && thing is not Frame;
