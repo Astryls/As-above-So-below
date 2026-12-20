@@ -128,4 +128,67 @@ namespace AsAboveSoBelow
             return true;
         }
     }
+
+    /// <summary>
+    /// THE SAME ANSWER, ONE SEAM HIGHER - because Geological Landforms does not come through
+    /// the component.
+    ///
+    /// Vanilla's <c>MapGenUtility.BiomeAt(map, c)</c> is a one-line extension that delegates
+    /// to <c>MixedBiomeMapComponent.GetBiomeAt</c>, which the prefix above answers per band.
+    /// GL 1.7 (the shipped 1.6 build, read from the decompiled 1.7.13.1 assembly:
+    /// <c>GeologicalLandforms.Patches.Patch_RimWorld_MapGenUtility.BiomeAt_Prefix</c>; the
+    /// fetched v1.6.0 GitHub source predates it and transpiles WildPlantSpawner instead)
+    /// prefixes <c>MapGenUtility.BiomeAt</c> itself at priority 600 and returns its own
+    /// <c>BiomeGrid</c> whenever that grid is enabled -
+    /// which it is on every map with a biome transition, a biome variant or a landform that
+    /// authors biomes. That prefix returns false, so the component is never reached and every
+    /// level's plants and animals were read off GL's grid, whose rows outside the surface
+    /// band hold the transition function sampled far out of range (its <c>SetBiomes</c>
+    /// walks the whole stacked column). Basements lost their cave biome; sky levels grew the
+    /// neighbouring tile's flora.
+    ///
+    /// This prefix sits ABOVE GL's (VeryHigh = 700) and claims only cells whose level is
+    /// non-zero, exactly like the component prefix; a surface cell falls through to GL or to
+    /// vanilla untouched. Returning false here skips every lower-priority prefix as well as
+    /// the original, which is the documented Harmony contract and the whole point.
+    ///
+    /// Not GL-conditional: the seam is vanilla's, the answer is the same one the component
+    /// gives, and it is exactly as correct with no third party present.
+    /// </summary>
+    [HarmonyPatch(typeof(MapGenUtility), nameof(MapGenUtility.BiomeAt))]
+    [HarmonyPriority(Priority.VeryHigh)]
+    public static class Patch_MapGenUtility_ABBandBiomeAt
+    {
+        private static bool Prefix(Map map, IntVec3 c, ref BiomeDef __result)
+        {
+            try
+            {
+                if (map == null)
+                {
+                    return true;
+                }
+                ABBandMap bands = ABBands.CompOf(map);
+                if (bands == null || !bands.Banded || !c.InBounds(map))
+                {
+                    return true;
+                }
+                if (bands.LevelOf(c) == 0)
+                {
+                    return true; // the surface is GL's or vanilla's to answer
+                }
+                BiomeDef band = ABBandEnv.BiomeOf(map, bands, c);
+                if (band == null)
+                {
+                    return true;
+                }
+                __result = band;
+                return false;
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.LevelGen, e, "V2 per-band MapGenUtility.BiomeAt");
+            }
+            return true;
+        }
+    }
 }

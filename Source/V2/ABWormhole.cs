@@ -172,7 +172,18 @@ namespace AsAboveSoBelow
 
         public static void Link(Building_Door a, Building_Door b)
         {
-            if (a == null || b == null || a.Map == null || a.Map != b.Map)
+            if (a == null || b == null)
+            {
+                return;
+            }
+            if (!a.Spawned || !b.Spawned)
+            {
+                // The expected ordering: the first end of a pair spawns and asks to link
+                // while its counterpart has not spawned yet (Map is null). The second end's
+                // SpawnSetup links the pair. Nothing to report.
+                return;
+            }
+            if (a.Map == null || a.Map != b.Map)
             {
                 Log.Warning(ABLog.Tag + " V2: refusing to link wormhole ends on different maps.");
                 return;
@@ -485,13 +496,38 @@ namespace AsAboveSoBelow
         /// `CaresAboutForbidden` - which touches host faction, mental state, slave rebellion
         /// and mech state - on the inside of a loop over every wormhole pair.
         /// </summary>
+        /// <param name="destTarget">
+        /// THE JOB'S REAL TARGET, Thing and all, when the caller has one.
+        ///
+        /// ⚠⚠ A BARE CELL IS NOT THE SAME QUESTION AS THE THING STANDING ON IT, and treating
+        /// them as interchangeable was #787. The exact-mode verification below probes the
+        /// destination leg with a real path, and vanilla's Touch end-mode consults the TARGET
+        /// THING to decide whether a diagonal corner approach is allowed:
+        /// TouchPathEndModeUtility.IsCornerTouchAllowed_NewTemp waves the corner through when
+        /// the target IsConsideredEdificeForCornerTouch (an edifice that holds roof - which
+        /// every mineable rock is). Given only a cell, LocalTargetInfo.Thing is null, that
+        /// exemption cannot apply, and a corner whose two flanks are solid is refused.
+        ///
+        /// Field case: target (92,0,175), its ONLY standable neighbour (91,0,174) diagonal
+        /// with both flanks Marble. WorkGiver_Miner's own CanReach said yes (it passes the
+        /// rock Thing), so the job was handed out; our probe passed the cell, got NOT FOUND,
+        /// excluded the only link pair, and reported "no chain of links reaches the target
+        /// island" - 226 times in one session - for a trip the pawn could actually make.
+        ///
+        /// Omit it and the old cell-only behaviour is used, which is right for callers that
+        /// genuinely have no thing (a goto cell, the distance estimators).
+        /// </param>
         public static bool TryGetTransit(Map map, IntVec3 from, IntVec3 to, Pawn pawn,
-            out Building_Door near, out Building_Door far)
+            out Building_Door near, out Building_Door far,
+            LocalTargetInfo destTarget = default(LocalTargetInfo))
         {
             near = null;
             far = null;
+            lastRefusal = TransitRefusal.None;
+            lastDestCompCount = 0;
             if (map == null || !byMap.TryGetValue(map, out List<Pair> list) || list.Count == 0)
             {
+                lastRefusal = TransitRefusal.NoPairsOnMap;
                 return false;
             }
             bool forbidAware = ABBandComponents.RespectsForbiddenDoors(pawn);
@@ -514,6 +550,7 @@ namespace AsAboveSoBelow
             {
                 // The PAWN has no island: standing somewhere unwalkable, off-band, carried,
                 // or mid-spawn. Nothing to route FROM.
+                lastRefusal = TransitRefusal.PawnHasNoIsland;
                 return false;
             }
 
@@ -536,17 +573,247 @@ namespace AsAboveSoBelow
             if (compTo < 0)
             {
                 return TryGetTransitToTouch(map, from, to, compFrom, forbidAware, list,
-                    pawn, exact, out near, out far);
+                    pawn, exact, destTarget, out near, out far);
             }
             if (compFrom == compTo)
             {
                 // Same island: an ordinary intra-band path. Not our business.
+                lastRefusal = TransitRefusal.SameIsland;
                 return false;
             }
             // §94: the walkable-destination case seeds the planner with one island.
             var destComps = new HashSet<int> { compTo };
-            return TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
-                pawn, exact, out near, out far);
+            lastDestCompCount = 1;
+            if (TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
+                    pawn, exact, destTarget, out near, out far))
+            {
+                return true;
+            }
+            lastRefusal = TransitRefusal.NoLinkChain;
+            return false;
+        }
+
+        /// <summary>
+        /// The estimated WALK LENGTH of a cross-island trip, in cells, for consumers that
+        /// rank candidates by distance: food optimality, chair search, "closest thing".
+        ///
+        /// Vanilla measures every one of those with a straight line, and on a banded map a
+        /// thing one level up at the same (x,z) is a whole band height away by that line -
+        /// so anything on the pawn's own level beats anything on another, however close the
+        /// stairs are. This answers the same question the way the pawn will actually walk
+        /// it: to the best first link, across (FlightCost), and on to the target, using the
+        /// planner's cheap all-straight-line ranking (never the exact A* verification,
+        /// which is far too dear for a per-candidate scoring loop).
+        ///
+        /// Returns false when no crossing is involved (same island: the caller's own
+        /// straight line is right) or no route exists (the caller keeps vanilla's number,
+        /// which then correctly loses to anything reachable).
+        /// </summary>
+        public static bool TryEstimateTrip(Map map, IntVec3 from, IntVec3 to, Pawn pawn,
+            out float length)
+        {
+            length = float.MaxValue;
+            if (map == null || !byMap.TryGetValue(map, out List<Pair> list) || list.Count == 0)
+            {
+                return false;
+            }
+            if (!from.InBounds(map) || !to.InBounds(map))
+            {
+                return false;
+            }
+            bool forbidAware = ABBandComponents.RespectsForbiddenDoors(pawn);
+            int compFrom = ABBandComponents.ComponentOf(map, from, forbidAware);
+            if (compFrom < 0)
+            {
+                return false;
+            }
+            int compTo = ABBandComponents.ComponentOf(map, to, forbidAware);
+            HashSet<int> destComps;
+            if (compTo >= 0)
+            {
+                if (compTo == compFrom)
+                {
+                    return false;
+                }
+                destComps = new HashSet<int> { compTo };
+            }
+            else
+            {
+                // An unwalkable target (a joy building, a wall): the islands it can be
+                // touched from, exactly as TryGetTransitToTouch resolves them.
+                destComps = null;
+                for (int i = 0; i < 8; i++)
+                {
+                    IntVec3 nb = to + GenAdj.AdjacentCells[i];
+                    if (!nb.InBounds(map) || !ABBands.SameBand(map, nb, to))
+                    {
+                        continue;
+                    }
+                    int cn = ABBandComponents.ComponentOf(map, nb, forbidAware);
+                    if (cn < 0)
+                    {
+                        continue;
+                    }
+                    if (cn == compFrom)
+                    {
+                        return false;
+                    }
+                    if (destComps == null)
+                    {
+                        destComps = new HashSet<int>();
+                    }
+                    destComps.Add(cn);
+                }
+                if (destComps == null)
+                {
+                    return false;
+                }
+            }
+            lastPlanTotal = float.MaxValue;
+            // No destTarget: estimate mode never verifies (exact: false), so the Thing would
+            // not be consulted even if we had one here.
+            if (!TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware, pawn,
+                    exact: false, default(LocalTargetInfo), out _, out _))
+            {
+                return false;
+            }
+            length = lastPlanTotal;
+            return length < float.MaxValue;
+        }
+
+        /// <summary>The full estimated chain length behind the last TryPlanFirstHop
+        /// winner (walk-in + crossings + walk-out). Read by TryEstimateTrip immediately
+        /// after the call, on the same thread.</summary>
+        private static float lastPlanTotal = float.MaxValue;
+
+        /// <summary>
+        /// WHY THE LAST <see cref="TryGetTransit(Map,IntVec3,IntVec3,Pawn,out Building_Door,out Building_Door)"/>
+        /// SAID NO. There are five distinct reasons and they mean completely different things:
+        /// three are the planner being RIGHT, one is a map with no stairs yet, and one is the
+        /// only one that can be a defect. The log line used to print the single word "NONE"
+        /// for all of them.
+        ///
+        /// That cost a whole investigation. A test run produced 93 refusals on cross-band
+        /// mining jobs and the log could not say whether the rock was walled in (correct), the
+        /// pawn could already stand next to it (correct), or no chain of stairs reached the
+        /// island it sits on (worth chasing) - so the only honest verdict on 93 lines was
+        /// "unknown", and the question had to go back on the board as a card (#787).
+        ///
+        /// ⚠ READ IT IMMEDIATELY AFTER THE CALL, ON THE SAME THREAD. Same contract as
+        /// <see cref="lastPlanTotal"/>: TryEstimateTrip runs the same planner from scoring
+        /// loops and will overwrite this. It is a diagnostic, never a control input - nothing
+        /// may branch on it.
+        /// </summary>
+        private enum TransitRefusal
+        {
+            None,
+            NoPairsOnMap,
+            PawnHasNoIsland,
+            SameIsland,
+            TouchableFromPawnIsland,
+            TouchNoStandableNeighbour,
+            NoLinkChain,
+        }
+
+        private static TransitRefusal lastRefusal;
+
+        /// <summary>For NoLinkChain only: which islands were sought, and which islands the
+        /// link anchors actually stand in.
+        ///
+        /// ⚠ THE ANCHOR'S OWN CELL IS WHAT SEEDS THE PLANNER. `TryPlanFirstHop` plants a seed
+        /// only on an anchor whose `ComponentOf(anchor.Position)` is in the destination set,
+        /// and lets the pawn enter the graph only through an anchor whose component equals the
+        /// pawn's. An anchor that resolves to -1 is therefore INVISIBLE to the planner however
+        /// well connected the floor around it is, and the refusal that follows reads as "no
+        /// chain of links" - which is true and completely misleading. Printing both sides is
+        /// the difference between diagnosing that in one run and theorising about it in four.
+        ///
+        /// Built only under verbose logging; null otherwise.</summary>
+        private static string lastDestCompsText;
+
+        private static string lastAnchorCompsText;
+
+        /// <summary>How many destination islands the planner was seeded with, for the
+        /// NoLinkChain case. One means a single approach; several means a target touchable
+        /// from more than one room and none of them reachable, which is a different story.</summary>
+        private static int lastDestCompCount;
+
+        /// <summary>The refusal in words, for the transit log line. Phrased so the reader can
+        /// tell a correct refusal from a suspect one without opening this file.</summary>
+        internal static string LastRefusalText
+        {
+            get
+            {
+                switch (lastRefusal)
+                {
+                    case TransitRefusal.NoPairsOnMap:
+                        return "no link pairs on this map";
+                    case TransitRefusal.PawnHasNoIsland:
+                        return "pawn is not standing on a walkable island";
+                    case TransitRefusal.SameIsland:
+                        return "same island, nothing to segment";
+                    case TransitRefusal.TouchableFromPawnIsland:
+                        return "already touchable from the pawn's own island";
+                    case TransitRefusal.TouchNoStandableNeighbour:
+                        return "target has no standable neighbour in its own band";
+                    case TransitRefusal.NoLinkChain:
+                        return "no chain of links reaches the target island ("
+                            + lastDestCompCount + " approach island"
+                            + (lastDestCompCount == 1 ? "" : "s") + " tried)"
+                            + (lastDestCompsText != null
+                                ? " | sought " + lastDestCompsText : string.Empty)
+                            + (lastAnchorCompsText != null
+                                ? " | anchors " + lastAnchorCompsText : string.Empty);
+                    default:
+                        return "no reason recorded";
+                }
+            }
+        }
+
+        private static Building_Door lastPlanSeedAnchor;
+
+        private static float lastPlanSeedLeg;
+
+        /// <summary>
+        /// As <see cref="TryEstimateTrip(Map,IntVec3,IntVec3,Pawn,out float)"/>, also
+        /// returning the anchor the chain ends at on the destination island and the chain
+        /// cost EXCLUDING the final leg from that anchor to the target. A consumer scoring
+        /// many targets on one island runs this once and prices the rest as
+        /// `chainCost + (anchor -> target)`.
+        /// </summary>
+        public static bool TryEstimateTrip(Map map, IntVec3 from, IntVec3 to, Pawn pawn,
+            out float length, out IntVec3 lastAnchor, out float chainCost)
+        {
+            lastAnchor = IntVec3.Invalid;
+            chainCost = float.MaxValue;
+            if (!TryEstimateTrip(map, from, to, pawn, out length))
+            {
+                return false;
+            }
+            if (lastPlanSeedAnchor != null && lastPlanSeedAnchor.Spawned)
+            {
+                lastAnchor = lastPlanSeedAnchor.Position;
+                chainCost = Math.Max(0f, length - lastPlanSeedLeg);
+            }
+            return true;
+        }
+
+        /// <summary>Every link pair on the map, both ends spawned, appended to `into`.
+        /// For consumers that need to search outward from the far side of a link.</summary>
+        public static void CollectPairs(Map map, List<KeyValuePair<Building_Door, Building_Door>> into)
+        {
+            if (map == null || into == null || !byMap.TryGetValue(map, out List<Pair> list))
+            {
+                return;
+            }
+            for (int i = 0; i < list.Count; i++)
+            {
+                Pair p = list[i];
+                if (p.a != null && p.b != null && p.a.Spawned && p.b.Spawned)
+                {
+                    into.Add(new KeyValuePair<Building_Door, Building_Door>(p.a, p.b));
+                }
+            }
         }
 
         /// <summary>
@@ -567,10 +834,15 @@ namespace AsAboveSoBelow
         ///
         /// Cost: only ever runs when the target is unwalkable, which is precisely the case
         /// that previously returned false immediately. Walkable destinations are untouched.
+        ///
+        /// ⚠ THIS DOC BLOCK USED TO SIT ABOVE TryEstimateTrip, stacked on top of that
+        /// method's own summary with no method between them, so the file read as though
+        /// TryEstimateTrip were the touch resolver and this method were undocumented. Moved
+        /// back where it belongs 2026-09-22 while chasing #787.
         /// </summary>
         private static bool TryGetTransitToTouch(Map map, IntVec3 from, IntVec3 to,
             int compFrom, bool forbidAware, List<Pair> list, Pawn pawn, bool exact,
-            out Building_Door near, out Building_Door far)
+            LocalTargetInfo destTarget, out Building_Door near, out Building_Door far)
         {
             near = null;
             far = null;
@@ -597,6 +869,7 @@ namespace AsAboveSoBelow
                 if (cn == compFrom)
                 {
                     // Already touchable from the pawn's own island: no transit wanted.
+                    lastRefusal = TransitRefusal.TouchableFromPawnIsland;
                     return false;
                 }
                 if (destComps == null)
@@ -607,10 +880,20 @@ namespace AsAboveSoBelow
             }
             if (destComps == null)
             {
+                // The target is walled in: no cell beside it, in its own band, is standable.
+                // Nothing can route here and nothing should try - vanilla's own Touch
+                // reachability reaches the same verdict from the region graph.
+                lastRefusal = TransitRefusal.TouchNoStandableNeighbour;
                 return false;
             }
-            return TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
-                pawn, exact, out near, out far);
+            lastDestCompCount = destComps.Count;
+            if (TryPlanFirstHop(map, list, from, to, compFrom, destComps, forbidAware,
+                    pawn, exact, destTarget, out near, out far))
+            {
+                return true;
+            }
+            lastRefusal = TransitRefusal.NoLinkChain;
+            return false;
         }
 
         /// <summary>
@@ -673,7 +956,8 @@ namespace AsAboveSoBelow
         /// </summary>
         private static bool TryPlanFirstHop(Map map, List<Pair> list, IntVec3 from,
             IntVec3 to, int compFrom, HashSet<int> destComps, bool forbidAware, Pawn pawn,
-            bool exact, out Building_Door near, out Building_Door far)
+            bool exact, LocalTargetInfo destTarget, out Building_Door near,
+            out Building_Door far)
         {
             near = null;
             far = null;
@@ -698,6 +982,38 @@ namespace AsAboveSoBelow
                 return false;
             }
 
+            // Which island each anchor's OWN CELL sits in, against which islands we are
+            // seeking. A `-1` here is an anchor the planner cannot see (see the field's
+            // banner); anything else that simply fails to overlap is an honest no-route.
+            if (ABV2Debug.LogTransit)
+            {
+                var da = new System.Text.StringBuilder();
+                foreach (int c in destComps)
+                {
+                    if (da.Length > 0)
+                    {
+                        da.Append(", ");
+                    }
+                    da.Append("isl ").Append(c);
+                }
+                lastDestCompsText = "{" + da + "}";
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < n; i++)
+                {
+                    if (sb.Length > 0)
+                    {
+                        sb.Append(", ");
+                    }
+                    sb.Append(nodes[i].Position).Append("=isl ").Append(comps[i]);
+                }
+                lastAnchorCompsText = "{" + sb + "}";
+            }
+            else
+            {
+                lastDestCompsText = null;
+                lastAnchorCompsText = null;
+            }
+
             // ---- estimates that start as straight lines and get verified ----------
             // seed[i]: leg from a destination-island anchor to `to`. walkIn[i]: leg from
             // the pawn to a compFrom anchor. Both LIE across walls; the loop below
@@ -719,6 +1035,7 @@ namespace AsAboveSoBelow
 
             float[] dist = new float[n];
             bool[] done = new bool[n];
+            int[] pred = new int[n];
             for (int round = 0; ; round++)
             {
                 // ---- Dijkstra from the destination, against current estimates -----
@@ -728,6 +1045,7 @@ namespace AsAboveSoBelow
                 {
                     dist[i] = seed[i];
                     done[i] = false;
+                    pred[i] = -1;
                 }
                 for (int settle = 0; settle < n; settle++)
                 {
@@ -764,6 +1082,7 @@ namespace AsAboveSoBelow
                         if (cand < dist[i])
                         {
                             dist[i] = cand;
+                            pred[i] = u;
                         }
                     }
                     // Crossing edges: every pair this building is an end of.
@@ -781,6 +1100,7 @@ namespace AsAboveSoBelow
                         if (cand < dist[vi])
                         {
                             dist[vi] = cand;
+                            pred[vi] = u;
                         }
                     }
                 }
@@ -807,6 +1127,17 @@ namespace AsAboveSoBelow
                 }
                 near = nodes[bestNi];
                 far = nodes[bestFi];
+                lastPlanTotal = bestTotal;
+                // The anchor the chain ends at on the destination island (the Dijkstra
+                // root behind the winner), and its seed leg - so a distance consumer can
+                // price OTHER targets on that island as chain + (anchor -> target).
+                int seedNode = bestFi;
+                for (int guard = 0; guard < n && pred[seedNode] >= 0; guard++)
+                {
+                    seedNode = pred[seedNode];
+                }
+                lastPlanSeedAnchor = nodes[seedNode];
+                lastPlanSeedLeg = seed[seedNode];
                 if (!exact)
                 {
                     return true;
@@ -815,15 +1146,36 @@ namespace AsAboveSoBelow
                 // ---- verify the winner; correct and re-rank when a term lied ------
                 // Each slot is verified at most once, so every dirty round marks fresh
                 // ground and the loop terminates; the cap is a belt for the
-                // pathological. A NOT-FOUND probe keeps the estimate (transient region
-                // states mid-rebuild) rather than condemning the candidate.
+                // pathological.
+                //
+                // ⚠ A NOT-FOUND PROBE EXCLUDES THE CANDIDATE. It used to keep the
+                // straight-line estimate, on the theory that the miss was a transient region
+                // state mid-rebuild - but the probe is run for THIS pawn, and the island
+                // flood is pawn-blind (path grid only: no fences, no danger, no door
+                // faction). A fence-blocked animal, or a pawn that cannot open the stair's
+                // door, therefore "won" a stair it can never walk to, was sent toward it,
+                // and stalled beside it - or was handed a cross-band leg vanilla could not
+                // path (the doomed-dispatch flood). Marking the leg unreachable and
+                // re-ranking picks the next stair, and returns false when none is usable,
+                // which fails the trip honestly.
                 bool clean = true;
                 if (!walkInDone[bestNi])
                 {
                     walkInDone[bestNi] = true;
                     float real = RealPathLen(map, pawn, from,
                         new LocalTargetInfo(nodes[bestNi]));
-                    if (real >= 0f && Math.Abs(real - walkIn[bestNi]) > VerifyEpsilon)
+                    if (real < 0f)
+                    {
+                        if (ABV2Debug.LogTransit)
+                        {
+                            ABV2Debug.Transit("PLAN: walk-in to " + nodes[bestNi].ThingID
+                                + " " + nodes[bestNi].Position + " NOT FOUND for "
+                                + pawn?.LabelShort + "; candidate excluded");
+                        }
+                        walkIn[bestNi] = float.MaxValue;
+                        clean = false;
+                    }
+                    else if (Math.Abs(real - walkIn[bestNi]) > VerifyEpsilon)
                     {
                         if (ABV2Debug.LogTransit)
                         {
@@ -839,9 +1191,24 @@ namespace AsAboveSoBelow
                 if (destComps.Contains(comps[bestFi]) && !seedDone[bestFi])
                 {
                     seedDone[bestFi] = true;
+                    // ⚠ THE THING, NOT THE CELL. See the destTarget parameter's banner on
+                    // TryGetTransit: probing a bare cell asks vanilla a different Touch
+                    // question than the job asked, and refuses a diagonal approach the job
+                    // considers legal.
                     float real = RealPathLen(map, pawn, nodes[bestFi].Position,
-                        new LocalTargetInfo(to));
-                    if (real >= 0f && Math.Abs(real - seed[bestFi]) > VerifyEpsilon)
+                        ProbeTarget(map, to, destTarget));
+                    if (real < 0f)
+                    {
+                        if (ABV2Debug.LogTransit)
+                        {
+                            ABV2Debug.Transit("PLAN: seed leg from " + nodes[bestFi].ThingID
+                                + " " + nodes[bestFi].Position + " NOT FOUND for "
+                                + pawn?.LabelShort + "; candidate excluded");
+                        }
+                        seed[bestFi] = float.MaxValue; // dist[] is rebuilt from seed next round
+                        clean = false;
+                    }
+                    else if (Math.Abs(real - seed[bestFi]) > VerifyEpsilon)
                     {
                         if (ABV2Debug.LogTransit)
                         {
@@ -989,6 +1356,26 @@ namespace AsAboveSoBelow
         /// cross-band pair ever slipped in it would come back NotFound, which degrades to
         /// "keep the estimate" - safe.
         /// </summary>
+        /// <summary>
+        /// The destination to hand a verification probe: the job's real target when we were
+        /// given one that actually stands on this cell, else the bare cell.
+        ///
+        /// The occupied-rect test rather than a Position compare, because a multi-cell target
+        /// is addressed by any of its cells and Position is only the centre; and the spawned +
+        /// same-map tests because a stale LocalTargetInfo must degrade to the old behaviour
+        /// rather than path at a despawned thing.
+        /// </summary>
+        private static LocalTargetInfo ProbeTarget(Map map, IntVec3 to,
+            LocalTargetInfo destTarget)
+        {
+            Thing t = destTarget.HasThing ? destTarget.Thing : null;
+            if (t != null && t.Spawned && t.Map == map && t.OccupiedRect().Contains(to))
+            {
+                return destTarget;
+            }
+            return new LocalTargetInfo(to);
+        }
+
         private static float RealPathLen(Map map, Pawn pawn, IntVec3 start,
             LocalTargetInfo target)
         {
@@ -1137,6 +1524,18 @@ namespace AsAboveSoBelow
             LongEventHandler.ExecuteWhenFinished(delegate { Rearm(map); });
         }
 
+        /// <summary>
+        /// How many CONSECUTIVE re-arm failures are tolerated before the guard trips. One
+        /// throw used to disable the transit system for the rest of the session - every
+        /// later rebuild then left zero synthetic links, every cross-level CanReach was
+        /// false, and the only notice was a single line. A transient throw (a link
+        /// mid-despawn, a region grid caught between states) is now retried on the next
+        /// rebuild; only a persistent failure disables, and a success resets the count.
+        /// </summary>
+        private const int MaxConsecutiveRearmFailures = 3;
+
+        private static int rearmFailures;
+
         /// <summary>One body for both arm paths (the per-rebuild event and the initial
         /// post-load arm), so the guard gate and the error handling cannot drift apart.</summary>
         private static void Rearm(Map map)
@@ -1148,15 +1547,28 @@ namespace AsAboveSoBelow
             try
             {
                 ABWormhole.RearmAll(map);
+                rearmFailures = 0;
             }
             catch (Exception e)
             {
                 // ⚠ THIS FIRES ONCE PER REGION REBUILD. A bare Log.Error here was an
                 // unbounded error stream on a hot event - the same runaway shape as the
-                // per-frame camera clamp. Guard-switched: the stairs stop conducting
-                // (which is honest - a failed re-arm means they are not conducting
-                // anyway), the player is told once, and the settings panel can re-arm it.
-                ABGuard.Disable(ABGuard.Transit, e, "V2 wormhole re-arm");
+                // per-frame camera clamp. Bounded instead: the first failures log once and
+                // retry on the next rebuild; a persistent failure trips the guard - the
+                // stairs stop conducting (honest: a failed re-arm means they are not
+                // conducting anyway), the player is told once, and the settings panel can
+                // re-arm it.
+                rearmFailures++;
+                if (rearmFailures >= MaxConsecutiveRearmFailures)
+                {
+                    ABGuard.Disable(ABGuard.Transit, e, "V2 wormhole re-arm");
+                }
+                else
+                {
+                    Log.WarningOnce(ABLog.Tag + " V2 wormhole re-arm threw (attempt "
+                        + rearmFailures + "/" + MaxConsecutiveRearmFailures
+                        + "; will retry on the next region rebuild): " + e, 0xAB2E4A);
+                }
             }
         }
     }

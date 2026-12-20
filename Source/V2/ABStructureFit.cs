@@ -109,13 +109,22 @@ namespace AsAboveSoBelow
         /// falls through to vanilla - correct, because the preview renders terrain and
         /// terrain gensteps do not consult Map.Center.
         /// </summary>
-        [HarmonyPatch(typeof(Map), "get_Center")]
+        [HarmonyPatch(typeof(Map), nameof(Map.Center), MethodType.Getter)]
         public static class Patch_Map_ABSurfaceCenter
         {
             private static bool Prefix(Map __instance, ref IntVec3 __result)
             {
                 try
                 {
+                    // The one RUNTIME exception to the generation-only scope: the orbital
+                    // debris layer, which asks for the centre only to scatter and to
+                    // parallax, and gets a band centre while it is mid-call. See
+                    // ABOrbitalDebrisBands for why that layer and no other.
+                    if (ABOrbitalDebrisBands.TryOverride(__instance, out IntVec3 debrisCentre))
+                    {
+                        __result = debrisCentre;
+                        return false;
+                    }
                     if (MapGenerator.mapBeingGenerated != __instance)
                     {
                         return true;

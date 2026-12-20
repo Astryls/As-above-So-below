@@ -34,7 +34,11 @@ namespace AsAboveSoBelow
                 + " clickThrough=" + ABBelowClickThrough.Enabled);
             sb.AppendLine("  geometry rule: driftPerLevel=" + ABShaft.MaxDriftPerLevel
                 + " verticalCostPerLevel=" + ABShaft.VerticalCostPerLevel);
-            sb.AppendLine("  shaft: " + ABShaft.CounterReport());
+            sb.AppendLine("  shaft: " + ABShaft.CounterReport()
+                + " leanSolves=" + ABCombatV2.leanSolves);
+            sb.AppendLine("  " + ABCombatCover.CounterReport()
+                + " largePawnsCrossSight=" + LargePawnsCompat.crossAnswered);
+            sb.AppendLine("  " + Patch_ShotReport_ABBandLocalDistance.CounterReport());
             sb.AppendLine("  " + ABCombatAcquisition.CounterReport());
             sb.AppendLine("  " + ABCombatPosition.CounterReport());
             sb.AppendLine("  " + ABCombatTargeting.CounterReport());
@@ -45,7 +49,12 @@ namespace AsAboveSoBelow
             sb.AppendLine("  " + ABCombatAbilities.CounterReport());
             sb.AppendLine("  " + ABBandSenses.CounterReport());
             sb.AppendLine("  " + ABBandArrivals.CounterReport());
+            sb.AppendLine("  defend-base anchors moved onto the pawns' level: "
+                + Patch_LordMaker_ABDefendBaseAnchor.anchorsMoved);
+            sb.AppendLine(VanillaGravshipCompat.CounterReport());
             sb.AppendLine("  " + ABCECompat.CounterReport());
+            sb.AppendLine("  " + ABCEHuntCompat.CounterReport());
+            sb.AppendLine("  " + ABShamblerCrossLevel.CounterReport());
             if (map != null)
             {
                 ABBandMap bands = ABBands.CompOf(map);
@@ -63,6 +72,10 @@ namespace AsAboveSoBelow
         private static void V2ResetCombatCounters()
         {
             ABShaft.ResetCounters();
+            ABCombatV2.leanSolves = 0;
+            ABCombatCover.ResetCounters();
+            LargePawnsCompat.crossAnswered = 0;
+            Patch_ShotReport_ABBandLocalDistance.ResetCounters();
             ABCombatAcquisition.ResetCounters();
             ABCombatPosition.ResetCounters();
             ABCombatTargeting.ResetCounters();
@@ -74,6 +87,8 @@ namespace AsAboveSoBelow
             ABBandSenses.ResetCounters();
             ABBandArrivals.ResetCounters();
             ABCECompat.ResetCounters();
+            ABCEHuntCompat.huntDistancesLocalized = 0;
+            ABShamblerCrossLevel.ResetCounters();
             Messages.Message("AB2: combat counters reset.", MessageTypeDefOf.TaskCompletion,
                 false);
         }
@@ -154,6 +169,29 @@ namespace AsAboveSoBelow
                     + ", hostile=" + shooter.HostileTo(t) + ")");
                 sb.Append(ABShaft.Explain(map, shooter.Position, t.Position,
                     verb.EffectiveRange, verb.verbProps.EffectiveMinRange(t, shooter), overhead));
+                // The trace above is the root-to-target pair only. The shot itself also tries
+                // lean-out cells at both ends, so print the verdict the verb actually gets.
+                bool shot = ABCombatV2.TrySolve(verb, shooter.Position, t,
+                    out ABShotSolution vs, out IntVec3 src, out IntVec3 dst);
+                string cover = "";
+                if (shot)
+                {
+                    // The cover read goes through the counted prefixes; put the counters back
+                    // so a probe between a reset and a report does not pose as combat.
+                    int savedLocalized = ABCombatCover.localized;
+                    int savedPointBlank = ABCombatCover.pointBlankSkipped;
+                    int savedLargePawns = LargePawnsCompat.crossAnswered;
+                    cover = CoverUtility.CalculateOverallBlockChance(t, shooter.Position, map)
+                        .ToStringPercent();
+                    ABCombatCover.localized = savedLocalized;
+                    ABCombatCover.pointBlankSkipped = savedPointBlank;
+                    LargePawnsCompat.crossAnswered = savedLargePawns;
+                }
+                sb.AppendLine("    verb verdict with lean-out cells: " + (shot
+                    ? "SHOT from " + src + " at " + dst
+                        + (vs.overhead ? " (overhead)" : " via opening " + vs.opening)
+                        + ", cover " + cover
+                    : "no shot"));
             }
             if (examined == 0)
             {

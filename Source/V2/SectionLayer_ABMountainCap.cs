@@ -329,6 +329,84 @@ namespace AsAboveSoBelow
         internal static bool MassFieldFadeEnabled = true;
 
         /// <summary>
+        /// OPTION 3 of .circinus/mockups/ledge-rim.html (debug action "AB2: toggle ledge rock
+        /// tile"): every open mass cell on a sky level wears the rock's atlas tile, the
+        /// fully linked one included, and the rough-stone field is no longer drawn under it.
+        ///
+        /// ⚠ WHY THE FIELD HAD TO GO AND NOT THE TILE. Run #4's probe of the reported
+        /// "border seams under the rock atlas" landed on an open ledge cell, not on rock:
+        /// rim cells printed the atlas edge tile, whose middle is a flat untextured tone,
+        /// while the cells one step in printed the rough-stone field alone (mask 15 skipped
+        /// the tile as "near-flat, adds nothing but a tone seam"). The two met on the cell
+        /// grid, which IS the square pattern. Drawing both everywhere does not help: the
+        /// field fades under the tile's transparent rim and muddies the corners. One look for
+        /// the whole ledge is the only arrangement with no internal edge.
+        ///
+        /// What shows through the tile's transparent corners at the drop is answered by
+        /// SectionLayer_ABRockRootFill's LEDGE half (the level below, at the drop shadow's
+        /// starting tone). Plateau fades are queued above the tile (FadeClone), so meadow
+        /// still creeps onto the rock. Variant-mode rock (Better Mountains) has no atlas and
+        /// keeps the field.
+        ///
+        /// Also reaches the see-below view (EmitMassSilhouetteAt), so a ledge looks the same
+        /// from the levels above it.
+        /// </summary>
+        internal static bool LedgeRockTile = true;
+
+        /// <summary>The fully linked atlas tile the cap draws on ledge cell
+        /// <paramref name="ledge"/> under option 3, for SectionLayer_ABRockRootFill to lay under
+        /// a standing wall's transparent corners where they face that ledge. The ledge now
+        /// shows rock tile, not rough stone, so rough stone there would be a new notch. Null
+        /// when option 3 is off or the rock has no atlas (variant mode keeps the field, and
+        /// the caller falls back to rough stone).</summary>
+        internal static Material LedgeInteriorTileFor(Map map, ABBandMap bands, IntVec3 ledge)
+        {
+            if (!LedgeRockTile || map == null || bands == null || !bands.Banded)
+            {
+                return null;
+            }
+            ThingDef rock = GroundRockAt(map, ledge + new IntVec3(0, 0, -bands.Slot)) ?? FallbackRock(map);
+            if (!(LiveGraphicFor(rock) is Graphic_Linked))
+            {
+                return null;
+            }
+            Material baseMat = AtlasBaseFor(rock);
+            return baseMat != null
+                ? MaterialAtlasPool.SubMaterialFromAtlas(baseMat, (LinkDirections)15)
+                : null;
+        }
+
+        /// <summary>A fully linked tile over one whole cell, WITH its four corner fillers:
+        /// every atlas tile has its corners rounded away (see EmitMassRepresentationAt), so a
+        /// bare mask-15 quad leaves a transparent notch at each corner. For
+        /// SectionLayer_ABRockRootFill, whose wall-half fill sits exactly under a wall
+        /// sprite's rounded corners, where those notches would land. <paramref name="sub"/>
+        /// must carry a material from <see cref="LedgeInteriorTileFor"/> (or a clone).</summary>
+        internal static void AddInteriorTileWithFillers(LayerSubMesh sub, Map map, IntVec3 c, float y,
+            Color32 color)
+        {
+            if (sub == null || map == null)
+            {
+                return;
+            }
+            AddQuad(sub, c.x, c.z, c.x + 1, c.z + 1, y, color, color);
+            // NOT AddCornerFiller: vanilla's filler is shifted FillerNorthShift north and
+            // only ever printed where that corner links to rock, so its overshoot lands on
+            // rock. These four are printed unconditionally under a wall whose north side may
+            // be open air or plateau, so they stay inside the cell.
+            for (int dx = -1; dx <= 1; dx += 2)
+            {
+                for (int dz = -1; dz <= 1; dz += 2)
+                {
+                    float cx = c.x + 0.5f + dx * FillerCornerOffset;
+                    float cz = c.z + 0.5f + dz * FillerCornerOffset;
+                    AddCornerQuad(sub, cx - 0.25f, cz - 0.25f, cx + 0.25f, cz + 0.25f,
+                        y + FillerAltBias, color);
+                }
+            }
+        }
+
+        /// <summary>
         /// DEV A/B SWITCH (debug action "AB2: toggle mass depth cut") for the multi-level
         /// descent.
         ///
@@ -758,12 +836,34 @@ namespace AsAboveSoBelow
                     bool sw0 = Linked(map, grid, cap, c + IntVec3.South + IntVec3.West);
                     bool se0 = Linked(map, grid, cap, c + IntVec3.South + IntVec3.East);
 
+                    Graphic liveGraphic = LiveGraphicFor(rock);
+                    // Option 3: a linked rock with a usable atlas tiles the whole ledge, and
+                    // the field would only show through the tile's transparent rim.
+                    bool tileAll = LedgeRockTile && liveGraphic is Graphic_Linked
+                        && AtlasBaseFor(rock) != null;
+
                     // The unified field underlay: the rock's own rough terrain,
-                    // world-position sampled, on every open mass cell.
-                    TerrainDef rough = rock?.building?.naturalTerrain
-                        ?? fallbackRock?.building?.naturalTerrain;
-                    emitted |= EmitFieldAt(this, map, c, y, rough, shadeS, shadeN,
-                        n0, s0, e0, w0, sw0, nw0, ne0, se0);
+                    // world-position sampled, on every open mass cell. Under option 3 it
+                    // stays only as a FALLBACK where the tile has a transparent side or notch
+                    // (any unlinked neighbour) and the root fill's ledge half has nothing to
+                    // put there (water below, a fogged or mountain column, fill toggled off):
+                    // a muddied corner beats a black one.
+                    // Fillers off (dev A/B): keep the field so the toggle isolates the
+                    // tiles' rounding instead of opening every junction onto AB_MountainTop.
+                    bool fieldNeeded = !tileAll || !CornerFillersEnabled;
+                    if (tileAll && !(n0 && e0 && s0 && w0 && nw0 && ne0 && sw0 && se0))
+                    {
+                        fieldNeeded = !SectionLayer_ABRockRootFill.Enabled
+                            || !SectionLayer_ABRockRootFill.TryPickLedgeGround(map, bands, grid, cap, c,
+                                out TerrainDef _, out IntVec3 _, out bool _);
+                    }
+                    if (fieldNeeded)
+                    {
+                        TerrainDef rough = rock?.building?.naturalTerrain
+                            ?? fallbackRock?.building?.naturalTerrain;
+                        emitted |= EmitFieldAt(this, map, c, y, rough, shadeS, shadeN,
+                            n0, s0, e0, w0, sw0, nw0, ne0, se0);
+                    }
                     // NO atlas fallback here, deliberately. Drawing AtlasBaseFor() as a
                     // flat 0..1-uv quad was the "compacted steel looks like strange
                     // text" bug: that material is the whole LINKED ATLAS SHEET, so a
@@ -776,15 +876,15 @@ namespace AsAboveSoBelow
                     // this mass cell (run-44 wanted a soft transition; the flat-tone
                     // skirt yielded to the real fade mechanic).
                     emitted |= EmitMeadowFade(map, grid, c, y);
-                    // A direction links when the mass continues there. Interior cells
-                    // (mask 15) are the field alone - the atlas' fully-linked tile is
-                    // near-flat and adds nothing but a tone seam.
+                    // A direction links when the mass continues there. With LedgeRockTile
+                    // off, interior cells (mask 15) are the field alone - and that field
+                    // meeting the rim tiles' flat middles on the cell grid is the seam
+                    // pattern option 3 exists to remove (see LedgeRockTile).
                     int mask = (n0 ? 1 : 0) | (e0 ? 2 : 0) | (s0 ? 4 : 0) | (w0 ? 8 : 0);
-                    if (mask == 15)
+                    if (mask == 15 && !tileAll)
                     {
                         continue;
                     }
-                    Graphic liveGraphic = LiveGraphicFor(rock);
                     if (!(liveGraphic is Graphic_Linked))
                     {
                         // Variant mode (Better Mountains): BM's look is lip-less, so
@@ -990,6 +1090,49 @@ namespace AsAboveSoBelow
             adj[5] = MeadowAt(map, grid, c + IntVec3.North + IntVec3.West);
             adj[6] = MeadowAt(map, grid, c + IntVec3.North + IntVec3.East);
             adj[7] = MeadowAt(map, grid, c + IntVec3.South + IntVec3.East);
+
+            // THE STONE BORDER RULE (run #10: "there should always be a minimum of a 1
+            // stone border before a plateau"). Generation guarantees a ledge ring of at
+            // least one cell, but a fan laid over that one cell from the plateau side, with
+            // a drop or a rooftop on its other side, hides it: the plateau then reads as
+            // running straight to the edge. So a cell that ALSO touches something that is
+            // neither mass nor the same kind of ground takes no fade from the plateau, and a
+            // rooftop does not fade onto a cell the plateau or a drop also touches. Interior ledge
+            // cells, which have mass or the one meadow around them, keep their fades.
+            bool anyMeadow = false;
+            for (int i = 0; i < 8 && !anyMeadow; i++)
+            {
+                anyMeadow = adj[i] != null;
+            }
+            if (!anyMeadow)
+            {
+                return false; // most mass cells: skip the neighbour scan below
+            }
+            TerrainDef cap = ABDefOf.AB_MountainTop;
+            bool touchesOpen = false;
+            bool touchesRoof = false;
+            bool touchesPlateau = false;
+            for (int i = 0; i < 8; i++)
+            {
+                IntVec3 n = c + GenAdj.AdjacentCells[i];
+                if (!n.InBounds(map) || IsMassCell(map, grid, cap, n))
+                {
+                    continue;
+                }
+                TerrainDef nt = grid.TerrainAt(n);
+                if (nt == ABDefOf.AB_RoofSurface)
+                {
+                    touchesRoof = true;
+                }
+                else if (IsMeadowGround(nt))
+                {
+                    touchesPlateau = true;
+                }
+                else
+                {
+                    touchesOpen = true;
+                }
+            }
             bool emitted = false;
             for (int i = 0; i < 8; i++)
             {
@@ -1010,6 +1153,11 @@ namespace AsAboveSoBelow
                 if (seen)
                 {
                     continue;
+                }
+                if (StoneBorderRule
+                    && (d == ABDefOf.AB_RoofSurface ? (touchesPlateau || touchesOpen) : (touchesOpen || touchesRoof)))
+                {
+                    continue; // this cell is the only stone between two different things
                 }
                 Material mat = FadeClone(map.terrainGrid.GetMaterial(d, false, null));
                 if (mat == null)
@@ -1048,7 +1196,7 @@ namespace AsAboveSoBelow
             return t;
         }
 
-        private static readonly Color32 EdgeShadowed = new Color32(195, 195, 195, byte.MaxValue);
+        internal static readonly Color32 EdgeShadowed = new Color32(195, 195, 195, byte.MaxValue);
 
         private static readonly Color32 EdgeLit = new Color32(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
 
@@ -1099,7 +1247,8 @@ namespace AsAboveSoBelow
         /// layer report: the submeshes showed substituted rough stone and no edge material at
         /// all, so nothing was failing to print - the decoration simply lived elsewhere.
         ///
-        /// Interior cells (mask 15) return false: their atlas tile is the near-flat one and
+        /// With LedgeRockTile on, interior cells (mask 15) get the fully linked tile like the
+        /// cap draws in-band. With it off, they return false: their atlas tile is the near-flat one and
         /// the substituted rough terrain already reads better. Cells holding natural rock
         /// return false too - their own wall sprite carries the edge, and the below view
         /// prints that itself.
@@ -1154,7 +1303,7 @@ namespace AsAboveSoBelow
             bool s0 = Linked(map, grid, cap, source + IntVec3.South);
             bool w0 = Linked(map, grid, cap, source + IntVec3.West);
             int mask = (n0 ? 1 : 0) | (e0 ? 2 : 0) | (s0 ? 4 : 0) | (w0 ? 8 : 0);
-            if (mask == 15)
+            if (mask == 15 && !LedgeRockTile)
             {
                 return emitted; // interior: no lip, but its fades still count
             }
@@ -1358,6 +1507,16 @@ namespace AsAboveSoBelow
         /// it (off = bare atlas tiles, baked rounding visible at every junction).</summary>
         internal static bool CornerFillersEnabled = true;
 
+        /// <summary>Dev A/B switch (debug action "AB2: toggle stone border rule"): the build
+        /// 0052 rule in EmitMeadowFadeAt that withholds a fade from a mass cell sitting between
+        /// two different things. Run #11 reported build 0053 as worse than 0051; this and
+        /// SouthFillerStretch are the only two render changes between them.</summary>
+        internal static bool StoneBorderRule = true;
+
+        /// <summary>Dev A/B switch (debug action "AB2: toggle south filler stretch"): the
+        /// build 0052 stretch in AddCornerFiller. OFF is vanilla's geometry exactly.</summary>
+        internal static bool SouthFillerStretch = true;
+
         /// <summary>Vanilla Graphic_LinkedCornerFiller geometry: CoverOffsetDist
         /// (DistCenterCorner - CoverSizeCornerCorner / 2) works out to exactly a
         /// quarter cell, so each 0.5 x 0.5 filler is the quarter-cell square at
@@ -1406,7 +1565,23 @@ namespace AsAboveSoBelow
                     sz *= 5f;
                 }
             }
-            AddCornerQuad(sub, cx - sx * 0.5f, cz - sz * 0.5f, cx + sx * 0.5f, cz + sz * 0.5f,
+            // A SOUTH filler keeps its bottom edge on the cell edge. Vanilla shifts all
+            // four north by FillerNorthShift and relies on the cell to the south printing
+            // its own north fillers over the strip that uncovers. Ours often has no such
+            // partner: a ledge cell above a standing rock wall links south to it (both are
+            // mass), but the wall's vanilla sprite does not link north to terrain and prints
+            // no filler. The uncovered strip left the atlas tile's corner notch showing as a
+            // black dot at every cell junction along the top of a wall row, with the filler's
+            // flat tone as a pale strip above it (run #6; worse with fillers off, run #10).
+            // Stretching the quad down to the edge covers the notch whoever is below.
+            float z0 = cz - sz * 0.5f;
+            // Gated on z alone: an off-map WEST/EAST diagonal only widens the quad in x,
+            // and still needs the stretch; an off-map SOUTH one was already moved down.
+            if (SouthFillerStretch && dz < 0 && diag.z >= 0)
+            {
+                z0 -= FillerNorthShift;
+            }
+            AddCornerQuad(sub, cx - sx * 0.5f, z0, cx + sx * 0.5f, cz + sz * 0.5f,
                 y + FillerAltBias, color);
         }
 
@@ -1622,6 +1797,15 @@ namespace AsAboveSoBelow
                 }
             }
             return null;
+        }
+
+        /// <summary>The mass-rule neighbour mask, for the rock edge probe only.</summary>
+        internal static int MassMaskForProbe(Map map, IntVec3 c)
+        {
+            return (MassLinked(map, c + IntVec3.North) ? 1 : 0)
+                | (MassLinked(map, c + IntVec3.East) ? 2 : 0)
+                | (MassLinked(map, c + IntVec3.South) ? 4 : 0)
+                | (MassLinked(map, c + IntVec3.West) ? 8 : 0);
         }
 
         /// <summary>Does the mass CONTINUE into this cell, in the link-mask sense? Off-map

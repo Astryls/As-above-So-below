@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -70,7 +71,23 @@ namespace AsAboveSoBelow
         public static bool TrySolve(Verb verb, IntVec3 root, LocalTargetInfo targ,
             out ABShotSolution sol, bool ignoreRange = false)
         {
+            return TrySolve(verb, root, targ, out sol, out IntVec3 _, out IntVec3 _,
+                ignoreRange);
+        }
+
+        /// <summary>
+        /// As above, and also hands back the two cells the solution was found BETWEEN: the
+        /// shooter-side cell it fires from (its own, or a lean-out cell) and the target-side
+        /// cell it hits (the target's own, or one it leans out to). Those are the two ends of
+        /// the ShootLine vanilla would have returned, and the shoot-line patch returns them.
+        /// </summary>
+        public static bool TrySolve(Verb verb, IntVec3 root, LocalTargetInfo targ,
+            out ABShotSolution sol, out IntVec3 source, out IntVec3 dest,
+            bool ignoreRange = false)
+        {
             sol = default(ABShotSolution);
+            source = root;
+            dest = targ.Cell;
             if (!OwnsPair(verb, root, targ))
             {
                 return false;
@@ -83,8 +100,283 @@ namespace AsAboveSoBelow
             // cannot fail rather than by a second code path.
             float range = ignoreRange ? float.MaxValue : verb.EffectiveRange;
             float minRange = ignoreRange ? 0f : verb.verbProps.EffectiveMinRange(targ, caster);
-            return ABShaft.TrySolve(caster.Map, root, targ.Cell, range, minRange,
-                ABShaft.IsOverheadFire(verb), out sol);
+            return SolveWithLeaning(verb, root, targ, range, minRange, out sol, out source,
+                out dest);
+        }
+
+        /// <summary>Explicit limits, for target acquisition, whose caller has already folded
+        /// the scan's own min/max distance into the verb's. Same enumeration, same answer
+        /// as the shot the pawn will then take.</summary>
+        public static bool TrySolveWithin(Verb verb, IntVec3 root, LocalTargetInfo targ,
+            float range, float minRange, out ABShotSolution sol)
+        {
+            return TrySolveWithin(verb, root, targ, range, minRange, out sol, out IntVec3 _,
+                out IntVec3 _);
+        }
+
+        /// <summary>As above, with the two ends of the line (see the 7-argument
+        /// TrySolve), for callers that walk it: acquisition's smoke test.</summary>
+        public static bool TrySolveWithin(Verb verb, IntVec3 root, LocalTargetInfo targ,
+            float range, float minRange, out ABShotSolution sol, out IntVec3 source,
+            out IntVec3 dest)
+        {
+            sol = default(ABShotSolution);
+            source = root;
+            dest = targ.Cell;
+            if (!OwnsPair(verb, root, targ))
+            {
+                return false;
+            }
+            return SolveWithLeaning(verb, root, targ, range, minRange, out sol, out source,
+                out dest);
+        }
+
+        [ThreadStatic]
+        private static List<IntVec3> tmpSources;
+
+        [ThreadStatic]
+        private static List<IntVec3> tmpLean;
+
+        [ThreadStatic]
+        private static List<IntVec3> tmpDests;
+
+        // Observe-only, for `AB2: combat report`: cross-band shoot lines (validations and
+        // casts alike) that resolved through a lean-out cell at either end. Counted in the
+        // shoot-line patch only, so probes, overlays and report re-solves do not inflate it.
+        // If this stays zero through a firefight at a battlement, the enumeration is not
+        // being reached.
+        public static int leanSolves;
+
+        /// <summary>
+        /// VANILLA'S SHOOT-LINE ENUMERATION, CARRIED ACROSS LEVELS.
+        ///
+        /// <c>Verb.TryFindShootLineFromTo</c> never asks "can I see it from here" once. It asks
+        /// it for every cell the shooter could fire FROM (a pawn: its own cell, then the cells
+        /// <c>ShootLeanUtility.LeanShootingSourcesFromTo</c> says it can lean out to; anything
+        /// else: every cell it occupies) against every cell the target can be hit AT
+        /// (<c>ShootLeanUtility.CalcShootableCellsOf</c>: a pawn's own cell and the cells IT
+        /// leans out to; a building's every occupied cell). Range is tested ONCE, from where
+        /// the shooter actually stands, to the nearest cell of the target.
+        ///
+        /// ⚠⚠ THE CROSS-BAND BRIDGE USED TO ASK FROM THE ROOT ALONE, AND THAT WAS A SHIPPED
+        /// BUG (card #849): "pawns upstairs can no longer lean out to fire". A pawn beside a
+        /// wall end or a battlement gap at the edge of a level could not shoot through the
+        /// edge, and could not be shot back either, because the one cell it stood in had no
+        /// sight of the opening and nothing ever tried the cell beside it. The same bridge on a
+        /// single level would have been vanilla, so the regression was purely "we replaced
+        /// the method and forgot half of it".
+        ///
+        /// Every lean angle is taken against the OTHER party's position carried onto the
+        /// asking party's level: the raw vector points a whole Slot north or south, and
+        /// LeanShootingSourcesFromTo would lean every pawn toward the seam.
+        ///
+        /// Each (source, dest) pair is handed to <see cref="ABShaft"/> with limits it cannot
+        /// fail, i.e. as a pure line-of-sight question, so range is charged once and from the
+        /// root - vanilla's shape exactly. The root/own-cell pair is tried first, so the common
+        /// case costs what it always did and the lean cells are only paid for on a failure.
+        /// </summary>
+        private static bool SolveWithLeaning(Verb verb, IntVec3 root, LocalTargetInfo targ,
+            float range, float minRange, out ABShotSolution sol, out IntVec3 source,
+            out IntVec3 dest)
+        {
+            sol = default(ABShotSolution);
+            source = root;
+            dest = targ.Cell;
+            Thing caster = verb.caster;
+            Map map = caster.Map;
+            ABBandMap bands = ABBands.CompOf(map);
+            if (ABShaft.IsOverheadFire(verb))
+            {
+                // Vanilla's requireLineOfSight=false branch: range, and nothing else. Leaning
+                // is a line-of-sight idea and a shell has none.
+                return ABShaft.TrySolve(map, root, targ.Cell, range, minRange, true, out sol);
+            }
+            if (!root.InBounds(map) || !targ.Cell.InBounds(map) || bands.InGutter(root)
+                || bands.InGutter(targ.Cell))
+            {
+                return false;
+            }
+            int rootBand = bands.BandOf(root);
+            int targBand = bands.BandOf(targ.Cell);
+
+            // RANGE, ONCE, FROM THE ROOT - vanilla's OutOfRange, which measures to the
+            // nearest cell of the target's footprint rather than to its Position.
+            CellRect rect = targ.HasThing ? targ.Thing.OccupiedRect()
+                : CellRect.SingleCell(targ.Cell);
+            IntVec3 nearest = rect.ClosestCellTo(bands.Translate(root, targBand));
+            float dist = ABShaft.CrossBandDistance(bands, root, nearest);
+            if (dist > range || dist < minRange)
+            {
+                return false;
+            }
+
+            if (tmpSources == null)
+            {
+                tmpSources = new List<IntVec3>();
+                tmpLean = new List<IntVec3>();
+                tmpDests = new List<IntVec3>();
+            }
+            List<IntVec3> sources = tmpSources;
+            sources.Clear();
+            if (caster is Pawn)
+            {
+                sources.Add(root);
+                LeanCells(root, bands.Translate(nearest, rootBand), map, tmpLean);
+                for (int i = 0; i < tmpLean.Count; i++)
+                {
+                    IntVec3 c = tmpLean[i];
+                    if (c != root && OnBand(map, bands, c, rootBand) && !sources.Contains(c))
+                    {
+                        sources.Add(c);
+                    }
+                }
+            }
+            else
+            {
+                foreach (IntVec3 c in caster.OccupiedRect())
+                {
+                    if (OnBand(map, bands, c, rootBand))
+                    {
+                        sources.Add(c);
+                    }
+                }
+                if (sources.Count == 0)
+                {
+                    sources.Add(root);
+                }
+            }
+
+            bool mustOpen = verb.verbProps.mustCastOnOpenGround;
+            for (int s = 0; s < sources.Count; s++)
+            {
+                IntVec3 src = sources[s];
+                FillShootableCells(map, bands, targ, bands.Translate(src, targBand), targBand,
+                    tmpDests);
+                for (int d = 0; d < tmpDests.Count; d++)
+                {
+                    IntVec3 dst = tmpDests[d];
+                    // Vanilla's CanHitCellFromCellIgnoringRange guard, verbatim.
+                    if (mustOpen && (!dst.Standable(map)
+                            || map.thingGrid.CellContains(dst, ThingCategory.Pawn)))
+                    {
+                        continue;
+                    }
+                    if (ABShaft.TrySolve(map, src, dst, float.MaxValue, 0f, false,
+                            out ABShotSolution found))
+                    {
+                        found.distance = dist;
+                        sol = found;
+                        source = src;
+                        dest = dst;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// <c>ShootLeanUtility.CalcShootableCellsOf</c> in band-local terms: where the target
+        /// can be hit AT, as seen from <paramref name="shooterHere"/> (the source cell carried
+        /// onto the target's level). The target's own cell goes first, so a clean shot parks
+        /// the opening over the target rather than over a cell beside it.
+        /// </summary>
+        private static void FillShootableCells(Map map, ABBandMap bands, LocalTargetInfo targ,
+            IntVec3 shooterHere, int targBand, List<IntVec3> outCells)
+        {
+            outCells.Clear();
+            Thing t = targ.Thing;
+            if (t == null)
+            {
+                outCells.Add(targ.Cell);
+                return;
+            }
+            if (t is Pawn)
+            {
+                LeanCells(t.Position, shooterHere, map, tmpLean);
+                // Vanilla lists the lean cells before the pawn's own. Which one passes first
+                // changes nothing about WHETHER the pawn is hittable, only which opening is
+                // parked for the render - so the own cell leads.
+                int own = tmpLean.IndexOf(t.Position);
+                if (own > 0)
+                {
+                    outCells.Add(t.Position);
+                }
+                for (int i = 0; i < tmpLean.Count; i++)
+                {
+                    IntVec3 c = tmpLean[i];
+                    if ((own > 0 && i == own) || !OnBand(map, bands, c, targBand))
+                    {
+                        continue;
+                    }
+                    outCells.Add(c);
+                }
+                return;
+            }
+            outCells.Add(t.Position);
+            if (t.def.size.x == 1 && t.def.size.z == 1)
+            {
+                return;
+            }
+            foreach (IntVec3 c in t.OccupiedRect())
+            {
+                if (c != t.Position && OnBand(map, bands, c, targBand))
+                {
+                    outCells.Add(c);
+                }
+            }
+        }
+
+        private static bool OnBand(Map map, ABBandMap bands, IntVec3 c, int band)
+        {
+            return c.InBounds(map) && bands.BandOf(c) == band && !bands.InGutter(c);
+        }
+
+        [ThreadStatic]
+        private static List<IntVec3> tmpLeanQuadrant;
+
+        private static readonly IntVec3[] Quadrants =
+        {
+            new IntVec3(5, 0, 5), new IntVec3(5, 0, -5), new IntVec3(-5, 0, -5),
+            new IntVec3(-5, 0, 5)
+        };
+
+        /// <summary>
+        /// <c>ShootLeanUtility.LeanShootingSourcesFromTo</c>, with one case vanilla never
+        /// meets: the other party carried onto this level lands ON this cell (one stands
+        /// directly above the other). Vanilla takes the bearing from <c>AngleFlat</c>, which
+        /// answers 0 for a zero vector, so only the north- and east-facing leans would ever be
+        /// offered - and that pair is exactly the one the solver cannot take from the root (a
+        /// shared column has no opening), so a lean is the ONLY way the shot exists and it
+        /// would work in two directions out of four. With no bearing, every lean is offered:
+        /// the union of the four diagonal bearings, each of which opens two of vanilla's four
+        /// lean triggers. Also used by the Large Pawns bridge.
+        /// </summary>
+        internal static void LeanCells(IntVec3 at, IntVec3 toward, Map map,
+            List<IntVec3> outCells)
+        {
+            if (toward != at)
+            {
+                ShootLeanUtility.LeanShootingSourcesFromTo(at, toward, map, outCells);
+                return;
+            }
+            outCells.Clear();
+            if (tmpLeanQuadrant == null)
+            {
+                tmpLeanQuadrant = new List<IntVec3>();
+            }
+            for (int q = 0; q < Quadrants.Length; q++)
+            {
+                ShootLeanUtility.LeanShootingSourcesFromTo(at, at + Quadrants[q], map,
+                    tmpLeanQuadrant);
+                for (int i = 0; i < tmpLeanQuadrant.Count; i++)
+                {
+                    if (!outCells.Contains(tmpLeanQuadrant[i]))
+                    {
+                        outCells.Add(tmpLeanQuadrant[i]);
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -164,7 +456,7 @@ namespace AsAboveSoBelow
                     return true;
                 }
                 if (ABCombatV2.TrySolve(__instance, root, targ, out ABShotSolution sol,
-                        ignoreRange))
+                        out IntVec3 source, out IntVec3 dest, ignoreRange))
                 {
                     // ⚠ GATED AT THE CALLER (§66b). ABV2Debug.Combat checks the toggle, but
                     // the string CONCATENATION in its argument list runs first regardless -
@@ -180,7 +472,17 @@ namespace AsAboveSoBelow
                     // Park the answer for Projectile.Launch, which is handed only an origin
                     // vector and would otherwise have to solve the geometry a second time.
                     ABCombatRelay.RecordSolution(__instance.caster, targ.Cell, sol);
-                    resultingLine = new ShootLine(root, targ.Cell);
+                    // The ends the solution was found between, as vanilla returns them: a
+                    // lean-out cell as the Source, a target's lean-out cell as the Dest.
+                    resultingLine = new ShootLine(source, dest);
+                    // Leaning only: a turret's other cells or a building's other cells are
+                    // vanilla's footprint enumeration, not a lean, and would make the counter
+                    // read non-zero at a battlement for the wrong reason.
+                    if ((source != root && __instance.caster is Pawn)
+                        || (dest != targ.Cell && targ.Thing is Pawn))
+                    {
+                        ABCombatV2.leanSolves++;
+                    }
                     __result = true;
                     return false;
                 }
@@ -506,7 +808,7 @@ namespace AsAboveSoBelow
             {
                 if (map == null)
                 {
-                    return; // debug-tool callers pass null; vanilla skips its walk too
+                    return; // debug-tool callers pass null, and vanilla then has no blocker walk for us to correct
                 }
                 ABBandMap bands = ABBands.CompOf(map);
                 if (bands != null && bands.Banded)

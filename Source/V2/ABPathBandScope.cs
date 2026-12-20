@@ -197,6 +197,21 @@ namespace AsAboveSoBelow
         /// </summary>
         internal static bool CrossBand(Map map, IntVec3 start, LocalTargetInfo target, out string why)
         {
+            return CrossBand(map, start, target, PathEndMode.OnCell, null, out why);
+        }
+
+        /// <summary>
+        /// The band test, asked about the cell the pawn will actually STAND ON. `Target.Cell`
+        /// is a Thing's root cell, which for InteractionCell / Touch requests is not where
+        /// the path ends: a workbench whose root cell and interaction cell straddle a band
+        /// seam, or an elevator whose door cell is the target but whose touch cell is the
+        /// pawn's own, was classified by the wrong cell and failed honestly for no reason.
+        /// Permissive by construction: any of root, exact destination or interaction cell
+        /// being same-band (or in the gutter, which BandOf resolves arbitrarily) permits.
+        /// </summary>
+        internal static bool CrossBand(Map map, IntVec3 start, LocalTargetInfo target,
+            PathEndMode peMode, IntVec3? exactDestination, out string why)
+        {
             why = null;
             if (map == null || !ABBands.Banded(map))
             {
@@ -219,6 +234,40 @@ namespace AsAboveSoBelow
             if (ABBands.SameBand(map, start, dest))
             {
                 return false;
+            }
+            if (exactDestination.HasValue && exactDestination.Value.IsValid
+                && exactDestination.Value != dest && exactDestination.Value.InBounds(map)
+                && (ABBands.InGutter(map, exactDestination.Value)
+                    || ABBands.SameBand(map, start, exactDestination.Value)))
+            {
+                return false;
+            }
+            if (target.HasThing && target.Thing != null && target.Thing.Spawned)
+            {
+                Thing thing = target.Thing;
+                if (peMode == PathEndMode.InteractionCell && thing.def.hasInteractionCell)
+                {
+                    IntVec3 ic = thing.InteractionCell;
+                    if (ic.InBounds(map)
+                        && (ABBands.InGutter(map, ic) || ABBands.SameBand(map, start, ic)))
+                    {
+                        return false;
+                    }
+                }
+                if ((peMode == PathEndMode.Touch || peMode == PathEndMode.ClosestTouch)
+                    && (thing.def.size.x > 1 || thing.def.size.z > 1))
+                {
+                    // Any footprint cell on the pawn's band means the thing can be touched
+                    // from this band - the root cell is merely one corner of it.
+                    foreach (IntVec3 c in thing.OccupiedRect())
+                    {
+                        if (c.InBounds(map)
+                            && (ABBands.InGutter(map, c) || ABBands.SameBand(map, start, c)))
+                        {
+                            return false;
+                        }
+                    }
+                }
             }
             why = start + " band " + ABBands.BandOf(map, start)
                 + " -> " + dest + " band " + ABBands.BandOf(map, dest);
@@ -249,6 +298,39 @@ namespace AsAboveSoBelow
         private static List<Pawn>[] pawnsByBand;
 
         private static List<IPathFindCostProvider>[] providersByBand;
+
+        /// <summary>A multi-cell thing whose footprint touches more than one band or a
+        /// gutter row. 1x1 things (the common door) answer false without a rect walk.</summary>
+        private static bool SpansSeam(Map map, Thing t)
+        {
+            if (t == null || (t.def.size.x <= 1 && t.def.size.z <= 1))
+            {
+                return false;
+            }
+            CellRect rect = t.OccupiedRect();
+            int band = -1;
+            foreach (IntVec3 c in rect)
+            {
+                if (!c.InBounds(map))
+                {
+                    continue;
+                }
+                if (ABBands.InGutter(map, c))
+                {
+                    return true;
+                }
+                int b = ABBands.BandOf(map, c);
+                if (band < 0)
+                {
+                    band = b;
+                }
+                else if (b != band)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         private static void EnsureBuckets(Map map, IReadOnlyList<Thing> doors,
             IReadOnlyList<Pawn> pawns, IReadOnlyList<IPathFindCostProvider> providers)
@@ -289,7 +371,20 @@ namespace AsAboveSoBelow
                 for (int i = 0; i < doors.Count; i++)
                 {
                     Thing t = doors[i];
-                    int b = BandIndex(map, t?.Position ?? IntVec3.Invalid, bands);
+                    IntVec3 at = t?.Position ?? IntVec3.Invalid;
+                    // A door in the gutter, or one whose footprint spans a seam, belongs to
+                    // whichever band's search can reach a cell of it: BandOf resolves a
+                    // gutter cell arbitrarily, and filing such a door under one band only
+                    // made the other band's searches treat it as absent (open, unlocked).
+                    if (at.IsValid && (ABBands.InGutter(map, at) || SpansSeam(map, t)))
+                    {
+                        for (int b2 = 0; b2 < bands; b2++)
+                        {
+                            doorsByBand[b2].Add(t);
+                        }
+                        continue;
+                    }
+                    int b = BandIndex(map, at, bands);
                     if (b >= 0)
                     {
                         doorsByBand[b].Add(t);
@@ -417,10 +512,10 @@ namespace AsAboveSoBelow
         }
 
         private static bool Prefix(Map ___map, IntVec3 start, LocalTargetInfo target,
-            ref PawnPath __result)
+            PathEndMode peMode, ref PawnPath __result)
         {
             ABPerfStats.NoteRequest(___map, sync: true);
-            if (!ABPathBandScope.CrossBand(___map, start, target, out string why))
+            if (!ABPathBandScope.CrossBand(___map, start, target, peMode, null, out string why))
             {
                 return true;
             }
@@ -453,7 +548,19 @@ namespace AsAboveSoBelow
                 return true;
             }
             ABPerfStats.NoteRequest(request.map, sync: false);
-            if (!ABPathBandScope.CrossBand(request.map, request.Start, request.Target, out string why))
+            // A request TrySegment already knows cannot be satisfied (no link route joins
+            // the islands): resolve it not-found here, so it is neither scheduled nor
+            // warned about, and the pather fails on the next tick exactly as vanilla does
+            // when regions say yes and A* says no.
+            if (ABWormholePather.ConsumeDoomedRequest(request.pawn))
+            {
+                ABPathBandScope.rejectedAsync++;
+                ABPathBandScope.lastReject = "async: no link route (marked by TrySegment)";
+                request.Resolve(null);
+                return false;
+            }
+            if (!ABPathBandScope.CrossBand(request.map, request.Start, request.Target,
+                    request.EndMode, request.ExactDestination, out string why))
             {
                 return true;
             }
@@ -551,7 +658,11 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            __result *= boost;
+            // ⚠ MAX, NOT MULTIPLY. Vanilla already returns 1.75 for animals and up to 2 for
+            // distant AI targets; multiplying stacked the slider on top of that (up to ~4.4),
+            // and an over-greedy A* returns visibly longer, wall-hugging same-level routes.
+            // The slider is a floor on greediness, exactly as the transit-leg floor is.
+            __result = Mathf.Max(__result, boost);
         }
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -34,34 +35,147 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Selection brackets. Patched on the shared utility rather than SelectionDrawer, so
-    /// pawns, items and buildings are all covered by one interception.
+    /// Selection brackets for things seen through the floor.
     ///
-    /// The method is generic; the closed form actually used is resolved explicitly, since
-    /// Harmony cannot infer which instantiation to patch.
+    /// ⚠ 1.7 (run #5): this used to be a prefix on the generic
+    /// `SelectionDrawerUtility.CalculateSelectionBracketPositionsWorld<object>`. On 1.7's
+    /// CoreCLR runtime Harmony attached it (GetPatchInfo listed it) and it was never called,
+    /// not even by a direct call: an instantiation over a reference type runs the shared
+    /// canonical code, which the patch did not reach. Every bracket for a below thing was
+    /// drawn at its real position a whole Slot away, outside the view. So the caller is
+    /// transpiled instead: each call to the generic method in
+    /// `SelectionDrawer.DrawSelectionBracketFor` goes through `Calc`, a plain static, which
+    /// lifts the position and calls the original. The four bracket corners are computed
+    /// from that position; the draw loop scales them about `carryDrawPos`, which is
+    /// lifted by the same delta (see the transpiler), so the whole bracket moves.
     /// </summary>
-    [HarmonyPatch]
+    [HarmonyPatch(typeof(SelectionDrawer), nameof(SelectionDrawer.DrawSelectionBracketFor))]
     public static class Patch_SelectionBrackets_ABBelow
     {
-        private static MethodBase TargetMethod()
+        internal static int rewritten;
+
+        internal static int calls;
+
+        internal static int localized;
+
+        internal static Vector3 lastIn;
+
+        internal static Vector3 lastOut;
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
-            MethodInfo open = AccessTools.Method(typeof(SelectionDrawerUtility),
-                "CalculateSelectionBracketPositionsWorld");
-            return open?.MakeGenericMethod(typeof(object));
+            MethodInfo calc = AccessTools.Method(typeof(Patch_SelectionBrackets_ABBelow), nameof(Calc));
+            MethodInfo liftPivot = AccessTools.Method(typeof(Patch_SelectionBrackets_ABBelow), nameof(LiftPivot));
+            MethodInfo sub = AccessTools.Method(typeof(Vector3), "op_Subtraction", new[] { typeof(Vector3), typeof(Vector3) });
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            rewritten = 0;
+            pivotsLifted = 0;
+            int lastCall = -1;
+            for (int i = 0; i < code.Count; i++)
+            {
+                CodeInstruction ins = code[i];
+                if ((ins.opcode == OpCodes.Call || ins.opcode == OpCodes.Callvirt)
+                    && ins.operand is MethodInfo m
+                    && m.Name == "CalculateSelectionBracketPositionsWorld"
+                    && m.DeclaringType == typeof(SelectionDrawerUtility)
+                    && m.IsGenericMethod
+                    && m.GetGenericArguments()[0] == typeof(object))
+                {
+                    ins.opcode = OpCodes.Call;
+                    ins.operand = calc;
+                    rewritten++;
+                    lastCall = i;
+                }
+            }
+            if (rewritten == 0)
+            {
+                Log.Warning(ABLog.Tag + " selection brackets: no CalculateSelectionBracketPositionsWorld<object>"
+                    + " call found in SelectionDrawer.DrawSelectionBracketFor; things seen through the floor"
+                    + " will show no brackets.");
+                return code;
+            }
+            // The draw loop scales each corner about the pivot: (bracketLocs[i] - carryDrawPos)
+            // * num + carryDrawPos. With only the corners lifted, the lift came out multiplied
+            // by num (0.8 on a shared cell, up to 2 for a pawn at far zoom), so the pivot is
+            // lifted by the same delta. The pivot is the local loaded just before the first
+            // Vector3 subtraction after the last bracket call.
+            int pivot = -1;
+            for (int i = lastCall + 1; i < code.Count && pivot < 0; i++)
+            {
+                if (code[i].Calls(sub) && code[i - 1].IsLdloc())
+                {
+                    pivot = LocalIndex(code[i - 1]);
+                }
+            }
+            // Both reads or neither: lifting one of the two puts the corners back where they
+            // started, or lifts them twice.
+            List<int> sites = new List<int>();
+            for (int i = lastCall + 1; pivot >= 0 && i < code.Count; i++)
+            {
+                if (code[i].IsLdloc() && code[i].opcode != OpCodes.Ldloca && code[i].opcode != OpCodes.Ldloca_S
+                    && LocalIndex(code[i]) == pivot)
+                {
+                    sites.Add(i);
+                }
+            }
+            if (sites.Count == 2)
+            {
+                code.Insert(sites[1] + 1, new CodeInstruction(OpCodes.Call, liftPivot));
+                code.Insert(sites[0] + 1, new CodeInstruction(OpCodes.Call, liftPivot));
+                pivotsLifted = 2;
+            }
+            else
+            {
+                Log.Warning(ABLog.Tag + " selection brackets: found " + sites.Count + " read(s) of the draw pivot,"
+                    + " expected 2; left it alone, so brackets of stacked items or zoomed-out pawns seen"
+                    + " through the floor may sit off their thing.");
+            }
+            return code;
         }
 
-        private static void Prefix(ref Vector3 worldPos)
+        private static int LocalIndex(CodeInstruction ins)
         {
+            if (ins.opcode == OpCodes.Ldloc_0) return 0;
+            if (ins.opcode == OpCodes.Ldloc_1) return 1;
+            if (ins.opcode == OpCodes.Ldloc_2) return 2;
+            if (ins.opcode == OpCodes.Ldloc_3) return 3;
+            if (ins.operand is LocalVariableInfo lv) return lv.LocalIndex;
+            if (ins.operand is byte or ushort or int) return System.Convert.ToInt32(ins.operand);
+            return -1;
+        }
+
+        internal static int pivotsLifted;
+
+        private static Vector3 liftDelta;
+
+        public static Vector3 LiftPivot(Vector3 pivot)
+        {
+            return pivot + liftDelta;
+        }
+
+        public static void Calc(Vector3[] bracketLocs, object obj, Vector3 worldPos, Vector2 worldSize,
+            Dictionary<object, float> selectTimes, Vector2 textureSize, float jumpDistanceFactor,
+            float deselectedJumpFactor)
+        {
+            calls++;
+            lastIn = worldPos;
+            liftDelta = Vector3.zero;
             try
             {
                 if (ABBelowSelectionDraw.TryLocalize(Find.CurrentMap, worldPos, out Vector3 local))
                 {
+                    liftDelta = local - worldPos;
                     worldPos = local;
+                    localized++;
                 }
             }
-            catch
+            catch (Exception e)
             {
+                ABGuard.Disable(ABGuard.Rendering, e, "V2 below selection brackets");
             }
+            lastOut = worldPos;
+            SelectionDrawerUtility.CalculateSelectionBracketPositionsWorld(bracketLocs, obj, worldPos, worldSize,
+                selectTimes, textureSize, jumpDistanceFactor, deselectedJumpFactor);
         }
     }
 

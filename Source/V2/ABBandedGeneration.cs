@@ -129,7 +129,10 @@ namespace AsAboveSoBelow
         {
             surface = default(CellRect);
             slot = 0;
-            int bands = ABV2.BandCount;
+            // Tile-aware, like the prefix: an orbital map has no basement band, so its
+            // stack is shorter than the settings' default and its surface is band 0.
+            int bands = ABMapSizeLimit.BandCountFor(map.Tile);
+            int surfaceBand = ABMapSizeLimit.SurfaceBandFor(map.Tile);
             bool logThis = !ReferenceEquals(inferLoggedFor, map);
             if (logThis)
             {
@@ -158,7 +161,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             slot = s;
-            surface = new CellRect(0, ABV2.SurfaceBand * s, map.Size.x, bandHeight);
+            surface = new CellRect(0, surfaceBand * s, map.Size.x, bandHeight);
             if (logThis)
             {
                 ABLog.Dev("V2: inferred layout ACCEPTED for " + map.Size + " - bands=" + bands
@@ -195,15 +198,22 @@ namespace AsAboveSoBelow
                     // chooser so a scenario, another mod or an old config cannot slip a
                     // 325-wide colony past it - that would be ~317k cells through the
                     // pathfinding grid job every request.
-                    int capped = ABMapSizeLimit.Clamp(mapSize.z);
-                    int cappedX = ABMapSizeLimit.Clamp(mapSize.x);
+                    int tileBands = ABMapSizeLimit.BandCountFor(parent.Tile);
+                    int capped = ABMapSizeLimit.Clamp(mapSize.z, tileBands);
+                    int cappedX = ABMapSizeLimit.Clamp(mapSize.x, tileBands);
                     if (capped != mapSize.z || cappedX != mapSize.x)
                     {
                         ABLog.Dev("V2: clamped colony map from " + mapSize.x + "x" + mapSize.z
                             + " to " + cappedX + "x" + capped + " (unclamp in mod settings).");
                         mapSize = new IntVec3(cappedX, mapSize.y, capped);
                     }
-                    int bandCount = ABV2.BandCount;
+                    // THE PLAN IS READ FOR THIS TILE, NOT FROM THE SETTINGS ALONE. In orbit
+                    // the lower count is zero whatever the default says (ABOrbitRules rule
+                    // 1): there is nothing under a platform to dig into, and a rock
+                    // basement hanging in vacuum was exactly what the VGE2 orbital start
+                    // produced before this line.
+                    int bandCount = ABMapSizeLimit.BandCountFor(parent.Tile);
+                    int surfaceBand = ABMapSizeLimit.SurfaceBandFor(parent.Tile);
                     if (bandCount <= 1)
                     {
                         // The player asked for no levels above or below: an ordinary map.
@@ -217,13 +227,15 @@ namespace AsAboveSoBelow
                     {
                         bandCount = bandCount,
                         bandHeight = h,
-                        surfaceBand = ABV2.SurfaceBand
+                        surfaceBand = surfaceBand
                     };
                     int slot = ABBandMap.SlotFor(h);
                     mapSize = new IntVec3(mapSize.x, mapSize.y, bandCount * slot);
                     ABLog.Dev("V2: banding new colony map -> " + mapSize + " (" + bandCount
                         + " bands of " + h + " + " + (slot - h) + " gutter, slot " + slot
-                        + ", surface band " + ABV2.SurfaceBand + ").");
+                        + ", surface band " + surfaceBand
+                        + (ABOrbitRules.IsSpaceTile(parent.Tile) ? ", orbit: no basement" : "")
+                        + ").");
                 }
                 catch (Exception e)
                 {
@@ -397,6 +409,15 @@ namespace AsAboveSoBelow
                             + GeologicalLandformsCompat.TopEdificesIn(map, probe.minZ, probe.Height));
                     }
                     Carve(map, bands);
+                    // The bands exist now, so GL's biome grid can be told what each level
+                    // is (§56s). After the carve, not before: the basement biome is chosen
+                    // by the cavern carve.
+                    ABGLBiomeGridSync.Sync(map, bands, "carve");
+                    ABLog.Dev("V2: §100 field centring this session: "
+                        + Patch_Translate_ABSurfaceCentre.redirected + " half-stack translate(s)"
+                        + " moved to the surface centre, "
+                        + Patch_TileMutatorWorker_River_ABBandEdgeNodes.rebased + " river edge-node"
+                        + " pair(s) rebased onto the band.");
                     if (GeologicalLandformsCompat.DiagEnabled)
                     {
                         GeologicalLandformsCompat.Diag("V2: surface band AFTER  carve ["

@@ -70,6 +70,11 @@ namespace AsAboveSoBelow
         /// for why a multi-cell thing can otherwise elect more than one anchor.</summary>
         private readonly HashSet<Thing> printedThisPass = new HashSet<Thing>();
 
+        /// <summary>Every distinct descent (in cells) this section's see-through cells
+        /// resolved to during THIS pass. One proxy pass of the vanilla dressing layers is
+        /// run per entry; almost always a single value.</summary>
+        private readonly HashSet<int> foreignDrops = new HashSet<int>();
+
         private readonly CellTerrain[] adjTerrain = new CellTerrain[8];
 
         private readonly bool[] edgeReach = new bool[8];
@@ -116,8 +121,19 @@ namespace AsAboveSoBelow
                 // can never lose a depth-test tie against a depth-writing cutout wall
                 // sprite printed underneath it. Ordering vs terrain is queue-decided.
                 float fogAlt = AltitudeLayer.FogOfWar.AltitudeFor();
+                // THE AIR MASK EXISTS TO COVER UNDEFINED FRAMEBUFFER, AND A SPACE MAP HAS
+                // NONE. On an orbital map the world camera has already drawn the planet
+                // behind every cell, so an open-air cell with nothing legible beneath it
+                // must be left EMPTY - the planet is what a level above the void looks
+                // down on, exactly as the surface level's own Space cells show it. With
+                // the mask drawn, the whole sky level was a near-black plane. Fog fans
+                // still draw (vanilla fogs Space over the planet too), and see-below
+                // content still prints; only the opaque backdrop quad is withheld.
+                bool drawAirMask = ABV2Debug.DrawBelowAirMask
+                    && !ABSpaceBackdrop.HasWorldBackdrop(map);
                 bool printed = false;
                 printedThisPass.Clear();
+                foreignDrops.Clear();
 
                 foreach (IntVec3 c in section.CellRect)
                 {
@@ -158,7 +174,10 @@ namespace AsAboveSoBelow
                         // meshes seam invisibly.
                         if (ABV2Debug.DrawBelowAirMask)
                         {
-                            AddQuad(GetSubMesh(AirMaskMat), c, maskAlt, OpaqueWhite);
+                            if (drawAirMask)
+                            {
+                                AddQuad(GetSubMesh(AirMaskMat), c, maskAlt, OpaqueWhite);
+                            }
                             if (foggedBelow)
                             {
                                 EmitBelowFogFan(map, bands, fog, below, c, fogAlt);
@@ -196,6 +215,10 @@ namespace AsAboveSoBelow
                         // mass and stops at the first solid floor, and the levels are drawn
                         // DEEPEST FIRST so each one shows through the eroded margins of the
                         // one above it.
+                        // The vanilla dressing layers (hull, props, edges) are reproduced
+                        // per distinct descent at the end of the pass; see
+                        // ABBelowForeignLayers.
+                        foreignDrops.Add(drop);
                         int levels = BuildDepthStack(map, bands, terrainGrid, fog, below);
                         bool drew = false;
                         bool opaqueBelow = false;
@@ -216,9 +239,11 @@ namespace AsAboveSoBelow
                                 terrainAlt, slot, d, levels, opaqueBelow, out bool laidOpaque);
                             opaqueBelow |= laidOpaque;
                         }
-                        if (!drew && ABV2Debug.DrawBelowAirMask)
+                        if (!drew && drawAirMask)
                         {
-                            // Below terrain is itself dontRender: still needs a backdrop.
+                            // Below terrain is itself dontRender: still needs a backdrop -
+                            // unless the map has a real one (space), in which case the
+                            // dontRender terrain below is Space and the planet IS the view.
                             AddQuad(GetSubMesh(AirMaskMat), c, maskAlt, OpaqueWhite);
                         }
                     }
@@ -250,6 +275,15 @@ namespace AsAboveSoBelow
                             continue; // realtime things are not part of the map mesh
                         }
                         if (!t.def.seeThroughFog && fog.IsFogged(t.Position))
+                        {
+                            continue;
+                        }
+                        // An item Adaptive Storage owns is printed by its CONTAINER's Print
+                        // (arranged, recoloured or hidden as its GraphicsDef says); printing
+                        // it here as well is what put stored items outside their shelves when
+                        // seen from above. Same rule as their TakePrintFrom prefix, which our
+                        // direct t.Print(this) below never passes through.
+                        if (AdaptiveStorageCompat.HidesFromSectionLayer(t, map))
                         {
                             continue;
                         }
@@ -304,6 +338,10 @@ namespace AsAboveSoBelow
                         }
                     }
                 }
+                if (ABBelowForeignLayers.Emit(this, map, bands, section, foreignDrops))
+                {
+                    printed = true;
+                }
                 if (printed)
                 {
                     FinalizeMesh(MeshParts.All);
@@ -325,10 +363,22 @@ namespace AsAboveSoBelow
 
         /// <summary>A below cell counts as fogged-for-view when it is genuinely fogged OR
         /// not legible at all (off-map, gutter): the veil then runs seamlessly to the
-        /// band edge instead of leaving a lit seam against the air mask.</summary>
-        private static bool FoggedForView(Map map, ABBandMap bands, FogGrid fog, IntVec3 b)
+        /// band edge instead of leaving a lit seam against the air mask.
+        ///
+        /// NOT ON A SPACE MAP. There the air mask is withheld and what lies past the map
+        /// edge or under a seam is the planet, the same thing the level's own Space cells
+        /// show - so a fan there is not a veil running into a curtain, it is a one-cell dark
+        /// outline drawn around every level (the "floating border" in the orbit report:
+        /// along both map x-edges and the band's top and bottom rows, seen from above).
+        /// Only real fog earns a fan on those maps.</summary>
+        private static bool FoggedForView(Map map, ABBandMap bands, FogGrid fog, IntVec3 b,
+            bool backdrop)
         {
-            return !b.InBounds(map) || bands.InGutter(b) || fog.IsFogged(b);
+            if (!b.InBounds(map) || bands.InGutter(b))
+            {
+                return !backdrop;
+            }
+            return fog.IsFogged(b);
         }
 
         /// <summary>
@@ -342,21 +392,22 @@ namespace AsAboveSoBelow
             IntVec3 above, float y)
         {
             bool[] covered = fogCovered;
-            if (FoggedForView(map, bands, fog, below))
+            bool backdrop = ABSpaceBackdrop.HasWorldBackdrop(map);
+            if (FoggedForView(map, bands, fog, below, backdrop))
             {
                 ABNineFan.CoverAll(covered);
             }
             else
             {
                 ABNineFan.Cover(covered,
-                    FoggedForView(map, bands, fog, below + IntVec3.North),
-                    FoggedForView(map, bands, fog, below + IntVec3.South),
-                    FoggedForView(map, bands, fog, below + IntVec3.East),
-                    FoggedForView(map, bands, fog, below + IntVec3.West),
-                    FoggedForView(map, bands, fog, below + IntVec3.South + IntVec3.West),
-                    FoggedForView(map, bands, fog, below + IntVec3.North + IntVec3.West),
-                    FoggedForView(map, bands, fog, below + IntVec3.North + IntVec3.East),
-                    FoggedForView(map, bands, fog, below + IntVec3.South + IntVec3.East));
+                    FoggedForView(map, bands, fog, below + IntVec3.North, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.South, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.East, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.West, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.South + IntVec3.West, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.North + IntVec3.West, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.North + IntVec3.East, backdrop),
+                    FoggedForView(map, bands, fog, below + IntVec3.South + IntVec3.East, backdrop));
                 if (!ABNineFan.Any(covered))
                 {
                     return false;
@@ -416,7 +467,15 @@ namespace AsAboveSoBelow
         {
             laidOpaque = false;
             TerrainDef def = terrainGrid.TerrainAt(below);
-            if (def == null || def.dontRender)
+            // A FOUNDATION IS DRAWN EVEN WHEN IT SAYS dontRender. VGE1's gravship subscaffold
+            // is a foundation terrain flagged dontRender everywhere EXCEPT inside vanilla's
+            // own SectionLayer_Terrain.Regenerate, where a VGE prefix flips the flag so the
+            // truss renders and a transpiler lays the deck floor over it. Outside that
+            // window the flag is a lie about the picture, and honouring it here left every
+            // scaffold cell empty from the level above ("gravship scaffold isn't visible").
+            // Space and open air, the two dontRender terrains that genuinely draw nothing,
+            // are not foundations, so the exception cannot reach them.
+            if (def == null || (def.dontRender && !def.isFoundation))
             {
                 return false;
             }

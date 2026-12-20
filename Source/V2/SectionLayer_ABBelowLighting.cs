@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -38,6 +39,14 @@ namespace AsAboveSoBelow
         private LayerSubMesh mesh;
 
         private Vector3 offset;
+
+        /// <summary>The clipped section rect the mesh was baked for; kept for ReportAt.</summary>
+        private CellRect bakedRect;
+
+        /// <summary>Dev bisect: upload all-transparent (0,0,0,0) vertex colours instead of
+        /// BuildColors' answer. If the dim rectangle over an orbital level survives this,
+        /// the colours are not what dims it and the draw path is; if it goes, they are.</summary>
+        internal static bool ZeroColors;
 
         private static readonly Color32 Transparent = new Color32(0, 0, 0, 0);
 
@@ -99,13 +108,20 @@ namespace AsAboveSoBelow
                     Release();
                     mesh = SectionLayer_LightingOverlay.Bake(map, rect, MatBases.LightOverlay, null);
                     offset = new Vector3(rect.minX + rect.Width / 2f, 0f, rect.minZ + rect.Height / 2f);
+                    bakedRect = rect;
+                    // Bake leaves the full triangle list on the submesh; keep it, because
+                    // the void cut below rewrites the mesh's triangles per regenerate.
+                    fullTris = mesh.tris.ToArray();
+                    voidCut = false;
                 }
                 // Only the COLOURS are per-regenerate - which is the whole reason vanilla
                 // splits Bake from the colour pass, and the reason this split was already
                 // sitting here unused.
                 if (mesh?.mesh != null)
                 {
-                    Color32[] colors = BuildColors(map, bands, rect);
+                    Color32[] colors = ZeroColors
+                        ? new Color32[(rect.Width + 1) * (rect.Height + 1) + rect.Width * rect.Height]
+                        : BuildColors(map, bands, rect);
 
                     // Third-party contributions to THIS mesh, folded in here because we own it.
                     //
@@ -123,6 +139,7 @@ namespace AsAboveSoBelow
                     CelestialLightingCompat.ApplyOverlayPasses(map, rect, colors);
 
                     mesh.mesh.colors32 = colors;
+                    ApplyVoidCut(map, bands, rect);
                 }
             }
             catch (Exception e)
@@ -130,6 +147,92 @@ namespace AsAboveSoBelow
                 Release();
                 ABGuard.Disable(ABGuard.Rendering, e, "V2 below lighting");
             }
+        }
+
+        /// <summary>The triangle list Bake produced: twelve indices per cell, row-major.</summary>
+        private int[] fullTris;
+
+        /// <summary>True while the mesh holds the cut list rather than fullTris.</summary>
+        private bool voidCut;
+
+        private static readonly List<int> cutScratch = new List<int>(17 * 17 * 12);
+
+        /// <summary>Dev bisect, OFF by default: cut the overlay's quads over void cells on a
+        /// space map. Shipped ON for one build and it was the wrong answer - see the note on
+        /// ApplyVoidCut - so it is kept only as an instrument.</summary>
+        internal static bool VoidCut;
+
+        /// <summary>
+        /// ⚠ OFF BY DEFAULT, AND THE REASON IT IS OFF IS WORTH THE PARAGRAPH.
+        ///
+        /// This cuts the overlay's quads over void cells (Space, and see-through cells whose
+        /// descent ends on Space) on a world-backdrop map. It shipped ON in build 0015 as
+        /// the fix for "the level reads as a dark rectangle on the planet at night", on the
+        /// reasoning that a vacuum cell has no glow to shade so the planet should be the
+        /// world camera's alone.
+        ///
+        /// IT WAS THE WRONG ANSWER, and the test that proved it is the one to repeat: the
+        /// rectangle follows the HOUR and ignores this toggle entirely. Vanilla dims the
+        /// planet inside the map at night on purpose, and dims it outside the map to match
+        /// (MapDrawLayer_ExteriorLightingOverlay, which exists only on space maps and only
+        /// for that). Cutting the inside therefore does not remove a rectangle; it creates
+        /// one of the opposite polarity. The real fault was the band curtain's depth write
+        /// rejecting vanilla's exterior stamp - see ABBandCurtain.ExteriorRenderLayer.
+        ///
+        /// Kept as an instrument, not as behaviour: it is the cheapest way to prove from
+        /// inside a running game which side of the map edge a brightness step is on.
+        /// Triangles are rewritten straight on the Unity mesh - LayerSubMesh.FinalizeMesh
+        /// (Tris) would Clear() the whole mesh first and warn about re-finalizing, and the
+        /// vertex and colour arrays are unchanged.
+        /// </summary>
+        private void ApplyVoidCut(Map map, ABBandMap bands, CellRect rect)
+        {
+            if (fullTris == null)
+            {
+                return;
+            }
+            if (!ABSpaceBackdrop.HasWorldBackdrop(map) || !VoidCut)
+            {
+                if (voidCut)
+                {
+                    mesh.mesh.SetTriangles(fullTris, 0);
+                    voidCut = false;
+                }
+                mesh.disabled = false;
+                return;
+            }
+            List<int> cut = cutScratch;
+            cut.Clear();
+            int w = rect.Width;
+            int cell = 0;
+            for (int cz = 0; cz < rect.Height; cz++)
+            {
+                for (int cx = 0; cx < w; cx++, cell++)
+                {
+                    IntVec3 c = new IntVec3(rect.minX + cx, 0, rect.minZ + cz);
+                    if (ABSpaceBackdrop.IsVoid(map, bands, c))
+                    {
+                        continue;
+                    }
+                    int start = cell * 12;
+                    if (start + 12 > fullTris.Length)
+                    {
+                        break; // geometry and rect disagree: keep what we have rather than throw
+                    }
+                    for (int i = 0; i < 12; i++)
+                    {
+                        cut.Add(fullTris[start + i]);
+                    }
+                }
+            }
+            voidCut = true;
+            if (cut.Count == 0)
+            {
+                mesh.disabled = true; // an all-void section: nothing to draw at all
+                return;
+            }
+            mesh.disabled = false;
+            mesh.mesh.SetTriangles(cut, 0);
         }
 
         /// <summary>
@@ -180,9 +283,15 @@ namespace AsAboveSoBelow
                         }
                         Thing edifice = edifices[idx];
                         RoofDef roof = roofs.RoofAt(idx);
-                        if (roof != null && (roof.isThickRoof || edifice == null
+                        // Sky-level edge rock is roofed thick by generation where the
+                        // surface's is not; lit as the surface's is (see LitAsOpenEdge).
+                        // `!roofed` first: once one corner cell roofs the vertex the rest
+                        // cannot change it, and LitAsOpenEdge is an 8-neighbour scan.
+                        if (!roofed && roof != null && (roof.isThickRoof || edifice == null
                             || !edifice.def.holdsRoof
-                            || edifice.def.altitudeLayer == AltitudeLayer.DoorMoveable))
+                            || edifice.def.altitudeLayer == AltitudeLayer.DoorMoveable)
+                            && !(roof.isThickRoof && edifice != null && edifice.def.mineable
+                                && SectionLayer_ABRockRootFill.LitAsOpenEdge(map, bands, idx)))
                         {
                             roofed = true;
                         }
@@ -280,11 +389,46 @@ namespace AsAboveSoBelow
             Graphics.DrawMesh(mesh.mesh, Matrix4x4.Translate(offset), mesh.material, mesh.renderLayer);
         }
 
+        /// <summary>Dev report: the five vertex colours this layer uploaded for a cell, in
+        /// vanilla's GlowReportAt layout, plus what the mesh actually holds. Reads the mesh
+        /// back so a rejected upload (length mismatch) shows as a difference here.</summary>
+        internal string ReportAt(IntVec3 c)
+        {
+            if (mesh == null || mesh.mesh == null)
+            {
+                return "  AB overlay: no mesh";
+            }
+            CellRect rect = bakedRect;
+            if (!rect.Contains(c))
+            {
+                return "  AB overlay: cell outside baked rect " + rect;
+            }
+            int w = rect.Width;
+            int firstCenter = (w + 1) * (rect.Height + 1);
+            int nx = c.x - rect.minX;
+            int nz = c.z - rect.minZ;
+            int bl = nz * (w + 1) + nx;
+            int tl = (nz + 1) * (w + 1) + nx;
+            int tr = tl + 1;
+            int br = bl + 1;
+            int centre = firstCenter + nz * w + nx;
+            Color32[] cols = mesh.mesh.colors32;
+            string At(int i) => i >= 0 && i < cols.Length ? cols[i].ToString() : "(none)";
+            return "  AB overlay: visible=" + Visible + " verts=" + mesh.mesh.vertexCount
+                + " colors=" + cols.Length + " material=" + mesh.material?.name
+                + " shader=" + mesh.material?.shader?.name + " queue=" + mesh.material?.renderQueue
+                + " layer=" + mesh.renderLayer + " rect=" + rect + " zeroColors=" + ZeroColors
+                + "\n    BL=" + At(bl) + " TL=" + At(tl) + " TR=" + At(tr) + " BR=" + At(br)
+                + " C=" + At(centre);
+        }
+
         /// <summary>Baked submeshes are free-standing (not owned by this layer's subMeshes
         /// list), so their Unity mesh must be destroyed by hand or every section
         /// regeneration leaks one.</summary>
         private void Release()
         {
+            fullTris = null;
+            voidCut = false;
             if (mesh == null)
             {
                 return;
@@ -316,9 +460,14 @@ namespace AsAboveSoBelow
 
         private static bool warned;
 
+        /// <summary>Dev bisect: let vanilla's overlay draw on a banded map (pair it with our
+        /// layer off) so the two can be compared on the same cells. The third arm of the
+        /// dim-rectangle instrument: ours / ours with zero colours / vanilla's.</summary>
+        internal static bool LetVanillaDraw;
+
         private static void Postfix(SectionLayer_LightingOverlay __instance, ref bool __result)
         {
-            if (!__result || !ABGuard.On(ABGuard.Rendering))
+            if (!__result || !ABGuard.On(ABGuard.Rendering) || LetVanillaDraw)
             {
                 return;
             }

@@ -197,6 +197,15 @@ namespace AsAboveSoBelow
             {
                 return map.Biome;
             }
+            // IN VACUUM EVERY LEVEL IS THE MAP'S OWN BIOME. The sky over an orbital
+            // platform is not "open sky" with grass in its plant list, and there is no
+            // basement to give a cave biome to (ABOrbitRules rule 1). Answering Orbit
+            // here keeps every biome-scoped consumer - wild plants, animals, the
+            // terrain-by-biome material swap - looking at the void it is actually over.
+            if (ABOrbitRules.InVacuum(map))
+            {
+                return map.Biome;
+            }
             if (level < 0)
             {
                 // A basement carved by ABCavernGen carries a real cave biome, scribed on
@@ -213,13 +222,48 @@ namespace AsAboveSoBelow
             }
             // Sky inherits the surface biome by default (V1's skyBiomeInherit), because a
             // plateau above a boreal forest should still feel boreal.
+            //
+            // PER COLUMN, NOT PER TILE. The surface of a 1.6 map is not one biome: Odyssey's
+            // MixedBiome mutator splits it, and Geological Landforms' biome transitions
+            // blend a neighbouring tile's biome across one edge. "The surface biome" for a
+            // sky cell is therefore the biome of the surface cell directly beneath it, so
+            // the split carries up to the plateau instead of every level above a half-
+            // tundra tile being all-forest. Asked through MapGenUtility.BiomeAt because that
+            // is the seam every per-cell biome authority answers at: vanilla's mixed-biome
+            // grid, GL's BiomeGrid (a priority-600 prefix there), and our own band prefix,
+            // which passes a surface cell straight through - so this cannot recurse.
             if (ABMod.Settings != null && ABMod.Settings.skyBiomeInherit)
             {
-                return map.Biome;
+                return SurfaceBiomeUnder(map, bands, cell) ?? map.Biome;
             }
             return skyBiome
                 ?? (skyBiome = DefDatabase<BiomeDef>.GetNamedSilentFail("AB_OpenSky"))
                 ?? map.Biome;
+        }
+
+        /// <summary>The biome of the surface cell in the same column as <paramref name="cell"/>,
+        /// or null when the column has no surface cell (out of bounds after translation).
+        ///
+        /// Reads the surface through <c>MapGenUtility.BiomeAt</c> rather than <c>map.Biome</c>
+        /// so every per-cell authority is honoured (see the note in <see cref="BiomeOf(Map, ABBandMap, IntVec3)"/>).
+        /// Only ever called for a NON-surface cell; the translated cell is on the surface band
+        /// by construction, and every BiomeAt prefix of ours lets a surface cell through, so
+        /// the call bottoms out in vanilla or GL.</summary>
+        private static BiomeDef SurfaceBiomeUnder(Map map, ABBandMap bands, IntVec3 cell)
+        {
+            IntVec3 surface = bands.Translate(cell, bands.surfaceBand);
+            if (bands.InGutter(surface))
+            {
+                // A gutter row has no surface cell of its own; read the band's last real
+                // row rather than a seam cell nobody authored (GL's grid holds the
+                // transition function sampled out of range there).
+                surface.z = bands.RectOfBand(bands.surfaceBand).maxZ;
+            }
+            if (!surface.InBounds(map))
+            {
+                return null;
+            }
+            return MapGenUtility.BiomeAt(map, surface);
         }
 
         /// <summary>Temperature offset for a level, preferring the colony's own snapshot.

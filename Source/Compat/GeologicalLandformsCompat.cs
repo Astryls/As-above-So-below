@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using Verse;
@@ -9,6 +10,16 @@ namespace AsAboveSoBelow
 {
     /// <summary>
     /// Soft compat with Geological Landforms (m00nl1ght.GeologicalLandforms).
+    ///
+    /// ⚠ AUDIT THE SHIPPED ASSEMBLY, NOT THE REPOSITORY. GL ships through LunarLoader:
+    /// the real 1.6 code is <c>1.6/Lunar/Components/GeologicalLandforms.dll</c> (v1.7.13.1
+    /// at the time of writing), and the GitHub tag the source fetcher matched (v1.6.0) is an
+    /// older branch with none of the mutator-worker code below. Every target named in this
+    /// file was confirmed against a decompile of that DLL; the fetched tree will tell you
+    /// they do not exist. Biome Transitions (m00nl1ght.GeologicalLandforms.BiomeTransitions)
+    /// is XML only - a landform and a TileMutatorDef - and every line of its behaviour is
+    /// GL's <c>BiomeTransition</c> / <c>BiomeGrid</c> code patched here and in
+    /// <c>ABBandBiome</c>.
     ///
     /// GL is the deepest GENERATION-time neighbour we have: 44 landforms behind a single
     /// worker, a node-graph terrain pipeline, and around 30 Harmony patch classes reaching
@@ -65,6 +76,9 @@ namespace AsAboveSoBelow
         private static Type biomeGrid;
         private static MethodInfo biomeGridBiomeAt;
         private static MethodInfo biomeGridSetBiome;
+        private static MethodInfo biomeGridEnabled;
+        private static MethodInfo biomeGridEntryAt;
+        private static MethodInfo biomeGridSetEntry;
         private static MethodInfo openGroundFractionFor;
         private static PropertyInfo openGroundFractionProp;
 
@@ -121,6 +135,26 @@ namespace AsAboveSoBelow
                     // transplant uses them instead of the Entry-based SetEntry/EntryAt pair.
                     biomeGridBiomeAt = AccessTools.DeclaredMethod(biomeGrid, "BiomeAt", new[] { typeof(IntVec3) });
                     biomeGridSetBiome = AccessTools.DeclaredMethod(biomeGrid, "SetBiome", new[] { typeof(IntVec3), typeof(BiomeDef) });
+                    biomeGridEnabled = AccessTools.DeclaredPropertyGetter(biomeGrid, "Enabled");
+                    // §56s: the Entry-based pair, for copying a surface cell's entry - variant
+                    // layers included - onto the sky cell above it. Resolved by shape (one
+                    // IntVec3 in; IntVec3 plus one reference-type parameter in) so GL's Entry
+                    // type is never named here.
+                    biomeGridEntryAt = AccessTools.DeclaredMethod(biomeGrid, "EntryAt", new[] { typeof(IntVec3) });
+                    foreach (MethodInfo m in biomeGrid.GetMethods(BindingFlags.Instance | BindingFlags.Public))
+                    {
+                        if (m.Name != "SetEntry")
+                        {
+                            continue;
+                        }
+                        ParameterInfo[] ps = m.GetParameters();
+                        if (ps.Length == 2 && ps[0].ParameterType == typeof(IntVec3)
+                            && ps[1].ParameterType.IsClass && ps[1].ParameterType != typeof(BiomeDef))
+                        {
+                            biomeGridSetEntry = m;
+                            break;
+                        }
+                    }
                     openGroundFractionUpdate = AccessTools.DeclaredMethod(biomeGrid, "UpdateOpenGroundFraction");
                     openGroundFractionFor = AccessTools.DeclaredMethod(biomeGrid, "GetOpenGroundFractionFor",
                         new[] { typeof(IntVec3), typeof(bool), typeof(bool) });
@@ -443,6 +477,102 @@ namespace AsAboveSoBelow
                 write = null;
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Bind the ENTRY-based pair on this map's grid: <c>EntryAt(IntVec3)</c> and
+        /// <c>SetEntry(IntVec3, Entry)</c>, exposed as <c>object</c>.
+        ///
+        /// §56s needs these because a sky cell that inherits the surface must carry the
+        /// surface's whole entry. GL applies biome VARIANTS as layers on an entry and
+        /// <c>Entry.Biome</c> is the variant-applied def; writing that def back through
+        /// <c>SetBiome</c> would make <c>MakeEntry</c> mint a new entry whose BASE is the
+        /// variant output, and GL's entry list would gain one spurious biome per variant.
+        /// Copying the entry keeps the layers, the base and the dedupe intact.
+        ///
+        /// Compiled expressions rather than <c>MethodInfo.Invoke</c>: <c>Entry</c> cannot sit
+        /// in an <c>Action&lt;IntVec3, object&gt;</c> by variance (parameters are contravariant),
+        /// so the cast to GL's type is emitted inside the lambda. Fails to null on any shape
+        /// surprise, and the caller then falls back to <c>SetBiome</c>.
+        /// </summary>
+        internal static bool TryEntryAccessors(Map map, out Func<IntVec3, object> entryAt,
+            out Action<IntVec3, object> setEntry)
+        {
+            entryAt = null;
+            setEntry = null;
+            Resolve();
+            if (map == null || biomeGrid == null || biomeGridEntryAt == null || biomeGridSetEntry == null)
+            {
+                return false;
+            }
+            object grid = null;
+            List<MapComponent> comps = map.components;
+            for (int i = 0; i < comps.Count; i++)
+            {
+                if (comps[i] != null && biomeGrid.IsInstanceOfType(comps[i]))
+                {
+                    grid = comps[i];
+                    break;
+                }
+            }
+            if (grid == null)
+            {
+                return false;
+            }
+            try
+            {
+                Type entryType = biomeGridSetEntry.GetParameters()[1].ParameterType;
+                var gridConst = System.Linq.Expressions.Expression.Constant(grid, biomeGrid);
+                var cell = System.Linq.Expressions.Expression.Parameter(typeof(IntVec3), "c");
+                var entryObj = System.Linq.Expressions.Expression.Parameter(typeof(object), "e");
+                entryAt = System.Linq.Expressions.Expression.Lambda<Func<IntVec3, object>>(
+                    System.Linq.Expressions.Expression.Convert(
+                        System.Linq.Expressions.Expression.Call(gridConst, biomeGridEntryAt, cell), typeof(object)),
+                    cell).Compile();
+                setEntry = System.Linq.Expressions.Expression.Lambda<Action<IntVec3, object>>(
+                    System.Linq.Expressions.Expression.Call(gridConst, biomeGridSetEntry, cell,
+                        System.Linq.Expressions.Expression.Convert(entryObj, entryType)),
+                    cell, entryObj).Compile();
+                return true;
+            }
+            catch
+            {
+                entryAt = null;
+                setEntry = null;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Is GL's per-cell biome grid ENABLED on this map - i.e. is GL answering
+        /// <c>MapGenUtility.BiomeAt</c> from it? False when GL is absent, when the map has no
+        /// grid, or when the grid exists but nothing (transition, variant, landform biome
+        /// output) ever switched it on; in that last state GL's prefix stands down and every
+        /// cell reads <c>Primary</c>, so there is nothing for us to reconcile.
+        /// </summary>
+        internal static bool BiomeGridEnabled(Map map)
+        {
+            Resolve();
+            if (map == null || biomeGrid == null || biomeGridEnabled == null)
+            {
+                return false;
+            }
+            try
+            {
+                List<MapComponent> comps = map.components;
+                for (int i = 0; i < comps.Count; i++)
+                {
+                    if (comps[i] != null && biomeGrid.IsInstanceOfType(comps[i]))
+                    {
+                        return biomeGridEnabled.Invoke(comps[i], null) is bool on && on;
+                    }
+                }
+            }
+            catch
+            {
+                // Treated as "not enabled": the only consumer then leaves GL's grid alone.
+            }
+            return false;
         }
 
         /// <summary>
@@ -1346,26 +1476,62 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// §56p  BIOME TRANSITION SMOOTHING IS A WHOLE-COLUMN FLOOD FILL.
+    /// §56p  BIOME TRANSITION SMOOTHING IS A WHOLE-COLUMN FLOOD FILL - SO GIVE IT THE ANCHOR.
     ///
-    /// <c>BiomeTransition.PostProcessBiomeGrid</c> walks every cell of the map and, at each
-    /// biome boundary it finds, runs a <c>FloodFiller</c> that can travel arbitrarily far.
-    /// On a banded map that means it smooths ACROSS BAND SEAMS - the surface band's northern
-    /// edge is blended against the gutter and whatever band sits above it - and it pays for
-    /// the whole column to do it.
+    /// <c>BiomeTransition.PostProcessBiomeGrid(Map)</c> is the pass that stops a terrain
+    /// patch (a marsh, a gravel field, a mud flat) being cut off along the biome boundary of
+    /// a transition: wherever one biome's patch maker would still produce that terrain on
+    /// the far side of the line, the near biome is flooded across so the patch reads as one
+    /// shape. It walks <c>map.Size</c> and runs a <c>FloodFiller</c> on the real map at every
+    /// boundary it finds, and a FloodFiller has no passability of its own - the predicate is
+    /// the only gate. On a stacked map both halves are wrong: the walk visits the whole
+    /// column (four times the work for one band's worth of result) and a fill can run out of
+    /// the anchor rows, through the gutter and into the band above, smoothing one level's
+    /// biome into another. It runs INSIDE <c>GeneratePostElevationFertility</c>, before our
+    /// transplant postfix lifts the anchor rows, so whatever it does is what gets copied up.
     ///
-    /// It runs INSIDE GeneratePostElevationFertility, i.e. before our transplant postfix has
-    /// lifted anything, so the damage is already baked into the anchor rows we then copy up.
+    /// 1.5.x SUPPRESSED it on banded maps, which was safe and lost the tidy: a transition
+    /// colony showed every patch chopped along the biome line, the exact artefact GL's author
+    /// wrote the pass to remove. It is now SCOPED instead, in two halves that are each
+    /// sufficient for correctness and together also cheap:
     ///
-    /// Suppressed on banded maps rather than scoped: the flood fill has no rect parameter to
-    /// narrow, and the biome grid our transplant lifts is GL's pre-smoothing output, which is
-    /// the correct landform biome layout. What is lost is cosmetic TPM boundary tidying
-    /// within one band; what is gained is that the seam no longer leaks one band's biome into
-    /// another. Fails open: unbanded maps and resolve failures keep vanilla GL behaviour.
+    ///   - a transpiler swaps the method's single <c>Map.get_Size</c> read for
+    ///     <see cref="AnchorSize"/>, which answers (x, y, anchorHeight) on a banded
+    ///     generation and the real size everywhere else, so the outer walk and GL's own
+    ///     adjacency bounds are band-local. If the transpiler finds nothing to swap it says so
+    ///     once and the pass still runs correctly, just over the whole column;
+    ///   - a prefix/finalizer bracket arms a ThreadStatic scope for the call's duration, and
+    ///     while it is armed <see cref="Patch_FloodFiller_ABGLAnchorClamp"/> composes every
+    ///     flood-fill predicate with "and inside the anchor rows". Vanilla returns at once
+    ///     when the ROOT fails the predicate, so a fill seeded outside the anchor is a no-op,
+    ///     and a fill seeded inside cannot leave. This half is what makes the seam safe.
+    ///
+    /// ThreadStatic because Map Preview runs mutators on a worker thread. Fails open: an
+    /// unbanded map, a missing GL, or any resolve failure leaves GL's pass exactly as shipped.
     /// </summary>
     [HarmonyPatch]
     public static class Patch_GL_ABBiomeTransitionScope
     {
+        [ThreadStatic]
+        private static Map scopeMap;
+
+        [ThreadStatic]
+        private static int scopeRows;
+
+        [ThreadStatic]
+        private static int scopeDepth;
+
+        /// <summary>Substitutions the transpiler made; zero means the pass runs whole-column
+        /// (still correct through the clamp, only slower). Observe-only, shown once.</summary>
+        internal static int sizeSwaps;
+
+        /// <summary>Flood fills whose predicate the clamp actually rewrote, cumulative. A scope
+        /// that armed and clamped ZERO fills means GL built its filler on a map other than the
+        /// one being generated (the older builds used a temporary minimal map), and the tidy
+        /// ran whole-column with only the size swap bounding it. Printed with the arm line so a
+        /// run can tell the two apart (the #782/#783 shape: code shipped, seam never fired).</summary>
+        internal static int fillsClamped;
+
         private static bool Prepare()
         {
             return GeologicalLandformsCompat.PostProcessBiomeGridTarget != null;
@@ -1376,24 +1542,168 @@ namespace AsAboveSoBelow
             return GeologicalLandformsCompat.PostProcessBiomeGridTarget;
         }
 
-        private static bool Prefix(Map map)
+        /// <summary>Anchor rows of the map GL is post-processing, or 0 when no scope is armed
+        /// on this thread or the filler belongs to another map.</summary>
+        internal static int ClampRowsFor(Map map)
         {
+            return scopeDepth > 0 && ReferenceEquals(scopeMap, map) ? scopeRows : 0;
+        }
+
+        /// <summary>Bound POSITIONALLY (<c>__0</c>): the installed build names the parameter
+        /// <c>map</c>, but the name is the one thing a decompile cannot promise and the wrong
+        /// name throws at patch time. <c>__state</c> says whether THIS invocation armed the
+        /// scope, so the finalizer releases exactly what its own prefix took.</summary>
+        private static void Prefix(Map __0, out bool __state)
+        {
+            __state = false;
             try
             {
+                Map map = __0;
                 if (!ABGuard.On(ABGuard.LevelGen) || map == null)
                 {
-                    return true;
+                    return;
                 }
-                if (!GeologicalLandformsCompat.TryTransplantGeometry(map, out _, out _))
+                if (!GeologicalLandformsCompat.TryTransplantGeometry(map, out _, out int h) || h <= 0)
                 {
-                    return true; // ordinary map - let GL smooth normally
+                    return; // ordinary map - GL's pass is correct as written
                 }
-                return false;
+                // __state FIRST, the instant the depth is taken: anything thrown below would
+                // otherwise leave the scope armed with no finalizer willing to release it.
+                int before = scopeDepth++;
+                __state = true;
+                if (before == 0)
+                {
+                    scopeMap = map;
+                    scopeRows = h;
+                    if (!reported)
+                    {
+                        reported = true;
+                        ABLog.Dev("V2: GL biome transition tidy scoped to the anchor rows (Map.Size"
+                            + " reads swapped: " + sizeSwaps + "; clamp armed for " + h
+                            + " rows; fills clamped so far this session: " + fillsClamped + ").");
+                    }
+                }
             }
             catch (Exception e)
             {
-                Log.ErrorOnce(ABLog.Tag + " V2: GL biome transition scope threw: " + e, 762195900);
-                return true;
+                Log.ErrorOnce(ABLog.Tag + " V2: GL biome transition scope threw: " + e, 762197001);
+            }
+        }
+
+        private static bool reported;
+
+        /// <summary>FINALIZER, not a postfix (§18a): a scope left armed after a throw inside GL
+        /// would clamp every later flood fill on this thread to a band that no longer exists.
+        /// Releases only when its own prefix armed, so a nested call on an unbanded map can
+        /// never let the outer scope go early.</summary>
+        private static void Finalizer(bool __state)
+        {
+            if (__state && scopeDepth > 0 && --scopeDepth == 0)
+            {
+                // Report the clamp's own count as the scope closes, so "armed but clamped
+                // nothing" is visible in the same run rather than on the next one.
+                ABLog.Dev("V2: GL biome transition tidy done; flood fills clamped this session: "
+                    + fillsClamped + ".");
+                scopeMap = null;
+                scopeRows = 0;
+            }
+        }
+
+        /// <summary>What GL's pass should treat as the map's size: the anchor rows only, on a
+        /// banded generation. Public static so the transpiled IL can call it; the argument is
+        /// the same <c>Map</c> the original was about to read <c>Size</c> from.</summary>
+        public static IntVec3 AnchorSize(Map map)
+        {
+            IntVec3 size = map.Size;
+            try
+            {
+                if (ABGuard.On(ABGuard.LevelGen)
+                    && GeologicalLandformsCompat.TryTransplantGeometry(map, out _, out int h)
+                    && h > 0 && h < size.z)
+                {
+                    return new IntVec3(size.x, size.y, h);
+                }
+            }
+            catch
+            {
+                // Fall through to the real size: the clamp alone still keeps the fill honest.
+            }
+            return size;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo getSize = AccessTools.DeclaredPropertyGetter(typeof(Map), nameof(Map.Size));
+            MethodInfo anchor = AccessTools.DeclaredMethod(typeof(Patch_GL_ABBiomeTransitionScope), nameof(AnchorSize));
+            int swapped = 0;
+            foreach (CodeInstruction ci in instructions)
+            {
+                if (getSize != null && anchor != null && ci.Calls(getSize))
+                {
+                    // Same stack shape: the Map instance is already loaded as the receiver,
+                    // and a static call taking one Map consumes it and leaves one IntVec3.
+                    yield return new CodeInstruction(OpCodes.Call, anchor).WithLabels(ci.labels).WithBlocks(ci.blocks);
+                    swapped++;
+                    continue;
+                }
+                yield return ci;
+            }
+            sizeSwaps = swapped;
+            if (swapped == 0)
+            {
+                // A transpiler that matches nothing looks exactly like one that worked.
+                Log.WarningOnce(ABLog.Tag + " GL BiomeTransition.PostProcessBiomeGrid has no Map.Size"
+                    + " read to scope; the transition tidy runs over the whole column (correct,"
+                    + " slower) on banded maps.", 762197002);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The clamp half of <see cref="Patch_GL_ABBiomeTransitionScope"/>. All four
+    /// <c>FloodFill</c> overloads forward to this one and pass <c>passCheck</c> straight
+    /// through, so rewriting the argument here covers every fill GL's pass starts. Inert
+    /// unless a scope is armed on this thread for this filler's map: one static read.
+    ///
+    /// Composed as "anchor test first, then theirs": a cell outside the anchor never reaches
+    /// GL's predicate, which is also what keeps the out-of-range rows from paying for a TPM
+    /// evaluation they would only be refused on.
+    /// </summary>
+    [HarmonyPatch(typeof(FloodFiller), nameof(FloodFiller.FloodFill), new[]
+    {
+        typeof(IntVec3), typeof(Predicate<IntVec3>), typeof(Func<IntVec3, int, bool>),
+        typeof(int), typeof(bool), typeof(IEnumerable<IntVec3>)
+    })]
+    public static class Patch_FloodFiller_ABGLAnchorClamp
+    {
+        private static readonly AccessTools.FieldRef<FloodFiller, Map> MapRef =
+            AccessTools.FieldRefAccess<FloodFiller, Map>("map");
+
+        private static bool Prepare()
+        {
+            return GeologicalLandformsCompat.PostProcessBiomeGridTarget != null;
+        }
+
+        private static void Prefix(FloodFiller __instance, ref Predicate<IntVec3> passCheck)
+        {
+            try
+            {
+                if (passCheck == null)
+                {
+                    return;
+                }
+                int rows = Patch_GL_ABBiomeTransitionScope.ClampRowsFor(MapRef(__instance));
+                if (rows <= 0)
+                {
+                    return;
+                }
+                Predicate<IntVec3> inner = passCheck;
+                passCheck = c => c.z >= 0 && c.z < rows && inner(c);
+                Patch_GL_ABBiomeTransitionScope.fillsClamped++;
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce(ABLog.Tag + " V2: GL biome transition flood clamp threw: " + e, 762197003);
             }
         }
     }

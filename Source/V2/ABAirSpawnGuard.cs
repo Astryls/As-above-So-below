@@ -109,7 +109,9 @@ namespace AsAboveSoBelow
         // tick 0, so the window can stay open for as long as the player looks around before
         // unpausing. Requiring the thing to be unfactioned keeps the rule aimed at scattered
         // scenery and away from anything the player or a faction owns - which also means dev
-        // mode placement during that pause behaves normally.
+        // mode placement during that pause behaves normally - for the thing placed. Things WE derive
+        // from it onto another level are exempted separately (IsDerivedLevelSpawn), because the
+        // faction gate alone did not cover them.
 
         // ⚠⚠ AND IT IS SCOPED TO THE MAP IT WAS ARMED FOR, WHICH THE TICK ALONE CANNOT DO.
         //
@@ -157,10 +159,34 @@ namespace AsAboveSoBelow
 
         /// <summary>Scenery placed by something that does not know levels exist. Faction-owned
         /// things are excluded: they belong to somebody, and somebody's property is not
-        /// scenery.</summary>
+        /// scenery. So is anything this mod derives onto a chosen level on purpose.</summary>
         internal static bool IsLooseDecoration(Thing t)
         {
-            return t != null && t.Faction == null && RestsOnGround(t);
+            return t != null && t.Faction == null && !IsDerivedLevelSpawn(t)
+                && RestsOnGround(t);
+        }
+
+        /// <summary>
+        /// Things WE spawn onto a specific level because another thing asked for it: the far
+        /// end of a link (Building_ABStairs2.EstablishEnd) and a column's carrier on the cell
+        /// above (Building_ABColumn.EnsureCarrierAt). Their level IS their meaning, so the
+        /// decoration rule must never move them, whoever owns them.
+        ///
+        /// ⚠ THE FACTION GATE ABOVE DID NOT COVER THEM, AND THAT WAS THE "GOD MODE LADDERS
+        /// DO NOT CONNECT" REPORT. The comment on the window promised that dev placement
+        /// during the tick-0 pause behaves normally, and for the thing the player placed it
+        /// does (Designator_Build sets the player faction before spawning). But the far end
+        /// was spawned unfactioned and given its faction AFTER GenSpawn returned, and
+        /// carriers never have one. So a ladder placed in god mode before the first unpause
+        /// had its far end relocated onto the surface band, which put it on the placed
+        /// ladder's own cell, where WipeMode.Vanish destroyed the ladder the player had just
+        /// built. Player.log: "Decoration spawn moved to the surface band: AB2_LadderDown
+        /// (76, 0, 412) -> (76, 0, 220)". Normal construction never met it because a frame
+        /// cannot finish on the tick the map was made.
+        /// </summary>
+        internal static bool IsDerivedLevelSpawn(Thing t)
+        {
+            return t is Building_ABStairs2 || ABColumnNetworks.IsCarrier(t.def);
         }
 
         /// <summary>
@@ -299,6 +325,14 @@ namespace AsAboveSoBelow
     /// The choke point. Every overload of GenSpawn.Spawn funnels into this one, so a single
     /// prefix covers map scatterers, quest spawns, dev-mode placement and any mod that
     /// spawns through the normal API.
+    ///
+    /// Returns false on exactly one path: a spawn onto a rooftop or wall top while a sky
+    /// band is being dressed (ABBandScope.RefusesSpawnAt). Everything else here MOVES a
+    /// thing and lets the original run; that one refuses it, because GenStep_RockChunks has
+    /// no cell validator to veto in and a chunk relocated off a roof would only be walked
+    /// back onto it by the formation's next step. Sixteen other mods prefix this method;
+    /// the refusal is scoped to the generation window, our own scope and our own two
+    /// terrains, and the skipped original would have spawned debris nobody wants.
     /// </summary>
     [HarmonyPatch(typeof(GenSpawn), nameof(GenSpawn.Spawn), new Type[]
     {
@@ -307,7 +341,7 @@ namespace AsAboveSoBelow
     })]
     public static class Patch_GenSpawn_ABNoAirSpawn
     {
-        private static void Prefix(Thing newThing, ref IntVec3 loc, Map map, Rot4 rot,
+        private static bool Prefix(Thing newThing, ref IntVec3 loc, Map map, Rot4 rot,
             bool respawningAfterLoad)
         {
             try
@@ -316,7 +350,15 @@ namespace AsAboveSoBelow
                 // them again would drift the colony a little further every reload.
                 if (respawningAfterLoad || map == null)
                 {
-                    return;
+                    return true;
+                }
+                // The dressing pass runs INSIDE the carve, so this is tested before the
+                // carve stand-down below. A link end or carrier is never refused: it was put
+                // on its level on purpose (IsDerivedLevelSpawn).
+                if (ABBandScope.Active && !ABAirSpawnGuard.IsDerivedLevelSpawn(newThing)
+                    && ABBandScope.RefusesSpawnAt(map, loc))
+                {
+                    return false;
                 }
                 // ⚠ §57: THE CARVE IS AUTHORITATIVE ABOUT NON-SURFACE BANDS. It is
                 // deliberately filling them with rock, and this guard exists to move things
@@ -324,16 +366,39 @@ namespace AsAboveSoBelow
                 // construction. Same reasoning, and the same window, as ABSkySync.Suspended.
                 if (ABBandedGeneration.CarveInProgress)
                 {
-                    return;
+                    return true;
+                }
+                // A VGE enemy ship's landing structure is Ethereal and a plain Thing, so
+                // it passes neither test below - yet it is the one spawn that decides
+                // which LEVEL a whole enemy ship comes down on. Tested first because the
+                // test is a static null check when VGE is absent. See VanillaGravshipCompat.
+                if (VanillaGravshipCompat.IsLandingStructure(newThing))
+                {
+                    ABBandMap landingBands = ABBands.CompOf(map);
+                    if (landingBands != null && landingBands.Banded)
+                    {
+                        VanillaGravshipCompat.TryRedirectLanding(newThing, ref loc, map,
+                            landingBands);
+                    }
+                    return true;
                 }
                 if (!ABAirSpawnGuard.RestsOnGround(newThing))
                 {
-                    return;
+                    return true;
+                }
+                // A link's far end or a column's carrier sits on the level it was put on by
+                // design; neither rule below may move it (see IsDerivedLevelSpawn). Link ends
+                // stand on a landing CarveLanding laid first, but a carrier on the cell one
+                // level up has no such guarantee, and dropping it down the column would
+                // silently unjoin the networks (review 68).
+                if (ABAirSpawnGuard.IsDerivedLevelSpawn(newThing))
+                {
+                    return true;
                 }
                 ABBandMap bands = ABBands.CompOf(map);
                 if (bands == null || !bands.Banded)
                 {
-                    return; // non-banded map, or still mid-generation: not ours to correct
+                    return true; // non-banded map, or still mid-generation: not ours to correct
                 }
                 // Rule two, checked first because it subsumes rule one: during the decoration
                 // window a loose thing outside the surface band goes to the surface band,
@@ -352,11 +417,11 @@ namespace AsAboveSoBelow
                             + ABAirSpawnGuard.lastIntercept + ".");
                         loc = onSurface;
                     }
-                    return;
+                    return true;
                 }
                 if (!ABAirSpawnGuard.Floating(map, loc, rot, newThing))
                 {
-                    return; // the overwhelmingly common case, and it is one terrain read
+                    return true; // the overwhelmingly common case, and it is one terrain read
                 }
                 if (ABAirSpawnGuard.TryFindFooting(map, bands, loc, rot, newThing,
                         out IntVec3 footing))
@@ -380,6 +445,7 @@ namespace AsAboveSoBelow
             {
                 // Never let the safety net be the thing that breaks a spawn.
             }
+            return true;
         }
     }
 }

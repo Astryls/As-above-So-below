@@ -139,6 +139,15 @@ namespace AsAboveSoBelow
             {
                 return;
             }
+            // NOT IN VACUUM. Orbit's constantOutdoorTemperature is -75, a rooftop holds
+            // snow by default, and the Orbit weather never snows or melts - so the seed
+            // read "75 below freezing" and laid a full, permanent cap on every rooftop the
+            // moment an orbital colony was made. There is no precipitation up there to be
+            // in equilibrium with; the simulation this seeds does not run in space.
+            if (ABOrbitRules.InVacuum(map))
+            {
+                return;
+            }
             float outdoor;
             try
             {

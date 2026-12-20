@@ -63,6 +63,16 @@ namespace AsAboveSoBelow
             public int startedTick;
 
             /// <summary>
+            /// The job that asked for this trip, or null when StartPath was called outside a
+            /// job. A record whose job is no longer the pawn's current job is STALE: the
+            /// sweep's `stoppedShort` trigger carries any pawn holding a record that comes to
+            /// rest within ArriveRadius of the anchor, so without this an idle pawn whose
+            /// previous job ended at the stairwell was teleported a level away by a record
+            /// nothing had asked to keep.
+            /// </summary>
+            public Job job;
+
+            /// <summary>
             /// First tick the pawn was within ArriveRadius of the near anchor; 0 until then.
             ///
             /// ⚠⚠ §85.14 THIS EXISTS BECAUSE THE PATIENCE WAS MEASURED FROM THE WRONG
@@ -177,6 +187,36 @@ namespace AsAboveSoBelow
         /// the one that matters is buried.</summary>
         private static readonly HashSet<int> everSegmented = new HashSet<int>();
 
+        /// <summary>
+        /// The REAL destination of the last segmented trip, kept past the pending record.
+        ///
+        /// The pending record is removed by the sweep when it expires or its links vanish,
+        /// and until now that removal was silent: the pawn kept walking to the entry cell,
+        /// arrived, and TryConsumeArrival - finding nothing pending - let vanilla deliver
+        /// Notify_PatherArrived AT THE STAIRS. A GotoBed/haul/bill toil then "completed" one
+        /// level below where its target was (the double-bed-on-another-floor report).
+        ///
+        /// With this, an arrival with no record but a live leg for the SAME job is handled
+        /// as "leg one ended, journey not over": StartPath(realDest) is re-issued, which
+        /// re-segments (or fails fast when the link genuinely went away). Cleared by
+        /// <see cref="Clear"/> - i.e. on supersession and on every consumed arrival - so it
+        /// can only ever recover a record the SWEEP dropped, never override a new order.
+        /// </summary>
+        private struct RealLeg
+        {
+            public LocalTargetInfo dest;
+            public PathEndMode peMode;
+            public Job job;
+            public int retries;
+        }
+
+        private static readonly Dictionary<int, RealLeg> lastReal = new Dictionary<int, RealLeg>();
+
+        /// <summary>Bounded so a destination that can never be reached cannot re-issue
+        /// forever; after this many recoveries the arrival is delivered and the job's own
+        /// fail conditions decide.</summary>
+        private const int MaxArrivalRecoveries = 2;
+
         public static bool HasPending(Pawn p) => p != null && pending.ContainsKey(p.thingIDNumber);
 
         /// <summary>Is ANY transit in flight. A plain count read, so the renderer can skip
@@ -217,6 +257,7 @@ namespace AsAboveSoBelow
             if (p != null)
             {
                 pending.Remove(p.thingIDNumber);
+                lastReal.Remove(p.thingIDNumber);
             }
         }
 
@@ -243,6 +284,7 @@ namespace AsAboveSoBelow
         {
             pending.Clear();
             everSegmented.Clear();
+            lastReal.Clear();
             tmpDone.Clear();
             tmpStamp.Clear();
             tmpLegTwo.Clear();
@@ -250,6 +292,304 @@ namespace AsAboveSoBelow
             holding.Clear();
             tmpHoldDone.Clear();
             tmpHoldFire.Clear();
+            tmpHoldAdopt.Clear();
+            // Restore queues are filled by ABBandMap.FinalizeInit, which vanilla runs BEFORE
+            // this reset (Map.FinalizeLoading -> Map.FinalizeInit -> MapComponent.FinalizeInit,
+            // then Game.FinalizeInit -> GameComponent.FinalizeInit). Keep entries for maps
+            // that belong to the game being started; drop anything from a discarded game.
+            List<Map> live = Current.Game?.Maps;
+            for (int i = restoreQueue.Count - 1; i >= 0; i--)
+            {
+                if (live == null || !live.Contains(restoreQueue[i].Key))
+                {
+                    restoreQueue.RemoveAt(i);
+                }
+            }
+        }
+
+        // ================================================== save / load
+
+        /// <summary>
+        /// One in-flight transit, in scribable form. `pending` and `lastReal` are statics
+        /// keyed by pawn id and were never saved, so a save taken while a pawn was walking
+        /// to its stairs loaded with the record gone: the pawn arrived at the entry cell and
+        /// vanilla delivered the arrival there. This carries the record across the save.
+        /// The job is not scribed - on restore it is the pawn's current job by definition.
+        /// </summary>
+        public sealed class TransitRecord : IExposable
+        {
+            public Pawn pawn;
+            public Building_Door near;
+            public Building_Door far;
+            public LocalTargetInfo realDest = LocalTargetInfo.Invalid;
+            public PathEndMode realPeMode = PathEndMode.OnCell;
+            public IntVec3 entryCell = IntVec3.Invalid;
+            public IntVec3 approachCell = IntVec3.Invalid;
+            public bool legTwo;
+            public int startedTick;
+            public int expiresAtTick;
+            public int nearSinceTick;
+
+            public void ExposeData()
+            {
+                Scribe_References.Look(ref pawn, "pawn");
+                Scribe_References.Look(ref near, "near");
+                Scribe_References.Look(ref far, "far");
+                Scribe_TargetInfo.Look(ref realDest, "realDest");
+                Scribe_Values.Look(ref realPeMode, "realPeMode", PathEndMode.OnCell);
+                Scribe_Values.Look(ref entryCell, "entryCell", IntVec3.Invalid);
+                Scribe_Values.Look(ref approachCell, "approachCell", IntVec3.Invalid);
+                Scribe_Values.Look(ref legTwo, "legTwo", false);
+                Scribe_Values.Look(ref startedTick, "startedTick", 0);
+                Scribe_Values.Look(ref expiresAtTick, "expiresAtTick", 0);
+                Scribe_Values.Look(ref nearSinceTick, "nearSinceTick", 0);
+            }
+        }
+
+        private static readonly List<KeyValuePair<Map, List<TransitRecord>>> restoreQueue =
+            new List<KeyValuePair<Map, List<TransitRecord>>>();
+
+        /// <summary>Maps whose pawns still need the post-load reconcile (see
+        /// <see cref="ReconcileAfterLoad"/>). Filled by ABBandMap.FinalizeInit on load,
+        /// drained by the first sweep.</summary>
+        private static readonly List<Map> reconcileQueue = new List<Map>();
+
+        /// <summary>Called from ABBandMap.ExposeData while saving: every pending record
+        /// whose pawn is on this map.</summary>
+        public static List<TransitRecord> CollectForSave(Map map)
+        {
+            List<TransitRecord> list = new List<TransitRecord>();
+            if (map == null || pending.Count == 0)
+            {
+                return list;
+            }
+            IReadOnlyList<Pawn> pawns = map.mapPawns.AllPawnsSpawned;
+            foreach (KeyValuePair<int, Transit> kv in pending)
+            {
+                Transit t = kv.Value;
+                if (t.near == null || t.far == null || t.near.Map != map)
+                {
+                    continue;
+                }
+                Pawn p = FindPawn(pawns, kv.Key);
+                if (p == null)
+                {
+                    continue;
+                }
+                list.Add(new TransitRecord
+                {
+                    pawn = p,
+                    near = t.near,
+                    far = t.far,
+                    realDest = t.realDest,
+                    realPeMode = t.realPeMode,
+                    entryCell = t.entryCell,
+                    approachCell = t.approachCell,
+                    legTwo = t.legTwo,
+                    startedTick = t.startedTick,
+                    expiresAtTick = t.expiresAtTick,
+                    nearSinceTick = t.nearSinceTick
+                });
+            }
+            return list;
+        }
+
+        /// <summary>Called from ABBandMap.FinalizeInit after a load. Records are applied on
+        /// the first sweep, after ResetForNewGame has run.</summary>
+        public static void QueueRestore(Map map, List<TransitRecord> records)
+        {
+            if (map == null)
+            {
+                return;
+            }
+            for (int i = restoreQueue.Count - 1; i >= 0; i--)
+            {
+                if (restoreQueue[i].Key == map)
+                {
+                    restoreQueue.RemoveAt(i);
+                }
+            }
+            if (records != null && records.Count > 0)
+            {
+                restoreQueue.Add(new KeyValuePair<Map, List<TransitRecord>>(map, records));
+            }
+            if (!reconcileQueue.Contains(map))
+            {
+                reconcileQueue.Add(map);
+            }
+        }
+
+        private static void DrainRestoreQueue()
+        {
+            if (restoreQueue.Count == 0)
+            {
+                return;
+            }
+            int restored = 0;
+            for (int i = 0; i < restoreQueue.Count; i++)
+            {
+                Map map = restoreQueue[i].Key;
+                List<TransitRecord> records = restoreQueue[i].Value;
+                for (int j = 0; j < records.Count; j++)
+                {
+                    TransitRecord r = records[j];
+                    if (r?.pawn == null || !r.pawn.Spawned || r.pawn.Map != map
+                        || r.near == null || r.far == null || !r.near.Spawned || !r.far.Spawned
+                        || !r.realDest.IsValid)
+                    {
+                        continue;
+                    }
+                    // The job is not scribed; it is bound to the pawn's CURRENT job, so the
+                    // record is only restored when the pawn is demonstrably still walking
+                    // this trip's own leg - vanilla re-issued its saved destination in
+                    // TryResumePathingAfterLoading. Anything else (job replaced before the
+                    // save, pawn stopped) would bind the record to a job that never asked
+                    // for the crossing, and the sweep would then carry it on that job.
+                    Pawn_PathFollower rp = r.pawn.pather;
+                    Job job = r.pawn.CurJob;
+                    if (rp == null || !rp.Moving || job == null || !rp.Destination.IsValid)
+                    {
+                        continue;
+                    }
+                    IntVec3 aim = rp.Destination.Cell;
+                    bool ourLeg = aim == r.entryCell || aim == r.approachCell
+                                  || r.near.OccupiedRect().Contains(aim);
+                    if (!ourLeg)
+                    {
+                        continue;
+                    }
+                    pending[r.pawn.thingIDNumber] = new Transit
+                    {
+                        realDest = r.realDest,
+                        realPeMode = r.realPeMode,
+                        near = r.near,
+                        far = r.far,
+                        entryCell = r.entryCell,
+                        approachCell = r.approachCell,
+                        legTwo = r.legTwo,
+                        startedTick = r.startedTick,
+                        expiresAtTick = r.expiresAtTick,
+                        nearSinceTick = r.nearSinceTick,
+                        job = job
+                    };
+                    lastReal[r.pawn.thingIDNumber] = new RealLeg
+                    {
+                        dest = r.realDest,
+                        peMode = r.realPeMode,
+                        job = job
+                    };
+                    everSegmented.Add(r.pawn.thingIDNumber);
+                    restored++;
+                }
+            }
+            restoreQueue.Clear();
+            if (restored > 0)
+            {
+                ABV2Debug.Transit("RESTORED " + restored + " transit record(s) from the save");
+            }
+        }
+
+        /// <summary>
+        /// Post-load repair for pawns saved mid-hold. BeginCrossing parks a crossing pawn
+        /// with StopDead (moving=false) under a live toil that completes only on a pushed
+        /// PatherArrived; the `holding` record that would have finished the crossing is a
+        /// static and does not survive the save. Vanilla cannot produce that state itself -
+        /// an arrival or failure advances the toil in the same tick, and a walking pawn is
+        /// saved with moving=true and re-dispatched by TryResumePathingAfterLoading - so a
+        /// stopped pather under a PatherArrival toil right after a load is ours. Ending the
+        /// job makes the driver re-plan: the pawn is standing on the mouth, so the re-issued
+        /// StartPath resolves as "already on the mouth" and the crossing begins.
+        /// </summary>
+        /// <summary>`JobDriver.wantBeginNextToil` (private): a driver whose goto toil has
+        /// ALREADY arrived but could not advance because the pawn was in a busy stance is
+        /// saved with moving=false under that PatherArrival toil and this flag set; vanilla
+        /// advances it on the next DriverTick, so it must not be mistaken for a wedge.</summary>
+        private static readonly System.Reflection.FieldInfo WantBeginNextToilField =
+            AccessTools.Field(typeof(JobDriver), "wantBeginNextToil");
+
+        private static bool WantsNextToil(JobDriver driver)
+        {
+            if (driver == null || WantBeginNextToilField == null)
+            {
+                return false;
+            }
+            try
+            {
+                return WantBeginNextToilField.GetValue(driver) is bool b && b;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void ReconcileAfterLoad()
+        {
+            if (reconcileQueue.Count == 0)
+            {
+                return;
+            }
+            int freed = 0;
+            try
+            {
+                for (int i = 0; i < reconcileQueue.Count; i++)
+                {
+                    Map map = reconcileQueue[i];
+                    if (map == null || !ABBands.Banded(map))
+                    {
+                        continue;
+                    }
+                    IReadOnlyList<Pawn> pawns = map.mapPawns.AllPawnsSpawned;
+                    for (int j = 0; j < pawns.Count; j++)
+                    {
+                        // Per pawn, because a load that failed part-way (a missing def, a
+                        // broken cross-ref) leaves half-built pawns in this list - null
+                        // trackers, null health - and one of them must not stop the repair
+                        // for the rest, nor abort the sweep this runs inside of.
+                        try
+                        {
+                            Pawn p = pawns[j];
+                            if (p == null || !p.Spawned || p.health == null || p.Dead || p.Downed
+                                || p.pather == null || p.pather.Moving || p.jobs == null
+                                || p.CurJob == null || p.jobs.curDriver == null)
+                            {
+                                continue;
+                            }
+                            if (ABStuckWatchdog.CurToilMode(p) != ToilCompleteMode.PatherArrival)
+                            {
+                                continue;
+                            }
+                            // Vanilla's own "arrived, waiting for the stance to clear" shape
+                            // - the driver will advance by itself.
+                            if ((p.stances != null && p.stances.FullBodyBusy)
+                                || WantsNextToil(p.jobs.curDriver))
+                            {
+                                continue;
+                            }
+                            ABV2Debug.Transit("LOAD-RECONCILE " + p.LabelShort + " at " + p.Position
+                                + ": stopped pather under a PatherArrival toil ("
+                                + (p.CurJob.def?.defName ?? "job") + "); ending the job so it re-plans");
+                            p.jobs.EndCurrentJob(JobCondition.InterruptForced);
+                            freed++;
+                        }
+                        catch (Exception e)
+                        {
+                            Log.WarningOnce(ABLog.Tag + " load reconcile skipped a pawn: " + e.Message,
+                                0xAB2E4B);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                // Never leave the queue populated: a throw here would otherwise re-run - and
+                // re-throw - on every tick, ahead of the transit sweep.
+                reconcileQueue.Clear();
+            }
+            if (freed > 0)
+            {
+                Log.Message(ABLog.Tag + " freed " + freed + " pawn(s) saved mid-crossing.");
+            }
         }
 
         // ================================================== §78 the held crossing
@@ -281,11 +621,157 @@ namespace AsAboveSoBelow
 
         private static readonly List<Crossing> tmpHoldFire = new List<Crossing>();
 
+        private static readonly List<KeyValuePair<int, Crossing>> tmpHoldAdopt =
+            new List<KeyValuePair<int, Crossing>>();
+
         /// <summary>Hard ceiling on a hold. Longer than any clip; if this ever fires,
         /// something stopped ticking and finishing late beats never finishing.</summary>
         private const int MaxHoldTicks = 300;
 
         /// <summary>Returns true when the destination was rewritten to a near anchor.</summary>
+        /// <summary>Why the last TrySegment call ended the way it did. Read by
+        /// <see cref="NoteIfDoomed"/> immediately afterwards, on the same thread, in the same
+        /// call - it is a return value that would otherwise mean threading an out-param
+        /// through a Harmony prefix signature.</summary>
+        internal enum SegmentOutcome : byte
+        {
+            NotOurs = 0,
+            NoLinkPair,
+            CollapsedOntoSelf,
+            Rewritten,
+            /// <summary>No link route; the request is intercepted before the pathfinder
+            /// (see MarkNextRequestDoomed). Not a doomed dispatch.</summary>
+            FailedFast
+        }
+
+        // ================================================== doomed-request mark
+
+        private static Pawn doomedPawn;
+
+        private static int doomedTick = -1;
+
+        /// <summary>
+        /// Marks the path request the pawn is about to push (StartPath pushes it
+        /// synchronously, right after this prefix returns) so the PushRequest guard resolves
+        /// it not-found instead of scheduling it. Keyed on pawn AND tick, and cleared again
+        /// by the StartPath postfix, so a StartPath that exits before pushing (already
+        /// there, CanReach false) can never leave the mark to poison the pawn's next trip.
+        /// </summary>
+        private static void MarkNextRequestDoomed(Pawn pawn)
+        {
+            doomedPawn = pawn;
+            doomedTick = Find.TickManager?.TicksGame ?? -1;
+        }
+
+        internal static void ClearDoomedMark()
+        {
+            doomedPawn = null;
+            doomedTick = -1;
+        }
+
+        /// <summary>
+        /// True for every request this pawn pushes while the mark stands - i.e. inside the
+        /// StartPath call that set it (the postfix clears it). Not cleared here on purpose:
+        /// a pawn re-targeted mid-walk pushes TWICE in one StartPath (ResetToCurrentPosition
+        /// re-requests, then SetNewPathRequest), and both are the same doomed trip.
+        /// </summary>
+        internal static bool ConsumeDoomedRequest(Pawn requester)
+        {
+            return doomedPawn != null && requester != null && requester == doomedPawn
+                   && doomedTick == (Find.TickManager?.TicksGame ?? -2);
+        }
+
+        internal static SegmentOutcome lastOutcome;
+
+        /// <summary>
+        /// §183 DOOMED-REQUEST ATTRIBUTION. Counts the StartPath dispatches that leave here
+        /// still pointing at another band, which vanilla cannot walk to.
+        ///
+        /// ⚠ THIS IS THE FLOOD. `Pawn_PathFollower.StartPath` gates on
+        /// `reachability.CanReach`, which says TRUE for a cross-band pair because the region
+        /// graph IS joined through our wormholes - the crossing is just done by the transit
+        /// system rather than by walking. So vanilla passes the gate, enqueues an async path
+        /// job, and the job returns zero nodes. `PathFinder.FindPathNow` treats exactly that
+        /// condition as a silent `PawnPath.NotFound`, but the BATCHED path
+        /// (`FinalizeRecyclePathJobData`) does this instead:
+        ///
+        ///     Log.WarningOnce($"Resolved path returned no nodes, request: {current.request}",
+        ///                     HashCode.Combine(current.request, 163511));
+        ///
+        /// The dedupe key includes the request, so it is once per DISTINCT request - never,
+        /// in practice. And the interpolated string is built on EVERY occurrence, because C#
+        /// evaluates arguments before the call can discard them, so each doomed request costs
+        /// an async pathfind job plus a struct-to-string allocation. That is the reported
+        /// "log spam, all yellow, lots of stuff about pathing" and the halved TPS.
+        ///
+        /// ⚠ COUNTERS ONLY - THIS CHANGES NO BEHAVIOUR. Which branch dominates decides what
+        /// the fix should be, and guessing wrong here means editing the single most dangerous
+        /// file in the mod on a hunch. Read it with `AB2: pathing report`.
+        /// </summary>
+        internal static int doomedNoLinkPair;
+        internal static int doomedCollapsed;
+        internal static int doomedOther;
+        internal static int segmentedOk;
+
+        /// <summary>Cross-band orders with no link route, failed synchronously through
+        /// vanilla's CanReach gate instead of being dispatched (the former NoLinkPair
+        /// doomed dispatch).</summary>
+        internal static int failedFastNoLink;
+
+        /// <summary>Orders issued while the pawn was already standing on the mouth, handed
+        /// vanilla the pawn's own cell so the arrival fired synchronously (the former
+        /// CollapsedOntoSelf doomed dispatch).</summary>
+        internal static int arrivedOnMouth;
+
+        internal static void ResetDoomedStats()
+        {
+            doomedNoLinkPair = 0;
+            doomedCollapsed = 0;
+            doomedOther = 0;
+            segmentedOk = 0;
+            failedFastNoLink = 0;
+            arrivedOnMouth = 0;
+        }
+
+        /// <summary>Called by the StartPath prefix straight after TrySegment. O(1): one band
+        /// lookup and one compare, both of which TrySegment already performs on this path.</summary>
+        internal static void NoteIfDoomed(Pawn pawn, LocalTargetInfo dest)
+        {
+            if (pawn == null || !pawn.Spawned || !dest.IsValid)
+            {
+                return;
+            }
+            Map map = pawn.Map;
+            if (map == null || !ABBands.Banded(map))
+            {
+                return;
+            }
+            if (ABBands.SameBand(map, pawn.Position, dest.Cell))
+            {
+                if (lastOutcome == SegmentOutcome.Rewritten)
+                {
+                    segmentedOk++;
+                }
+                return;
+            }
+            // Cross-band destination survived segmentation. Vanilla is about to burn a path
+            // job and a warning on it.
+            switch (lastOutcome)
+            {
+                case SegmentOutcome.NoLinkPair:
+                    doomedNoLinkPair++;
+                    break;
+                case SegmentOutcome.CollapsedOntoSelf:
+                    doomedCollapsed++;
+                    break;
+                case SegmentOutcome.FailedFast:
+                    break; // intercepted before the pathfinder; counted in failedFastNoLink
+                default:
+                    doomedOther++;
+                    break;
+            }
+        }
+
         public static bool TrySegment(Pawn pawn, ref LocalTargetInfo dest, ref PathEndMode peMode)
         {
             if (pawn == null || !pawn.Spawned || !dest.IsValid)
@@ -298,6 +784,37 @@ namespace AsAboveSoBelow
                 return false;
             }
             IntVec3 destCell = dest.Cell;
+            // THE BAND QUESTION IS ASKED ABOUT THE CELL THE PAWN WILL STAND ON. `dest.Cell`
+            // is a Thing's root cell; for InteractionCell it is the interaction cell that
+            // matters, and for Touch on a multi-cell building any footprint cell on the
+            // pawn's own band means no crossing is needed. Vanilla resolves the same way in
+            // GenPath.ResolvePathMode / TouchPathEndModeUtility; comparing the root cell
+            // instead segmented (or refused to segment) trips by the wrong cell.
+            if (dest.HasThing && dest.Thing != null && dest.Thing.Spawned)
+            {
+                Thing dt = dest.Thing;
+                if (peMode == PathEndMode.InteractionCell && dt.def.hasInteractionCell)
+                {
+                    IntVec3 ic = dt.InteractionCell;
+                    if (ic.InBounds(map))
+                    {
+                        destCell = ic;
+                    }
+                }
+                else if ((peMode == PathEndMode.Touch || peMode == PathEndMode.ClosestTouch)
+                         && (dt.def.size.x > 1 || dt.def.size.z > 1)
+                         && !ABBands.SameBand(map, pawn.Position, destCell))
+                {
+                    foreach (IntVec3 c in dt.OccupiedRect())
+                    {
+                        if (c.InBounds(map) && ABBands.SameBand(map, pawn.Position, c))
+                        {
+                            destCell = c;
+                            break;
+                        }
+                    }
+                }
+            }
             // PHASE 3 (§34): SAME BAND IS NOT THE SAME QUESTION AS SAME ISLAND.
             //
             // This used to early-out on SameBand alone, which silently assumed that sharing a
@@ -352,12 +869,13 @@ namespace AsAboveSoBelow
                 //
                 // The distinction the old comment lacked is cheap: we know every cell we
                 // dispatch a pawn to. Anything else is a new order and supersedes us.
+                bool ourLeg = false;
                 if (pending.TryGetValue(pawn.thingIDNumber, out Transit cur))
                 {
-                    bool ourLeg = destCell == cur.entryCell
-                                  || destCell == cur.approachCell
-                                  || (cur.near != null && cur.near.Spawned
-                                      && cur.near.OccupiedRect().Contains(destCell));
+                    ourLeg = destCell == cur.entryCell
+                             || destCell == cur.approachCell
+                             || (cur.near != null && cur.near.Spawned
+                                 && cur.near.OccupiedRect().Contains(destCell));
                     if (!ourLeg)
                     {
                         ABV2Debug.Transit("SUPERSEDED " + pawn.LabelShort
@@ -367,14 +885,28 @@ namespace AsAboveSoBelow
                         Clear(pawn);
                     }
                 }
+                // The remembered real leg follows the same rule, and it must do so even
+                // when the pending record is already gone (the sweep dropped it): a driver
+                // that re-targets within the same job to an ordinary same-band cell has
+                // superseded the trip, and TryRecoverArrival must not drag the pawn back
+                // to the old destination when it arrives at the new one.
+                if (!ourLeg)
+                {
+                    lastReal.Remove(pawn.thingIDNumber);
+                }
                 return false;
             }
             // ONE log call per attempt, carrying the whole outcome. Separate calls share an
             // identical stack signature, so a log-grouping monitor folds them into a single
             // class and only the first is ever seen - which is exactly what happened while
             // chasing this: "wants ..." arrived and the outcome line never did.
+            // `dest` AND NOT `destCell`: the planner's exact-mode verification probes the
+            // destination leg with a real path, and vanilla's Touch end-mode consults the
+            // target THING to decide whether a diagonal corner approach is legal. Handing it
+            // the cell alone asked a stricter question than the job asked and refused trips
+            // the pawn could make (#787).
             bool got = ABWormhole.TryGetTransit(map, pawn.Position, destCell, pawn,
-                out Building_Door near, out Building_Door far);
+                out Building_Door near, out Building_Door far, dest);
             // The JOB is the single most useful field here and was missing. Without it a
             // transit line cannot be told apart from an idle pawn commuting across a band to
             // wander - which is a bug - versus a pawn crossing to haul or eat, which is the
@@ -396,13 +928,41 @@ namespace AsAboveSoBelow
                     + " | pairs=" + ABWormhole.PairCount(map)
                     + " | transit=" + (got
                         ? ("YES via " + near.Position + " -> " + far.Position)
-                        : "NONE (pawn will try to walk it and fail)"));
+                        // ⚠ THE REASON IS THE WHOLE VALUE OF THIS BRANCH. "NONE" on its own
+                        // is five different answers wearing one word, three of them the
+                        // planner being correct and one of them a genuine defect, and a run
+                        // that produced 93 of these could only be filed as "unknown" (#787).
+                        : ("NONE - " + ABWormhole.LastRefusalText
+                            + "; pawn will try to walk it and fail")));
             }
             if (!got)
             {
-                // No wormhole joins these bands. Let vanilla fail honestly rather than
-                // sending the pawn somewhere arbitrary.
+                // No wormhole joins these bands. Fail HONESTLY - and in 1.6 "honestly" has
+                // to be done here, not left to vanilla (§183).
+                //
+                // Vanilla's own failure for this case is an async path job that returns zero
+                // nodes, and the batched pathfinder logs a yellow warning per distinct request
+                // for exactly that: one wasted job plus one string allocation per attempt,
+                // re-issued by the job giver, forever. That was the reported log flood and the
+                // halved TPS.
+                //
+                // The destination is left as it is and the pawn's NEXT path request is marked
+                // doomed: the PushRequest guard (Patch_PathFinder_ABRejectCrossBandAsync)
+                // resolves it not-found on the spot, so it never enters the work queue and
+                // never reaches FinalizeRecyclePathJobData's warning - and the pather sees
+                // exactly what a flat map's "regions say yes, A* says no" produces: one
+                // PatherFailed on the next tick. That is deliberately NOT a synchronous
+                // failure (an invalid destination through CanReach would be): a job giver
+                // that re-picks the same target would then re-issue inside the same tick and
+                // trip vanilla's ten-jobs-per-tick error recovery, which a flat map never
+                // does for this case.
+                //
+                // ⚠ NOT EndCurrentJob. Ending the job from inside a StartPath prefix is
+                // re-entrant into the JobTracker and corrupts pather state (lore: harmony).
                 Clear(pawn);
+                lastOutcome = SegmentOutcome.FailedFast;
+                failedFastNoLink++;
+                MarkNextRequestDoomed(pawn);
                 return false;
             }
             IntVec3 entry = EntryCellFor(near, pawn);
@@ -413,6 +973,7 @@ namespace AsAboveSoBelow
                 + " at " + near.Position + " = "
                 + (entry.IsValid ? entry.ToString() : "INVALID - walking to the building"));
             everSegmented.Add(pawn.thingIDNumber);
+            Job owner = pawn.CurJob;
             pending[pawn.thingIDNumber] = new Transit
             {
                 realDest = dest,
@@ -422,7 +983,21 @@ namespace AsAboveSoBelow
                 entryCell = entry,
                 approachCell = approach,
                 startedTick = Find.TickManager.TicksGame,
-                expiresAtTick = Find.TickManager.TicksGame + TransitTimeoutTicks
+                expiresAtTick = Find.TickManager.TicksGame + TransitTimeoutTicks,
+                job = owner
+            };
+            // The recovery budget (see TryRecoverArrival) survives re-segmentation of the
+            // same job, or a trip whose record keeps being dropped could re-issue forever.
+            int carriedRetries = lastReal.TryGetValue(pawn.thingIDNumber, out RealLeg prevLeg)
+                                 && prevLeg.job != null && prevLeg.job == owner
+                ? prevLeg.retries
+                : 0;
+            lastReal[pawn.thingIDNumber] = new RealLeg
+            {
+                dest = dest,
+                peMode = peMode,
+                job = owner,
+                retries = carriedRetries
             };
             // §78b: WALK TO THE WAY IN, NOT TO THE MIDDLE. The links are directional - the
             // art leads the way it faces and is entered from the opposite edge - so pathing
@@ -433,15 +1008,61 @@ namespace AsAboveSoBelow
             // §85.19: LEG ONE. Aim at the tile in front of the opening when there is one, so
             // the pawn arrives facing the mouth; the tick sweep then issues the single step
             // in. Falls back to the mouth itself, and then to the building, exactly as before.
-            dest = approach.IsValid
+            // ⚠ A REWRITE MUST NEVER NAME THE CELL THE PAWN IS ALREADY STANDING IN.
+            // `EntryCellFor` returns `link.Position` for an elevator ("no open side, any
+            // footprint cell will do"), and a link is a Building_Door - walkable - so a pawn
+            // can be standing ON it when this runs. Handing StartPath its own cell with
+            // OnCell produces `nextCell == Position` with `moving == true`: the pather steps
+            // into the tile it already occupies, never arrives, and re-dispatches forever.
+            // That is the permanent wedge behind the "pawn shakes and never moves" reports.
+            //
+            // Treat "is the pawn already there" exactly like every other unusable-cell test
+            // in EntryCellFor/ApproachCellFor: invalidate and fall down the chain.
+            IntVec3 self = pawn.Position;
+            if (approach.IsValid && approach == self)
+            {
+                approach = IntVec3.Invalid;
+            }
+            if (entry.IsValid && entry == self)
+            {
+                entry = IntVec3.Invalid;
+            }
+            LocalTargetInfo rewritten = approach.IsValid
                 ? new LocalTargetInfo(approach)
                 : (entry.IsValid ? new LocalTargetInfo(entry) : (LocalTargetInfo)near);
+            if (rewritten.Cell == self)
+            {
+                // Every tier collapsed onto the pawn's own cell - it is standing on the
+                // mouth already. Leg one is finished by definition, so there is nothing to
+                // walk: hand StartPath the pawn's OWN cell with OnCell.
+                //
+                // ⚠ THIS IS NOT THE SELF-STEP WEDGE, AND LEAVING VANILLA'S DESTINATION
+                // INTACT WAS THE §183 FLOOD. StartPath opens with
+                // `if (AtDestinationPosition()) { PatherArrived(); return; }` - a pawn handed
+                // its own cell never queues a path request and never sets moving=true; the
+                // arrival fires synchronously, our PatherArrived prefix finds the record
+                // above, and BeginCrossing starts the hold on the spot. The wedge the old
+                // comment feared is `moving == true` with a request that never resolves,
+                // which this branch cannot produce. Leaving the ORIGINAL cross-band
+                // destination in place, on the other hand, sent vanilla a request it cannot
+                // satisfy on every re-issue - once per pawn already standing on an elevator
+                // cell, and on every return trip - which was the log spam and the halved TPS.
+                ABV2Debug.Transit("  StartPath rewritten -> own cell " + self
+                    + " (already on the mouth); arrival fires synchronously and begins the crossing");
+                dest = new LocalTargetInfo(self);
+                peMode = PathEndMode.OnCell;
+                lastOutcome = SegmentOutcome.Rewritten;
+                arrivedOnMouth++;
+                return true;
+            }
+            dest = rewritten;
             peMode = PathEndMode.OnCell;
             // ⚠ §85.18: the LAST thing this prefix does, so the log records what StartPath
             // was actually handed. If a later line shows the pawn aimed elsewhere, something
             // re-dispatched the pather AFTER us and that is the bug, not this rewrite.
             ABV2Debug.Transit("  StartPath rewritten -> " + dest + " (OnCell)"
                 + (approach.IsValid ? "  [leg 1 of 2, mouth is " + entry + "]" : "  [single leg]"));
+            lastOutcome = SegmentOutcome.Rewritten;
             return true;
         }
 
@@ -615,6 +1236,9 @@ namespace AsAboveSoBelow
             // Route previews are built HERE, on the tick, never from a draw callback.
             // See the banner on ABTransitVisuals.DrawRemainingRoute.
             ABTransitVisuals.TickRoutes();
+            // Post-load work, once, on the first sweep after ResetForNewGame has run.
+            DrainRestoreQueue();
+            ReconcileAfterLoad();
             if (pending.Count == 0)
             {
                 return;
@@ -655,6 +1279,18 @@ namespace AsAboveSoBelow
                     : null;
                 if (pawn == null || !pawn.Spawned)
                 {
+                    tmpDone.Add(kv.Key);
+                    continue;
+                }
+                // A record belongs to the job that asked for it. When that job is gone the
+                // record is stale, and the `stoppedShort` trigger below would otherwise carry
+                // an idle pawn - or one on an unrelated job - the moment it stood still near
+                // the anchor. The next job that needs the crossing segments afresh.
+                if (t.job != null && pawn.CurJob != t.job)
+                {
+                    ABV2Debug.Transit("STALE " + pawn.LabelShort + ": record belongs to "
+                        + (t.job.def?.defName ?? "job") + ", pawn is now on "
+                        + (pawn.CurJob?.def?.defName ?? "none") + "; dropping");
                     tmpDone.Add(kv.Key);
                     continue;
                 }
@@ -1038,6 +1674,21 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
+            // ALREADY HELD: a job that re-issues its own StartPath while the pawn stands
+            // on the mouth (FollowClose does so every 30 ticks it is not Moving; any
+            // ToilCompleteMode.Never driver can) arrives here again through the
+            // synchronous "already on the mouth" path. Restarting the clip would push the
+            // teleport out by another entry clip every time - a hold that can never fire.
+            // The running hold owns the crossing; refresh its job identity and let it be.
+            if (holding.TryGetValue(pawn.thingIDNumber, out Crossing held)
+                && held.near == t.near && held.far == t.far)
+            {
+                held.job = pawn.CurJob;
+                held.realDest = t.realDest;
+                held.realPeMode = t.realPeMode;
+                holding[pawn.thingIDNumber] = held;
+                return true;
+            }
             if (!ABStairAnim.Begin(pawn, t.near, t.far, bands.BandOf(t.near.Position),
                     bands.BandOf(t.far.Position), out int entryTicks)
                 || entryTicks <= 0)
@@ -1098,14 +1749,41 @@ namespace AsAboveSoBelow
                 }
                 if (p.CurJob != x.job)
                 {
-                    // Re-ordered, drafted, or the job ended under us. Whatever took command
-                    // owns the pather now and issued its own path; teleporting the pawn a
-                    // level away at this point would be the mod overriding the player.
-                    tmpHoldDone.Add(kv.Key);
-                    ABStairAnim.Clear(p);
-                    ABV2Debug.Transit("HOLD CANCELLED for " + p.LabelShort
-                        + " (job changed mid-clip); no teleport");
-                    continue;
+                    // The job changed under the hold. That is NOT by itself a cancellation:
+                    // vanilla re-issues some jobs as brand-new Job objects faster than a
+                    // clip plays (FollowClose expires every 140 ticks; wander and duty jobs
+                    // likewise), and the replacement wants the very same crossing. A pet
+                    // following its master downstairs was cancelled at every expiry and
+                    // stood on the stairs forever (field report). So ask what the NEW job
+                    // wants: a pather aimed at another band (or at nothing, between jobs)
+                    // still needs this crossing - adopt the job and keep holding. Only a
+                    // pather aimed at the pawn's OWN band means something genuinely took
+                    // command locally - a draft order, a re-order, a flee - and teleporting
+                    // it a level away would be the mod overriding the player.
+                    Map hm = p.Map;
+                    LocalTargetInfo aim = p.pather != null ? p.pather.Destination : LocalTargetInfo.Invalid;
+                    bool localOrder = aim.IsValid && hm != null && aim.Cell.InBounds(hm)
+                                      && ABBands.SameBand(hm, p.Position, aim.Cell)
+                                      && aim.Cell != p.Position
+                                      && !x.near.OccupiedRect().Contains(aim.Cell);
+                    if (!localOrder)
+                    {
+                        // Deferred write: assigning a value invalidates this enumerator on
+                        // net472 even for an existing key. Applied after the loop.
+                        x.job = p.CurJob;
+                        tmpHoldAdopt.Add(new KeyValuePair<int, Crossing>(kv.Key, x));
+                        ABV2Debug.Transit("HOLD ADOPTED by " + p.LabelShort + "'s new job "
+                            + (p.CurJob?.def?.defName ?? "none") + " (same crossing wanted)");
+                    }
+                    else
+                    {
+                        tmpHoldDone.Add(kv.Key);
+                        ABStairAnim.Clear(p);
+                        ABV2Debug.Transit("HOLD CANCELLED for " + p.LabelShort
+                            + " (job changed mid-clip to a same-level order " + aim.Cell
+                            + "); no teleport");
+                        continue;
+                    }
                 }
                 int ticksLeft = x.fireAtTick - now;
                 // Second clause is the clock running backwards on a loaded save, third is
@@ -1116,6 +1794,14 @@ namespace AsAboveSoBelow
                     tmpHoldFire.Add(x);
                 }
             }
+            for (int i = 0; i < tmpHoldAdopt.Count; i++)
+            {
+                if (holding.ContainsKey(tmpHoldAdopt[i].Key))
+                {
+                    holding[tmpHoldAdopt[i].Key] = tmpHoldAdopt[i].Value;
+                }
+            }
+            tmpHoldAdopt.Clear();
             for (int i = 0; i < tmpHoldDone.Count; i++)
             {
                 holding.Remove(tmpHoldDone[i]);
@@ -1161,6 +1847,7 @@ namespace AsAboveSoBelow
             // a teleport, so neither vanilla's door hook nor anything else fires here - see
             // ABFogReveal.RevealArrival for why both halves of the vanilla path miss.
             ABFogReveal.RevealArrival(pawn, landing);
+            CarryRopees(pawn, t.near, landing);
             // Cosmetic only, and deliberately AFTER the move: flips the §78 clip to its
             // emerge half, anchored on the FAR link's own axis and art offset. Never a gate
             // on the carry itself. See the banner on ABStairAnim.
@@ -1225,6 +1912,44 @@ namespace AsAboveSoBelow
             }
         }
 
+        /// <summary>
+        /// Animals roped to the crossing pawn cross with it. A ropee is a separate spawned
+        /// pawn following its handler; the handler's teleport left it on the near band with
+        /// a rope stretched across levels, and its follow job then had to find its own
+        /// crossing. Only ropees already close to the near anchor are carried - one that is
+        /// still being led up to the stairs catches up on its own leg.
+        /// </summary>
+        private static void CarryRopees(Pawn pawn, Building_Door near, IntVec3 landing)
+        {
+            List<Pawn> ropees = pawn?.roping?.Ropees;
+            if (ropees == null || ropees.Count == 0 || near == null || !near.Spawned)
+            {
+                return;
+            }
+            Map map = pawn.Map;
+            for (int i = 0; i < ropees.Count; i++)
+            {
+                Pawn r = ropees[i];
+                if (r == null || r == pawn || !r.Spawned || r.Map != map
+                    || !r.Position.InHorDistOf(near.Position, ArriveRadius + 1))
+                {
+                    continue;
+                }
+                IntVec3 cell;
+                if (!CellFinder.TryFindRandomCellNear(landing, map, LandingRadius,
+                        c => c.InBounds(map) && c.Standable(map) && c.GetFirstPawn(map) == null
+                             && ABBands.SameBand(map, c, landing), out cell))
+                {
+                    continue;
+                }
+                ABV2Debug.Transit("  ropee " + r.LabelShort + " carried with " + pawn.LabelShort
+                    + " -> " + cell);
+                r.Position = cell;
+                r.Notify_Teleported(false, true);
+                ABFogReveal.RevealArrival(r, cell);
+            }
+        }
+
         /// <summary>Called from the PatherArrived prefix. Returns true when it consumed
         /// the arrival (pawn transited and was re-dispatched), meaning the JobDriver
         /// must NOT be told it arrived - the journey is not over.</summary>
@@ -1236,12 +1961,7 @@ namespace AsAboveSoBelow
             }
             if (!pending.TryGetValue(pawn.thingIDNumber, out Transit t))
             {
-                if (everSegmented.Contains(pawn.thingIDNumber))
-                {
-                    ABV2Debug.Transit("ARRIVED-NO-PENDING " + pawn.LabelShort + " at " + pawn.Position
-                        + " - record was cleared before arrival");
-                }
-                return false;
+                return TryRecoverArrival(pather, pawn);
             }
             if (t.near == null || t.far == null || !t.near.Spawned || !t.far.Spawned)
             {
@@ -1351,34 +2071,61 @@ namespace AsAboveSoBelow
                 return true;
             }
 
-            // Same landing rule as the tick sweep - this path had its own copy of the
-            // teleport and kept dropping every pawn onto the anchor cell itself, so half the
-            // transits still stacked even after the sweep was fixed.
-            IntVec3 landing = LandingCell(pawn, t.far);
-            pawn.Position = landing;
-            // endCurrentJob:false - the job is mid-flight and must survive the hop.
-            pawn.Notify_Teleported(false, true);
-            // Paired with the tick sweep's copy above - both teleport sites must reveal, or
-            // the fog lifts on some transits and not others depending on which path ran.
-            ABFogReveal.RevealArrival(pawn, landing);
-            ABStairAnim.NotifyCarried(pawn, t.far, landing);
-            // Paired with the tick sweep's copy above, for the same reason both teleport
-            // sites reveal fog: whichever trigger carries the followed pawn must also move
-            // the view, or whether the camera follows depends on which path happened to run.
-            ABBandView.FollowTransit(pawn);
-            ABTransitVisuals.Clear(pawn);
+            // No hold (clip refused): carry immediately. ONE teleport implementation - this
+            // path used to keep its own copy, which lacked CarryNow's destroyed-destination
+            // check and its ropee handling, so which bugs a transit had depended on which
+            // trigger fired. CarryNow ends with StartPath(realDest); if the landing IS the
+            // destination, vanilla's own "already there" branch fires a nested PatherArrived,
+            // which our prefix passes through (nothing pending, real leg reached), so the toil
+            // completes exactly once - and this outer arrival must then be suppressed.
+            CarryNow(pawn, t);
+            return true;
+        }
 
-            if (t.realDest.IsValid && !pawn.Position.Equals(t.realDest.Cell))
+        /// <summary>
+        /// An arrival with no pending record. Normally that is a pawn finishing an ordinary
+        /// same-band leg, or the resumed leg after a crossing, and vanilla must deliver it.
+        /// The exception is a pawn whose record the SWEEP dropped (expired, link vanished)
+        /// while it was still walking to the entry cell: it is now standing at the stairs,
+        /// its job is the one that asked for the trip, and it is not at the real destination.
+        /// Delivering that arrival completes the toil one level away from its target.
+        /// Re-issuing StartPath(realDest) re-segments the trip - or fails fast when the
+        /// link really is gone - and the job stays correct either way.
+        /// </summary>
+        private static bool TryRecoverArrival(Pawn_PathFollower pather, Pawn pawn)
+        {
+            int id = pawn.thingIDNumber;
+            if (!lastReal.TryGetValue(id, out RealLeg leg))
             {
-                ABV2Debug.Transit("TRANSITED " + pawn.LabelShort + " " + t.near.Position
-                    + " -> " + landing + " (anchor " + t.far.Position + ")"
-                    + "; resuming to " + t.realDest.Cell);
-                pather.StartPath(t.realDest, t.realPeMode);
-                return true;
+                return false;
             }
-            ABV2Debug.Transit("TRANSITED " + pawn.LabelShort + " " + t.near.Position
-                + " -> " + t.far.Position + "; landed on destination");
-            return false; // landed on the destination itself; let vanilla arrive
+            Job cur = pawn.CurJob;
+            if (leg.job == null || cur != leg.job || !leg.dest.IsValid || pather == null
+                || (leg.dest.HasThing && (leg.dest.ThingDestroyed || !leg.dest.Thing.Spawned)))
+            {
+                lastReal.Remove(id);
+                return false;
+            }
+            if (pawn.CanReachImmediate(leg.dest, leg.peMode))
+            {
+                // The real leg is complete; this is the arrival the job was waiting for.
+                lastReal.Remove(id);
+                return false;
+            }
+            if (leg.retries >= MaxArrivalRecoveries)
+            {
+                ABV2Debug.Transit("ARRIVED-NO-PENDING " + pawn.LabelShort + " at " + pawn.Position
+                    + " - recovery budget spent; delivering the arrival");
+                lastReal.Remove(id);
+                return false;
+            }
+            leg.retries++;
+            lastReal[id] = leg;
+            ABV2Debug.Transit("ARRIVED-NO-PENDING " + pawn.LabelShort + " at " + pawn.Position
+                + " - record was dropped before arrival; re-issuing the real leg to "
+                + leg.dest.Cell + " (" + leg.retries + "/" + MaxArrivalRecoveries + ")");
+            pather.StartPath(leg.dest, leg.peMode);
+            return true;
         }
     }
 
@@ -1389,12 +2136,23 @@ namespace AsAboveSoBelow
         {
             try
             {
+                ABWormholePather.lastOutcome = ABWormholePather.SegmentOutcome.NotOurs;
                 ABWormholePather.TrySegment(___pawn, ref dest, ref peMode);
+                // §183: observe-only. Records whether vanilla is about to be handed a
+                // destination it cannot path to, and which branch let that happen.
+                ABWormholePather.NoteIfDoomed(___pawn, dest);
             }
             catch (Exception e)
             {
                 Log.Error(ABLog.Tag + " V2 spike: StartPath segmentation threw: " + e);
             }
+        }
+
+        /// <summary>The doomed-request mark is consumed by the push inside the original;
+        /// whatever path the original took, it must not outlive this call.</summary>
+        private static void Postfix()
+        {
+            ABWormholePather.ClearDoomedMark();
         }
     }
 

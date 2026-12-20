@@ -182,10 +182,12 @@ namespace AsAboveSoBelow
     /// for why the vanilla pick lands in a sky band.
     ///
     /// Patched on <c>GetRiverCenter</c> rather than on <c>Init</c>, because Init consumes
-    /// the centre IMMEDIATELY to build the bend noise and the edge nodes - a postfix on Init
-    /// would move the field after everything derived from it had already been computed. The
-    /// river variants (delta, confluence, headwater, island) all inherit this method, so one
-    /// patch covers the family.
+    /// the centre IMMEDIATELY to build the bend noise - a postfix on Init would move the
+    /// field after everything derived from it had already been computed. (The edge nodes are
+    /// computed later, in <c>GenerateRiverGraph</c>, which is why
+    /// <see cref="Patch_TileMutatorWorker_River_ABBandEdgeNodes"/> can sit on
+    /// <c>GetMapEdgeNodes</c> at all.) The river variants (delta, confluence, headwater,
+    /// island) all inherit this method, so one patch covers the family.
     /// </summary>
     [HarmonyPatch(typeof(TileMutatorWorker_River), "GetRiverCenter")]
     public static class Patch_TileMutatorWorker_River_ABSurfaceBand
@@ -208,6 +210,87 @@ namespace AsAboveSoBelow
             catch (Exception e)
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: river anchor patch threw: " + e, 762195881);
+            }
+        }
+    }
+
+    /// <summary>
+    /// THE RIVER'S ENDS BELONG ON THE BAND'S EDGES, NOT THE STACK'S.
+    ///
+    /// <c>GetMapEdgeNodes</c> shoots a line through <c>riverCenter</c> at the river's heading
+    /// and intersects it with a rect 25 cells larger than <c>map.Size</c> on every side. With
+    /// the centre pinned to the surface band (above) the river does cross the level - a
+    /// straight line through the band's interior leaves through its top and bottom rows - so
+    /// the plain river looked right and this went unnoticed. Everything that positions itself
+    /// ALONG that segment is wrong by the stack's height:
+    ///
+    ///   - <c>RiverIsland</c> puts its island at the parameter t = 0.5 of the segment, i.e.
+    ///     the STACK's midpoint, and fades it by <c>riverIslandCentrality</c> from there;
+    ///   - <c>RiverDelta</c> runs its trunk for <c>InitialLengthRange</c> of the segment
+    ///     before it splits, so the fan lands a fraction of the stack downstream;
+    ///   - <c>RiverConfluence</c> joins its tributary at a t-value along the trunk;
+    ///   - the base river's bend envelope, <c>-4t² + 4t</c>, peaks at the stack midpoint and
+    ///     is stretched flat across the band.
+    ///
+    /// With the default plan the stack midpoint is close to the band's and only the stretch
+    /// shows; with two sky levels or no basement the island and the delta fan are generated
+    /// into a band the carve erases and the surface gets a featureless river.
+    ///
+    /// The postfix recomputes the two intersections against the SURFACE band's rect with the
+    /// same 25-cell overhang, so the segment is exactly the one an ordinary band-tall map
+    /// would have produced and every consumer above is right without knowing levels exist.
+    /// The heading and the slope arithmetic are vanilla's own (the <c>angle</c> argument is
+    /// re-derived identically); only the rect changes. If the line somehow misses the band
+    /// rect twice - it cannot, the centre is inside it - vanilla's answer stands.
+    /// </summary>
+    [HarmonyPatch(typeof(TileMutatorWorker_River), "GetMapEdgeNodes")]
+    public static class Patch_TileMutatorWorker_River_ABBandEdgeNodes
+    {
+        private static readonly AccessTools.FieldRef<TileMutatorWorker_River, IntVec3> RiverCentre =
+            AccessTools.FieldRefAccess<TileMutatorWorker_River, IntVec3>("riverCenter");
+
+        /// <summary>Vanilla's own overhang, so the nodes sit off-map exactly as far as they do
+        /// on an ordinary map and the depth maps (sized +50) still cover them.</summary>
+        private const float Overhang = 25f;
+
+        internal static int rebased;
+
+        private static void Postfix(TileMutatorWorker_River __instance, Map map, float angle,
+            ref ValueTuple<Vector3, Vector3> __result)
+        {
+            try
+            {
+                if (!ABGuard.On(ABGuard.LevelGen) || map == null)
+                {
+                    return;
+                }
+                // One definition of "banded generation" (ABBandLocal); the rect itself comes
+                // from the same pending layout the geometry helper read.
+                if (!ABBandLocal.TryBandGeometry(map, out _, out _, out _)
+                    || !ABBandedGeneration.TryPendingSurfaceRect(map, out CellRect surface, out _))
+                {
+                    return; // ordinary map: the stack IS the band
+                }
+                IntVec3 centre = RiverCentre(__instance);
+                float slope = Mathf.Tan((450f - angle) % 360f * (Mathf.PI / 180f));
+                var hits = new List<Vector2>();
+                GenGeo.LineRectIntersection(new Vector2(centre.x, centre.z), slope,
+                    new Vector2(-Overhang, surface.minZ - Overhang),
+                    new Vector2(map.Size.x + Overhang, surface.maxZ + 1 + Overhang), ref hits);
+                if (hits.Count < 2)
+                {
+                    return;
+                }
+                __result = new ValueTuple<Vector3, Vector3>(
+                    new Vector3(hits[0].x, 0f, hits[0].y),
+                    new Vector3(hits[1].x, 0f, hits[1].y));
+                rebased++;
+                ABLog.Dev("V2: river edge nodes rebased onto the surface band: "
+                    + __result.Item1 + " -> " + __result.Item2 + ".");
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce(ABLog.Tag + " V2: river edge-node patch threw: " + e, 762195909);
             }
         }
     }
@@ -262,11 +345,21 @@ namespace AsAboveSoBelow
     /// ~190 wide is fully saturated: all ocean, or all land.
     ///
     /// The correction is a coordinate rewrite, not a rebuild:
-    ///     <c>z' = (z % Slot) + (map.Size.z - bandHeight) / 2</c>
+    ///     <c>z' = (z % Slot) + surfaceBand * Slot</c>
     /// The modulo puts EVERY band on the same rows, so the ocean lands in the same place on
-    /// every level - which is what a stacked coastal colony wants. The offset re-centres the
-    /// band on the field's centre, giving exactly the window an ordinary bandHeight-tall map
-    /// would see.
+    /// every level - which is what a stacked coastal colony wants. The offset is the surface
+    /// band's first row, so the surface reads the field at its own coordinates and every
+    /// other band reads it where the surface does.
+    ///
+    /// ⚠ REVISED BY §100 (ABBandFieldCentre). The offset used to be a window centred on the
+    /// STACK, <c>(Size.z - bandHeight) / 2</c>, because the coast field was stack-centred and
+    /// the remap moved the sample to meet it. That could never serve Bay, Cove, Fjord or
+    /// Peninsula, whose SHAPE is built on <c>map.Center</c> (surface-centred since
+    /// ABStructureFit) and SmoothMin'd into the same <c>coastNoise</c> as the stack-centred
+    /// falloff: one sample coordinate cannot meet two centres, and on any plan where the
+    /// surface is not the middle band the shape and its sea came out a band apart. The field
+    /// is now surface-centred at construction (the <c>Translate</c> constructor rewrites the
+    /// half-stack-height idiom), so both halves agree and this remap is a plain fold.
     ///
     /// NO SCALING, deliberately. Stretching band-local z to span the full map height is the
     /// obvious way to "fit" the gradient and it would have skewed every coastline that is not
@@ -284,8 +377,11 @@ namespace AsAboveSoBelow
     /// handed one; that also makes this work during a MAP PREVIEW, which sets the same field
     /// and whose band layout TryPendingSurfaceRect infers from the size.
     ///
-    /// STILL OPEN: Basin, Cavern, Chasm, Cliffs, Hollow and Valley use FalloffAtAngle too and
-    /// carry the same mis-centring, but they do not share this sampling hook.
+    /// Basin, Cavern, Chasm, Cliffs, Hollow and Valley fold a FalloffAtAngle into fields of
+    /// their own and do not share this sampling hook; they used to be listed here as STILL
+    /// OPEN. They are closed by §100 at the field rather than at a sampler: FalloffAtAngle's
+    /// final translate is the half-stack-height idiom and is rewritten to the surface centre,
+    /// where their <c>map.Center</c>-anchored shapes already sit.
     /// </summary>
     [HarmonyPatch(typeof(TileMutatorWorker_Coast), "GetNoiseValue")]
     public static class Patch_TileMutatorWorker_Coast_ABBandLocal

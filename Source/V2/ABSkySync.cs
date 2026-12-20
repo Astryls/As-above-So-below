@@ -26,7 +26,9 @@ namespace AsAboveSoBelow
     ///
     /// THE RULE, in precedence order, applied to the cell one Slot above `below`:
     ///   1. constructed roof below    -> AB_RoofSurface (buildable AND walkable)
-    ///   2. natural roof below        -> AB_MountainTop (mountain mass)
+    ///   2. natural roof below        -> AB_MountainTop (mountain mass), unless the column
+    ///                                   is a pre-generated structure's or its one-cell
+    ///                                   ring (ABSkyBandGen.PregenRoofOver) -> AB_RoofSurface
     ///   3. impassable edifice below  -> AB_WallTop     (buildable, NOT walkable)
     ///   4. otherwise                 -> AB_OpenAir
     ///
@@ -292,11 +294,19 @@ namespace AsAboveSoBelow
         private static TerrainDef Resolve(Map map, IntVec3 below)
         {
             RoofDef roof = map.roofGrid.RoofAt(below);
+            // IN VACUUM ONLY PLATFORM GROUND PROJECTS (ABOrbitRules rule 2). A roofed
+            // gravship room and an unroofed hull wall resolve to open air above them: the
+            // ship leaves and nothing built up there could come along. Natural roof is
+            // exempt on purpose - an asteroid's rock mass is the mountain rule, not the
+            // building-up rule. Tested ONCE here and again in ABSkyBandGen's outside-mass
+            // branch, which must agree with this resolver or the load-time full sweep
+            // silently rewrites what generation produced.
+            bool projects = ABOrbitRules.ProjectsUpperLevel(map, below);
             if (roof != null && !roof.isNatural)
             {
                 // A constructed roof covers its walls too - the whole footprint is one
                 // continuous surface to walk on.
-                return ABDefOf.AB_RoofSurface;
+                return projects ? ABDefOf.AB_RoofSurface : ABDefOf.AB_OpenAir;
             }
             if (roof != null)
             {
@@ -306,10 +316,19 @@ namespace AsAboveSoBelow
                 // Matches ABSkyBandGen's own "outside the mass" classification, which has no
                 // edifice test at all - the two resolvers have to agree or a reload silently
                 // rewrites the map into a shape generation would never have produced.
+                //
+                // The one exception is the same on both sides: an ancient danger dug into
+                // the mountain wears roof tiles, ring included, and the generator wrote
+                // AB_RoofSurface there. Without this clause the load sweep would hand every
+                // one of those columns back to the mountain on the first reload.
+                if (projects && ABSkyBandGen.PregenRoofOver(map, below))
+                {
+                    return ABDefOf.AB_RoofSurface;
+                }
                 return ABDefOf.AB_MountainTop;
             }
             Building edifice = below.GetEdifice(map);
-            if (edifice != null && edifice.def != null
+            if (projects && edifice != null && edifice.def != null
                 && (edifice.def.passability == Traversability.Impassable
                     || edifice.def.holdsRoof))
             {
@@ -331,6 +350,23 @@ namespace AsAboveSoBelow
             {
                 SyncAbove(map, c);
             }
+        }
+
+        /// <summary>The columns an edifice event can change the answer for. A built edifice
+        /// reaches one cell past its footprint, because PregenRoofOver asks a column's
+        /// 8-neighbours whether they are built: deconstruct a vault wall and the ring cell
+        /// beside it has to re-derive now, not on the next load. Rock stays at its own
+        /// footprint - it is never "built", so it changes no neighbour's answer, and it is
+        /// what Map.FinalizeLoading re-registers tens of thousands of at a time.</summary>
+        internal static CellRect SyncRectFor(Building ed)
+        {
+            CellRect rect = ed.OccupiedRect();
+            if (ed.def == null || ed.def.mineable
+                || (ed.def.building != null && ed.def.building.isNaturalRock))
+            {
+                return rect;
+            }
+            return rect.ExpandedBy(1);
         }
 
         /// <summary>
@@ -585,7 +621,7 @@ namespace AsAboveSoBelow
             {
                 if (ed != null)
                 {
-                    ABSkySync.SyncAbove(MapRef(__instance), ed.OccupiedRect());
+                    ABSkySync.SyncAbove(MapRef(__instance), ABSkySync.SyncRectFor(ed));
                 }
             }
             catch (Exception e)
@@ -610,7 +646,7 @@ namespace AsAboveSoBelow
             {
                 if (ed != null)
                 {
-                    ABSkySync.SyncAbove(MapRef(__instance), ed.OccupiedRect());
+                    ABSkySync.SyncAbove(MapRef(__instance), ABSkySync.SyncRectFor(ed));
                 }
             }
             catch (Exception e)

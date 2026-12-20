@@ -171,11 +171,19 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
+            // ⚠ Touch WHEN THE CELL CANNOT BE STOOD ON. A right-click on another level's
+            // stove, workbench or any impassable building lands on a cell no pawn can
+            // occupy, so an OnCell test says "unreachable" even with stairs built - the
+            // exemption then failed, the click was translated onto the pawns' own level,
+            // and the thing under the cursor was no longer part of the FloatMenu context:
+            // no bill, no tend, no "go here" that means anything. Vanilla's own work
+            // providers ask Touch for exactly these targets.
+            PathEndMode mode = target.Walkable(map) ? PathEndMode.OnCell : PathEndMode.Touch;
             for (int i = 0; i < pawns.Count; i++)
             {
                 Pawn p = pawns[i];
                 if (p != null && p.Spawned && p.Map == map
-                    && p.CanReach(target, PathEndMode.OnCell, Danger.Deadly))
+                    && p.CanReach(target, mode, Danger.Deadly))
                 {
                     return true;
                 }

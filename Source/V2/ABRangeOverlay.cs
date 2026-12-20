@@ -545,6 +545,89 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
+    /// PIECE 3c - THE TARGET BOX ON A THING, which is the half PIECE 3 could not reach.
+    ///
+    /// ⚠ THE PUBLIC ENTRY POINT WAS THE WRONG PLACE TO LOOK, AND THAT IS WHY THIS SHIPPED
+    /// BROKEN. <c>GenDraw.DrawTargetHighlight</c> forks two ways and only one of them was
+    /// ever wrong:
+    ///   * a bare CELL -> DrawTargetingHighlight_Cell -> DrawTargetHighlightWithLayer,
+    ///     which PIECE 3 already lifts. Targeting an empty cell one level down has always
+    ///     drawn correctly, which is exactly why the gap was invisible from the patch list.
+    ///   * a THING    -> DrawTargetingHighlight_Thing, which calls Graphics.DrawMesh
+    ///     DIRECTLY at t.TrueCenter() and touches no method this mod patches.
+    /// Every target a player actually hovers is a Thing, so the feature looked entirely
+    /// dead (#157, "I don't see the target circle"). Psycasts were the confusing
+    /// counter-example that made it look faction- or verb-specific: Verb_CastAbility
+    /// .DrawHighlight calls DrawTargetHighlightWithLayer itself, so abilities drew their
+    /// box while ordinary attack targeting did not. GREP THE CALLEES, NOT THE ENTRY POINT.
+    ///
+    /// ⚠ IT RE-EMITS RATHER THAN MUTATES, because the position is derived from the Thing
+    /// and there is no argument to lift. What is reproduced is three public calls -
+    /// MeshPool.plane10, GenDraw.CurTargetingMat and TargetHighlighter.Highlight - the same
+    /// trade the jump ring took, and small enough that a vanilla change becomes a compile
+    /// error rather than a silent divergence. Rotation and altitude layer are kept verbatim:
+    /// a target box that squares up or changes depth when it crosses a level is a new bug.
+    ///
+    /// ⚠ TargetHighlighter.Highlight IS STILL CALLED, with vanilla's own arrow:false. On
+    /// this path it is not positional (the arrow is off, circleOverlay defaults off), so it
+    /// needs no lift - all it does here is flash the colonist bar entry, which is band
+    /// agnostic and would go silently missing if the prefix simply skipped the original.
+    /// </summary>
+    [HarmonyPatch(typeof(GenDraw), "DrawTargetingHighlight_Thing")]
+    public static class Patch_GenDraw_ABLiftTargetHighlightThing
+    {
+        private static bool Prepare()
+        {
+            return AccessTools.Method(typeof(GenDraw), "DrawTargetingHighlight_Thing") != null;
+        }
+
+        private static bool Prefix(Thing t)
+        {
+            try
+            {
+                if (t == null || !t.Spawned || !ABGuard.On(ABGuard.Rendering))
+                {
+                    return true;
+                }
+                Map map = t.Map;
+                if (map == null || map != Find.CurrentMap)
+                {
+                    return true;
+                }
+                ABBandMap bands = ABBands.CompOf(map);
+                if (bands == null || !bands.Banded)
+                {
+                    return true;
+                }
+                if (!ABRangeOverlay.TryLiftCell(map, bands, ABBandView.CurrentBand(map),
+                        t.Position, out IntVec3 lifted))
+                {
+                    // Same band as the view, or this column does not show it. Either way
+                    // vanilla's own draw is already in the right place.
+                    return true;
+                }
+                Vector3 c = t.TrueCenter();
+                // Keep the sub-cell fraction, exactly as the Vector3 lift above does: the
+                // box sits on the thing's true centre, not snapped to the cell corner.
+                Vector3 at = new Vector3(c.x, AltitudeLayer.MapDataOverlay.AltitudeFor(),
+                    c.z + (lifted.z - t.Position.z));
+                Graphics.DrawMesh(MeshPool.plane10, at, t.Rotation.AsQuat,
+                    GenDraw.CurTargetingMat, 0);
+                if (t is Pawn || t is Corpse)
+                {
+                    TargetHighlighter.Highlight(t, arrow: false);
+                }
+                return false;
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.Rendering, e, "V2 target highlight lift (thing)");
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
     /// PIECE 3b - THE AREA-OF-EFFECT CIRCLE around a below-band target.
     ///
     /// ⚠ ONLY WHEN THE CALLER PASSED NO PREDICATE, AND THAT GUARD IS LOAD-BEARING. A

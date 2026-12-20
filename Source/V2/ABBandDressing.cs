@@ -152,6 +152,7 @@ namespace AsAboveSoBelow
             thingsPlaced = 0;
             plantsPlaced = 0;
             ABBandScope.airRejections = 0;
+            ABBandScope.roofRejections = 0;
             ABBandScope.terrainRefusedOutOfBand = 0;
             ABBandScope.terrainRefusedVoid = 0;
             ABBandScope.terrainRefusedWaterAtDrop = 0;
@@ -227,7 +228,8 @@ namespace AsAboveSoBelow
                     + " biome terrain cell(s) on " + ABBandBiomeTerrain.bandsPainted
                     + " band(s), " + thingsPlaced + " thing(s), "
                     + plantsPlaced + " plant(s), " + ABBandScope.airRejections
-                    + " open-air cell(s) refused, terrain writes refused: "
+                    + " open-air cell(s) refused, " + ABBandScope.roofRejections
+                    + " rooftop spawn(s) refused, terrain writes refused: "
                     + ABBandScope.terrainRefusedVoid + " void / "
                     + ABBandScope.terrainRefusedOutOfBand + " out-of-band / "
                     + ABBandScope.terrainRefusedWaterAtDrop + " water-at-drop";
@@ -586,12 +588,27 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void Postfix(bool __state)
+        /// <summary>
+        /// A FINALIZER, not a postfix: Harmony does not run postfixes when the original
+        /// throws, so a modded scatterer that threw left the band scope pushed for the rest
+        /// of the session - and `Map.AllCells` / `MapCellsInRandomOrder.GetAll` then
+        /// answered with one band's rect for everything that asked. A finalizer runs on
+        /// both exits and does not swallow the exception (it is returned unchanged).
+        /// </summary>
+        private static Exception Finalizer(Exception __exception, bool __state)
         {
             if (__state)
             {
-                ABBandScope.Pop();
+                try
+                {
+                    ABBandScope.Pop();
+                }
+                catch (Exception e)
+                {
+                    Log.WarningOnce(ABLog.Tag + " V2: band scope pop threw: " + e.Message, 0xAB2F04);
+                }
             }
+            return __exception;
         }
     }
 }

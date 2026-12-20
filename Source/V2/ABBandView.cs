@@ -337,9 +337,51 @@ namespace AsAboveSoBelow
             return SetBand(map, CurrentBand(map) + delta);
         }
 
-        /// <summary>World-space z bounds of the current band. The camera must keep its
-        /// whole VIEW inside these, not just its centre - see the clamp below.</summary>
+        /// <summary>
+        /// The band a FRAME should be COMPOSED of, which is the viewed band except while a
+        /// Progress Renderer capture is in flight.
+        ///
+        /// ⚠ ONLY THE CONSUMERS THAT DECIDE WHAT A FRAME CONTAINS MAY ASK THIS: the
+        /// view-rect clip, the band curtain, and the below-pawn draw that is part of the
+        /// same picture. Everything ELSE keeps asking <see cref="CurrentBand"/>.
+        ///
+        /// THE DISTINCTION IS NOT PEDANTRY - COLLAPSING IT MOVED THE PLAYER'S CAMERA. The
+        /// capture pin first lived inside CurrentBand itself, on the reasoning that every
+        /// consumer of "which band is in view" should agree with the capture. But the band
+        /// CLAMP (Patch_CameraDriver_ABClampToBand) is one of those consumers: handed the
+        /// captured band's z-range as the bounds the view must stay inside, it dragged
+        /// rootPos.z into that band and called ApplyToGameObject, so the camera really did
+        /// jump to the photographed level and snap back when the pin released. Reported as
+        /// "camera jump during renders", and the schematic's claim that the camera never
+        /// moves was simply false.
+        ///
+        /// The same collapse also reached input, click-through, the minimap, senses and the
+        /// Perspective Shift peek, any of which would have misread the player's level for
+        /// the frames a capture spans.
+        /// </summary>
+        public static int RenderBand(Map map)
+        {
+            return ProgressRendererCompat.TryPinnedBand(map, out int pinned)
+                ? pinned
+                : CurrentBand(map);
+        }
+
+        /// <summary>World-space z bounds of the band the PLAYER is on. The camera must keep
+        /// its whole VIEW inside these, not just its centre - see the clamp below. Never
+        /// follows a capture pin; see <see cref="RenderBand"/>.</summary>
         public static bool TryBandBounds(Map map, out float minZ, out float maxZ)
+        {
+            return TryBoundsOf(map, CurrentBand(map), out minZ, out maxZ);
+        }
+
+        /// <summary>As above, for the band a frame is being composed of - so the view clip
+        /// frames the level a capture is photographing.</summary>
+        public static bool TryRenderBandBounds(Map map, out float minZ, out float maxZ)
+        {
+            return TryBoundsOf(map, RenderBand(map), out minZ, out maxZ);
+        }
+
+        private static bool TryBoundsOf(Map map, int band, out float minZ, out float maxZ)
         {
             minZ = 0f;
             maxZ = 0f;
@@ -348,7 +390,7 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            CellRect r = bands.RectOfBand(CurrentBand(map));
+            CellRect r = bands.RectOfBand(band);
             minZ = r.minZ;
             maxZ = r.maxZ + 1;
             return true;
@@ -421,7 +463,7 @@ namespace AsAboveSoBelow
                         // downstream of this; leave that path alone rather than clipping a
                         // rect it is about to extend for a different purpose.
                         && !WorldComponent_GravshipController.GravshipRenderInProgess
-                        && ABBandView.TryBandBounds(map, out float minZ, out float maxZ))
+                        && ABBandView.TryRenderBandBounds(map, out float minZ, out float maxZ))
                     {
                         cachedActive = true;
                         cachedLo = Mathf.RoundToInt(minZ);

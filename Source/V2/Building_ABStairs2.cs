@@ -152,8 +152,27 @@ namespace AsAboveSoBelow
         /// `=> true` to "fix pathing". Returning false here CANNOT cause the SpawnSetup
         /// stall: that path is gated on `door.PawnCanOpen(pawn)` being TRUE, so a pawn we
         /// refuse is excluded from the region and never approaches at all.
+        ///
+        /// ONE ADDITION TO VANILLA'S LIST: a NEUTRAL, NON-PREDATOR wild animal may use a
+        /// stairwell. A stairwell is a hole in the floor, not a door, and a grazing herd
+        /// wandering up to a summit is the same picture as one wandering across a valley.
+        /// Vanilla refuses it only because the animal cannot "open" a player-faction door -
+        /// the door metaphor, not a design. Predators are still refused (a wolf must not
+        /// hunt through the base), and so is anything hostile - manhunters, aggro mental
+        /// states, insects - which keeps the hostile-through-open clause in
+        /// ABStairsPermission the only path a hostile animal has, and that clause is
+        /// stripped there. Colony animals were always allowed (MachinesLike).
         /// </summary>
-        public override bool PawnCanOpen(Pawn p) => base.PawnCanOpen(p);
+        public override bool PawnCanOpen(Pawn p)
+        {
+            if (base.PawnCanOpen(p))
+            {
+                return true;
+            }
+            return p != null && p.RaceProps != null && p.RaceProps.Animal
+                   && !p.RaceProps.predator && p.Faction == null
+                   && !p.InAggroMentalState && !p.HostileTo(this);
+        }
 
         /// <summary>No sliding door halves. The def uses MapMeshOnly so the graphic is
         /// PRINTED like any other building - which also means a stairwell on the surface
@@ -281,6 +300,14 @@ namespace AsAboveSoBelow
                     }
                     continue;
                 }
+                if (targetBand > myBand && !ABOrbitRules.LinkMayRise(map, this.OccupiedRect()))
+                {
+                    // Backstop for the orbit rule (ABOrbitRules rule 2): the PlaceWorker
+                    // refuses this at placement; dev and quest spawns bypass it.
+                    Messages.Message("AB_OrbitLinkNeedsPlatform".Translate(),
+                        MessageTypeDefOf.RejectInput, false);
+                    continue;
+                }
                 Building_ABStairs2 cp = EstablishEnd(map, bands, targetBand);
                 if (cp == null)
                 {
@@ -338,6 +365,17 @@ namespace AsAboveSoBelow
                 try
                 {
                     Thing t = ThingMaker.MakeThing(cpDef, Stuff ?? GenStuff.DefaultStuffFor(cpDef));
+                    // Owned BEFORE it spawns, as vanilla's own god-mode placement does. Every
+                    // spawn-time consumer (lister registration, ABAirSpawnGuard's decoration
+                    // window, other mods' GenSpawn prefixes) then sees the far end as the
+                    // player's building rather than as unowned scenery. Setting it after the
+                    // spawn is what let the tick-0 decoration rule move a god-mode ladder's far
+                    // end onto the placed ladder and wipe it (see ABAirSpawnGuard
+                    // .IsDerivedLevelSpawn, which also exempts link ends outright).
+                    if (Faction != null)
+                    {
+                        t.SetFactionDirect(Faction);
+                    }
                     // ROTATION MUST MATCH THIS END. GenAdj.AdjustForRotation shifts a
                     // building's OccupiedRect by a cell for any EVEN dimension:
                     //     if (size.x % 2 == 0) center.x += num;
@@ -356,10 +394,6 @@ namespace AsAboveSoBelow
                     // rotation as an invariant; this is the line that makes it true.
                     cp = (Building_ABStairs2)GenSpawn.Spawn(t, farCell, map, Rotation,
                         WipeMode.Vanish);
-                    if (Faction != null)
-                    {
-                        cp.SetFaction(Faction);
-                    }
                 }
                 finally
                 {

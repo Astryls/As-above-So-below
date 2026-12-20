@@ -660,6 +660,19 @@ namespace AsAboveSoBelow
 
             float ease = Smooth(p);
             bool ladder = c.kind == ClipKind.Ladder;
+
+            // ⚠ A LADDER IS CLIMBED SQUARE-ON, SO ITS FACING IS FIXED, NOT DERIVED.
+            // FaceOf reads the horizontal travel direction, which on a ladder is only the
+            // incidental offset between the approach tile and the rungs - so an ascent that
+            // happened to leave northward looked right while a descent faced the camera and
+            // read as a pawn riding the rungs backwards. A climber shows the player their
+            // BACK whichever way they are going, so pin it rather than deriving it. Stairs,
+            // grand stairs and elevators still derive: they are entered from a side and the
+            // travel direction is real information there.
+            if (ladder)
+            {
+                o.facing = FaceNorth;
+            }
             bool elevator = c.kind == ClipKind.Elevator;
 
             // Ladders get a slower, taller rung cadence; an elevator has no footfall at all.
@@ -711,6 +724,13 @@ namespace AsAboveSoBelow
         {
             ClipPose o = default;
             o.facing = FaceOf(c.dirX, c.dirZ);
+
+            // Pinned for the same reason as the climb - see EntryPose. The arrival flourish
+            // has to agree with the clip that preceded it, or the pawn spins on landing.
+            if (c.kind == ClipKind.Ladder)
+            {
+                o.facing = FaceNorth;
+            }
 
             // Ease-out remainder: 1 the instant the pawn lands, 0 once settled.
             float e = 1f - Mathf.Clamp01(q);

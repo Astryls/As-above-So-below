@@ -39,7 +39,30 @@ namespace AsAboveSoBelow
         /// </summary>
         public override IEnumerable<FloatMenuOption> GetOptionsFor(Thing clickedThing, FloatMenuContext context)
         {
-            return TravelOptionsFor(context.FirstSelectedPawn, clickedThing as Building_ABStairs2);
+            // ⚠ EVERY VALID SELECTED PAWN, NOT THE FIRST. `Multiselect => true` means
+            // vanilla calls this ONCE with the whole selection in the context; ordering only
+            // FirstSelectedPawn sent one colonist up the stairs and left the rest standing
+            // ("some move, some don't").
+            List<Pawn> pawns = new List<Pawn>();
+            foreach (Pawn p in context.ValidSelectedPawns)
+            {
+                if (p != null)
+                {
+                    pawns.Add(p);
+                }
+            }
+            return TravelOptionsFor(pawns, clickedThing as Building_ABStairs2);
+        }
+
+        /// <summary>Single-pawn entry point (the Perspective Shift bridge).</summary>
+        internal static List<FloatMenuOption> TravelOptionsFor(Pawn pawn, Building_ABStairs2 stairs)
+        {
+            List<Pawn> one = new List<Pawn>(1);
+            if (pawn != null)
+            {
+                one.Add(pawn);
+            }
+            return TravelOptionsFor(one, stairs);
         }
 
         /// <summary>
@@ -51,7 +74,7 @@ namespace AsAboveSoBelow
         /// the provider always served them; callers that need only executable orders filter
         /// on <c>action != null</c>.
         /// </summary>
-        internal static List<FloatMenuOption> TravelOptionsFor(Pawn pawn, Building_ABStairs2 stairs)
+        internal static List<FloatMenuOption> TravelOptionsFor(List<Pawn> pawns, Building_ABStairs2 stairs)
         {
             List<FloatMenuOption> options = new List<FloatMenuOption>();
             try
@@ -60,10 +83,23 @@ namespace AsAboveSoBelow
                 {
                     return options;
                 }
-                if (stairs == null || !stairs.Spawned)
+                if (stairs == null || !stairs.Spawned || pawns == null || pawns.Count == 0)
                 {
                     return options;
                 }
+                // The pawns that can actually take this link. The order goes to all of
+                // them; the row reads "(no path)" only when none can.
+                List<Pawn> movers = new List<Pawn>(pawns.Count);
+                for (int i = 0; i < pawns.Count; i++)
+                {
+                    Pawn p = pawns[i];
+                    if (p != null && p.Spawned && p.Map == stairs.Map
+                        && p.CanReach(stairs, PathEndMode.OnCell, Danger.Deadly))
+                    {
+                        movers.Add(p);
+                    }
+                }
+                Pawn pawn = movers.Count > 0 ? movers[0] : pawns[0];
                 if (pawn == null || pawn.Map != stairs.Map)
                 {
                     return options;
@@ -73,7 +109,7 @@ namespace AsAboveSoBelow
                 {
                     return options;
                 }
-                bool reachable = pawn.CanReach(stairs, PathEndMode.OnCell, Danger.Deadly);
+                bool reachable = movers.Count > 0;
                 int myBand = bands.BandOf(stairs.Position);
                 bool multi = stairs.Counterparts.Count > 1;
 
@@ -141,9 +177,17 @@ namespace AsAboveSoBelow
                     options.Add(FloatMenuUtility.DecoratePrioritizedTask(
                         new FloatMenuOption(label, delegate
                         {
-                            Job job = JobMaker.MakeJob(JobDefOf.Goto, dest);
-                            job.locomotionUrgency = LocomotionUrgency.Jog;
-                            pawn.jobs.TryTakeOrderedJob(job, JobTag.Misc);
+                            for (int m = 0; m < movers.Count; m++)
+                            {
+                                Pawn mover = movers[m];
+                                if (mover == null || !mover.Spawned || mover.jobs == null)
+                                {
+                                    continue;
+                                }
+                                Job job = JobMaker.MakeJob(JobDefOf.Goto, dest);
+                                job.locomotionUrgency = LocomotionUrgency.Jog;
+                                mover.jobs.TryTakeOrderedJob(job, JobTag.Misc);
+                            }
                         }), pawn, dest));
                 }
             }

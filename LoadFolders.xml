@@ -7,9 +7,18 @@
   The per-host Compat/ gates died with the riser system (§62). Columns generate their
   carriers at runtime by cloning the host's own conduit defs, so no XML in this mod names
   a foreign class or def any more and there is nothing left to gate.
+
+  The assembly is per version: 1.6/Assemblies holds the last net472 build (0086), frozen;
+  1.7/Assemblies is the net10 (Waylith) build that Source/ compiles. Nothing else differs,
+  so every Def, Texture and Language file stays in the shared root.
 -->
 <loadFolders>
   <v1.6>
     <li>/</li>
+    <li>1.6</li>
   </v1.6>
+  <v1.7>
+    <li>/</li>
+    <li>1.7</li>
+  </v1.7>
 </loadFolders>

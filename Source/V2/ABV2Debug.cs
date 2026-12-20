@@ -39,11 +39,10 @@ namespace AsAboveSoBelow
         /// Traces every step of a cross-band transit. Noisy and per-move; the stairs order is
         /// the one flow where seeing each step beats reasoning about it.
         ///
-        /// ⚠ ON BY DEFAULT IN DEBUG BUILDS ONLY (§85.16). `build_mod` builds Debug and the
-        /// publish builds Release, so a test launch traces itself with no dev action to
-        /// remember, and a shipped build cannot possibly spam a player's log. Three
-        /// consecutive stairs runs produced no evidence at all because this defaulted to
-        /// false and nobody toggled it; the toggle still exists for a Release-built session.
+        /// ⚠ ON BY DEFAULT IN DEBUG BUILDS - BUT THAT IS *NOT* WHAT KEEPS IT OFF PLAYERS'
+        /// LOGS. See TracingAllowed below before you trust this default. Three consecutive
+        /// stairs runs once produced no evidence at all because this defaulted to false and
+        /// nobody toggled it, which is why the Debug default is worth keeping.
         /// </summary>
         public static bool LogTransit =
 #if DEBUG
@@ -52,9 +51,65 @@ namespace AsAboveSoBelow
             false;
 #endif
 
+        /// <summary>
+        /// ⚠ THE GATE THAT ACTUALLY KEEPS THE TRACES OFF PLAYERS' LOGS. Read this before
+        /// adding a third trace channel, and gate that one on it too.
+        ///
+        /// THE BUILD CONFIGURATION DOES NOT SURVIVE THE TRIP TO THE WORKSHOP. `build_mod`
+        /// runs `dotnet build` with no -c, which defaults to Debug and defines DEBUG. The
+        /// publish step COPIES 1.6/Assemblies and 1.7/Assemblies into the upload; it does not rebuild in
+        /// Release. The Debug binary IS the shipped binary.
+        ///
+        /// The banner that used to sit on LogTransit asserted the opposite - "the publish
+        /// builds Release, so a shipped build cannot possibly spam a player's log". That was
+        /// false, it was load-bearing, and it was never checked against the artifact. It was
+        /// caught by decompiling the DLL actually sitting in the publish directory and
+        /// finding `LogTransit = true` in it: every stairs, ladder and elevator transit was
+        /// emitting a Log.Warning on ~5.5k players' machines - and ResetMessageCount() below
+        /// was defeating vanilla's own spam limiter on the way past, so it never even
+        /// self-throttled. Traversal is the whole point of this mod, so it was continuous.
+        ///
+        /// Gating on Prefs.DevMode at the CALL SITE fixes it independently of how the
+        /// assembly was built, which is the property that matters: a future session that
+        /// builds, publishes or refactors differently cannot silently undo it. The #if DEBUG
+        /// default above is kept purely so a test launch still traces itself with no dev
+        /// action to remember - run_test_cycle turns dev mode on, so it does.
+        /// </summary>
+        /// <summary>
+        /// ⚠ INTERNAL, NOT PRIVATE, BECAUSE THE WATCHDOG IS THE THIRD CHANNEL THIS BANNER
+        /// WARNED ABOUT. `ABStuckWatchdog.Report` called `Log.Warning` directly instead of
+        /// routing through this class, so the gate never applied to it and every wedged pawn
+        /// wrote a full diagnostic line to players' logs.
+        ///
+        /// ⚠ AND `Prefs.DevMode` IS NOT THE GATE. IT NEVER WAS. This property used dev mode,
+        /// which is the same mistake GeologicalLandformsCompat.DiagEnabled documents having
+        /// made and reverted: DEV MODE IS ORDINARY PLAY FOR A LARGE SLICE OF PLAYERS, so
+        /// gating on it still ships per-event narration to them. A field report of transit
+        /// spam arrived from a player log that contained TRANSIT lines precisely because that
+        /// player ran dev mode. Every other diagnostic in this mod is behind the
+        /// `verboseLogging` setting (Diagnostics tab, default off) and these three channels
+        /// were the only holdouts; they now match.
+        ///
+        /// ⚠ THE COST IS THE §56k TRAP AND IT IS ACCEPTED DELIBERATELY. Run #39 was wasted
+        /// investigating with the identifying lines behind a setting nobody had turned on. The
+        /// lesson is preserved as a HABIT - turn verbose logging on BEFORE investigating a
+        /// traversal bug - rather than as shipped log spam. A test launch is no longer
+        /// self-tracing; tick the box in mod settings first.
+        ///
+        /// ⚠ WHAT IS DELIBERATELY NOT GATED: anything that only speaks when something is
+        /// genuinely broken. The watchdog's one-shot "a pawn wedged and was freed" breadcrumb
+        /// and every ErrorOnce/WarningOnce in the traversal code stay unconditional - that is
+        /// the "assert always, narrate on request" half of §57i, and it is what makes a player
+        /// bug report usable at all.
+        /// </summary>
+        internal static bool TracingAllowed
+        {
+            get { return ABMod.Settings != null && ABMod.Settings.verboseLogging; }
+        }
+
         public static void Transit(string msg)
         {
-            if (LogTransit)
+            if (LogTransit && TracingAllowed)
             {
                 // ⚠ A DIAGNOSTIC THAT CAN SILENCE ITSELF IS A TRAP. Vanilla stops logging
                 // outright at 1000 messages ("Reached max messages limit"), and one live
@@ -74,7 +129,7 @@ namespace AsAboveSoBelow
 
         public static void Combat(string msg)
         {
-            if (LogCombat)
+            if (LogCombat && TracingAllowed)
             {
                 Log.ResetMessageCount(); // same reasoning as Transit - see the banner there
                 Log.Warning(ABLog.Tag + " COMBAT: " + msg);
@@ -93,7 +148,13 @@ namespace AsAboveSoBelow
                 + " lighting=" + DrawBelowLighting
                 + " belowWater=" + DrawBelowWater
                 + " massFieldFade=" + SectionLayer_ABMountainCap.MassFieldFadeEnabled
-                + " massDepthCut=" + SectionLayer_ABMountainCap.MassDepthCutEnabled;
+                + " massDepthCut=" + SectionLayer_ABMountainCap.MassDepthCutEnabled
+                + " rockRootFill=" + SectionLayer_ABRockRootFill.Enabled
+                + " ledgeRockTile=" + SectionLayer_ABMountainCap.LedgeRockTile
+                + " cornerFillers=" + SectionLayer_ABMountainCap.CornerFillersEnabled
+                + " stoneBorder=" + SectionLayer_ABMountainCap.StoneBorderRule
+                + " southStretch=" + SectionLayer_ABMountainCap.SouthFillerStretch
+                + " shadowFix=" + SectionLayer_ABRockRootFill.ShadowFixActive;
         }
     }
 }

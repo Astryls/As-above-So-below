@@ -83,12 +83,15 @@ namespace AsAboveSoBelow
             // AND every realtime drawable only for each one to fail the bounds test. Pure
             // waste, and it scaled with colony size on the one band that can never show
             // anything beneath it.
-            if (!bands.BandExists(ABBandView.CurrentBand(map) - 1))
+            // RenderBand on both: this pass IS part of the composed frame, so during a
+            // Progress Renderer capture it has to follow the photographed level or the
+            // image loses the shrunken pawns showing through from the level below.
+            if (!bands.BandExists(ABBandView.RenderBand(map) - 1))
             {
                 return;
             }
             int slot = bands.Slot;
-            int viewBand = ABBandView.CurrentBand(map);
+            int viewBand = ABBandView.RenderBand(map);
             // Fog gate: every rejection below includes a per-thing fog test, so when
             // every band under the view is fully fogged (the undug-basement common case)
             // this whole pass - and the realtime pass it ends with - provably draws

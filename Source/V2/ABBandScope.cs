@@ -128,6 +128,38 @@ namespace AsAboveSoBelow
         /// never an unfalsifiable observation (rule 33).</summary>
         internal static int airRejections;
 
+        /// <summary>Spawns refused for landing on a rooftop or wall top (see RefusesSpawnAt).
+        /// </summary>
+        internal static int roofRejections;
+
+        /// <summary>
+        /// The spawn-site veto for the one placer the scatterer seam cannot see.
+        ///
+        /// "Nothing natural lands on a man-made rooftop" is enforced in CanScatterAt for every
+        /// GenStep_Scatterer, but GenStep_RockChunks is not a scatterer: it walks the band
+        /// rect, and GrowLowRockFormationFrom tests only edifice, item, elevation and the
+        /// Heavy affordance before it spawns, which AB_RoofSurface and AB_WallTop both carry.
+        /// Run #3 on build 0084: stone chunks and rubble on the roof of an ancient danger
+        /// seen from the level above. ABAirSpawnGuard is the backstop for everything else and
+        /// stands down for the whole carve, so this is asked from its GenSpawn funnel in the
+        /// one window it is otherwise silent. Armed only under a sky scope (<c>rejectAir</c>),
+        /// which is the dressing pass and nothing else.
+        /// </summary>
+        internal static bool RefusesSpawnAt(Map map, IntVec3 c)
+        {
+            if (!rejectOpenAir || !AppliesTo(map) || !c.InBounds(map))
+            {
+                return false;
+            }
+            TerrainDef t = map.terrainGrid.TerrainAt(c);
+            if (t != ABDefOf.AB_RoofSurface && t != ABDefOf.AB_WallTop)
+            {
+                return false;
+            }
+            roofRejections++;
+            return true;
+        }
+
         internal static CellRect Rect => scopedRect;
 
         /// <summary>True when a scope is armed AND it is armed for this exact map. The map
