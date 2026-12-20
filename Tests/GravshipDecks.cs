@@ -448,23 +448,24 @@ public class GravshipDecks : Rwtf.Scenario
             RunPerformance(c);
     }
 
-    private void ClearFixtureRubble(Context c)
+    private void ClearFixtureDebris(Context c)
     {
-        var bands = source.GetComponent<ABBandMap>();
+        var map = engine.Map;
+        var bands = map.GetComponent<ABBandMap>();
         foreach (var cell in engine.ValidSubstructure)
             for (int level = 1; level <= UpperDecks; level++)
-                foreach (var rubble in bands.Translate(cell, bands.BandForLevel(level)).GetThingList(source)
-                    .Where(thing => thing.def.label == "building rubble").ToList())
+                foreach (var debris in bands.Translate(cell, bands.BandForLevel(level)).GetThingList(map)
+                    .Where(thing => thing is Filth || thing.def.label == "building rubble").ToList())
                 {
-                    c.Event("fixture-remove-rubble", new { cell = rubble.Position.ToString(), def = rubble.def.defName });
-                    rubble.Destroy();
+                    c.Event("fixture-clear-debris", new { cell = debris.Position.ToString(), def = debris.def.defName });
+                    debris.Destroy();
                 }
     }
 
     private void RunPerformance(Context c)
     {
         Step(c, 120);
-        ClearFixtureRubble(c);
+        ClearFixtureDebris(c);
         AccessTools.Field(typeof(CompPilotConsole), "engine").SetValue(console, engine);
         engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
         var ready = engine.CanLaunch(console);
@@ -795,7 +796,7 @@ public class GravshipDecks : Rwtf.Scenario
         {
             AccessTools.Field(typeof(CompPilotConsole), "engine").SetValue(console, engine);
             engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
-            ClearFixtureRubble(c);
+            ClearFixtureDebris(c);
             var ready = engine.CanLaunch(console);
             c.Check("ready to launch", ready.Accepted, new { ready.Reason, fuel = engine.TotalFuel, engine.MaxLaunchDistance });
             c.Check("fixture anchor policy", source.listerThings.AnyThingWithDef(ThingDefOf.GravAnchor) == Anchored);
@@ -1222,18 +1223,7 @@ public class GravshipDecks : Rwtf.Scenario
                 return false;
             returning = true;
             if (Tall)
-            {
-                var map = engine.Map;
-                var bands = map.GetComponent<ABBandMap>();
-                foreach (var cell in engine.ValidSubstructure)
-                    for (int level = 1; level <= UpperDecks; level++)
-                        foreach (var trash in bands.Translate(cell, bands.BandForLevel(level)).GetThingList(map)
-                            .OfType<Filth>().ToList())
-                        {
-                            c.Event("fixture-clean-filth", new { cell = trash.Position.ToString(), def = trash.def.defName });
-                            trash.Destroy();
-                        }
-            }
+                ClearFixtureDebris(c);
             destination = sourceTile;
             engine.cooldownCompleteTick = -1;
             engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
