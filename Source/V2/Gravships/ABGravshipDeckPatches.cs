@@ -7,6 +7,7 @@ using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
 using Verse;
+using Verse.AI;
 
 namespace AsAboveSoBelow;
 
@@ -99,6 +100,7 @@ internal static class ABGravshipDeckCapture
             return;
         var payload = ABGravshipDeckTransfer.Capture(layout, __instance, __state.Restrictions);
         ABGravshipDeckTransfer.Attach(__instance, payload);
+        ABGravshipDeckTransfer.CopyStorageGroups(__instance, layout.Map, payload);
         foreach (var (giver, saved) in __state.SurfaceStockpileBills)
         {
             if (!__instance.ContainsThing(giver))
@@ -107,6 +109,27 @@ internal static class ABGravshipDeckCapture
             saved.Bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);
         }
         ABGravshipDeckTransfer.RemoveCapturedRoofs(layout);
+    }
+}
+
+[HarmonyPatch(typeof(Gravship), "CopyStorageGroups")]
+internal static class ABGravshipDeckCopyStorageGroups
+{
+    // The deck constructor postfix copies groups once both surface and upper members are known.
+    private static bool Prefix() => ABGravshipDeckTransfer.Departing == null;
+}
+
+[HarmonyPatch(typeof(Pawn_JobTracker), "CleanupCurrentJob")]
+internal static class ABGravshipDeckKeepCargo
+{
+    private static void Prefix(Pawn ___pawn, ref bool? carryThingAfterJobOverride)
+    {
+        // Pawn.DeSpawn stops the current job, which would drop cargo after capture.
+        if (ABGravshipDeckTransfer.Departing is { } layout && ___pawn.Map == layout.Map
+            && ___pawn.carryTracker?.CarriedThing != null
+            && layout.Decks.Values.Any(cells => cells.Contains(___pawn.Position))
+            && Current.Game.Gravship?.ContainsPawn(___pawn) == true)
+            carryThingAfterJobOverride = true;
     }
 }
 

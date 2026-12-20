@@ -157,6 +157,24 @@ public sealed class GravshipDecksOrbitFlight : GravshipDecks
     protected override int UpperDecks => 2;
 }
 
+public sealed class GravshipDecksCargoFlight : GravshipDecks
+{
+    public override string Id => "gravship.decks.cargo-flight";
+    protected override bool Orbital => true;
+    protected override bool Anchored => false;
+    protected override bool CheckCargo => true;
+    protected override string StopAt => "flight";
+    protected override int UpperDecks => 2;
+}
+
+public sealed class GravshipDecksCargoLanded : GravshipDecks
+{
+    public override string Id => "gravship.decks.cargo-landed";
+    protected override bool Orbital => true;
+    protected override bool CheckCargo => true;
+    protected override int UpperDecks => 2;
+}
+
 public sealed class GravshipDecksOrbitAbort : GravshipDecks
 {
     public override string Id => "gravship.decks.orbit-abort";
@@ -211,7 +229,7 @@ public sealed class GravshipDeckPerformance16 : GravshipDecks
 
 public class GravshipDecks : Rwtf.Scenario
 {
-    private sealed class DeckFixture(bool flight, int upperDecks, int basements, bool standardWidth) : FixtureProvider
+    private sealed class DeckFixture(bool flight, bool cargo, int upperDecks, int basements, bool standardWidth) : FixtureProvider
     {
         public override FixtureContract Contract => new()
         {
@@ -278,7 +296,7 @@ public class GravshipDecks : Rwtf.Scenario
             var bands = c.Map.GetComponent<ABBandMap>();
             bool shipMap = (standardWidth ? c.Map.Size.x == StackWidth : c.Map.Size.x is 256 or 150)
                 && bands.Banded && bands.BandExists(bands.BandForLevel(upperDecks));
-            bool flightCheckpoint = flight && c.Map.Size.x == 150 && !bands.Banded;
+            bool flightCheckpoint = flight && !bands.Banded && c.Map.Size.x == (cargo ? StackWidth : 150);
             bool passed = (shipMap || flightCheckpoint) && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             c.Check("fixture invariants " + stage, passed, new { size = c.Map.Size.ToString(), bands.bandCount });
             c.Event("fixture-validation", new { stage, supported = true, passed, invariants = Contract.Invariants });
@@ -294,6 +312,7 @@ public class GravshipDecks : Rwtf.Scenario
     protected virtual bool Return => false;
     protected virtual bool CaptureMedia => true;
     protected virtual bool CheckAbort => false;
+    protected virtual bool CheckCargo => false;
     protected virtual bool Orbital => false;
     protected virtual string OrbitalDestinationDef => null;
     private const int StackWidth = 100;
@@ -304,13 +323,14 @@ public class GravshipDecks : Rwtf.Scenario
     private bool MeasurePerformance => PerformanceFloors > 0;
     private bool Tall => UpperDecks > 1;
     private bool CheckAssignments => StopAt is "flight" or "pending" || Existing || Tall;
-    public override FixtureProvider Fixture => new DeckFixture(StopAt == "flight", UpperDecks, SourceBasements, Tall || MeasurePerformance);
+    public override FixtureProvider Fixture => new DeckFixture(StopAt == "flight", CheckCargo, UpperDecks, SourceBasements, Tall || MeasurePerformance);
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override string ProgressionMode => MeasurePerformance ? "manual-v1" : "native-frames-v1";
     private readonly Harmony hooks = new("aasb.tests.gravship.decks");
     private static string press;
     private static string roofStage;
     private static Context roofContext;
+    private static GravshipDecks cargoScenario;
     private static readonly Harmony roofHooks = new("aasb.tests.gravship.roofs");
     private int frame, phase, reached;
     private int landedTick;
@@ -333,6 +353,15 @@ public class GravshipDecks : Rwtf.Scenario
     private readonly IntVec3 areaCell = new(3, 0, 2);
     private readonly Dictionary<int, string> areaAssignments = new();
     private readonly List<(int bench, int stockLevel, IntVec3 stockLocal, string destinationBill, string controlBill)> billAssignments = new();
+    private readonly List<(ThingDef filter, int[] ship, int[] shore)> shelfGroups = new();
+    private readonly List<(int bench, string bill, int store, int include)> shelfBills = new();
+    private Pawn cargoHauler;
+    private Thing haulStack;
+    private IntVec3 haulDestination;
+    private int hauledId, nearbyStackId;
+    private int haulOrderFrame;
+    private int shoreBench;
+    private string shoreBill;
     private Rot4 landedRotation;
     private float beforeFuel, expectedFuel;
     private int engineId, passengerId, ladderId, upperId, unrelatedId;
@@ -494,10 +523,13 @@ public class GravshipDecks : Rwtf.Scenario
                     deckZone.AddCell(next + zoneCell);
                     zoneIdentities.Add((level + 1, deckZone.label, zoneCell));
                     area[next + areaCell] = true;
-                    var other = AddUpperPassenger(next + new IntVec3(-3, 0, 3), area);
+                    var other = AddUpperPassenger(next + new IntVec3(-3, 0, 3),
+                        CheckCargo && level + 1 == UpperDecks ? null : area);
                     c.Check("fixture passenger on level " + (level + 1), other.Position == next + new IntVec3(-3, 0, 3));
                     if (level + 1 == UpperDecks)
                     {
+                        if (CheckCargo)
+                            cargoHauler = other;
                         passenger.Position = next + seat;
                         identities[passengerId] = (UpperDecks, seat);
                         var topBed = At(ThingDefOf.Bed, next + new IntVec3(-1, 0, 3), owned: false);
@@ -535,6 +567,9 @@ public class GravshipDecks : Rwtf.Scenario
             roofCells.AddRange(floor.Cells.Select(cell => (0, cell - origin)));
             roofCells.Add((1, testRoof));
             roofCells.AddRange(cabin.Cells.Select(cell => (1, cell - upper)));
+
+            if (CheckCargo)
+                SetUpCargo();
         }
         engine.ForceSubstructureDirty();
         if (Orbital)
@@ -553,9 +588,88 @@ public class GravshipDecks : Rwtf.Scenario
         hooks.Patch(AccessTools.Method(typeof(Widgets), "ButtonText", new[] { typeof(Rect), typeof(string),
             typeof(bool), typeof(bool), typeof(bool), typeof(TextAnchor?) }),
             postfix: new HarmonyMethod(typeof(GravshipDecks), nameof(Press)));
+        if (CheckCargo)
+        {
+            cargoScenario = this;
+            hooks.Patch(AccessTools.Method(typeof(GravshipUtility), nameof(GravshipUtility.GenerateGravship)),
+                prefix: new HarmonyMethod(typeof(GravshipDecks), nameof(CheckHaulAtCapture)));
+        }
         roofStage = "warmup";
         if (MeasurePerformance)
             RunPerformance(c);
+
+        void SetUpCargo()
+        {
+            Building_Storage Shelf(int level, int x, int z) =>
+                (Building_Storage)At(ThingDef.Named("ShelfSmall"), DeckOrigin(level) + new IntVec3(x, 0, z));
+
+            StorageGroup Group(ThingDef filter, Building_Storage[] ship, params Building_Storage[] shore)
+            {
+                var group = source.storageGroups.NewGroup("Flight Shelves");
+                group.GetStoreSettings().Priority = StoragePriority.Important;
+                group.GetStoreSettings().filter.SetDisallowAll();
+                group.GetStoreSettings().filter.SetAllow(filter, true);
+                foreach (var shelf in ship.Concat(shore))
+                    shelf.SetStorageGroup(group);
+                shelfGroups.Add((filter, ship.Select(shelf => shelf.thingIDNumber).ToArray(),
+                    shore.Select(shelf => shelf.thingIDNumber).ToArray()));
+                return group;
+            }
+
+            void Bill(Thing bench, StorageGroup store, StorageGroup include, int storeIndex, int includeIndex)
+            {
+                var bill = new Bill_Production(bench.def.AllRecipes.First()) { suspended = true };
+                ((IBillGiver)bench).BillStack.AddBill(bill);
+                bill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, store);
+                bill.SetIncludeGroup(include);
+                shelfBills.Add((bench.thingIDNumber, bill.GetUniqueLoadID(), storeIndex, includeIndex));
+            }
+
+            var haulShelf = Shelf(2, 4, -3);
+            var upperOnly = Group(ThingDefOf.Steel, new[] { haulShelf, Shelf(1, -5, -3) });
+            var mixed = Group(ThingDefOf.WoodLog, new[] { Shelf(0, 5, -3), Shelf(2, -4, -2) });
+            var split = Group(ThingDefOf.Silver, new[] { Shelf(1, 5, -3), Shelf(2, 3, -2) },
+                Shelf(0, 12, 1), Shelf(0, 13, 1));
+            var shoreOnly = source.storageGroups.NewGroup("Shore Shelves");
+            Shelf(0, 12, 3).SetStorageGroup(shoreOnly);
+            Shelf(0, 13, 3).SetStorageGroup(shoreOnly);
+            Bill(Lower("CraftingSpot", -1, -3), upperOnly, mixed, 0, 1);
+            Bill(At(ThingDef.Named("CraftingSpot"), DeckOrigin(1) + new IntVec3(-1, 0, -3)), mixed, split, 1, 2);
+            Bill(At(ThingDef.Named("CraftingSpot"), DeckOrigin(2) + new IntVec3(2, 0, -3)), split, upperOnly, 2, 0);
+            Bill(At(ThingDef.Named("CraftingSpot"), DeckOrigin(2) + new IntVec3(2, 0, -2)), shoreOnly, shoreOnly, -1, -1);
+            var shore = Lower("CraftingSpot", 12, 2);
+            var bill = new Bill_Production(shore.def.AllRecipes.First()) { suspended = true };
+            ((IBillGiver)shore).BillStack.AddBill(bill);
+            bill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, split);
+            bill.SetIncludeGroup(split);
+            shoreBench = shore.thingIDNumber;
+            shoreBill = bill.GetUniqueLoadID();
+
+            haulDestination = haulShelf.Position;
+            haulStack = ThingMaker.MakeThing(ThingDefOf.Steel);
+            haulStack.stackCount = 17;
+            GenSpawn.Spawn(haulStack, cargoHauler.Position, source);
+            hauledId = haulStack.thingIDNumber;
+            var nearby = ThingMaker.MakeThing(ThingDefOf.Steel);
+            nearby.stackCount = 11;
+            GenSpawn.Spawn(nearby, cargoHauler.Position + IntVec3.East, source);
+            nearbyStackId = nearby.thingIDNumber;
+        }
+    }
+
+    private static void CheckHaulAtCapture(Building_GravEngine engine)
+    {
+        var test = cargoScenario;
+        if (test == null || test.engine != engine)
+            return;
+        var pawn = test.cargoHauler;
+        var bands = engine.Map.GetComponent<ABBandMap>();
+        int level = bands.LevelOf(pawn.Position);
+        test.identities[pawn.thingIDNumber] = (level,
+            pawn.Position - bands.Translate(test.origin, bands.BandForLevel(level)));
+        roofContext.Check("capture interrupts active upstairs hauling with the exact stack", level == 2
+            && pawn.CurJobDef == JobDefOf.HaulToCell && pawn.carryTracker.CarriedThing == test.haulStack
+            && !test.haulStack.Spawned && test.haulStack.stackCount == 17);
     }
 
     private void ClearFixtureDebris(Context c)
@@ -660,7 +774,8 @@ public class GravshipDecks : Rwtf.Scenario
         var bands = source.GetComponent<ABBandMap>();
         int level = bands.LevelOf(cell);
         identities.Add(pawn.thingIDNumber, (level, cell - bands.Translate(origin, bands.BandForLevel(level))));
-        Assign(pawn, area);
+        if (area != null)
+            Assign(pawn, area);
         return pawn;
     }
 
@@ -778,6 +893,22 @@ public class GravshipDecks : Rwtf.Scenario
         c.Check(stage + " highest signed payload offset", Traverse.Create(payload).Property("Above").GetValue<int>() == UpperDecks
             && Traverse.Create(payload).Property("Below").GetValue<int>() == 0);
         var held = ship.Pawns.Cast<Thing>().Concat(ship.Things).ToList();
+        if (CheckCargo)
+        {
+            if (!Anchored)
+                c.Check(stage + " source map removed", Current.Game.FindMap(sourceTile) == null);
+            VerifyCargo(c, stage, held);
+            foreach (var (filter, members, _) in shelfGroups)
+                c.Check(stage + " saved shelf members " + filter.defName, ship.areas.storageGroups.Any(group =>
+                    group.members.OfType<Thing>().Select(thing => thing.thingIDNumber).ToHashSet().SetEquals(members)));
+            foreach (var (bench, id, _, _) in shelfBills)
+            {
+                var bill = (Bill_Production)((IBillGiver)held.Single(t => t.thingIDNumber == bench)).BillStack.Bills
+                    .Single(b => b.GetUniqueLoadID() == id);
+                c.Check(stage + " shelf bill references are detached " + id,
+                    bill.GetSlotGroup() == null && bill.GetIncludeSlotGroup() == null);
+            }
+        }
         foreach (var (id, expected) in identities)
         {
             var found = held.Where(thing => thing.thingIDNumber == id).ToList();
@@ -845,11 +976,69 @@ public class GravshipDecks : Rwtf.Scenario
         c.Check(stage + " upper allowed area", map.areaManager.GetLabeled("Deck Watch") is Area_Allowed area && area[At(map, 1, areaCell)]);
         if (CheckAssignments)
             VerifyAssignments(c, stage, map, landed: true);
+        if (CheckCargo)
+            VerifyLandedCargo(c, stage, map);
         if (Anchored)
             c.Check(stage + " unrelated bed stays at source",
                 surviving.Any(thing => thing.thingIDNumber == unrelatedId && thing.Map.Tile == sourceTile));
         else
             c.Check(stage + " unanchored source abandoned", Current.Game.FindMap(sourceTile) == null);
+    }
+
+    private void VerifyCargo(Context c, string stage, List<Thing> things)
+    {
+        var steel = things.Concat(things.OfType<Pawn>().Select(pawn => pawn.carryTracker?.CarriedThing))
+            .Where(thing => thing?.def == ThingDefOf.Steel).ToList();
+        foreach (var (id, count) in new[] { (hauledId, 17), (nearbyStackId, 11) })
+        {
+            var matches = steel.Where(thing => thing.thingIDNumber == id).ToList();
+            c.Check(stage + " steel stack " + count + " retains identity and count",
+                matches.Count == 1 && matches[0].stackCount == count,
+                steel.Select(thing => new { thing.thingIDNumber, thing.stackCount }).ToArray());
+        }
+        c.Check(stage + " exactly 28 steel in two stacks", steel.Count == 2 && steel.Sum(thing => thing.stackCount) == 28);
+    }
+
+    private void VerifyLandedCargo(Context c, string stage, Map map)
+    {
+        VerifyCargo(c, stage, map.listerThings.AllThings);
+        StorageGroup FindGroup(Map where, ThingDef filter, int[] members)
+        {
+            var group = where.storageGroups.StorageGroupsForReading.FirstOrDefault(g =>
+                g.members.OfType<Thing>().Select(t => t.thingIDNumber).ToHashSet().SetEquals(members)
+                && g.members.All(member => member.Map == where && member.Group == g));
+            c.Check(stage + " " + filter.defName + " shelf membership and settings on " + where.Tile, group != null
+                && group.RenamableLabel == "Flight Shelves" && group.GetStoreSettings().Priority == StoragePriority.Important
+                && group.GetStoreSettings().filter.AllowedThingDefs.SequenceEqual(new[] { filter }));
+            return group;
+        }
+
+        var restored = shelfGroups.Select(group => FindGroup(map, group.filter, group.ship)).ToArray();
+        if (Anchored)
+        {
+            var shoreMap = Current.Game.FindMap(sourceTile);
+            foreach (var (filter, _, shore) in shelfGroups.Where(group => group.shore.Length > 0))
+            {
+                var group = FindGroup(shoreMap, filter, shore);
+                var bench = (IBillGiver)shoreMap.listerThings.AllThings.Single(t => t.thingIDNumber == shoreBench);
+                var bill = (Bill_Production)bench.BillStack.Bills.Single(b => b.GetUniqueLoadID() == shoreBill);
+                c.Check(stage + " shore bill keeps the shore half of the group",
+                    group != null && ReferenceEquals(bill.GetSlotGroup(), group)
+                        && ReferenceEquals(bill.GetIncludeSlotGroup(), group));
+            }
+        }
+
+        foreach (var (bench, id, store, include) in shelfBills)
+        {
+            var bill = (Bill_Production)((IBillGiver)map.listerThings.AllThings.Single(t => t.thingIDNumber == bench))
+                .BillStack.Bills.Single(b => b.GetUniqueLoadID() == id);
+            c.Check(stage + " bill store shelf group " + id, store < 0
+                ? bill.GetStoreMode() == BillStoreModeDefOf.DropOnFloor && bill.GetSlotGroup() == null
+                : restored[store] != null && bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile
+                    && ReferenceEquals(bill.GetSlotGroup(), restored[store]));
+            c.Check(stage + " bill include shelf group " + id, include < 0 ? bill.GetIncludeSlotGroup() == null
+                : restored[include] != null && ReferenceEquals(bill.GetIncludeSlotGroup(), restored[include]));
+        }
     }
 
     private void VerifyAssignments(Context c, string stage, Map map, bool landed)
@@ -891,7 +1080,7 @@ public class GravshipDecks : Rwtf.Scenario
 
     private void Finish(Context c)
     {
-        Current.Game.CurrentMap = StopAt == "flight" && !Orbital ? flightCheckpointMap
+        Current.Game.CurrentMap = StopAt == "flight" && (!Orbital || CheckCargo) ? flightCheckpointMap
             : Anchored ? source : Current.Game.FindMap(destination);
         c.AcquireNativeMap();
         Configure(c);
@@ -1068,6 +1257,8 @@ public class GravshipDecks : Rwtf.Scenario
                     ABMod.Settings.allowMoreFloors = true;
                     ABMod.Settings.lowerLevels = 1;
                 }
+                if (CheckCargo && StopAt == "flight")
+                    flightCheckpointMap = Generate(Targets().First(), 0);
             }
             if (StopAt == "direct")
             {
@@ -1249,6 +1440,25 @@ public class GravshipDecks : Rwtf.Scenario
             }
             else
             {
+                if (CheckCargo)
+                {
+                    if (haulOrderFrame == 0)
+                    {
+                        dialog.forcePause = false;
+                        cargoHauler.drafter.Drafted = false;
+                        var haul = HaulAIUtility.HaulToCellStorageJob(cargoHauler, haulStack, haulDestination, fitInStoreCell: false);
+                        haul.haulOpportunisticDuplicates = false;
+                        if (haul.count < haulStack.stackCount || !cargoHauler.jobs.TryTakeOrderedJob(haul))
+                            throw new InvalidOperationException("The upstairs pawn refused the haul order");
+                        haulOrderFrame = frame;
+                    }
+                    if (cargoHauler.CurJobDef != JobDefOf.HaulToCell || cargoHauler.carryTracker.CarriedThing != haulStack)
+                    {
+                        if (frame - haulOrderFrame > 600)
+                            throw new InvalidOperationException("The upstairs pawn never picked up the haul stack");
+                        return false;
+                    }
+                }
                 c.ReleaseForNativeTransition();
                 dialog.buttonAAction();
                 dialog.Close();
@@ -1411,6 +1621,11 @@ public class GravshipDecks : Rwtf.Scenario
             VerifyLanded(c, "placement");
             if (Orbital && !returning)
                 VerifyOrbitalCabin(c, engine.Map, "placement");
+            if (CheckCargo)
+            {
+                Finish(c);
+                return true;
+            }
             Messages.Clear();
             landedTick = Find.TickManager.TicksGame;
             reached = 0;
@@ -1582,7 +1797,7 @@ public class GravshipDecks : Rwtf.Scenario
         if (StopAt is "flight" or "pending")
             InTransit(c, Find.CurrentGravship, StopAt);
         else
-            VerifyLanded(c, "simulation", moved: StopAt != "direct" && !MeasurePerformance);
+            VerifyLanded(c, "simulation", moved: StopAt != "direct" && !MeasurePerformance && !CheckCargo);
     }
 
     public override void AfterReload(Context c)
@@ -1598,7 +1813,7 @@ public class GravshipDecks : Rwtf.Scenario
         }
         else
         {
-            VerifyLanded(c, "reload", moved: StopAt != "direct" && !MeasurePerformance);
+            VerifyLanded(c, "reload", moved: StopAt != "direct" && !MeasurePerformance && !CheckCargo);
             if (Orbital && !returning)
                 VerifyOrbitalCabin(c, Current.Game.FindMap(destination), "reload");
         }
@@ -1838,5 +2053,6 @@ public class GravshipDecks : Rwtf.Scenario
         hooks.UnpatchAll(hooks.Id);
         roofHooks.UnpatchAll(roofHooks.Id);
         roofContext = null;
+        cargoScenario = null;
     }
 }

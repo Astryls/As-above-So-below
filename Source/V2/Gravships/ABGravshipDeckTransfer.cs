@@ -139,6 +139,53 @@ internal static class ABGravshipDeckTransfer
         return payload;
     }
 
+    internal static void CopyStorageGroups(Gravship ship, Map source, ABGravshipDecks payload)
+    {
+        var things = ship.Things.ToHashSet();
+        var shelfByGroup = new Dictionary<StorageGroup, Thing>();
+        foreach (var group in source.storageGroups.StorageGroupsForReading.ToList())
+        {
+            var members = group.members.Where(member => member is Thing thing && things.Contains(thing)).ToList();
+            if (members.Count == 0)
+                continue;
+
+            var moved = new MoveableStorageGroup(group) { members = members };
+            ship.areas.storageGroups.Add(moved);
+            shelfByGroup.Add(group, (Thing)members[0]);
+            foreach (var member in members)
+                member.SetStorageGroup(null);
+        }
+
+        var movingBills = things.OfType<IBillGiver>().SelectMany(giver => giver.BillStack.Bills).ToHashSet();
+        foreach (var bill in movingBills)
+        {
+            var production = bill as Bill_Production;
+            var store = bill.GetSlotGroup() as StorageGroup;
+            var include = production?.GetIncludeSlotGroup() as StorageGroup;
+            if (store == null && include == null)
+                continue;
+
+            var storeShelf = store == null ? null : shelfByGroup.GetValueOrDefault(store);
+            var includeShelf = include == null ? null : shelfByGroup.GetValueOrDefault(include);
+            if (storeShelf != null || includeShelf != null)
+                payload.ShelfBills.Add(new ABGravshipShelfBill { Bill = bill, StoreShelf = storeShelf, IncludeShelf = includeShelf });
+            if (store != null)
+                bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);
+            if (include != null)
+                production.SetIncludeGroup(null);
+        }
+
+        foreach (var bill in BillUtility.MapBills(source))
+            if (!movingBills.Contains(bill))
+            {
+                if (bill.GetSlotGroup() is StorageGroup store && !source.storageGroups.HasStorageGroup(store))
+                    bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);
+                if (bill is Bill_Production production && production.GetIncludeSlotGroup() is StorageGroup include
+                    && !source.storageGroups.HasStorageGroup(include))
+                    production.SetIncludeGroup(null);
+            }
+    }
+
     internal static void RemoveCapturedRoofs(ABGravshipDeckLayout layout)
     {
         // Remove all captured roofs before taking their holders out of the map.
@@ -370,6 +417,17 @@ internal static class ABGravshipDeckTransfer
             if (saved.Bill?.Map == map && !saved.Bill.DeletedOrDereferenced
                 && map.zoneManager.ZoneAt(At(root, saved.Local, rotation)) is Zone_Stockpile surfaceStockpile)
                 saved.Bill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, surfaceStockpile.GetSlotGroup());
+
+        foreach (var saved in payload.ShelfBills ?? Enumerable.Empty<ABGravshipShelfBill>())
+        {
+            if (saved.Bill?.Map != map || saved.Bill.DeletedOrDereferenced)
+                continue;
+            if (saved.StoreShelf is IStorageGroupMember { Group: { } store } && store.Map == map)
+                saved.Bill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, store);
+            if (saved.Bill is Bill_Production production
+                && saved.IncludeShelf is IStorageGroupMember { Group: { } include } && include.Map == map)
+                production.SetIncludeGroup(include);
+        }
 
         foreach (var link in payload.Links)
         {
