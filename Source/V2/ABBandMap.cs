@@ -45,58 +45,17 @@ namespace AsAboveSoBelow
         /// world tile.</summary>
         internal ThingDef defaultTopRock;
 
-        /// <summary>
-        /// THE COLONY'S OWN CLIMATE, copied from the settings at generation and scribed.
-        ///
-        /// Same reasoning as bandCount/bandHeight sitting here rather than being read live:
-        /// a generated world does not change shape because a slider moved. Reading the live
-        /// settings for temperature would silently re-climate every existing save - a player
-        /// tuning the alpine numbers for a NEW colony would melt the snow line and kill the
-        /// crops in the one they have been running for three years. Null on a map generated
-        /// before this existed, which the resolver in ABBandEnv treats as "fall back to
-        /// settings, then defaults".
-        /// </summary>
-        public List<float> climateSky;
-
-        public List<float> climateDeep;
-
         public List<float> climateWind;
 
-        /// <summary>Freeze the current settings onto this map. Called once, beside Setup.
-        ///
-        /// ⚠ ALL-ZERO TEMPERATURE TABLES ARE NOT SNAPSHOTTED. Altitude temperature now
-        /// ships OFF (all offsets 0), and a zero snapshot would WIN over live settings
-        /// forever - a player who generates a colony at the defaults and later enables
-        /// offsets would see nothing happen and no reason why. Leaving the snapshot null
-        /// makes such a colony follow live settings (so enabling works), while a colony
-        /// generated WITH a climate keeps the no-retro-climate protection the snapshot
-        /// exists for. Wind always snapshots; its defaults are nonzero and unchanged.</summary>
-        public void SnapshotClimate(ABSettings s)
+        /// <summary>Store the colony's wind factors at map generation.</summary>
+        public void SnapshotWind(ABSettings settings)
         {
-            if (s == null)
+            if (settings == null)
             {
                 return;
             }
-            s.EnsureClimateLists();
-            climateSky = AnyNonZero(s.skyTempOffsets) ? new List<float>(s.skyTempOffsets) : null;
-            climateDeep = AnyNonZero(s.deepTempOffsets) ? new List<float>(s.deepTempOffsets) : null;
-            climateWind = new List<float>(s.skyWindFactors);
-        }
-
-        private static bool AnyNonZero(List<float> list)
-        {
-            if (list == null)
-            {
-                return false;
-            }
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (list[i] != 0f)
-                {
-                    return true;
-                }
-            }
-            return false;
+            settings.EnsureWindFactors();
+            climateWind = new List<float>(settings.skyWindFactors);
         }
 
         // ---- see-below resolve cache (session-only, never scribed) ----------------
@@ -329,11 +288,6 @@ namespace AsAboveSoBelow
         public override void FinalizeInit()
         {
             base.FinalizeInit();
-            // A banded map just became live (fresh generation or load) - give the patch
-            // lifecycle a chance to apply the band temperature postfix before gameplay
-            // reads temperatures. Self-defers to the main thread when this runs on the
-            // loader thread.
-            ABPatchLifecycle.Recheck("map-finalize");
             // Subscribe the below-view fog gate to vanilla's fog events. Verdicts stay
             // lazy, so anything that happened before this line is simply scanned fresh
             // on first use.
@@ -585,8 +539,6 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref bandCount, "AB2_bandCount", 1);
             Scribe_Values.Look(ref bandHeight, "AB2_bandHeight", 0);
             Scribe_Values.Look(ref surfaceBand, "AB2_surfaceBand", 0);
-            Scribe_Collections.Look(ref climateSky, "AB2_climateSky", LookMode.Value);
-            Scribe_Collections.Look(ref climateDeep, "AB2_climateDeep", LookMode.Value);
             Scribe_Collections.Look(ref climateWind, "AB2_climateWind", LookMode.Value);
             Scribe_Defs.Look(ref basementBiome, "AB2_basementBiome");
             Scribe_Collections.Look(ref openedBands, "AB2_openedBands", LookMode.Value);

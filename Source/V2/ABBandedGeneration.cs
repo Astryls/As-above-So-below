@@ -275,8 +275,7 @@ namespace AsAboveSoBelow
                     {
                         Log.Warning("[As above, So below] V2: in-window carve did not run; carving post-init (slow path).");
                         component.Setup(pending.bandCount, pending.bandHeight, pending.surfaceBand);
-                        component.SnapshotClimate(ABMod.Settings);
-                        ABPatchLifecycle.Recheck("post-init-carve");
+                        component.SnapshotWind(ABMod.Settings);
                         Stopwatch stopwatch = Stopwatch.StartNew();
                         ABStructureFit.RescueStraddlingStructures(__result, component);
                         RescueStrandedColonists(__result, component);
@@ -393,8 +392,7 @@ namespace AsAboveSoBelow
                     {
                         ABGenProfile.Disarm();
                         component.Setup(pending.bandCount, pending.bandHeight, pending.surfaceBand);
-                        component.SnapshotClimate(ABMod.Settings);
-                        ABPatchLifecycle.Recheck("in-window-carve");
+                        component.SnapshotWind(ABMod.Settings);
                         Stopwatch stopwatch = Stopwatch.StartNew();
                         Stopwatch stopwatch2 = Stopwatch.StartNew();
                         ABStructureFit.RescueStraddlingStructures(map, component);
@@ -805,13 +803,6 @@ namespace AsAboveSoBelow
             GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch, "CarveGutters");
             tail.Restart();
 
-            // AFTER the gutters are carved, deliberately: seeding walks the band rects and
-            // the gutter rows are only turned into (non-snow-holding) open air above.
-            ABBandWeather.SeedAltitudeSnow(map, bands);
-            ABGenProfile.Phase("SeedAltitudeSnow", tail.Elapsed.TotalMilliseconds);
-            GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch, "SeedAltitudeSnow");
-            tail.Restart();
-
             // §99 BAND DRESSING. Placed here for two reasons that are both about what has
             // ALREADY happened rather than about convenience:
             //   - the gutters exist, so no scatterer can straddle a seam;
@@ -848,21 +839,6 @@ namespace AsAboveSoBelow
             }
             ABGenProfile.Phase("Refog", tail.Elapsed.TotalMilliseconds);
         }
-
-        // The generation-time SNOW SEEDING that used to live here is deliberately gone.
-        //
-        // It blanketed level +2 and above in snow the moment the map was made, whenever the
-        // level's effective temperature was below -2 C. As a design that reads badly: the
-        // player buys three upper levels and the top one arrives pre-frozen, which makes the
-        // highest and most expensive level look like a different biome rather than a higher
-        // part of the same mountain.
-        //
-        // The real snow line is NOT lost with it, and that is why removing this is safe:
-        // vanilla melts and accumulates snow using each CELL's own temperature, and
-        // ABBandEnv's per-level temperature offset already makes high levels cold. So high
-        // ground still collects snow from actual snowfall and holds it after the surface has
-        // thawed, and the line still moves with the seasons - it is just earned rather than
-        // painted on at t=0.
 
         private static void FillRock(Map map, CellRect rect, List<ThingDef> rocks,
             List<Perlin> noises, TerrainDef fallbackGravel, int depth)
