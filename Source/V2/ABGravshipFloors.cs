@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimWorld;
@@ -15,182 +14,42 @@ namespace AsAboveSoBelow;
 [HarmonyPatch(typeof(SettlementProximityGoodwillUtility), nameof(SettlementProximityGoodwillUtility.CheckConfirmSettle))]
 internal sealed class ABGravshipFloors
 {
-    private readonly Building_GravEngine engine;
     private readonly LaunchInfo trip;
-    private readonly int minimumAbove;
-    private readonly int minimumBelow;
     private readonly PlanetTile tile;
     private readonly int parentId;
     private readonly Action launch;
     private readonly Action back;
 
-    private ABGravshipFloors(Building_GravEngine engine, PlanetTile tile, MapParent parent, Action launch, Action back,
-        int minimumAbove, int minimumBelow)
+    private ABGravshipFloors(LaunchInfo trip, PlanetTile tile, MapParent parent, Action launch, Action back)
     {
-        this.engine = engine;
-        trip = engine.launchInfo;
+        this.trip = trip;
         this.tile = tile;
         parentId = parent?.ID ?? -1;
         this.launch = launch;
         this.back = back;
-        this.minimumAbove = minimumAbove;
-        this.minimumBelow = minimumBelow;
     }
 
-    private static bool Prefix(PlanetTile tile, ref Action settleAction, Action cancelAction, Building_GravEngine gravEngine)
+    private static void Prefix(PlanetTile tile, ref Action settleAction, Action cancelAction, Building_GravEngine gravEngine)
     {
-        if (!ABV2.Enabled || ABMod.Settings == null || gravEngine?.launchInfo == null || cancelAction == null || !tile.Valid)
-            return true;
-
-        if (DestinationProblem(gravEngine, tile, out var layout) is { } reason)
-        {
-            Reject(reason, cancelAction);
-            return false;
-        }
+        if (!ABV2.Enabled || ABMod.Settings == null || gravEngine?.launchInfo == null || cancelAction == null
+            || !tile.Valid || Current.Game.FindMap(tile) != null)
+            return;
 
         MapParent parent = Find.WorldObjects.MapParentAt(tile);
-        Action launch = settleAction;
-        if (Current.Game.FindMap(tile) != null || parent?.HasMap == true)
+        if (parent?.HasMap == true)
+            return;
+        if (tile.Layer.IsRootSurface)
         {
-            if (layout != null)
-                settleAction = new ExistingDestination(gravEngine, tile, launch, cancelAction).Prompt;
-            else
-                settleAction = () =>
-                {
-                    if (DestinationProblem(gravEngine, tile, out var current) is { } problem)
-                        Reject(problem, cancelAction);
-                    else if (current != null)
-                        Reject("AB_GravshipDecksDestinationChanged".Translate(), cancelAction);
-                    else
-                        launch();
-                };
-            return true;
+            if (parent != null || tile.LayerDef.DefaultWorldObject != tile.LayerDef.SettlementWorldObjectDef)
+                return;
         }
+        else if (tile.LayerDef != PlanetLayerDefOf.Orbit || !SupportsOrbit(parent))
+            return;
 
-        if (!NewDestination(tile, parent))
-            return true;
-
-        settleAction = new ABGravshipFloors(gravEngine, tile, parent, launch, cancelAction,
-            Above(layout), Below(layout)).Prompt;
-        return true;
+        settleAction = new ABGravshipFloors(gravEngine.launchInfo, tile, parent, settleAction, cancelAction).Prompt;
     }
 
-    private sealed class ExistingDestination(Building_GravEngine engine, PlanetTile tile, Action launch, Action back)
-    {
-        private readonly LaunchInfo trip = engine.launchInfo;
-
-        private string Check(out Map map, out ABGravshipDeckLayout layout)
-        {
-            map = Current.Game.FindMap(tile) ?? Find.WorldObjects.MapParentAt(tile)?.Map;
-            if (map == null || engine.launchInfo != trip)
-            {
-                layout = null;
-                return "AB_GravshipDecksDestinationChanged".Translate();
-            }
-            return DestinationProblem(engine, tile, out layout)
-                ?? (layout == null ? "AB_GravshipDecksDestinationChanged".Translate() : FuelProblem(engine, tile));
-        }
-
-        internal void Prompt()
-        {
-            if (Check(out Map map, out var layout) is { } reason)
-                Reject(reason, back);
-            else
-                Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation(
-                    "ConfirmLand".Translate() + "\n\n" + CapacityText(map, layout), Confirm, back));
-        }
-
-        internal Dialog_MessageBox Extend(Dialog_MessageBox warning)
-        {
-            var map = Current.Game.FindMap(tile) ?? Find.WorldObjects.MapParentAt(tile)?.Map;
-            if (map != null && ABGravshipDeckLayout.Inspect(engine, out var layout) == null && layout != null)
-                warning.text += "\n\n" + CapacityText(map, layout);
-            warning.buttonAAction = warning.acceptAction = Confirm;
-            return warning;
-        }
-
-        private static TaggedString CapacityText(Map map, ABGravshipDeckLayout layout)
-        {
-            var (above, below) = ABGravshipDeckTransfer.AvailableFloors(map);
-            return "AB_GravshipDecksCapacity".Translate(Above(layout), Below(layout), above, below);
-        }
-
-        private void Confirm()
-        {
-            if (Check(out _, out _) is { } reason)
-                Reject(reason, back);
-            else
-                launch();
-        }
-    }
-
-    private static bool NewGround(PlanetTile tile, MapParent parent) =>
-        tile.Layer.IsRootSurface && parent == null && tile.LayerDef.DefaultWorldObject == tile.LayerDef.SettlementWorldObjectDef;
-
-    private static bool NewDestination(PlanetTile tile, MapParent parent) =>
-        NewGround(tile, parent) || tile.LayerDef == PlanetLayerDefOf.Orbit && SupportsNewOrbit(parent);
-
-    internal static bool SupportsDecks(Map map) => map.Tile.Layer.IsRootSurface
-        || map.Tile.LayerDef == PlanetLayerDefOf.Orbit && ABOrbitRules.OrbitalLanding(map)
-            && (SupportsNewOrbit(map.Parent) || map.Parent.def == PlanetLayerDefOf.Orbit.DefaultWorldObject
-                || map.Parent.def == PlanetLayerDefOf.Orbit.SettlementWorldObjectDef && map.Parent.Faction == Faction.OfPlayer
-                || map.generatorDef == MapGeneratorDefOf.OrbitalRelay);
-
-    private static int Above(ABGravshipDeckLayout layout) => layout?.Decks.Keys.Max() ?? 0;
-    private static int Below(ABGravshipDeckLayout layout) => Math.Max(0, -(layout?.Decks.Keys.Min() ?? 0));
-
-    private static string DestinationProblem(Building_GravEngine engine, PlanetTile tile, out ABGravshipDeckLayout layout)
-    {
-        layout = null;
-        if (!engine.Spawned)
-            return "AB_GravshipDecksDestinationChanged".Translate();
-        var reason = ABGravshipDeckLayout.Inspect(engine, out layout);
-        if (reason != null || layout == null)
-            return reason;
-        if (ABOrbitRules.IsSpaceTile(tile) && layout.OrbitalFootingProblem() is { } footing)
-            return footing;
-        var parent = Find.WorldObjects.MapParentAt(tile);
-        var map = Current.Game.FindMap(tile) ?? parent?.Map;
-        if (map != null)
-            return SupportsDecks(map) ? ABGravshipDeckTransfer.CheckCapacity(Above(layout), Below(layout), map)
-                : "AB_GravshipDecksDestinationUnsupported".Translate();
-        if (!NewDestination(tile, parent))
-            return "AB_GravshipDecksDestinationUnsupported".Translate();
-
-        return NewMapCapacityProblem(Above(layout), Below(layout));
-    }
-
-    private static string NewMapCapacityProblem(int above, int below)
-    {
-        int required = above + below + 1;
-        int limit = ABFloorPlan.Limit(ABMod.Settings?.allowMoreFloors == true);
-        if (required <= limit)
-            return null;
-        return required <= ABFloorPlan.TechnicalLimit
-            ? "AB_GravshipDecksOptIn".Translate(above, required, limit)
-            : "AB_GravshipDecksNewCapacity".Translate(above, required, limit);
-    }
-
-    private static string FuelProblem(Building_GravEngine engine, PlanetTile tile)
-    {
-        if (DebugSettings.ignoreGravshipRange)
-            return null;
-        if (!GravshipUtility.TryGetPathFuelCost(engine.Map.Tile, tile, out var cost, out var distance,
-            fuelFactor: engine.FuelUseageFactor))
-            return "CannotLaunchDestination".Translate();
-        if (cost > engine.TotalFuel)
-            return "CannotLaunchNotEnoughFuel".Translate();
-        return distance > Mathf.FloorToInt(engine.MaxLaunchDistance / tile.LayerDef.rangeDistanceFactor)
-            ? "TransportPodDestinationBeyondMaximumRange".Translate() : null;
-    }
-
-    private static void Reject(string reason, Action back)
-    {
-        Messages.Message(reason, MessageTypeDefOf.RejectInput, historical: false);
-        back();
-    }
-
-    private static bool SupportsNewOrbit(MapParent parent)
+    private static bool SupportsOrbit(MapParent parent)
     {
         // OrbitalItemStash also uses BasicAsteroidMapParent.
         return parent == null && PlanetLayerDefOf.Orbit.DefaultWorldObject.defName == "Space"
@@ -214,12 +73,8 @@ internal sealed class ABGravshipFloors
             .InstructionEnumeration();
     }
 
-    private static Dialog_MessageBox WithFloors(Dialog_MessageBox warning) => warning.buttonAAction?.Target switch
-    {
-        ABGravshipFloors request => new DestinationDialog(request, warning),
-        ExistingDestination existing => existing.Extend(warning),
-        _ => warning
-    };
+    private static Dialog_MessageBox WithFloors(Dialog_MessageBox warning) =>
+        warning.buttonAAction?.Target is ABGravshipFloors request ? new DestinationDialog(request, warning) : warning;
 
     private sealed class DestinationDialog : Dialog_MessageBox
     {
@@ -227,31 +82,19 @@ internal sealed class ABGravshipFloors
         private int above;
         private int below;
         private readonly bool hasWarning;
-        private readonly ABGravshipFloors request;
 
         public DestinationDialog(ABGravshipFloors request, Dialog_MessageBox warning)
             : base(warning?.text ?? "", "Confirm".Translate(), null, "GoBack".Translate(), request.back,
                 cancelAction: request.back)
         {
-            this.request = request;
             hasWarning = warning != null;
             var settings = ABMod.Settings;
             allowMore = settings.allowMoreFloors;
-            (above, below) = Normalize(settings.upperLevels, settings.lowerLevels);
+            (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
             buttonAAction = acceptAction = () => request.Confirm(above, below);
         }
 
-        private bool NeedsDecks => request.minimumAbove > 0 || request.minimumBelow > 0;
-
-        private (int, int) Normalize(int upper, int lower)
-        {
-            int limit = ABFloorPlan.Limit(allowMore) - 1;
-            upper = Math.Clamp(upper, request.minimumAbove, limit - request.minimumBelow);
-            return (upper, Math.Clamp(lower, request.minimumBelow, limit - upper));
-        }
-
-        private float ControlsHeight => ABFloorChooser.ControlsHeight(ABFloorChooser.FloorWidth, allowMore,
-            configureLimit: false, showPerformanceWarning: NeedsDecks) + 52f;
+        private float ControlsHeight => ABFloorChooser.ControlsHeight(ABFloorChooser.FloorWidth, allowMore, false) + 52f;
 
         public override Vector2 InitialSize => new(
             hasWarning ? base.InitialSize.x : ABFloorChooser.FloorWidth + 2 * StandardMargin,
@@ -262,12 +105,8 @@ internal sealed class ABGravshipFloors
             float width = ABFloorChooser.FloorWidth;
             float height = ControlsHeight;
             Widgets.BeginGroup(new Rect((inRect.width - width) / 2, 0, width, height));
-            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, configureLimit: false,
-                minimumAbove: request.minimumAbove, minimumBelow: request.minimumBelow, showPerformanceWarning: NeedsDecks);
-            var bottom = new Rect(0, height - 48, width, 42);
-            if (NeedsDecks)
-                Widgets.Label(bottom, "AB_GravshipDecksMinimum".Translate(request.minimumAbove, request.minimumBelow));
-            else if (Widgets.ButtonText(bottom, "AB_SurfaceOnly".Translate()))
+            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, configureLimit: false);
+            if (Widgets.ButtonText(new Rect(0, height - 48, width, 42), "AB_SurfaceOnly".Translate()))
                 above = below = 0;
             Widgets.EndGroup();
 
@@ -281,25 +120,6 @@ internal sealed class ABGravshipFloors
 
     private void Confirm(int above, int below)
     {
-        string problem = DestinationProblem(engine, tile, out var layout);
-        if (problem == null && layout == null && (minimumAbove > 0 || minimumBelow > 0))
-            problem = "AB_GravshipDecksDestinationChanged".Translate();
-        if (problem == null && layout != null)
-        {
-            var counts = ABFloorPlan.Normalize(above, below, ABMod.Settings.allowMoreFloors);
-            var parent = Find.WorldObjects.MapParentAt(tile);
-            if (engine.launchInfo != trip || Current.Game.FindMap(tile) != null || parent?.HasMap == true
-                || (parent?.ID ?? -1) != parentId
-                || above < Above(layout) || below < Below(layout) || counts != (above, below))
-                problem = "AB_GravshipDecksDestinationChanged".Translate();
-            else
-                problem = FuelProblem(engine, tile);
-        }
-        if (problem != null)
-        {
-            Reject(problem, back);
-            return;
-        }
         Choices.Remove(trip);
         Choices.Add(trip, new Choice
         {
@@ -351,38 +171,6 @@ internal sealed class ABGravshipFloors
 
     [ThreadStatic] private static Choice arriving;
 
-    [HarmonyPatch(typeof(WorldComponent_GravshipController), "AbortLanding")]
-    private static class AbortLanding
-    {
-        private static bool Prefix()
-        {
-            if (Find.CurrentGravship is not { } ship || ABGravshipDeckTransfer.Payload(ship) is not { } deck
-                || NewMapCapacityProblem(deck.Above, deck.Below) is not { } reason)
-                return true;
-
-            Messages.Message(reason, MessageTypeDefOf.RejectInput, historical: false);
-            return false;
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-        {
-            var query = AccessTools.Method(typeof(FastTileFinder), nameof(FastTileFinder.Query));
-            return new CodeMatcher(instructions)
-                .MatchStartForward(new CodeMatch(i => i.Calls(query)))
-                .ThrowIfInvalid("Missing abort landing tile query")
-                .Advance(1)
-                .Insert(CodeInstruction.Call(typeof(AbortLanding), nameof(SafeAbortTiles)))
-                .InstructionEnumeration();
-        }
-
-        private static IEnumerable<PlanetTile> SafeAbortTiles(IEnumerable<PlanetTile> tiles)
-        {
-            if (Find.CurrentGravship is not { } ship || ABGravshipDeckTransfer.Payload(ship) == null)
-                return tiles;
-            return tiles.Where(tile => !Find.WorldObjects.AnyWorldObjectAt(tile) && NewDestination(tile, null));
-        }
-    }
-
     [HarmonyPatch]
     private static class Arrival
     {
@@ -403,12 +191,6 @@ internal sealed class ABGravshipFloors
                 if (choice.tile == gravship.destinationTile && Current.Game.FindMap(choice.tile) == null)
                     arriving = choice;
             }
-
-            // An aborted landing on an unvisited tile still needs room for the payload.
-            if (arriving == null && ABGravshipDeckTransfer.Payload(gravship) is { } deck
-                && gravship.destinationTile.Valid && NewDestination(gravship.destinationTile,
-                    Find.WorldObjects.MapParentAt(gravship.destinationTile)))
-                arriving = new Choice { tile = gravship.destinationTile, above = deck.Above, below = deck.Below };
         }
 
         private static void Finalizer(Choice __state) => arriving = __state;
@@ -426,7 +208,7 @@ internal sealed class ABGravshipFloors
                 if (parent.def != PlanetLayerDefOf.Orbit.DefaultWorldObject)
                     return null;
             }
-            else if (parent.ID != choice.parentId || !SupportsNewOrbit(parent))
+            else if (parent.ID != choice.parentId || !SupportsOrbit(parent))
                 return null;
         }
         return new ABBandPlan(size.x, size.z, choice.above + choice.below + 1, choice.below);

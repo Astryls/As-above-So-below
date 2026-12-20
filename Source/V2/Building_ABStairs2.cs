@@ -173,7 +173,7 @@ namespace AsAboveSoBelow
                 }
                 return;
             }
-            if (counterpartInSpawn == this || ABGravshipDeckTransfer.ArrivingEnd(this))
+            if (counterpartInSpawn == this)
             {
                 return;
             }
@@ -450,7 +450,7 @@ namespace AsAboveSoBelow
                 landings.ReleaseLanding(c);
             // A link is one structure: destroying any end takes its counterparts with it (every
             // member of a shaft). The latch stops each cascading DeSpawn from re-entering.
-            if (collapsingShaft || ABGravshipDeckTransfer.DepartingEnd(this))
+            if (collapsingShaft)
             {
                 return;
             }

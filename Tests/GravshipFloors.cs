@@ -27,6 +27,12 @@ public sealed class GravshipSurface : GravshipFloors
     protected override bool SurfaceOnly => true;
 }
 
+public sealed class GravshipStairs : GravshipFloors
+{
+    public override string Id => "floors.gravship.stairs";
+    protected override bool ShipStairs => true;
+}
+
 public class GravshipFloors : Rwtf.Scenario
 {
     public override string Id => "floors.gravship";
@@ -40,11 +46,13 @@ public class GravshipFloors : Rwtf.Scenario
     private bool landing;
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override string ProgressionMode => "native-frames-v1";
-    public override FixtureProvider Fixture => new HomeFixture();
+    public override FixtureProvider Fixture => new HomeFixture(ShipStairs);
+    protected virtual bool ShipStairs => false;
+    private int stairId, oldEndId, newEndId;
 
     private string target;
     private bool Layers => !SaveInFlight && !SurfaceOnly && target is ("asteroid" or "basic");
-    private int InitialAbove => construction ? 2 : Layers ? 3 : 1;
+    private int InitialAbove => ShipStairs || construction ? 2 : Layers ? 3 : 1;
     private int InitialBelow => !construction && Layers && target == "asteroid" ? 2 : 1;
     private readonly Dictionary<int, int> counts = new();
     private readonly HashSet<IntVec3> mined = new();
@@ -81,7 +89,7 @@ public class GravshipFloors : Rwtf.Scenario
         RandomMentalStates = false, SuppressWildlife = true
     });
 
-    private sealed class HomeFixture : FixtureProvider
+    private sealed class HomeFixture(bool stairs) : FixtureProvider
     {
         public override FixtureContract Contract => new()
         {
@@ -95,7 +103,20 @@ public class GravshipFloors : Rwtf.Scenario
         public override void Setup(Context c)
         {
             ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 0;
-            new MapRecipe { Seed = 43210, Size = 100, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
+            if (stairs)
+            {
+                ABMod.Settings.upperLevels = 1;
+                PlanetTile tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
+                    .First(t => t.Tile.PrimaryBiome == BiomeDefOf.Desert && t.Tile.hilliness == Hilliness.Flat
+                        && !Find.WorldObjects.AnyMapParentAt(t));
+                var parent = SettleUtility.AddNewHome(tile, Faction.OfPlayer);
+                Current.Game.CurrentMap = GetOrGenerateMapUtility.GetOrGenerateMap(tile, new IntVec3(100, 1, 100), parent.def);
+                c.Rebind(false);
+                foreach (var placeholder in Find.Maps.Where(map => map != c.Map).ToList())
+                    Current.Game.DeinitAndRemoveMap(placeholder, false);
+            }
+            else
+                new MapRecipe { Seed = 43210, Size = 100, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
             Configure(c);
             foreach (var pawn in c.Map.mapPawns.AllPawnsSpawned.ToList())
             {
@@ -109,10 +130,13 @@ public class GravshipFloors : Rwtf.Scenario
 
         public override void Validate(Context c, string stage)
         {
-            bool pass = c.Map.Size.x == 100 && c.Map.Size.z == 100 && c.Map.Biome.defName == "Desert"
-                && !c.Map.GetComponent<ABBandMap>().Banded && c.Map.mapPawns.AllPawnsSpawned.Count == 0
+            var bands = c.Map.GetComponent<ABBandMap>();
+            bool pass = c.Map.Size.x == 100 && c.Map.Biome.defName == "Desert"
+                && (stairs ? bands.bandCount == 2 && bands.surfaceBand == 0 && bands.bandHeight == 100
+                    : !bands.Banded && c.Map.Size.z == 100)
+                && c.Map.mapPawns.AllPawnsSpawned.Count == 0
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
-            c.Check("original surface colony unchanged " + stage, pass);
+            c.Check("original colony unchanged " + stage, pass);
             c.Event("fixture-validation", new { stage, supported = true, passed = pass, invariants = Contract.Invariants });
         }
     }
@@ -141,7 +165,7 @@ public class GravshipFloors : Rwtf.Scenario
         ABMod.Settings.lowerLevels = InitialBelow;
         ABMod.Settings.allowMoreFloors = false;
 
-        IntVec3 center = home.Center;
+        IntVec3 center = ShipStairs ? home.GetComponent<ABBandMap>().RectOfBand(0).CenterCell : home.Center;
         foreach (var cell in CellRect.CenteredOn(center, 15).Cells)
         {
             foreach (var thing in cell.GetThingList(home).ToList())
@@ -309,10 +333,21 @@ public class GravshipFloors : Rwtf.Scenario
                 foreach (string def in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
                     pilot.apparel.Wear((Apparel)ThingMaker.MakeThing(c.Def<ThingDef>(def)));
             }
-            GenSpawn.Spawn(pilot, home.Center + IntVec3.South * 3, home);
+            GenSpawn.Spawn(pilot, engine.Position + IntVec3.South * 3, home);
             pilot.drafter.Drafted = true;
             pilotId = pilot.thingIDNumber;
             engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
+            if (ShipStairs)
+            {
+                var stair = (Building_ABStairs2)ThingMaker.MakeThing(c.Def<ThingDef>("AB2_StairsUp"), ThingDefOf.Steel);
+                stair.SetFaction(Faction.OfPlayer);
+                GenSpawn.Spawn(stair, engine.Position + new IntVec3(5, 0, 4), home, Rot4.North);
+                var other = stair.Counterparts.Single();
+                stairId = stair.thingIDNumber;
+                oldEndId = other.thingIDNumber;
+                c.Check("only surface stair is aboard", engine.OnValidSubstructure(stair)
+                    && !engine.OnValidSubstructure(other) && other.Counterparts.Single() == stair);
+            }
             Exclusions(c);
             CheckFailure(c);
             PrepareTarget(c);
@@ -376,6 +411,12 @@ public class GravshipFloors : Rwtf.Scenario
             var bands = map.GetComponent<ABBandMap>();
             c.Check("native marker", marker.gravship.Engine == engine && (!bands.Banded ||
                 marker.GravshipCells.All(cell => bands.RectOfBand(bands.surfaceBand).Contains(marker.Position + cell))));
+            if (ShipStairs)
+            {
+                var stair = marker.gravship.Things.OfType<Building_ABStairs2>().Single();
+                c.Check("departure detached the old link", stair.thingIDNumber == stairId && !stair.Spawned
+                    && stair.Counterparts.Count == 0 && !home.listerThings.AllThings.Any(t => t.thingIDNumber == oldEndId));
+            }
             if (Layers)
             {
                 CheckInset(c, map, bands.RectOfBand(bands.surfaceBand));
@@ -1270,6 +1311,19 @@ public class GravshipFloors : Rwtf.Scenario
         var landed = map.listerThings.AllThings.OfType<Building_GravEngine>().Single();
         c.Check(stage + " choice consumed", Choice(landed.launchInfo) == null);
         var bands = map.GetComponent<ABBandMap>();
+        if (ShipStairs)
+        {
+            var stair = map.listerThings.AllThings.OfType<Building_ABStairs2>().Single(t => t.thingIDNumber == stairId);
+            var other = stair.Counterparts.Single();
+            if (stage == "landed")
+                newEndId = other.thingIDNumber;
+            c.Check(stage + " stair reconnected on destination", stair.Position == landed.Position + new IntVec3(5, 0, 4)
+                && bands.LevelOf(stair.Position) == 0 && other.Map == map && bands.LevelOf(other.Position) == 1
+                && other.Counterparts.Single() == stair && other.thingIDNumber == newEndId && newEndId != oldEndId,
+                new { stairId, oldEndId, newEndId });
+            c.Check(stage + " no stale stair at home", !c.Map.listerThings.AllThings.Any(t =>
+                t.thingIDNumber == stairId || t.thingIDNumber == oldEndId));
+        }
         c.Check(stage + " selected layout, original settings",
             (SurfaceOnly ? !bands.Banded : bands.bandCount == InitialAbove + InitialBelow && bands.surfaceBand == InitialBelow)
             && ABMod.Settings.upperLevels == InitialAbove && ABMod.Settings.lowerLevels == InitialBelow);
