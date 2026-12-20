@@ -51,8 +51,9 @@ internal sealed class ABGravshipFloors
         return true;
     }
 
-    private static bool Prefix(PlanetTile tile, ref Action settleAction, Action cancelAction, Building_GravEngine gravEngine)
+    private static bool Prefix(PlanetTile tile, ref Action settleAction, ref Action cancelAction, Building_GravEngine gravEngine)
     {
+        if (!ABGravshipDeparture.Guard(gravEngine, ref settleAction, ref cancelAction)) return false;
         if (!ABV2.Enabled || ABMod.Settings == null || gravEngine?.launchInfo == null || cancelAction == null
             || !tile.Valid)
             return true;
@@ -229,6 +230,8 @@ internal sealed class ABGravshipFloors
 
     // Odyssey creates a fresh LaunchInfo per launch and deep-saves it with the engine.
     private static readonly ConditionalWeakTable<LaunchInfo, Choice> Choices = new();
+
+    internal static void Cancel(LaunchInfo trip) => Choices.Remove(trip);
 
     private sealed class Choice : IExposable
     {
