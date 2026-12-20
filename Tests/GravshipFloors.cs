@@ -86,6 +86,7 @@ public class GravshipFloors : Rwtf.Scenario
 
     public override void Teardown(Context c)
     {
+        passengers = null;
         press = null;
         hover = null;
         buttons.UnpatchAll(buttons.Id);
@@ -155,7 +156,7 @@ public class GravshipFloors : Rwtf.Scenario
                 pass = c.Map.Size.x == expectedWidth && bands.Banded == scenario.LandDecks
                     && !Find.Maps.Contains(scenario.home)
                     && c.Map.mapPawns.FreeColonistsSpawned.Select(p => p.thingIDNumber).ToHashSet().SetEquals(
-                        scenario.LandDecks ? scenario.crew : new[] { scenario.pilotId })
+                        passengers?.Colonists ?? (scenario.LandDecks ? scenario.crew : new[] { scenario.pilotId }))
                     && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             }
             c.Check("colony " + stage, pass);
@@ -482,6 +483,7 @@ public class GravshipFloors : Rwtf.Scenario
 
     public override bool AdvanceNative(Context c)
     {
+        if (passengers != null && (passengers.WaitForWarning() || frame == 104 && passengers.Loading())) return false;
         frame++;
         if (FilmFlight) ObserveFlight(c);
         if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out");
@@ -564,7 +566,12 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check("ship ready", console.engine == engine && engine.CanLaunch(console).Accepted
                 && engine.ValidSubstructure.Contains(pilot.Position), new { fuel, engine.MaxLaunchDistance, reason = engine.CanLaunch(console).Reason });
             SelectView(c, home, "departure");
-            console.StartChoosingDestination_NewTemp();
+            if (transport && c.Parameter("passengers", "false") == "true")
+            {
+                passengers = new Passengers(c, this);
+                passengers.Prepare();
+            }
+            else console.StartChoosingDestination_NewTemp();
         }
         // Facility linking is a separate experiment. Supply the inactive
         // thruster to the native preview from its actual packed PositionData.
@@ -1672,6 +1679,7 @@ public class GravshipFloors : Rwtf.Scenario
                 new { originalRooms, rockPasses, roomsEnabled, roomsRestored });
         var move = Find.GravshipController.MoveDesignator();
         var marker = move.marker;
+        passengers?.Packed(marker.gravship, "arrival");
         var surface = bands.RectOfBand(bands.surfaceBand);
         if (target != "ground")
         {
@@ -1811,6 +1819,7 @@ public class GravshipFloors : Rwtf.Scenario
         var rotation = new Rot4(int.Parse(c.Parameter("rotation", "0")));
         IntVec3 Rotate(IntVec3 cell) => PrefabUtility.GetAdjustedLocalPosition(cell, rotation);
         Thing FindId(int id) => map.listerThings.AllThings.Single(t => t.thingIDNumber == id);
+        passengers?.Landed(map, landed.Position, rotation, stage);
         var thruster = FindId(upperThruster);
         c.Check(stage + " upper thruster", bands.LevelOf(thruster.Position) == 1 && thruster.Rotation == rotation,
             new { upperThruster, position = thruster.Position.ToString() });
@@ -1828,6 +1837,176 @@ public class GravshipFloors : Rwtf.Scenario
                 && map.terrainGrid.FoundationAt(freight) == TerrainDefOf.Substructure && map.zoneManager.ZoneAt(freight)?.label == "Hold" + i
                 && map.areaManager.GetLabeled("Deck" + i)[freight] && freight.Roofed(map) == (i == 0),
                 new { cargo = cargo[i], crew = crew[i], freight = freight.ToString(), passenger = FindId(crew[i]).Position.ToString() });
+        }
+    }
+
+    private static Passengers passengers;
+
+    private sealed class Passengers(Context c, GravshipFloors trip)
+    {
+        private readonly List<(Pawn guest, Pawn worker, Thing steel, Thing nearby, IntVec3 target)> riders = new();
+        private readonly List<(int id, int deck, IntVec3 offset)> patients = new();
+        private readonly List<int> penalties = new();
+        private int goodwill, expectedChange, wait;
+        private Dialog_MessageBox warning;
+        public IEnumerable<int> Colonists => trip.crew.Concat(riders.Select(r => r.worker.thingIDNumber))
+            .Concat(patients.Select(p => p.id));
+
+        private Pawn Spawn(IntVec3 cell, Faction faction)
+        {
+            var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, faction,
+                forceGenerateNewPawn: true, canGeneratePawnRelations: false,
+                validatorPostGear: p => !p.WorkTypeIsDisabled(WorkTypeDefOf.Hauling)));
+            return (Pawn)GenSpawn.Spawn(pawn, cell, trip.home);
+        }
+
+        public void Prepare()
+        {
+            trip.buttons.Patch(AccessTools.Method(typeof(GravshipUtility), nameof(GravshipUtility.GenerateGravship)),
+                prefix: new HarmonyMethod(typeof(Passengers), nameof(Board)));
+            trip.buttons.Patch(AccessTools.Method(typeof(Faction), nameof(Faction.TryAffectGoodwillWith)),
+                prefix: new HarmonyMethod(typeof(Passengers), nameof(Penalty)));
+            var faction = Find.FactionManager.AllFactionsVisible.First(f => !f.IsPlayer && f.def.humanlikeFaction
+                && f.PlayerRelationKind == FactionRelationKind.Neutral && !f.def.permanentEnemy);
+            var map = trip.home;
+            for (int deck = 0; deck < 2; deck++)
+            {
+                var root = ABBands.CompOf(map).Translate(trip.sourceRoot, deck);
+                var guest = Spawn(root + new IntVec3(2, 0, 3), faction);
+                guest.jobs.StartJob(JobMaker.MakeJob(JobDefOf.Wait, 5000), JobCondition.InterruptForced);
+                var worker = Spawn(root + new IntVec3(-1, 0, 3), Faction.OfPlayer);
+                worker.drafter.Drafted = true;
+                var steel = GenSpawn.Spawn(ThingDefOf.Steel, worker.Position, map);
+                steel.stackCount = 17;
+                var nearby = GenSpawn.Spawn(ThingDefOf.Steel, worker.Position + IntVec3.North, map);
+                nearby.stackCount = 11;
+                var target = root + new IntVec3(-1, 0, -3);
+                var zone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, map.zoneManager);
+                map.zoneManager.RegisterZone(zone);
+                zone.AddCell(target);
+                riders.Add((guest, worker, steel, nearby, target));
+            }
+            GravshipUtility.PreLaunchConfirmation(trip.engine, () => { });
+            warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Last();
+            string text = warning.text.ToString();
+            c.Check("one kidnapping warning per visitor", text.Contains("PawnsKidnappedOnGravship".Translate())
+                && riders.All(r => text.Split(new[] { r.guest.NameFullColored.Resolve() }, StringSplitOptions.None).Length == 2),
+                new { text });
+            Find.CameraDriver.SetRootPosAndSize(trip.sourceRoot.ToVector3Shifted(), 12f);
+        }
+
+        public bool WaitForWarning()
+        {
+            if (warning == null) return false;
+            if (++wait == 10) ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "visitors.png"));
+            if (wait < 16) return true;
+            warning.Close();
+            warning = null;
+            trip.console.StartChoosingDestination_NewTemp();
+            wait = 0;
+            return false;
+        }
+
+        public bool Loading()
+        {
+            if (++wait == 1)
+            {
+                Find.WindowStack.Windows.Single(w => w.GetType().Name == "DestinationDialog").forcePause = false;
+                foreach (var (_, worker, steel, _, target) in riders)
+                {
+                    worker.drafter.Drafted = false;
+                    var job = HaulAIUtility.HaulToCellStorageJob(worker, steel, target, fitInStoreCell: false);
+                    job.haulOpportunisticDuplicates = false;
+                    job.count = steel.stackCount;
+                    if (!worker.jobs.TryTakeOrderedJob(job)) throw new Exception("Haul refused by " + worker);
+                }
+            }
+            if (wait > 600) throw new Exception("Haulers never picked up both stacks");
+            return riders.Any(r => r.worker.carryTracker.CarriedThing != r.steel);
+        }
+
+        private static void Penalty(Faction __instance, int goodwillChange, HistoryEventDef reason)
+        {
+            if (reason == HistoryEventDefOf.PawnKidnappedOnGravShip && __instance == passengers.riders[0].guest.Faction)
+                passengers.penalties.Add(goodwillChange);
+        }
+
+        private static void Board(Building_GravEngine engine) => passengers.CheckBoarding(engine);
+
+        private void CheckBoarding(Building_GravEngine engine)
+        {
+            if (engine != trip.engine) return;
+            var faction = riders[0].guest.Faction;
+            goodwill = faction.BaseGoodwillWith(Faction.OfPlayer);
+            expectedChange = faction.CalculateAdjustedGoodwillChange(Faction.OfPlayer, -20);
+            var map = trip.home;
+            for (int deck = 0; deck < 2; deck++)
+            {
+                var (guest, worker, steel, nearby, _) = riders[deck];
+                var root = ABBands.CompOf(map).Translate(trip.sourceRoot, deck);
+                c.Check("active haul and guest " + deck, GravshipUtility.ConsideredKidnapped(trip.engine, guest)
+                    && worker.CurJobDef == JobDefOf.HaulToCell && worker.carryTracker.CarriedThing == steel
+                    && !steel.Spawned && steel.stackCount == 17 && nearby.Spawned && nearby.stackCount == 11,
+                    new { guest.ThingID, job = worker.CurJobDef?.defName, held = worker.carryTracker.CarriedThing?.ThingID });
+                var carrier = map.mapPawns.AllPawnsSpawned.Single(p => p.thingIDNumber == trip.crew[deck]);
+                var patient = Spawn(carrier.Position, Faction.OfPlayer);
+                var area = map.areaManager.GetLabeled("Deck" + deck);
+                var outside = root + IntVec3.East * 10;
+                area[outside] = true;
+                patient.playerSettings.AreaRestrictionInPawnCurrentMap = area;
+                patient.health.AddHediff(HediffDefOf.Anesthetic);
+                patient.DeSpawn();
+                bool carried = carrier.carryTracker.TryStartCarry(patient);
+                c.Check("restricted patient carried " + deck, carried && patient.Downed && !patient.Spawned
+                    && patient.ParentHolder == carrier.carryTracker && patient.playerSettings.AreaRestrictionInPawnCurrentMap == area
+                    && area[outside] && !trip.engine.ValidSubstructureAt(outside), new { patient.ThingID, area.Label });
+                patients.Add((patient.thingIDNumber, deck, worker.Position - root));
+            }
+        }
+
+        public void Packed(Gravship ship, string stage)
+        {
+            c.Check(stage + " both patients boarded", patients.Count == 2);
+            Pawn Passenger(int id) => ship.Pawns.Single(p => p.thingIDNumber == id);
+            foreach (var (id, deck, offset) in patients)
+            {
+                var (guest, worker, steel, nearby, _) = riders[deck];
+                var patient = Passenger(id);
+                var hauler = Passenger(worker.thingIDNumber);
+                var stack = ship.Things.Single(t => t.thingIDNumber == steel.thingIDNumber);
+                var area = ship.areas.allowedAreas.Single(a => a.assignedPawns.Contains(patient));
+                IntVec3 Local(IntVec3 pos) => PrefabUtility.GetAdjustedLocalPosition(new IntVec3(pos.x, deck, pos.z), ship.Rotation);
+                int delta = Passenger(guest.thingIDNumber).Faction.BaseGoodwillWith(Faction.OfPlayer) - goodwill;
+                c.Check(stage + " combined goodwill " + deck, penalties.SequenceEqual(new[] { -20 }) && delta == expectedChange,
+                    new { penalties, goodwill, delta, expectedChange });
+                c.Check(stage + " dropped steel " + deck, hauler.carryTracker.CarriedThing == null
+                    && ship.PawnPlacements[hauler].local == Local(offset)
+                    && !stack.Spawned && stack.ParentHolder == null && ship.ThingPlacements[stack].local == Local(offset) && stack.stackCount == 17
+                    && ship.Things.Single(t => t.thingIDNumber == nearby.thingIDNumber).stackCount == 11);
+                c.Check(stage + " patient and clipped area " + deck, ship.PawnPlacements[patient].local == Local(Berth)
+                    && area.RelativeCells.Single() == Local(Freight), new { id });
+            }
+        }
+
+        public void Landed(Map map, IntVec3 root, Rot4 rotation, string stage)
+        {
+            Thing FindId(int id) => map.listerThings.AllThings.Single(t => t.thingIDNumber == id);
+            foreach (var (id, deck, offset) in patients)
+            {
+                var (guest, worker, steel, nearby, _) = riders[deck];
+                var patient = (Pawn)FindId(id);
+                var area = map.areaManager.GetLabeled("Deck" + deck);
+                IntVec3 At(IntVec3 pos) => ABBands.CompOf(map).Translate(root, deck + 1)
+                    + PrefabUtility.GetAdjustedLocalPosition(pos, rotation);
+                c.Check(stage + " patient restriction " + deck, patient.Position == At(Berth)
+                    && area.ActiveCells.Single() == At(Freight) && patient.playerSettings.AreaRestrictionInPawnCurrentMap == area,
+                    new { id, area.Label, assigned = patient.playerSettings.AreaRestrictionInPawnCurrentMap?.Label });
+                var stack = FindId(steel.thingIDNumber);
+                c.Check(stage + " guest and independent haul " + deck, ABBands.CompOf(map).LevelOf(FindId(guest.thingIDNumber).Position) == deck
+                    && ABBands.CompOf(map).LevelOf(FindId(worker.thingIDNumber).Position) == deck
+                    && ((Pawn)FindId(worker.thingIDNumber)).carryTracker.CarriedThing == null
+                    && stack.Position == At(offset) && stack.stackCount == 17 && FindId(nearby.thingIDNumber).stackCount == 11);
+            }
         }
     }
 
@@ -1934,6 +2113,7 @@ public class GravshipFloors : Rwtf.Scenario
         if (stage == "reload")
             c.Check("rotation persisted", ship.Rotation == rot);
         ship.Rotation = rot;
+        passengers?.Packed(ship, stage);
         var cabin = Rotate(Cabin);
         cabin.y = 1;
         c.Check(stage + " cabin reading", ship.RoomTemperatures.Any(r => r.local == cabin && Math.Abs(r.temperature - 37f) < .1f),
@@ -1969,6 +2149,7 @@ public class GravshipFloors : Rwtf.Scenario
         var canary = GenSpawn.Spawn(ThingDefOf.Silver, root + Rotate(Wing), map);
         int decorations = ABAirSpawnGuard.decorMoved;
         Traverse.Create(Find.GravshipController).Method("PlaceGravship", ship, root, map).GetValue();
+        passengers?.Landed(map, root, rot, "placed");
         var room = (bands.Translate(root, 2) + Rotate(Cabin)).GetRoom(map);
         c.Check("restored cabin", !room.UsesOutdoorTemperature && Math.Abs(room.Temperature - 37f) < .1f,
             new { room.CellCount, room.Temperature });
