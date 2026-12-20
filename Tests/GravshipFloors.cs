@@ -409,6 +409,14 @@ public class GravshipFloors : Rwtf.Scenario
                         prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(SeedLump)));
                 }
             }
+            if (LandDecks && !existing)
+            {
+                buttons.Patch(AccessTools.Method("AsAboveSoBelow.ABGravshipReservation:ClearAfterCarve"),
+                    prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(BeginRoomCheck)),
+                    postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(EndRoomCheck)));
+                buttons.Patch(AccessTools.Method(typeof(GravshipPlacementUtility), "ClearArea"),
+                    prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(ObserveRockPass)));
+            }
             fuel = engine.TotalFuel;
             if (!GravshipUtility.TryGetPathFuelCost(home.Tile, destination, out float cost, out int distance,
                     10f, engine.FuelUseageFactor) || cost > fuel || distance * destination.LayerDef.rangeDistanceFactor > engine.MaxLaunchDistance)
@@ -1466,6 +1474,29 @@ public class GravshipFloors : Rwtf.Scenario
         surfaceSeeded = surfaceRock.Spawned && lumpCell.GetRoof(map) == RoofDefOf.RoofRockThick;
     }
 
+    private static bool checkingRooms, originalRooms, roomsRestored, roomsEnabled;
+    private static int rockPasses;
+
+    private static void BeginRoomCheck(Map map)
+    {
+        originalRooms = map.regionAndRoomUpdater.Enabled;
+        checkingRooms = roomsEnabled = true;
+        rockPasses = 0;
+    }
+
+    private static void ObserveRockPass(Map map, GravshipPlacementUtility.ClearMode mode)
+    {
+        if (!checkingRooms || mode != GravshipPlacementUtility.ClearMode.NaturalRockOnly) return;
+        rockPasses++;
+        roomsEnabled &= map.regionAndRoomUpdater.Enabled;
+    }
+
+    private static void EndRoomCheck(Map map)
+    {
+        checkingRooms = false;
+        roomsRestored = map.regionAndRoomUpdater.Enabled == originalRooms;
+    }
+
     private static void SeedMountain(Map map, ABBandMap bands)
     {
         var marker = map.listerThings.AllThings.OfType<GravshipLandingMarker>().Single();
@@ -1489,6 +1520,9 @@ public class GravshipFloors : Rwtf.Scenario
     private IEnumerable<bool> Land(Context c, Map map)
     {
         var bands = ABBands.CompOf(map);
+        if (!existing)
+            c.Check("deferred rock clearance enables and restores room updates", rockPasses > 0 && roomsEnabled && roomsRestored,
+                new { originalRooms, rockPasses, roomsEnabled, roomsRestored });
         var move = Find.GravshipController.MoveDesignator();
         var marker = move.marker;
         var surface = bands.RectOfBand(bands.surfaceBand);

@@ -23,3 +23,5 @@ The anchored source has 100-cell floors. The destination settlement has 150-cell
 - Orbit checks automatic placement separately from manual placement. The latter still requires contact with land. The non-surface blocker rectangles constrain the anchor. The actual upper roof must still block confirmation.
 
 The upper thruster travels as cargo. Native facility linking uses physical distance and may leave it inactive. The adapter records that state, then supplies its own packed position to Odyssey’s thruster dictionary during flight to exercise reservation and preview. Active links, propulsion, cutscene rendering and unsupported site generation remain outside this proof.
+
+For generated stacked destinations the adapter observes the real upper natural-rock pass. Room updates must be enabled when Odyssey evaluates roof removal, and the updater must return to its entry state after deferred clearance. Check the game log for disabled region updater warnings as well as the semantic assertion. Existing colonies skip generation.
