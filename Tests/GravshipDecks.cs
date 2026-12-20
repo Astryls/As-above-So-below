@@ -157,7 +157,7 @@ public sealed class GravshipDecksOrbitFlight : GravshipDecks
     protected override int UpperDecks => 2;
 }
 
-public sealed class GravshipDecksCargoFlight : GravshipDecks
+public class GravshipDecksCargoFlight : GravshipDecks
 {
     public override string Id => "gravship.decks.cargo-flight";
     protected override bool Orbital => true;
@@ -165,6 +165,13 @@ public sealed class GravshipDecksCargoFlight : GravshipDecks
     protected override bool CheckCargo => true;
     protected override string StopAt => "flight";
     protected override int UpperDecks => 2;
+}
+
+public sealed class GravshipDecksPackedBenchFlight : GravshipDecksCargoFlight
+{
+    public override string Id => "gravship.decks.packed-bench-flight";
+    protected override bool CheckPackedBench => true;
+    protected override bool CaptureMedia => false;
 }
 
 public sealed class GravshipDecksCargoLanded : GravshipDecks
@@ -313,6 +320,7 @@ public class GravshipDecks : Rwtf.Scenario
     protected virtual bool CaptureMedia => true;
     protected virtual bool CheckAbort => false;
     protected virtual bool CheckCargo => false;
+    protected virtual bool CheckPackedBench => false;
     protected virtual bool Orbital => false;
     protected virtual string OrbitalDestinationDef => null;
     private const int StackWidth = 100;
@@ -355,6 +363,7 @@ public class GravshipDecks : Rwtf.Scenario
     private readonly List<(int bench, int stockLevel, IntVec3 stockLocal, string destinationBill, string controlBill)> billAssignments = new();
     private readonly List<(ThingDef filter, int[] ship, int[] shore)> shelfGroups = new();
     private readonly List<(int bench, string bill, int store, int include)> shelfBills = new();
+    private int packedBenchId, workbenchId;
     private Pawn cargoHauler;
     private Thing haulStack;
     private IntVec3 haulDestination;
@@ -616,13 +625,14 @@ public class GravshipDecks : Rwtf.Scenario
                 return group;
             }
 
-            void Bill(Thing bench, StorageGroup store, StorageGroup include, int storeIndex, int includeIndex)
+            Bill_Production Bill(Thing bench, StorageGroup store, StorageGroup include, int storeIndex, int includeIndex)
             {
                 var bill = new Bill_Production(bench.def.AllRecipes.First()) { suspended = true };
                 ((IBillGiver)bench).BillStack.AddBill(bill);
                 bill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, store);
                 bill.SetIncludeGroup(include);
                 shelfBills.Add((bench.thingIDNumber, bill.GetUniqueLoadID(), storeIndex, includeIndex));
+                return bill;
             }
 
             var haulShelf = Shelf(2, 4, -3);
@@ -644,6 +654,32 @@ public class GravshipDecks : Rwtf.Scenario
             bill.SetIncludeGroup(split);
             shoreBench = shore.thingIDNumber;
             shoreBill = bill.GetUniqueLoadID();
+
+            if (CheckPackedBench)
+            {
+                var deck = DeckOrigin(1);
+                var bench = At(ThingDef.Named("TableStonecutter"), deck + new IntVec3(-3, 0, 4));
+                workbenchId = bench.thingIDNumber;
+                var wholeBill = Bill(bench, upperOnly, upperOnly, 0, 0);
+                var splitBill = Bill(bench, split, split, 2, 2);
+                foreach (var cell in new[] { deck + zoneCell, origin + decoyCell })
+                    AddBills(bench, (Zone_Stockpile)source.zoneManager.ZoneAt(cell), 1, deck, trackPosition: false);
+                var stack = ((IBillGiver)bench).BillStack;
+                foreach (var packedBill in stack.Bills)
+                    packedBill.suspended = true;
+
+                var packed = bench.Uninstall();
+                packedBenchId = packed.thingIDNumber;
+                identities.Add(packedBenchId, (1, packed.Position - deck));
+                c.Check("vanilla uninstall packs the original bench and retains its bill associations",
+                    packed.Map == source && bands.LevelOf(packed.Position) == 1 && packed.InnerThing == bench
+                    && !bench.Spawned && wholeBill.Map == source && !wholeBill.DeletedOrDereferenced
+                    && BillUtility.MapBills(source).Contains(wholeBill)
+                    && ReferenceEquals(wholeBill.GetSlotGroup(), upperOnly)
+                    && ReferenceEquals(wholeBill.GetIncludeSlotGroup(), upperOnly)
+                    && ReferenceEquals(splitBill.GetSlotGroup(), split)
+                    && ReferenceEquals(splitBill.GetIncludeSlotGroup(), split));
+            }
 
             haulDestination = haulShelf.Position;
             haulStack = ThingMaker.MakeThing(ThingDefOf.Steel);
@@ -779,7 +815,7 @@ public class GravshipDecks : Rwtf.Scenario
         return pawn;
     }
 
-    private void AddBills(Thing bench, Zone_Stockpile stockpile, int level, IntVec3 deckOrigin)
+    private void AddBills(Thing bench, Zone_Stockpile stockpile, int level, IntVec3 deckOrigin, bool trackPosition = true)
     {
         var stack = ((IBillGiver)bench).BillStack;
         var recipe = bench.def.AllRecipes.First();
@@ -794,7 +830,8 @@ public class GravshipDecks : Rwtf.Scenario
         IntVec3 stockLocal = stockCell - bands.Translate(origin, bands.BandForLevel(stockLevel));
         billAssignments.Add((bench.thingIDNumber, stockLevel, stockLocal,
             destinationBill.GetUniqueLoadID(), controlBill.GetUniqueLoadID()));
-        identities.Add(bench.thingIDNumber, (level, bench.Position - deckOrigin));
+        if (trackPosition)
+            identities.Add(bench.thingIDNumber, (level, bench.Position - deckOrigin));
     }
 
     private static void WatchRoofs(Context c)
@@ -903,7 +940,7 @@ public class GravshipDecks : Rwtf.Scenario
                     group.members.OfType<Thing>().Select(thing => thing.thingIDNumber).ToHashSet().SetEquals(members)));
             foreach (var (bench, id, _, _) in shelfBills)
             {
-                var bill = (Bill_Production)((IBillGiver)held.Single(t => t.thingIDNumber == bench)).BillStack.Bills
+                var bill = (Bill_Production)BillStackFor(held, bench).Bills
                     .Single(b => b.GetUniqueLoadID() == id);
                 c.Check(stage + " shelf bill references are detached " + id,
                     bill.GetSlotGroup() == null && bill.GetIncludeSlotGroup() == null);
@@ -1030,8 +1067,8 @@ public class GravshipDecks : Rwtf.Scenario
 
         foreach (var (bench, id, store, include) in shelfBills)
         {
-            var bill = (Bill_Production)((IBillGiver)map.listerThings.AllThings.Single(t => t.thingIDNumber == bench))
-                .BillStack.Bills.Single(b => b.GetUniqueLoadID() == id);
+            var bill = (Bill_Production)BillStackFor(map.listerThings.AllThings, bench).Bills
+                .Single(b => b.GetUniqueLoadID() == id);
             c.Check(stage + " bill store shelf group " + id, store < 0
                 ? bill.GetStoreMode() == BillStoreModeDefOf.DropOnFloor && bill.GetSlotGroup() == null
                 : restored[store] != null && bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile
@@ -1040,6 +1077,10 @@ public class GravshipDecks : Rwtf.Scenario
                 : restored[include] != null && ReferenceEquals(bill.GetIncludeSlotGroup(), restored[include]));
         }
     }
+
+    private static BillStack BillStackFor(IEnumerable<Thing> things, int bench) =>
+        things.Select(thing => thing.GetInnerIfMinified()).OfType<Thing>()
+            .OfType<IBillGiver>().Single(giver => ((Thing)giver).thingIDNumber == bench).BillStack;
 
     private void VerifyAssignments(Context c, string stage, Map map, bool landed)
     {
@@ -1051,7 +1092,7 @@ public class GravshipDecks : Rwtf.Scenario
             && stock != decoy && stock.label == decoy.label);
         foreach (var (bench, stockLevel, stockLocal, destinationBill, controlBill) in billAssignments)
         {
-            var stack = ((IBillGiver)map.listerThings.AllThings.Single(thing => thing.thingIDNumber == bench)).BillStack;
+            var stack = BillStackFor(map.listerThings.AllThings, bench);
             var expectedStock = (Zone_Stockpile)map.zoneManager.ZoneAt(Cell(stockLevel, stockLocal));
             var bill = stack.Bills.Single(item => item.GetUniqueLoadID() == destinationBill);
             c.Check(stage + " original bill references its exact stockpile " + bench,
@@ -1895,6 +1936,19 @@ public class GravshipDecks : Rwtf.Scenario
         AccessTools.Method(typeof(GravshipPlacementUtility), "PostSwapMap").Invoke(null, new object[] { ship, spawned });
         Current.Game.Gravship = null;
         VerifyLanded(c, "landing after " + StopAt + " reload");
+        if (CheckPackedBench)
+        {
+            var packed = target.listerThings.AllThings.OfType<MinifiedThing>()
+                .Single(thing => thing.thingIDNumber == packedBenchId);
+            var bench = packed.InnerThing;
+            var worker = target.mapPawns.FreeColonistsSpawned.Single(pawn => pawn.thingIDNumber == passengerId);
+            var blueprint = GenConstruct.PlaceBlueprintForInstall(packed, packed.Position, target, landedRotation, Faction.OfPlayer);
+            bool installed = blueprint.TryReplaceWithSolidThing(worker, out var placed, out _);
+            c.Check("vanilla installation places the original bench from the reloaded package",
+                installed && packed.Destroyed && placed == bench && bench.thingIDNumber == workbenchId && bench.Map == target);
+            VerifyLandedCargo(c, "reinstalled bench", target);
+            VerifyAssignments(c, "reinstalled bench", target, landed: true);
+        }
         if (Orbital)
             VerifyOrbitalCabin(c, target, "landing after " + StopAt + " reload");
     }

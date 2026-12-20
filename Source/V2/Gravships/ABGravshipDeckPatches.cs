@@ -62,7 +62,7 @@ internal static class ABGravshipDeckCapture
     private sealed class SourceReferences
     {
         public Dictionary<Pawn, Area> Restrictions = new();
-        public List<(Thing giver, ABGravshipSurfaceStockpileBill saved)> SurfaceStockpileBills = new();
+        public List<(Thing carrier, ABGravshipSurfaceStockpileBill saved)> SurfaceStockpileBills = new();
     }
 
     private static void Prefix(out SourceReferences __state)
@@ -79,9 +79,7 @@ internal static class ABGravshipDeckCapture
         {
             if (thing is Pawn pawn && pawn.playerSettings?.AreaRestrictionInPawnCurrentMap is { } area)
                 __state.Restrictions.Add(pawn, area);
-            if (thing is not IBillGiver giver)
-                continue;
-            foreach (Bill bill in giver.BillStack.Bills)
+            foreach (Bill bill in ABGravshipDeckTransfer.BillsOn(thing))
             {
                 if (bill.GetStoreMode() != BillStoreModeDefOf.SpecificStockpile
                     || bill.GetSlotGroup() is not SlotGroup { parent: Zone_Stockpile stock })
@@ -101,9 +99,9 @@ internal static class ABGravshipDeckCapture
         var payload = ABGravshipDeckTransfer.Capture(layout, __instance, __state.Restrictions);
         ABGravshipDeckTransfer.Attach(__instance, payload);
         ABGravshipDeckTransfer.CopyStorageGroups(__instance, layout.Map, payload);
-        foreach (var (giver, saved) in __state.SurfaceStockpileBills)
+        foreach (var (carrier, saved) in __state.SurfaceStockpileBills)
         {
-            if (!__instance.ContainsThing(giver))
+            if (!__instance.ContainsThing(carrier))
                 continue;
             payload.SurfaceStockpileBills.Add(saved);
             saved.Bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);

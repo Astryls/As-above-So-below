@@ -34,6 +34,11 @@ internal static class ABGravshipDeckTransfer
     internal static bool ArrivingEnd(Building_ABStairs2 end) =>
         Arriving?.Links.Any(link => link.Lower == end || link.Upper == end) == true;
 
+    internal static IEnumerable<Bill> BillsOn(Thing thing) =>
+        thing.GetInnerIfMinified() is IBillGiver { BillStack: { } stack }
+            ? stack.Bills.Where(bill => !bill.DeletedOrDereferenced)
+            : Enumerable.Empty<Bill>();
+
     internal static ABGravshipDecks Capture(ABGravshipDeckLayout layout, Gravship ship, Dictionary<Pawn, Area> restrictions)
     {
         var payload = new ABGravshipDecks { Links = layout.Links };
@@ -127,15 +132,14 @@ internal static class ABGravshipDeckTransfer
             payload.Decks.Add(deck);
         }
         // Keep the exact zone association and clear the native reference before its source zone is deleted.
-        foreach (var giver in ship.Things.Concat(payload.Objects).OfType<IBillGiver>())
-            foreach (var bill in giver.BillStack.Bills)
-                if (bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile
-                    && bill.GetSlotGroup() is SlotGroup { parent: Zone_Stockpile stock }
-                    && stockpiles.TryGetValue(stock, out var saved))
-                {
-                    saved.DestinationBills.Add(bill);
-                    bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);
-                }
+        foreach (var bill in ship.Things.Concat(payload.Objects).SelectMany(BillsOn))
+            if (bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile
+                && bill.GetSlotGroup() is SlotGroup { parent: Zone_Stockpile stock }
+                && stockpiles.TryGetValue(stock, out var saved))
+            {
+                saved.DestinationBills.Add(bill);
+                bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);
+            }
         return payload;
     }
 
@@ -156,7 +160,7 @@ internal static class ABGravshipDeckTransfer
                 member.SetStorageGroup(null);
         }
 
-        var movingBills = things.OfType<IBillGiver>().SelectMany(giver => giver.BillStack.Bills).ToHashSet();
+        var movingBills = things.SelectMany(BillsOn).ToHashSet();
         foreach (var bill in movingBills)
         {
             var production = bill as Bill_Production;
@@ -176,7 +180,7 @@ internal static class ABGravshipDeckTransfer
         }
 
         foreach (var bill in BillUtility.MapBills(source))
-            if (!movingBills.Contains(bill))
+            if (!bill.DeletedOrDereferenced && !movingBills.Contains(bill))
             {
                 if (bill.GetSlotGroup() is StorageGroup store && !source.storageGroups.HasStorageGroup(store))
                     bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);
