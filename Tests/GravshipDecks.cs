@@ -93,6 +93,30 @@ public sealed class GravshipDecksExtraMaxLanded : GravshipDecks
     protected override bool CaptureMedia => false;
 }
 
+public sealed class GravshipDecksAbortTooTall : GravshipDecks
+{
+    public override string Id => "gravship.decks.abort-too-tall";
+    protected override bool Existing => true;
+    protected override bool CheckAbort => true;
+    protected override int UpperDecks => 15;
+}
+
+public sealed class GravshipDecksAbortStandard : GravshipDecks
+{
+    public override string Id => "gravship.decks.abort-standard";
+    protected override bool Existing => true;
+    protected override bool CheckAbort => true;
+    protected override int UpperDecks => 6;
+}
+
+public sealed class GravshipDecksAbortSingle : GravshipDecks
+{
+    public override string Id => "gravship.decks.abort-single";
+    protected override bool Existing => true;
+    protected override bool CheckAbort => true;
+    protected override bool SingleDeck => true;
+}
+
 public sealed class GravshipDeckPerformance2 : GravshipDecks
 {
     public override string Id => "gravship.decks.perf-2";
@@ -201,6 +225,7 @@ public class GravshipDecks : Rwtf.Scenario
     protected virtual bool Ritual => false;
     protected virtual bool Return => false;
     protected virtual bool CaptureMedia => true;
+    protected virtual bool CheckAbort => false;
     private const int StackWidth = 100;
     protected virtual int UpperDecks => MeasurePerformance ? PerformanceFloors - 1 : 1;
     protected virtual Rot4 LandingRotation => Rot4.East;
@@ -938,6 +963,8 @@ public class GravshipDecks : Rwtf.Scenario
 
             if (Existing)
                 Generate(destination, UpperDecks);
+            if (CheckAbort)
+                ABMod.Settings.allowMoreFloors = false;
             ABMod.Settings.upperLevels = 0;
             if (UpperDecks <= 6)
                 ABMod.Settings.lowerLevels = 0;
@@ -1083,6 +1110,25 @@ public class GravshipDecks : Rwtf.Scenario
             if (target == null || marker == null || Find.CurrentMap != target)
                 return false;
 
+            if (CheckAbort && UpperDecks <= 6 && Find.GravshipController.landingMap == target)
+            {
+                var ship = marker.gravship;
+                c.Check("abort control pending ship and payload", Find.CurrentGravship == ship
+                    && (Payload(ship) == null) == SingleDeck && !ABMod.Settings.allowMoreFloors);
+                if (!SingleDeck)
+                    InTransit(c, ship, "before allowed abort");
+                Messages.Clear();
+                InvokeAbort();
+                c.Check("allowed abort replaces the destination and destroys the marker", marker.Destroyed
+                    && Find.GravshipController.landingMap == null && ship.destinationTile.Valid
+                    && ship.destinationTile != destination && Find.CurrentGravship == ship
+                    && !Find.GravshipController.LandingAreaConfirmationInProgress);
+                if (ship.destinationTile == destination)
+                    throw new InvalidOperationException("Allowed abort did not redirect the ship");
+                destination = ship.destinationTile;
+                return false;
+            }
+
             if (!SingleDeck)
                 InTransit(c, marker.gravship, "pending");
             var bands = target.GetComponent<ABBandMap>();
@@ -1151,6 +1197,19 @@ public class GravshipDecks : Rwtf.Scenario
             c.Check("invalid confirm preserves marker and ship", Find.GravshipController.LandingAreaConfirmationInProgress
                 && !engine.Spawned && Find.CurrentGravship != null);
             Current.Game.FindMap(destination).roofGrid.SetRoof(At(Current.Game.FindMap(destination), 1, testRoof), null);
+            if (CheckAbort && UpperDecks > 6)
+            {
+                CheckRejectedAbort(c);
+                phase = 12;
+                return false;
+            }
+            press = "ConfirmLandGravship".Translate();
+            phase = 7;
+            return false;
+        }
+        if (phase == 12)
+        {
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "abort-rejected.png"));
             press = "ConfirmLandGravship".Translate();
             phase = 7;
             return false;
@@ -1306,6 +1365,41 @@ public class GravshipDecks : Rwtf.Scenario
 
     private static bool HasMessage(string text) => Traverse.Create(typeof(Messages)).Field("liveMessages")
         .GetValue<List<Message>>().Any(message => message.text == text);
+
+    private static void InvokeAbort() =>
+        AccessTools.Method(typeof(WorldComponent_GravshipController), "AbortLanding").Invoke(Find.GravshipController, null);
+
+    private void CheckRejectedAbort(Context c)
+    {
+        var controller = Find.GravshipController;
+        var markerField = Traverse.Create(controller).Field("landingMarker");
+        var marker = markerField.GetValue<GravshipLandingMarker>();
+        var ship = marker.gravship;
+        var payload = Payload(ship);
+        var map = Current.Game.FindMap(destination);
+        var position = marker.Position;
+        var rotation = marker.GravshipRotation;
+        bool negativeOutcome = ship.Engine.launchInfo.doNegativeOutcome;
+        int mapCount = Find.Maps.Count;
+        c.Check("abort starts with a placed marker on an existing tall map", marker.Spawned
+            && marker.Map == map && controller.landingMap == map && Find.CurrentGravship == ship
+            && payload != null && !ABMod.Settings.allowMoreFloors);
+
+        Messages.Clear();
+        InvokeAbort();
+
+        string optIn = "AB_GravshipDecksOptIn".Translate(UpperDecks, UpperDecks + 1, 7);
+        c.Check("abort explains the new map opt-in requirement", HasMessage(optIn), optIn);
+        bool preserved = markerField.GetValue<GravshipLandingMarker>() == marker && marker.Spawned
+            && marker.Map == map && marker.Position == position && marker.GravshipRotation == rotation
+            && controller.landingMap == map && Find.CurrentGravship == ship && ship.destinationTile == destination
+            && ReferenceEquals(Payload(ship), payload) && ship.Engine.launchInfo.doNegativeOutcome == negativeOutcome
+            && Find.Maps.Count == mapCount;
+        c.Check("rejected abort preserves the pending landing", preserved);
+        if (!preserved)
+            throw new InvalidOperationException("Rejected abort changed the pending landing");
+        InTransit(c, ship, "after rejected abort");
+    }
 
     private void CheckLayoutRejections(Context c)
     {

@@ -148,13 +148,18 @@ internal sealed class ABGravshipFloors
         if (!NewGround(tile, parent))
             return "AB_GravshipDecksGroundOnly".Translate();
 
-        int required = Above(layout) + Below(layout) + 1;
-        int limit = ABFloorPlan.Limit(ABMod.Settings.allowMoreFloors);
+        return NewMapCapacityProblem(Above(layout), Below(layout));
+    }
+
+    private static string NewMapCapacityProblem(int above, int below)
+    {
+        int required = above + below + 1;
+        int limit = ABFloorPlan.Limit(ABMod.Settings?.allowMoreFloors == true);
         if (required <= limit)
             return null;
         return required <= ABFloorPlan.TechnicalLimit
-            ? "AB_GravshipDecksOptIn".Translate(Above(layout), required, limit)
-            : "AB_GravshipDecksNewCapacity".Translate(Above(layout), required, limit);
+            ? "AB_GravshipDecksOptIn".Translate(above, required, limit)
+            : "AB_GravshipDecksNewCapacity".Translate(above, required, limit);
     }
 
     private static string FuelProblem(Building_GravEngine engine, PlanetTile tile)
@@ -334,6 +339,20 @@ internal sealed class ABGravshipFloors
     }
 
     [ThreadStatic] private static Choice arriving;
+
+    [HarmonyPatch(typeof(WorldComponent_GravshipController), "AbortLanding")]
+    private static class AbortLanding
+    {
+        private static bool Prefix()
+        {
+            if (Find.CurrentGravship is not { } ship || ABGravshipDeckTransfer.Payload(ship) is not { } deck
+                || NewMapCapacityProblem(deck.Above, deck.Below) is not { } reason)
+                return true;
+
+            Messages.Message(reason, MessageTypeDefOf.RejectInput, historical: false);
+            return false;
+        }
+    }
 
     [HarmonyPatch]
     private static class Arrival
