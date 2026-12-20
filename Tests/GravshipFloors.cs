@@ -122,11 +122,13 @@ public class GravshipFloors : Rwtf.Scenario
                 var parent = SettleUtility.AddNewHome(tile, Faction.OfPlayer);
                 Current.Game.CurrentMap = GetOrGenerateMapUtility.GetOrGenerateMap(tile, new IntVec3(100, 1, 100), parent.def);
                 c.Rebind(false);
-                foreach (var placeholder in Find.Maps.Where(map => map != c.Map).ToList())
-                    Current.Game.DeinitAndRemoveMap(placeholder, false);
             }
             else
                 new MapRecipe { Seed = 43210, Size = 100, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
+            // A retained bootstrap map becomes CurrentMap on abandonment.
+            if (banded || scenario.SurfaceOnly && c.Parameter("flightView", "") != "")
+                foreach (var placeholder in Find.Maps.Where(map => map != c.Map).ToList())
+                    Current.Game.DeinitAndRemoveMap(placeholder, false);
             Configure(c);
             foreach (var pawn in c.Map.mapPawns.AllPawnsSpawned.ToList())
             {
@@ -148,8 +150,10 @@ public class GravshipFloors : Rwtf.Scenario
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             if (scenario.abandon && c.Map.Tile == scenario.destination)
             {
-                pass = c.Map.Size.x == 150 && !bands.Banded && c.Map.mapPawns.FreeColonistsSpawnedCount == 1
-                    && c.Map.mapPawns.FreeColonistsSpawned.Single().thingIDNumber == scenario.pilotId
+                pass = c.Map.Size.x == 150 && bands.Banded == scenario.LandDecks
+                    && !Find.Maps.Contains(scenario.home)
+                    && c.Map.mapPawns.FreeColonistsSpawned.Select(p => p.thingIDNumber).ToHashSet().SetEquals(
+                        scenario.LandDecks ? scenario.crew : new[] { scenario.pilotId })
                     && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             }
             c.Check("colony " + stage, pass);
@@ -164,7 +168,8 @@ public class GravshipFloors : Rwtf.Scenario
             postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(Press)));
         home = c.Map;
         Prefs.MaxNumberOfPlayerSettlements = 5;
-        Prefs.GravshipCutscenes = false;
+        flightView = c.Parameter("flightView", "");
+        Prefs.GravshipCutscenes = FilmFlight;
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
         construction = c.Parameter("LINK", "") != "";
         target = c.Parameter("TO", "ground");
@@ -205,7 +210,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
 
         capacity = SurfaceOnly && c.Parameter("capacity", "false") == "true";
-        abandon = capacity && c.Parameter("abandon", "false") == "true";
+        abandon = (capacity || FilmFlight && LandDecks) && c.Parameter("abandon", "false") == "true";
         thick = capacity && c.Parameter("thick", "false") == "true";
         if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
@@ -218,8 +223,9 @@ public class GravshipFloors : Rwtf.Scenario
         engine.ForceSubstructureDirty();
         destination = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
             .OrderBy(t => (Find.WorldGrid.GetTileCenter(t) - Find.WorldGrid.GetTileCenter(home.Tile)).sqrMagnitude)
-            .First(t => t != home.Tile && !Find.WorldObjects.AnyWorldObjectAt(t)
-                && t.Tile.hilliness == Hilliness.Flat && TileFinder.IsValidTileForNewSettlement(t, forGravship: true));
+            .Where(t => t != home.Tile && !Find.WorldObjects.AnyWorldObjectAt(t)
+                && t.Tile.hilliness == Hilliness.Flat && TileFinder.IsValidTileForNewSettlement(t, forGravship: true))
+            .Skip(FilmFlight ? 100 : 0).First();
     }
 
     // Probe the confirmation boundary without committing any of these trips.
@@ -341,10 +347,80 @@ public class GravshipFloors : Rwtf.Scenario
         }
     }
 
+    private string flightView;
+    private bool FilmFlight => flightView != "";
+    private int departures, arrivals, samples;
+    private Gravship observed;
+    private float progress;
+    private Vector3 previous;
+
+    private static void FloorKey(Context c, KeyCode key, string phase, bool expected)
+    {
+        var original = Event.current;
+        try
+        {
+            Event.current = new Event { type = EventType.KeyDown, keyCode = key };
+            Current.Game.GetComponent<ABBandInput>().GameComponentOnGUI();
+            bool consumed = Event.current.type == EventType.Used;
+            c.Check(phase + " floor key", consumed == expected, new { key = key.ToString(), consumed });
+        }
+        finally { Event.current = original; }
+    }
+
+    private void SelectView(Context c, Map map, string phase)
+    {
+        if (!FilmFlight) return;
+        int level = flightView == "upper" ? 1 : 0;
+        var bands = ABBands.CompOf(map);
+        if (bands.Banded && map == home && level == 1)
+            FloorKey(c, KeyCode.PageUp, phase, true);
+        else if (bands.Banded)
+            ABBandView.SetBand(map, bands.surfaceBand + level);
+        c.Check(phase + " initial view", ABBandView.CurrentLevel(map) == level, new { level });
+    }
+
+    private void ObserveFlight(Context c)
+    {
+        bool capture = false;
+        if (WorldComponent_GravshipController.CutsceneInProgress)
+        {
+            int count = landing ? ++arrivals : ++departures;
+            if (count == 1)
+                c.Check(landing ? "landing camera" : "takeoff camera", Find.CurrentMap != null
+                    && ABBandView.CurrentLevel(Find.CurrentMap) == 0 && Prefs.GravshipCutscenes);
+            if (LandDecks && count == 40)
+                FloorKey(c, landing ? KeyCode.PageDown : KeyCode.PageUp, landing ? "landing" : "takeoff", false);
+            capture = count % 10 == 0;
+        }
+        else if (Find.CurrentGravship is { Spawned: true } ship)
+        {
+            float pct = Traverse.Create(ship).Field("traveledPct").GetValue<float>();
+            if (samples > 0 && pct == progress) return;
+            if (observed == null)
+            {
+                observed = ship;
+                c.Check("one world ship", Find.WorldObjects.AllWorldObjects.OfType<Gravship>().Single() == ship
+                    && ship.Pawns.Any(p => p.thingIDNumber == pilotId) && (!abandon || Find.CurrentMap == null));
+            }
+            var pos = ship.DrawPos;
+            if (ship != observed || ship.Engine != engine || ship.destinationTile != destination || ship.Tile == destination
+                || !WorldRendererUtility.WorldSelected || (samples > 0 && (pct < progress || pos == previous)))
+                throw new InvalidOperationException("World flight lost its ship, view or forward motion");
+            c.Event("flight", new { frame, tick = Find.TickManager.TicksGame, ship.ID, origin = ship.Tile.ToString(),
+                target = destination.ToString(), pct, pos.x, pos.y, pos.z });
+            progress = pct;
+            previous = pos;
+            capture = samples++ % 5 == 0;
+        }
+        if (capture)
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, $"flight-{frame:D4}.png"));
+    }
+
     public override bool AdvanceNative(Context c)
     {
         frame++;
-        if (LandDecks && frame > 1100) throw new Exception("Landing timed out");
+        if (FilmFlight) ObserveFlight(c);
+        if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out");
         if (frame == 1)
         {
             var pilot = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
@@ -415,11 +491,12 @@ public class GravshipFloors : Rwtf.Scenario
                 throw new InvalidOperationException($"Unreachable fixture destination {destination}, distance {distance}, fuel {cost}/{fuel}");
             c.Check("ship ready", console.engine == engine && engine.CanLaunch(console).Accepted
                 && engine.ValidSubstructure.Contains(pilot.Position), new { fuel, engine.MaxLaunchDistance, reason = engine.CanLaunch(console).Reason });
+            SelectView(c, home, "departure");
             console.StartChoosingDestination_NewTemp();
         }
         // Facility linking is a separate experiment. Supply the inactive
         // thruster to the native preview from its actual packed PositionData.
-        if (LandDecks && Find.CurrentGravship is { Spawned: true } flight && !injected)
+        if (LandDecks && !FilmFlight && Find.CurrentGravship is { Spawned: true } flight && !injected)
         {
             var data = Traverse.Create(flight).Field("things").GetValue<Dictionary<Thing, PositionData>>();
             var exhaust = Traverse.Create(flight).Field("thrusters").GetValue<Dictionary<Thing, PositionData>>();
@@ -496,6 +573,7 @@ public class GravshipFloors : Rwtf.Scenario
         {
             work ??= Land(c, map).GetEnumerator();
             if (work.MoveNext()) return false;
+            SelectView(c, map, "arrival");
             press = "ConfirmLandGravship".Translate();
             landing = true;
             return false;
@@ -517,6 +595,7 @@ public class GravshipFloors : Rwtf.Scenario
                 CheckInset(c, map, bands.RectOfBand(bands.surfaceBand));
                 CheckLayers(c, map, bands, "generated");
             }
+            SelectView(c, map, "arrival");
             press = "ConfirmLandGravship".Translate();
             landing = true;
             return false;
@@ -549,6 +628,9 @@ public class GravshipFloors : Rwtf.Scenario
         }
         else if (Layers)
             Mine(c, map, map.GetComponent<ABBandMap>());
+        if (FilmFlight)
+            c.Check("rendered departure, world travel and arrival", departures > 10 && samples > 1 && arrivals > 10
+                && !observed.Spawned && engine.Map == map, new { departures, samples, arrivals });
         c.Check("confirmed launch spent fuel", engine.TotalFuel < fuel);
         Current.Game.CurrentMap = abandon ? map : home;
         c.AcquireNativeMap();
@@ -1569,8 +1651,8 @@ public class GravshipFloors : Rwtf.Scenario
             map.roofGrid.SetRoof(shadow, null);
             c.Check("manual rotation " + rot.AsInt, good.Accepted && underneath.Accepted && !bad.Accepted && bad.Reason.Contains("+1")
                 && marker.GravshipCells.Count() == 178 && marker.GravshipCells.All(x => x.y == 0)
-                && marker.ThrusterCells.All(x => x.y == 0) && marker.gravship.ThrusterPlacements.Any(x =>
-                    x.Key.thingIDNumber == upperThruster && x.Value.local.y == 1)
+                && marker.ThrusterCells.All(x => x.y == 0) && (FilmFlight || marker.gravship.ThrusterPlacements.Any(x =>
+                    x.Key.thingIDNumber == upperThruster && x.Value.local.y == 1))
                 && !move.CanDesignateCell(above).Accepted && !move.CanDesignateCell(surface.Min).Accepted
                 && !move.CanDesignateCell(surface.Max).Accepted,
                 new { good = good.Reason, bad = bad.Reason, upper = upper.ToString(), count = marker.GravshipCells.Count(),

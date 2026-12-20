@@ -120,6 +120,22 @@ internal static class ABGravshipTransport
         }
     }
 
+    // Landing jumps to its marker. Takeoff pans directly to the capture center,
+    // so the camera clamp must already be on the engine's floor.
+    [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.InitiateTakeoff))]
+    private static class TakeoffView
+    {
+        private static void Prefix(Building_GravEngine engine)
+        {
+            var map = engine.Map;
+            var bands = ABBands.CompOf(map);
+            if (bands?.Banded != true) return;
+            int band = bands.BandOf(engine.Position);
+            if (band != ABBandView.CurrentBand(map))
+                ABBandView.SetBand(map, band);
+        }
+    }
+
     [HarmonyPatch]
     private static class Capture
     {
