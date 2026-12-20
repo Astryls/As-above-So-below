@@ -24,8 +24,7 @@ namespace AsAboveSoBelow
     ///        thick-roof verdict on the folded cell, because the fold happens AFTER their
     ///        own FindValidSpawnPosition roof test already ran on the raw position.
     ///    (c) Underground there is no sky at all. → GateSubEffectTick skips the whole
-    ///        effecter tick when the view level is below the surface - same verdict, same
-    ///        shape, as Patch_WeatherManager_ABBandOverlays' clause (a).
+    ///        effecter tick when the view level is below the surface.
     ///
     /// 2. [LBY]云 (Araneid.cloud, CloudSkyOverlay.dll). One draw seam,
     ///    CloudSkyRenderer.DrawNow → one underground gate. (The user's ICW suppresses

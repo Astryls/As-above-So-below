@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -8,338 +7,44 @@ using Verse;
 
 namespace AsAboveSoBelow
 {
-    /// <summary>Shared-map precipitation helpers for banded maps.</summary>
-    public static class ABBandWeather
+    [HarmonyPatch(typeof(SteadyEnvironmentEffects), nameof(SteadyEnvironmentEffects.AddFallenSnowAt))]
+    public static class Patch_SteadyEnvironmentEffects_ABSnowCoverage
     {
-        // Matches vanilla SteadyEnvironmentEffects.MeltAmountAt.
-        internal static float MeltAmountAt(float temperature)
-        {
-            if (temperature < 0f)
-            {
-                return 0f;
-            }
-            if (temperature < 10f)
-            {
-                return temperature * temperature * 0.0058f * 0.1f;
-            }
-            return temperature * 0.0058f;
-        }
-
-        /// <summary>Vanilla's own outdoor test from DoCellSteadyEffects, so the rain-to-snow
-        /// pass covers exactly the cells vanilla would have rained on.</summary>
-        internal static bool OutdoorAt(Map map, IntVec3 c)
-        {
-            Room room = c.GetRoom(map);
-            return room == null || room.UsesOutdoorTemperature;
-        }
-
-        /// <summary>Our own snow overlay for the rain-to-snow substitution. NOT taken from
-        /// WeatherPartPool: the pool hands out the instance the live weather system drives,
-        /// and we need one we can colour and pan without fighting SkyManager over it. The
-        /// underlying Material is a static shared asset either way, which is exactly why the
-        /// colour must be cleared the moment we stop substituting.</summary>
-        private static WeatherOverlay_SnowGentle snowOverlay;
-
-        private static bool substituting;
-
-        private static int lastPanTick = -1;
-
-        internal static WeatherOverlay_SnowGentle SnowOverlay =>
-            snowOverlay ?? (snowOverlay = new WeatherOverlay_SnowGentle());
-
-        /// <summary>Drive the falling-snow animation ourselves, ONCE PER GAME TICK.
-        /// TickOverlay only advances the material's texture offset, so calling it from the
-        /// draw path would pan at frame rate instead of tick rate and the snow would fall
-        /// visibly faster on a better machine.</summary>
-        internal static void PanSnowOnce(Map map)
-        {
-            int now = Find.TickManager != null ? Find.TickManager.TicksGame : 0;
-            if (now == lastPanTick)
-            {
-                return;
-            }
-            lastPanTick = now;
-            SnowOverlay.TickOverlay(map, 1f);
-        }
-
-        /// <summary>Stop substituting and hand the shared material back in a clean state.
-        /// Skipped when nothing was substituted, so this costs nothing on ordinary maps.</summary>
-        internal static void EndSubstitution()
-        {
-            if (!substituting)
-            {
-                return;
-            }
-            substituting = false;
-            SnowOverlay.SetOverlayColor(Color.clear);
-        }
-
-        internal static void BeginSubstitution()
-        {
-            substituting = true;
-        }
-
-        public static void SeedAltitudeSnow(Map map, ABBandMap bands)
-        {
-            if (map == null || bands == null || !bands.Banded || !ABGuard.On(ABGuard.Weather) || ABOrbitRules.InVacuum(map))
-            {
-                return;
-            }
-
-            float temperature;
-            try
-            {
-                temperature = map.mapTemperature.OutdoorTemp;
-            }
-            catch
-            {
-                temperature = map.TileInfo?.temperature ?? 0f;
-            }
-            if (temperature >= 0f)
-            {
-                return;
-            }
-            float depth = Mathf.Clamp01(-temperature / 20f);
-            if (depth <= 0.01f)
-            {
-                return;
-            }
-
-            int seededCells = 0;
-            for (int band = bands.surfaceBand + 1; band < bands.bandCount; band++)
-            {
-                foreach (IntVec3 cell in bands.RectOfBand(band))
-                {
-                    if (cell.InBounds(map) && cell.GetTerrain(map)?.holdSnowOrSand == true && !cell.Roofed(map))
-                    {
-                        map.snowGrid.SetDepth(cell, depth);
-                        seededCells++;
-                    }
-                }
-            }
-
-            if (seededCells > 0)
-            {
-                ABLog.Dev("Altitude snow seeded on " + seededCells + " cell(s) (" + temperature.ToString("0.0") + "C).");
-            }
-        }
-    }
-
-    /// <summary>Updates outdoor melt and converts rain to snow on freezing upper floors.</summary>
-    public static class Patch_SteadyEnvironmentEffects_ABBandSnow
-    {
-        private static readonly AccessTools.FieldRef<SteadyEnvironmentEffects, Map> MapRef =
-            AccessTools.FieldRefAccess<SteadyEnvironmentEffects, Map>("map");
-
-        private static readonly AccessTools.FieldRef<SteadyEnvironmentEffects, float> MeltRef =
-            AccessTools.FieldRefAccess<SteadyEnvironmentEffects, float>("outdoorMeltAmount");
-
-        private static void Prefix(SteadyEnvironmentEffects __instance)
-        {
-            try
-            {
-                if (!ABGuard.On(ABGuard.Weather))
-                {
-                    return;
-                }
-                Map map = MapRef(__instance);
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded)
-                {
-                    return;
-                }
-                MeltRef(__instance) = ABBandWeather.MeltAmountAt(map.mapTemperature.OutdoorTemp);
-            }
-            catch (Exception e)
-            {
-                Log.ErrorOnce(ABLog.Tag + " V2: band melt prefix threw: " + e, 118843301);
-            }
-        }
-
-        private static void Postfix(SteadyEnvironmentEffects __instance, IntVec3 c)
-        {
-            try
-            {
-                if (!ABGuard.On(ABGuard.Weather))
-                {
-                    return;
-                }
-                Map map = MapRef(__instance);
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded)
-                {
-                    return;
-                }
-                int level = bands.LevelOf(c);
-                if (level <= 0)
-                {
-                    return; // the surface gets vanilla's precipitation; below is roofed rock
-                }
-                float rain = map.weatherManager.RainRate;
-                if (rain <= 0.001f)
-                {
-                    return;
-                }
-                if (map.mapTemperature.OutdoorTemp >= 0f)
-                {
-                    return; // warm enough up here for it to stay rain
-                }
-                // Match vanilla's own gates exactly, or snow appears indoors and under roofs.
-                if (map.roofGrid.Roofed(c) || !ABBandWeather.OutdoorAt(map, c))
-                {
-                    return;
-                }
-                __instance.AddFallenSnowAt(c, 0.046f * rain);
-            }
-            catch (Exception e)
-            {
-                Log.ErrorOnce(ABLog.Tag + " V2: band snow postfix threw: " + e, 118843302);
-            }
-        }
-    }
-
-    /// <summary>Installs the snow hooks when a banded map has snow or can convert rain to snow.</summary>
-    public static class ABBandSnowPatchLifetime
-    {
-        private const int CheckIntervalTicks = 250;
-
-        private const int UninstallStreak = 4;
-
-        /// <summary>Trace-snow floor for the DEMAND flag only (§14: a threshold on a
-        /// fast-path flag needs a minimum magnitude). A few float-dust cells left behind by
-        /// a melt cannot flap the patch; the hysteresis handles the rest.</summary>
-        private const float MinSnowDepth = 0.05f;
-
-        private static int lastCheckTick = -1;
-
-        private static int noDemandStreak;
-
-        private static bool installed;
-
-        private static bool broken;
-
-        public static int installs;
-
-        public static int uninstalls;
-
-        public static bool Installed => installed;
-
-        private static MethodBase target;
-
-        private static MethodInfo prefixMI;
-
-        private static MethodInfo postfixMI;
-
-        [ABGameTick(90)]
-        public static void Tick()
-        {
-            if (broken)
-            {
-                return;
-            }
-            int now = Find.TickManager != null ? Find.TickManager.TicksGame : 0;
-            if (lastCheckTick >= 0 && now >= lastCheckTick && now - lastCheckTick < CheckIntervalTicks)
-            {
-                return;
-            }
-            lastCheckTick = now;
-            if (AnyDemand())
-            {
-                noDemandStreak = 0;
-                if (!installed)
-                {
-                    Install();
-                }
-            }
-            else if (installed && ++noDemandStreak >= UninstallStreak)
-            {
-                Uninstall();
-            }
-        }
-
-        private static bool AnyDemand()
+        private static bool Prefix(IntVec3 c, Map ___map)
         {
             if (!ABGuard.On(ABGuard.Weather))
             {
-                return false;
+                return true;
             }
-            List<Map> maps = Find.Maps;
-            if (maps == null)
+            ABBandMap bands = ABBands.CompOf(___map);
+            if (bands == null || !bands.Banded)
+            {
+                return true;
+            }
+            int band = bands.BandOf(c);
+            if (band < bands.surfaceBand)
             {
                 return false;
             }
-            for (int i = 0; i < maps.Count; i++)
-            {
-                Map map = maps[i];
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded)
-                {
-                    continue;
-                }
-                if (map.snowGrid != null && map.snowGrid.TotalDepth > MinSnowDepth)
-                {
-                    return true; // prefix demand: snow exists to melt
-                }
-                if (bands.surfaceBand < bands.bandCount - 1 && map.weatherManager != null
-                    && map.weatherManager.RainRate > 0.001f && map.mapTemperature.OutdoorTemp < 0f)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
 
-        private static void Install()
-        {
-            try
+            // Vanilla has already checked the local roof. Check the rest of the column
+            // for solid floors, including floors beyond a gap in the deck immediately above.
+            for (int above = band + 1; above < bands.bandCount; above++)
             {
-                if (target == null)
+                if (ABBands.IsSolid(bands, ___map.terrainGrid, bands.Translate(c, above)))
                 {
-                    target = AccessTools.Method(typeof(SteadyEnvironmentEffects), "DoCellSteadyEffects");
-                    prefixMI = AccessTools.Method(
-                        typeof(Patch_SteadyEnvironmentEffects_ABBandSnow), "Prefix");
-                    postfixMI = AccessTools.Method(
-                        typeof(Patch_SteadyEnvironmentEffects_ABBandSnow), "Postfix");
+                    return false;
                 }
-                HarmonyBoot.Harmony.Patch(target,
-                    new HarmonyMethod(prefixMI), new HarmonyMethod(postfixMI));
-                installed = true;
-                installs++;
-                ABLog.Dev("Band snow/melt patch INSTALLED (snow or cold rain present).");
             }
-            catch (Exception e)
-            {
-                broken = true;
-                Log.Error(ABLog.Tag + " V2: band snow/melt patch failed to install; falling"
-                    + " back to vanilla map-wide melt for this session. " + e);
-            }
-        }
-
-        private static void Uninstall()
-        {
-            try
-            {
-                HarmonyBoot.Harmony.Unpatch(target, prefixMI);
-                HarmonyBoot.Harmony.Unpatch(target, postfixMI);
-                installed = false;
-                uninstalls++;
-                noDemandStreak = 0;
-                ABLog.Dev("Band snow/melt patch REMOVED (no snow, no cold rain).");
-            }
-            catch (Exception e)
-            {
-                broken = true;
-                Log.Error(ABLog.Tag + " V2: band snow/melt patch failed to unpatch; leaving"
-                    + " it installed for this session. " + e);
-            }
+            return true;
         }
     }
 
-    /// <summary>Hides underground precipitation and draws freezing rain as snow on upper floors.</summary>
+    /// <summary>Hides weather overlays when viewing an underground floor.</summary>
     [HarmonyPatch(typeof(WeatherManager), nameof(WeatherManager.DrawAllWeather))]
     public static class Patch_WeatherManager_ABBandOverlays
     {
-        private static bool Prefix(WeatherManager __instance)
+        private static bool Prefix()
         {
             try
             {
@@ -349,79 +54,13 @@ namespace AsAboveSoBelow
                 }
                 Map map = Find.CurrentMap;
                 ABBandMap bands = ABBands.CompOf(map);
-                if (map == null || bands == null || !bands.Banded)
-                {
-                    ABBandWeather.EndSubstitution();
-                    return true;
-                }
-                int level = ABBandView.CurrentLevel(map);
-                if (level < 0)
-                {
-                    ABBandWeather.EndSubstitution();
-                    return false; // (a) underground: no sky, no weather to see
-                }
-                bool freezing = level > 0
-                    && map.mapTemperature.OutdoorTemp < 0f;
-                if (!freezing || __instance.RainRate <= 0.001f)
-                {
-                    ABBandWeather.EndSubstitution();
-                    return true; // ordinary weather for this level
-                }
-                DrawAsSnow(map, __instance);
-                return false;
+                return bands == null || !bands.Banded || ABBandView.CurrentLevel(map) >= 0;
             }
             catch (Exception e)
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: band weather overlay threw: " + e, 118843303);
-                ABBandWeather.EndSubstitution();
                 return true;
             }
-        }
-
-        /// <summary>Draw everything the weather would have drawn EXCEPT its rain, then our
-        /// snow in its place. Non-precipitation overlays (fog, overcast tint) are kept, so a
-        /// foggy rain still reads as foggy up here.</summary>
-        private static void DrawAsSnow(Map map, WeatherManager wm)
-        {
-            ABBandWeather.BeginSubstitution();
-            Color tint = Color.white;
-            bool gotTint = false;
-
-            for (int pass = 0; pass < 2; pass++)
-            {
-                WeatherDef def = pass == 0 ? wm.curWeather : wm.lastWeather;
-                if (def?.Worker?.overlays == null)
-                {
-                    continue;
-                }
-                List<SkyOverlay> overlays = def.Worker.overlays;
-                for (int i = 0; i < overlays.Count; i++)
-                {
-                    SkyOverlay o = overlays[i];
-                    if (o is WeatherOverlay_Rain)
-                    {
-                        // Skip it, and steal the colour SkyManager just set on it.
-                        if (!gotTint && o is WeatherOverlayDualPanner panner
-                            && panner.worldOverlayMat != null)
-                        {
-                            tint = panner.worldOverlayMat.color;
-                            gotTint = true;
-                        }
-                        continue;
-                    }
-                    o.DrawOverlay(map);
-                }
-            }
-
-            if (!gotTint)
-            {
-                // No rain overlay found but RainRate says it is raining (a modded weather).
-                // Fall back to the transition factor so the snow still fades in properly.
-                tint.a = wm.TransitionLerpFactor;
-            }
-            ABBandWeather.SnowOverlay.SetOverlayColor(tint);
-            ABBandWeather.PanSnowOnce(map);
-            ABBandWeather.SnowOverlay.DrawOverlay(map);
         }
     }
 
