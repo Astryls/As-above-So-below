@@ -41,6 +41,9 @@ internal static class ABOrbitRules
 
     internal static bool OrbitalLanding(Map map) => InVacuum(map) && IsSpaceTile(map.Tile);
 
+    internal static bool EmptyUpperTerrain(TerrainDef terrain, bool orbital) =>
+        terrain == ABDefOf.AB_OpenAir || orbital && terrain == TerrainDefOf.Space;
+
     internal static bool CanLandAt(Map map, IntVec3 cell, TerrainAffordanceDef need)
     {
         if (map.terrainGrid.FoundationAt(cell)?.IsSubstructure == true)
