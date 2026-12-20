@@ -1,0 +1,23 @@
+# Stacked gravship landing
+
+Use the [membership configuration](GravshipMembership.md) with the rendered 1.7 runner, adapter `Tests/GravshipFloors.cs` and case `floors.gravship.landing`. Give each run its own tag. Parameters are strings.
+
+| Route | Parameters |
+| --- | --- |
+| New settlement | `{"rotation":"2"}` |
+| Existing colony | `{"rotation":"3","existing":"true"}` |
+| Existing colony, then abort | `{"rotation":"0","existing":"true","abort":"true"}` |
+| Open orbit | `{"rotation":"0","TO":"open"}` |
+
+Run the ground cases with rotations 0 through 3 to cover different final orientations. The abort and orbit cases confirm the default marker in its original orientation. For a single-deck control use `floors.gravship.surface` and the anchored capacity setup. The [in-flight checkpoint](GravshipTransport.md) is a separate case.
+
+The adapter starts after the ritual, uses console targeting, and simulates enabled GUI buttons. Odyssey runs the flight, marker and landing controller with cutscenes disabled. The manual tests call the move designator’s own validation and designation methods. The checkpoint follows landing. Assert the identities and locations of passengers, cargo, upper thruster, areas and stockpiles again after reload.
+
+The anchored source has 100-cell floors. The destination settlement has 150-cell floors and a basement. The ship has 250 foundation cells in 178 projected columns. On ground each orientation must reject an upper roof with its level, allow a roof beneath the upper-only wing, reject a non-surface anchor and reject the map corners. A silver stack below the wing must remain stationary without a surface foundation.
+
+- Generation injects sandstone and a thick roof two cells outside the upper deck after carving, and a thick roof on its wing. Check both before and after the deferred native clear passes. A replacement roof placed after generation must prevent confirmation while preserving the marker.
+- The existing colony has its own upper obstruction before arrival. Check that it survives, remove it, retry, and place the ship. A separate colony with no upper floor tests refusal before departure. The abort case checks Back, then a second abort, confirmation, and the resulting map.
+- The selector checks the minimum against zero configured upper floors and forces an invalid count through the callback as a negative control. A synthetic seven-upper-floor request checks the one-trip limit and performance warning flag without creating a tall map.
+- Orbit checks automatic placement separately from manual placement. The latter still requires contact with land. The non-surface blocker rectangles constrain the anchor. The actual upper roof must still block confirmation.
+
+The upper thruster travels as cargo. Native facility linking uses physical distance and may leave it inactive. The adapter records that state, then supplies its own packed position to Odyssey’s thruster dictionary during flight to exercise reservation and preview. Active links, propulsion, cutscene rendering and unsupported site generation remain outside this proof.

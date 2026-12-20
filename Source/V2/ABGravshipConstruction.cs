@@ -73,7 +73,8 @@ internal static class ABGravshipRooftop
     private static List<TerrainAffordanceDef> Affordances(IntVec3 cell, Map map, BuildableDef def)
     {
         var actual = cell.GetAffordances(map);
-        if (def != TerrainDefOf.Substructure || !ABBands.IsRooftop(cell.GetTerrain(map))
+        if (def != TerrainDefOf.Substructure || !(ABBands.IsRooftop(cell.GetTerrain(map))
+            || ABGravshipLanding.CheckingUpper && cell.GetTerrain(map) == ABDefOf.AB_OpenAir)
             || map.terrainGrid.FoundationAt(cell) != null) return actual;
         return new List<TerrainAffordanceDef>(actual) { TerrainAffordanceDefOf.Walkable };
     }
