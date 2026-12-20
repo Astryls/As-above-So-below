@@ -497,7 +497,7 @@ public class GravshipFloors : Rwtf.Scenario
 
     public override bool AdvanceNative(Context c)
     {
-        if (frame == 1 && propulsion)
+        if (frame == 1 && propulsion && passengers == null)
         {
             if (shield.currentHitPoints <= 0 && ++chargeFrames < 360) return false;
             c.Check("upper shield charged before departure", shield.currentHitPoints > 0
@@ -691,7 +691,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
         if (Current.Game.Gravship != null || !engine.Spawned)
             return false;
-        if (propulsion && pictureFrames < 10)
+        if (propulsion && passengers == null && pictureFrames < 10)
         {
             Current.Game.CurrentMap = map;
             var band = ABBands.CompOf(map).surfaceBand + 1;
