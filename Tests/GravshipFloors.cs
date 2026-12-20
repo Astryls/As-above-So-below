@@ -938,7 +938,24 @@ public class GravshipFloors : Rwtf.Scenario
         grid.SetTerrain(edge, original);
         grid.SetTerrain(origin, TerrainDefOf.Soil);
         c.Check("soil at source", grid.BaseTerrainAt(origin) == TerrainDefOf.Soil);
-        CheckSource("soil", true, LandingBlock.NeedsPlatform);
+        CheckSource("soil", true, LandingBlock.None);
+        ABLinkLanding.InvalidatePlacementCache();
+        c.Check("player can place steel stairs on soil",
+            GenConstruct.CanPlaceBlueprintAt(stairs, origin, Rot4.North, map, stuffDef: ThingDefOf.Steel).Accepted);
+        map.fogGrid.Refog(CellRect.SingleCell(edge));
+        c.Check("hidden supported stair cell", Allowed(stairs, false) && Allowed(stairs));
+        grid.SetTerrain(edge, TerrainDefOf.Space);
+        c.Check("hidden space deferred until completion", edge.Fogged(map) && Allowed(stairs, false)
+            && Landing(stairs).Reason == LandingBlock.NeedsPlatform);
+        var bridge = GenConstruct.PlaceBlueprintForBuild(c.Def<TerrainDef>("Bridge"), origin, map,
+            Rot4.North, Faction.OfPlayer, null);
+        c.Check("visible weak terrain plan blocks even with a hidden stair cell", bridge.Spawned
+            && Landing(stairs, false).Reason == LandingBlock.NeedsPlatform);
+        CheckSource("planned bridge", false, LandingBlock.NeedsPlatform);
+        bridge.Destroy(DestroyMode.Cancel);
+        map.fogGrid.Unfog(edge);
+        c.Check("explored space blocks placement", Landing(stairs, false).Reason == LandingBlock.NeedsPlatform);
+        grid.SetTerrain(edge, original);
         foreach (var terrain in new[] { TerrainDefOf.Vacstone_Rough, TerrainDefOf.Vacstone_RoughHewn,
             TerrainDefOf.Vacstone_Rough.smoothedTerrain, TerrainDefOf.OrbitalPlatform, TerrainDefOf.MechanoidPlatform })
         {
@@ -950,6 +967,14 @@ public class GravshipFloors : Rwtf.Scenario
         grid.SetTerrain(origin, TerrainDefOf.Space);
         CheckSource("bare space", false, LandingBlock.NeedsPlatform);
         CheckFoundation(TerrainDefOf.Substructure, true, LandingBlock.NeedsPlatform);
+        grid.SetFoundation(origin, TerrainDefOf.Substructure);
+        grid.SetTerrain(origin, TerrainDefOf.MetalTile);
+        c.Check("floor covers substructure", grid.FoundationAt(origin).IsSubstructure
+            && grid.TerrainAt(origin) == TerrainDefOf.MetalTile);
+        CheckSource("floored substructure", true, LandingBlock.NeedsPlatform);
+        grid.RemoveTopLayer(origin, false);
+        grid.RemoveFoundation(origin, false);
+        grid.SetTerrain(origin, TerrainDefOf.Space);
         CheckFoundation(c.Def<TerrainDef>("Bridge"), false, LandingBlock.NeedsPlatform);
         CheckFoundation(c.Def<TerrainDef>("HeavyBridge"), true, LandingBlock.None);
         grid.SetTerrain(origin, original);

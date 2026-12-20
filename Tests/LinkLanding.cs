@@ -14,7 +14,7 @@ using Verse.AI;
 using Verse.AI.Group;
 
 // Issues #28 and #31: what a vertical link does to the landing on the other floor. Standalone rwtf adapter (needs
-// only Harmony and this mod); build it with `rwtf build --adapter Tests/LinkLanding.cs` and run with `--rendered`,
+// Harmony and this mod, plus Odyssey for landing.matrix); build it with `rwtf build --adapter Tests/LinkLanding.cs` and run with `--rendered`,
 // because the cases save screenshots for review. Host config: fixtureContract mirrors LandingFixture.Contract,
 // fixtureMode "scenario", progression "native-frames-v1".
 //
@@ -198,9 +198,7 @@ public abstract class LandingCase : Rwtf.Scenario
 
     protected static bool KeepCamera;
 
-    /// <summary>Test seam: while set, AASB's InVacuum answers true (this fixture is not a space map). It sets
-    /// the two inputs InVacuum reads - ModsConfig's Odyssey flag and the map biome's inVacuum - because a patch on
-    /// InVacuum itself does not take: the 1.7 runtime inlines it. Only ever held across synchronous checks.</summary>
+    // The matrix loads Odyssey. Simulate vacuum only during synchronous checks on this terrestrial map.
     protected bool Vacuum
     {
         get => _vacuum;
@@ -211,18 +209,14 @@ public abstract class LandingCase : Rwtf.Scenario
                 return;
             }
 
-            var odyssey = AccessTools.Field(typeof(ModsConfig), "odysseyActive");
             var biome = Map.Biome;
             if (value)
             {
-                _priorOdyssey = (bool)odyssey.GetValue(null);
                 _priorBiomeVacuum = biome.inVacuum;
-                odyssey.SetValue(null, true);
                 biome.inVacuum = true;
             }
             else
             {
-                odyssey.SetValue(null, _priorOdyssey);
                 biome.inVacuum = _priorBiomeVacuum;
             }
 
@@ -231,7 +225,6 @@ public abstract class LandingCase : Rwtf.Scenario
     }
 
     private bool _vacuum;
-    private bool _priorOdyssey;
     private bool _priorBiomeVacuum;
 
     private static bool JumpPrefix() => !KeepCamera;
@@ -689,6 +682,8 @@ public sealed class LandingMatrix : LandingCase
 {
     public override string Id => "landing.matrix";
 
+    public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2", "ludeon.rimworld.odyssey" };
+
     public override string Intent =>
         "Issues #28/#31: link landings never destroy buildings; refusals at placement; one ladder per landing";
 
@@ -892,19 +887,12 @@ public sealed class LandingMatrix : LandingCase
         var taggedConduit = GenConstruct.PlaceBlueprintForBuild(ThingDefOf.PowerConduit, At(175, Basement), map,
             Rot4.North, Faction.OfPlayer, null);
         taggedConduit.questTags = new List<string> { "aasb.test.quest" };
-        // W (third review of #34): east-facing stairs up at (170, Z+3) on the surface in vacuum. The anchor cell is
-        // explored platform; the other cell (171, Z+3) is unexplored and is either platform or bare concrete.
-        var orbit = AccessTools.TypeByName("AsAboveSoBelow.ABOrbitRules");
-        var isPlatform = AccessTools.Method(orbit, "IsPlatformDef");
-        var platform = DefDatabase<TerrainDef>.AllDefs.FirstOrDefault(t => (bool)isPlatform.Invoke(null, new object[] { t })
-            && t.affordances != null && t.affordances.Contains(TerrainAffordanceDefOf.Heavy));
-        // Sand replaces the ground (it is not a floor laid over it), and is not platform.
-        var bare = c.Def<TerrainDef>("Sand");
-        c.Check("vacuum: a platform terrain exists and sand is not one", platform != null && !bare.layerable
-            && !(bool)isPlatform.Invoke(null, new object[] { bare }), new { platform = platform?.defName });
+        // The second cell of these east-facing stairs starts unexplored.
+        var soil = TerrainDefOf.Soil;
+        var mud = c.Def<TerrainDef>("Mud");
         var riseAnchor = At(170, Surface, Z + 3);
         var riseHidden = At(171, Surface, Z + 3);
-        map.terrainGrid.SetTerrain(riseAnchor, platform);
+        map.terrainGrid.SetTerrain(riseAnchor, soil);
         map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
 
         // ---- placement: refusals and ghosts ----
@@ -1040,19 +1028,15 @@ public sealed class LandingMatrix : LandingCase
                 }
             }
 
-            var overPlatform = Rise(platform);
-            var overVacuum = Rise(bare);
-            c.Check("vacuum: hidden platform and hidden bare ground give the same placement result while fogged",
-                riseHidden.Fogged(map) && !riseAnchor.Fogged(map) && overPlatform.Accepted == overVacuum.Accepted
-                && overPlatform.Reason == overVacuum.Reason && overPlatform.Accepted,
-                new { platform = overPlatform.Reason, bare = overVacuum.Reason });
-            var platformGround = AccessTools.Method(orbit, "PlatformGround");
-            c.Event("vacuum-ground", new
-            {
-                top = map.terrainGrid.TerrainAt(riseHidden)?.defName,
-                under = map.terrainGrid.UnderTerrainAt(riseHidden)?.defName,
-                platform = platformGround.Invoke(null, new object[] { map, riseHidden }),
-            });
+            var overSoil = Rise(soil);
+            bool Supported() => GenConstruct.CanBuildOnTerrain(stairsUp, riseAnchor, map, Rot4.East, stuffDef: ThingDefOf.Steel);
+            bool soilSupported = Supported();
+            var overMud = Rise(mud);
+            c.Check("vanilla supports stairs on soil but rejects a second cell of mud", soilSupported && !Supported());
+            c.Check("vacuum: hidden soil and hidden mud give the same placement result while fogged",
+                riseHidden.Fogged(map) && !riseAnchor.Fogged(map) && overSoil.Accepted == overMud.Accepted
+                && overSoil.Reason == overMud.Reason && overSoil.Accepted,
+                new { soil = overSoil.Reason, mud = overMud.Reason });
             map.fogGrid.Unfog(riseHidden);
             AcceptanceReport seenVacuum;
             Vacuum = true;
@@ -1065,7 +1049,7 @@ public sealed class LandingMatrix : LandingCase
             {
                 Vacuum = false;
             }
-            c.Check("vacuum: once the bare cell is explored, placement is refused for needing a platform",
+            c.Check("vacuum: once the mud cell is explored, placement is refused for insufficient support",
                 !seenVacuum.Accepted && seenVacuum.Reason == "AB_OrbitLinkNeedsPlatform".Translate(),
                 new { reason = seenVacuum.Reason });
             map.fogGrid.Refog(CellRect.SingleCell(riseHidden));
@@ -1181,7 +1165,7 @@ public sealed class LandingMatrix : LandingCase
             try
             {
                 riseFrame.CompleteConstruction(builder);
-                c.Check("vacuum: finishing stairs up over hidden bare ground is refused, frame kept, cell revealed",
+                c.Check("vacuum: finishing stairs up over hidden mud is refused, frame kept, cell revealed",
                     ABLinkLanding.RefusedCompletions == beforeRise + 1 && riseFrame.Spawned && !riseHidden.Fogged(map)
                     && LinkAt(riseAnchor) == null, new { refused = ABLinkLanding.RefusedCompletions - beforeRise });
                 c.Check("vacuum: the refused frame is forbidden and tracked for re-checking",
@@ -1205,14 +1189,14 @@ public sealed class LandingMatrix : LandingCase
                 && !Linked(geyserLadder) && geyserLadder.Counterparts.Count == 0);
             geyserLadder.Destroy();
 
-            // Fourth review: an elevator spawned on bare ground in vacuum, on the surface with a level above and
-            // below. It must create no endpoint at all, then the whole shaft once platform is laid.
+            // Fourth review: an elevator spawned on mud in vacuum, on the surface with a level above and
+            // below. It must create no endpoint at all, then the whole shaft once soil is restored.
             var elevatorDef = c.Def<ThingDef>("AB2_Elevator");
             var elevatorAt = At(182, Surface, Z + 3);
             var elevatorRect = GenAdj.OccupiedRect(elevatorAt, Rot4.North, elevatorDef.Size);
             foreach (var cell in elevatorRect)
             {
-                map.terrainGrid.SetTerrain(cell, bare);
+                map.terrainGrid.SetTerrain(cell, mud);
             }
 
             Building_ABStairs2 elevator;
@@ -1227,7 +1211,7 @@ public sealed class LandingMatrix : LandingCase
             }
 
             var shaftBefore = map.listerThings.ThingsOfDef(elevatorDef).Count;
-            c.Check("elevator: on bare ground in vacuum no shaft member is created",
+            c.Check("elevator: on mud in vacuum no shaft member is created",
                 elevator.Counterparts.Count == 0 && shaftBefore == 1
                 && elevator.GetInspectString().Contains("AB_OrbitLinkNeedsPlatform".Translate()),
                 new { members = shaftBefore, inspect = elevator.GetInspectString() });
@@ -1236,28 +1220,28 @@ public sealed class LandingMatrix : LandingCase
             c.Check("elevator: Retry connection is offered", elevatorRetry != null);
             foreach (var cell in elevatorRect)
             {
-                map.terrainGrid.SetTerrain(cell, platform);
+                map.terrainGrid.SetTerrain(cell, soil);
             }
 
-            // The platform rule is checked under simulated vacuum; Retry itself runs with it off, because carving
-            // the landings runs vanilla's vacuum path-grid code, which needs Odyssey really loaded.
-            var mayRise = AccessTools.Method(orbit, "LinkMayRise", new[] { typeof(Map), typeof(CellRect) });
+            // Simulate vacuum for preflight only. Retry carves the landings on the terrestrial fixture.
+            bool CanStart(Building_ABStairs2 source) =>
+                ABLinkLanding.Check(map, source.def, source.Position, source.Rotation, true, source, source.Faction).Ok;
             bool riseOk;
             Vacuum = true;
             try
             {
-                riseOk = (bool)mayRise.Invoke(null, new object[] { map, elevator.OccupiedRect() });
+                riseOk = CanStart(elevator);
             }
             finally
             {
                 Vacuum = false;
             }
 
-            c.Check("elevator: with platform laid, the vacuum platform rule passes", riseOk);
+            c.Check("elevator: with soil restored, vacuum preflight passes", riseOk);
             elevatorRetry?.action();
 
             var members = map.listerThings.ThingsOfDef(elevatorDef).OfType<Building_ABStairs2>().ToList();
-            c.Check("elevator: after platform and Retry the whole shaft exists, every member linked to the other two",
+            c.Check("elevator: after soil and Retry the whole shaft exists, every member linked to the other two",
                 members.Count == 3 && members.All(m => m.Counterparts.Count(cp => cp != null && cp.Spawned) == 2)
                 && members.Select(m => ABBands.BandOf(map, m.Position)).Distinct().Count() == 3,
                 new { members = members.Select(m => m.Position.ToString()) });
@@ -1296,14 +1280,14 @@ public sealed class LandingMatrix : LandingCase
             edgeStairs.Destroy();
             edgeElevator.Destroy();
 
-            // Fifth review: an elevator on the TOP level (the sky) on bare ground in vacuum. Every destination is
+            // Fifth review: an elevator on the TOP level (the sky) on mud in vacuum. Every destination is
             // below it, but a shaft is one structure and placement refuses it, so the spawn must too.
             var topAt = At(168, Sky, Z - 3);
             var topRect = GenAdj.OccupiedRect(topAt, Rot4.North, elevatorDef.Size);
             foreach (var cell in topRect)
             {
                 ClearCell(cell);
-                map.terrainGrid.SetTerrain(cell, bare);
+                map.terrainGrid.SetTerrain(cell, mud);
                 map.fogGrid.Unfog(cell);
             }
 
@@ -1323,21 +1307,21 @@ public sealed class LandingMatrix : LandingCase
                 Vacuum = false;
             }
 
-            c.Check("top-level elevator: on bare ground in vacuum, neither the spawn nor Retry creates a shaft member",
+            c.Check("top-level elevator: on mud in vacuum, neither the spawn nor Retry creates a shaft member",
                 topElevator.Counterparts.Count == 0 && topRetry != null
                 && map.listerThings.ThingsOfDef(elevatorDef).Count == countBefore + 1
                 && topElevator.GetInspectString().Contains("AB_OrbitLinkNeedsPlatform".Translate()),
                 new { inspect = topElevator.GetInspectString() });
             foreach (var cell in topRect)
             {
-                map.terrainGrid.SetTerrain(cell, platform);
+                map.terrainGrid.SetTerrain(cell, soil);
             }
 
             bool topRiseOk;
             Vacuum = true;
             try
             {
-                topRiseOk = (bool)mayRise.Invoke(null, new object[] { map, topElevator.OccupiedRect() });
+                topRiseOk = CanStart(topElevator);
             }
             finally
             {
@@ -1347,7 +1331,7 @@ public sealed class LandingMatrix : LandingCase
             topRetry?.action();
             var topMembers = map.listerThings.ThingsOfDef(elevatorDef).OfType<Building_ABStairs2>()
                 .Where(m => m.Position.x == topAt.x && m.Position.z % 64 == topAt.z % 64).ToList();
-            c.Check("top-level elevator: with platform laid, Retry builds the whole shaft", topRiseOk
+            c.Check("top-level elevator: with soil restored, Retry builds the whole shaft", topRiseOk
                 && topMembers.Count == 3 && topMembers.All(m => m.Counterparts.Count(cp => cp != null && cp.Spawned) == 2),
                 new { members = topMembers.Select(m => m.Position.ToString()) });
 

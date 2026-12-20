@@ -29,7 +29,7 @@ namespace AsAboveSoBelow
         NotBanded,
         /// <summary>There is no level in the link's direction (or, for a shaft, no other level).</summary>
         NoLevel,
-        /// <summary>In vacuum, every source cell needs permanent support.</summary>
+        /// <summary>The orbital source cannot support this link.</summary>
         NeedsPlatform,
         /// <summary>A far footprint would leave its level (into a gutter or off the map).</summary>
         OutOfBand,
@@ -208,17 +208,20 @@ namespace AsAboveSoBelow
         public static CellRect FarRect(ABBandMap bands, ThingDef counterpartDef, IntVec3 origin, Rot4 rot, int band) =>
             GenAdj.OccupiedRect(bands.Translate(origin, band), rot, counterpartDef.Size);
 
-        /// <summary>Placement-time check, reusing one report (main thread only).</summary>
         /// <summary>
         /// The placement check, shared within a frame: the two <c>AllowsPlacing</c> calls a frame makes,
         /// <c>DrawGhost</c> and the cursor text all ask the same question for the same cell, so it is
-        /// answered once per (map, def, cell, rotation, ignored thing, frame, tick, marker version). A
+        /// answered once per (map, def, cell, rotation, stuff, ignored thing, frame, tick, marker version). A
         /// different cell, a new frame, a game tick or any planned landing appearing or going is a fresh
         /// check, and so is any check made while handling a mouse click: placing a plan (single click or
         /// the end of a drag) always validates fresh, never from the cache.
         /// </summary>
-        internal static LandingReport CheckForUI(Map map, ThingDef linkDef, IntVec3 origin, Rot4 rot, Thing ignore)
+        internal static LandingReport CheckForUI(Map map, ThingDef linkDef, IntVec3 origin, Rot4 rot, Thing ignore,
+            Thing thing = null)
         {
+            ThingDef stuff = thing?.Stuff;
+            if (stuff == null && Find.DesignatorManager.SelectedDesignator is Designator_Build build && build.PlacingDef == linkDef)
+                stuff = build.StuffDef;
             ABPlannedLandings comp = ABPlannedLandings.Of(map);
             LandingReport report = comp?.UiReport ?? new LandingReport();
             int frame = Time.frameCount;
@@ -226,20 +229,21 @@ namespace AsAboveSoBelow
             Event e = Event.current;
             bool clicking = e != null && (e.type == EventType.MouseDown || e.type == EventType.MouseUp);
             if (comp != null && !clicking && linkDef == comp.uiDef && origin == comp.uiOrigin && rot == comp.uiRot
-                && ignore == comp.uiIgnore && frame == comp.uiFrame && tick == comp.uiTick
+                && ignore == comp.uiIgnore && stuff == comp.uiStuff && frame == comp.uiFrame && tick == comp.uiTick
                 && ABPlannedLandings.Version == comp.uiVersion && cacheGeneration == comp.uiGeneration)
             {
                 return report;
             }
             report.Clear();
-            Check(map, linkDef, origin, rot, seeThroughFog: false, ignore, Faction.OfPlayer, report, collectAll: true,
-                wantFogHint: true);
+            CheckCore(map, linkDef, origin, rot, seeThroughFog: false, ignore, Faction.OfPlayer, report, collectAll: true,
+                wantFogHint: true, stuff: stuff);
             if (comp != null)
             {
                 comp.uiDef = linkDef;
                 comp.uiOrigin = origin;
                 comp.uiRot = rot;
                 comp.uiIgnore = ignore;
+                comp.uiStuff = stuff;
                 comp.uiFrame = frame;
                 comp.uiTick = tick;
                 comp.uiVersion = ABPlannedLandings.Version;
@@ -265,9 +269,7 @@ namespace AsAboveSoBelow
             return report;
         }
 
-        /// <summary>Links that reach upward, which in vacuum must stand on platform: a ladder or stairs up, and
-        /// every elevator wherever it stands (its shaft reaches up from every member but the top one, and a shaft
-        /// is one structure).</summary>
+        /// <summary>Upward links and shafts spanning all levels.</summary>
         public static bool Rises(ThingDef linkDef)
         {
             ABBandStairsExt ext = linkDef?.GetModExtension<ABBandStairsExt>();
@@ -290,7 +292,11 @@ namespace AsAboveSoBelow
         /// blocker so the overlay can mark every blocked cell.
         /// </summary>
         public static void Check(Map map, ThingDef linkDef, IntVec3 origin, Rot4 rot, bool seeThroughFog, Thing ignore,
-            Faction owner, LandingReport report, bool collectAll, bool wantFogHint = false)
+            Faction owner, LandingReport report, bool collectAll, bool wantFogHint = false) =>
+            CheckCore(map, linkDef, origin, rot, seeThroughFog, ignore, owner, report, collectAll, wantFogHint, null);
+
+        private static void CheckCore(Map map, ThingDef linkDef, IntVec3 origin, Rot4 rot, bool seeThroughFog, Thing ignore,
+            Faction owner, LandingReport report, bool collectAll, bool wantFogHint, ThingDef stuff)
         {
             ABBandMap bands = ABBands.CompOf(map);
             ThingDef cpDef = CounterpartDefFor(linkDef);
@@ -310,7 +316,7 @@ namespace AsAboveSoBelow
             }
 
             CellRect own = GenAdj.OccupiedRect(origin, rot, linkDef.Size);
-            if (!ABOrbitRules.LinkMayRise(map, own, visibleOnly: !seeThroughFog))
+            if (!ABOrbitRules.CanStartLink(map, linkDef, origin, rot, own, !seeThroughFog, ignore, stuff))
             {
                 report.Reason = LandingBlock.NeedsPlatform;
                 report.BlockedBand = from;
@@ -335,7 +341,7 @@ namespace AsAboveSoBelow
             }
 
             {
-                foreach (IntVec3 c in GenAdj.OccupiedRect(origin, rot, linkDef.Size))
+                foreach (IntVec3 c in own)
                 {
                     if (!c.InBounds(map) || (!seeThroughFog && c.Fogged(map)))
                     {
