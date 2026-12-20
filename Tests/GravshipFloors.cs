@@ -150,7 +150,9 @@ public class GravshipFloors : Rwtf.Scenario
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             if (scenario.abandon && c.Map.Tile == scenario.destination)
             {
-                pass = c.Map.Size.x == 150 && bands.Banded == scenario.LandDecks
+                // Odyssey sizes open space to this ship. Ground uses the configured settlement size.
+                int expectedWidth = scenario.target == "open" ? 100 : 150;
+                pass = c.Map.Size.x == expectedWidth && bands.Banded == scenario.LandDecks
                     && !Find.Maps.Contains(scenario.home)
                     && c.Map.mapPawns.FreeColonistsSpawned.Select(p => p.thingIDNumber).ToHashSet().SetEquals(
                         scenario.LandDecks ? scenario.crew : new[] { scenario.pilotId })
@@ -210,7 +212,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
 
         capacity = SurfaceOnly && c.Parameter("capacity", "false") == "true";
-        abandon = (capacity || FilmFlight && LandDecks) && c.Parameter("abandon", "false") == "true";
+        abandon = (capacity || LandDecks) && c.Parameter("abandon", "false") == "true";
         thick = capacity && c.Parameter("thick", "false") == "true";
         if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
@@ -484,6 +486,14 @@ public class GravshipFloors : Rwtf.Scenario
                     buttons.Patch(AccessTools.Method(typeof(GravshipPlacementUtility), "ClearArea"),
                         prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(SeedLump)));
                 }
+            }
+            if (LandDecks && !existing)
+            {
+                buttons.Patch(AccessTools.Method("AsAboveSoBelow.ABGravshipReservation:ClearAfterCarve"),
+                    prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(BeginRoomCheck)),
+                    postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(EndRoomCheck)));
+                buttons.Patch(AccessTools.Method(typeof(GravshipPlacementUtility), "ClearArea"),
+                    prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(ObserveRockPass)));
             }
             fuel = engine.TotalFuel;
             if (!GravshipUtility.TryGetPathFuelCost(home.Tile, destination, out float cost, out int distance,
@@ -1548,6 +1558,29 @@ public class GravshipFloors : Rwtf.Scenario
         surfaceSeeded = surfaceRock.Spawned && lumpCell.GetRoof(map) == RoofDefOf.RoofRockThick;
     }
 
+    private static bool checkingRooms, originalRooms, roomsRestored, roomsEnabled;
+    private static int rockPasses;
+
+    private static void BeginRoomCheck(Map map)
+    {
+        originalRooms = map.regionAndRoomUpdater.Enabled;
+        checkingRooms = roomsEnabled = true;
+        rockPasses = 0;
+    }
+
+    private static void ObserveRockPass(Map map, GravshipPlacementUtility.ClearMode mode)
+    {
+        if (!checkingRooms || mode != GravshipPlacementUtility.ClearMode.NaturalRockOnly) return;
+        rockPasses++;
+        roomsEnabled &= map.regionAndRoomUpdater.Enabled;
+    }
+
+    private static void EndRoomCheck(Map map)
+    {
+        checkingRooms = false;
+        roomsRestored = map.regionAndRoomUpdater.Enabled == originalRooms;
+    }
+
     private static void SeedMountain(Map map, ABBandMap bands)
     {
         var marker = map.listerThings.AllThings.OfType<GravshipLandingMarker>().Single();
@@ -1571,6 +1604,9 @@ public class GravshipFloors : Rwtf.Scenario
     private IEnumerable<bool> Land(Context c, Map map)
     {
         var bands = ABBands.CompOf(map);
+        if (!existing)
+            c.Check("deferred rock clearance enables and restores room updates", rockPasses > 0 && roomsEnabled && roomsRestored,
+                new { originalRooms, rockPasses, roomsEnabled, roomsRestored });
         var move = Find.GravshipController.MoveDesignator();
         var marker = move.marker;
         var surface = bands.RectOfBand(bands.surfaceBand);

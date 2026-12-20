@@ -98,9 +98,20 @@ internal static class ABGravshipReservation
             var root = bands.Translate(step.Root, band);
             var rect = bands.RectOfBand(band);
             var cells = step.Cells.Where(c => rect.Contains(root + c)).ToHashSet();
+            // The deferred pass runs outside GenStep_ReserveGravshipArea's room-update scope.
+            var updater = map.regionAndRoomUpdater;
+            bool enabled = updater.Enabled;
             clearingUpper = true;
-            try { ClearArea(map, root, cells, step.Mode); }
-            finally { clearingUpper = false; }
+            try
+            {
+                if (step.Mode == ClearMode.NaturalRockOnly) updater.Enabled = true;
+                ClearArea(map, root, cells, step.Mode);
+            }
+            finally
+            {
+                clearingUpper = false;
+                updater.Enabled = enabled;
+            }
         }
     }
 
