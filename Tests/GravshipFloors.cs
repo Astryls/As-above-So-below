@@ -379,11 +379,47 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check(phase + " initial view", ABBandView.CurrentLevel(map) == level, new { level });
     }
 
+    private int shipImages, wingGold;
+    private Capture lastImage;
+
+    private void CheckShipImage(Context c)
+    {
+        var ship = Traverse.Create(Find.GravshipController).Field("gravship").GetValue<Gravship>();
+        var image = ship?.capture;
+        if (image == null || image == lastImage) return;
+        lastImage = image;
+        shipImages++;
+        string phase = landing ? "arrival" : "departure";
+        var texture = image.capture.Texture;
+        System.IO.File.WriteAllBytes(System.IO.Path.Combine(c.Output, phase + ".png"), texture.EncodeToPNG());
+        var bounds = image.captureBounds;
+        var rotation = landing ? new Rot4(int.Parse(c.Parameter("rotation", "0"))) : Rot4.North;
+        Color Sample(int x, int z)
+        {
+            var offset = PrefabUtility.GetAdjustedLocalPosition(new IntVec3(x, 0, z), rotation);
+            var cell = (landing ? engine.Position : sourceRoot) + offset;
+            return texture.GetPixelBilinear((cell.x - bounds.minX + .5f) / bounds.Width,
+                (cell.z - bounds.minZ + .5f) / bounds.Height);
+        }
+        var exposed = Sample(-4, 4);
+        var overlap = Sample(2, 3);
+        var wing = Sample(7, 3);
+        var gold = Sample(Wing.x, Wing.z);
+        var outside = Sample(7, 6);
+        c.Check(phase + " red lower deck, blue overlap and overhang, transparent outside",
+            exposed.a > .9f && exposed.r > exposed.b && overlap.a > .9f && overlap.b > overlap.r
+            && wing.a > .9f && wing.b > wing.r && outside.a < .1f,
+            new { exposed = exposed.ToString(), overlap = overlap.ToString(), wing = wing.ToString(),
+                outside = outside.ToString(), bounds = bounds.ToString() });
+        c.Check(phase + " gold on wing", gold.r > gold.b && gold.g > gold.b, new { gold = gold.ToString() });
+    }
+
     private void ObserveFlight(Context c)
     {
         bool capture = false;
         if (WorldComponent_GravshipController.CutsceneInProgress)
         {
+            if (LandDecks) CheckShipImage(c);
             int count = landing ? ++arrivals : ++departures;
             if (count == 1)
                 c.Check(landing ? "landing camera" : "takeoff camera", Find.CurrentMap != null
@@ -628,6 +664,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
         else if (Layers)
             Mine(c, map, map.GetComponent<ABBandMap>());
+        if (FilmFlight && LandDecks) c.Check("one ship image per cutscene", shipImages == 2);
         if (FilmFlight)
             c.Check("rendered departure, world travel and arrival", departures > 10 && samples > 1 && arrivals > 10
                 && !observed.Spawned && engine.Map == map, new { departures, samples, arrivals });
@@ -1715,6 +1752,8 @@ public class GravshipFloors : Rwtf.Scenario
         var thruster = FindId(upperThruster);
         c.Check(stage + " upper thruster", bands.LevelOf(thruster.Position) == 1 && thruster.Rotation == rotation,
             new { upperThruster, position = thruster.Position.ToString() });
+        if (FilmFlight) c.Check(stage + " gold on upper wing",
+            FindId(wingGold).Position == bands.Translate(landed.Position, 2) + Rotate(Wing));
         if (target == "ground") c.Check(stage + " stationary under overhang", FindId(stationary).Position == wingCell
             && map.terrainGrid.FoundationAt(wingCell) == null
             && map.terrainGrid.FoundationAt(bands.Translate(wingCell, 2)) == TerrainDefOf.Substructure,
@@ -1760,6 +1799,21 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check("upper backing starts on roof", ABBands.IsRooftop((upper + Freight).GetTerrain(home)));
         foreach (var cell in CellRect.FromLimits(upper + new IntVec3(-1, 0, -4), upper + Wing).Cells)
             home.terrainGrid.SetFoundation(cell, TerrainDefOf.Substructure);
+        if (FilmFlight && LandDecks)
+        {
+            var stack = GenSpawn.Spawn(ThingDefOf.Gold, upper + Wing, home);
+            stack.stackCount = stack.def.stackLimit;
+            wingGold = stack.thingIDNumber;
+            var red = c.Def<ColorDef>("Structure_Red");
+            var blue = c.Def<ColorDef>("Structure_Blue");
+            foreach (var cell in CellRect.CenteredOn(sourceRoot, 6).Cells)
+                home.terrainGrid.SetTerrainColor(cell, red);
+            foreach (var cell in CellRect.FromLimits(upper + new IntVec3(-1, 0, -4), upper + Wing).Cells)
+            {
+                home.terrainGrid.SetTerrain(cell, TerrainDefOf.MetalTile);
+                home.terrainGrid.SetTerrainColor(cell, blue);
+            }
+        }
         if (LandDecks)
             upperThruster = Install(home, c.Def<ThingDef>("LargeThruster"), upper + new IntVec3(2, 0, -4)).thingIDNumber;
         var cabin = upper + Cabin;

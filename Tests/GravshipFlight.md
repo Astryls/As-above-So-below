@@ -5,7 +5,7 @@ Use the [membership fixture](GravshipMembership.md), `Tests/GravshipFloors.cs`, 
 | Case | Parameters |
 | --- | --- |
 | `floors.gravship.surface` | `{"flightView":"surface","capacity":"true","abandon":"true"}` |
-| `floors.gravship.landing` | `{"flightView":"surface","rotation":"0"}` |
+| `floors.gravship.landing` | `{"flightView":"surface","rotation":"1","abandon":"true"}` |
 | `floors.gravship.landing` | `{"flightView":"upper","rotation":"0","abandon":"true"}` |
 
 The fixture starts after the ritual. It drives the pilot console and enabled picker and confirmation buttons with native cutscenes on. It skips nearby settlement candidates so world travel spans multiple ticks. The stacked landing fixture still exercises the move designator and obstruction checks. Flight leaves Odyssey's thruster list intact. The upper thruster travels as cargo.
@@ -14,4 +14,6 @@ For the upper run the adapter supplies a Page Up event directly to the floor inp
 
 Inspect the `flight` events in `events.jsonl` for tick, ship ID, endpoints, native traveled fraction and world DrawPos. Each changed fraction must move the same ship forward in planet view. The unanchored runs require a mapless interval. Inspect `flight-*.png` in numeric order to see both cutscenes and the world transition. Verify that the camera follows the engine floor and the ship stays visible until it flies away. The adapter checks landed identities and repeats them after reload.
 
-This test does not claim upper-deck compositing, active upper propulsion, a player-driven launch ritual or compatibility with third-party camera and scheduling mods.
+The stacked runs paint the lower steel tiles red and the upper tiles blue. Inspect `departure.png` and `arrival.png` for the ship textures used by Odyssey. The adapter samples the exposed red deck, a blue tile covering a red one, the blue overhang and transparent space outside the ship. It rotates the samples with the landing marker. Check the upper cabin, freight and thruster in the moving image. The gold stack on the upper wing must be visible above the stationary silver. Both items must keep their identities and floors after reload.
+
+This test does not claim active upper propulsion, a player-driven launch ritual or compatibility with third-party camera and scheduling mods.
