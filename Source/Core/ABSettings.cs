@@ -866,8 +866,12 @@ namespace AsAboveSoBelow
             Text.Font = GameFont.Small;
 
             if (ModsConfig.OdysseyActive)
+            {
                 list.CheckboxLabeled("AB_GravshipDecksExperimental".Translate(), ref experimentalGravshipDecks,
                     "AB_GravshipDecksExperimentalTip".Translate());
+                list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMoreFloors,
+                    "AB_FloorsPerformanceWarning".Translate());
+            }
 
             list.CheckboxLabeled("AB_VerboseLogging".Translate(), ref verboseLogging,
                 "AB_VerboseLoggingTip".Translate());
