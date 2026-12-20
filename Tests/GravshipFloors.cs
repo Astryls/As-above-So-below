@@ -397,8 +397,18 @@ public class GravshipFloors : Rwtf.Scenario
                 colony.roofGrid.SetRoof(bands.Translate(pad, 2) + Wing, RoofDefOf.RoofRockThick);
             }
             else if (LandDecks && target == "ground")
+            {
                 buttons.Patch(AccessTools.Method("AsAboveSoBelow.ABGravshipReservation:ClearAfterCarve"),
                     prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(SeedMountain)));
+                if (c.Parameter("longWing", "false") == "true")
+                {
+                    buttons.Patch(AccessTools.Method(typeof(GenStep_ReserveGravshipArea), "Generate"),
+                        prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(ExtendWing)),
+                        postfix: new HarmonyMethod(typeof(GravshipFloors), nameof(RestoreWing)));
+                    buttons.Patch(AccessTools.Method(typeof(GravshipPlacementUtility), "ClearArea"),
+                        prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(SeedLump)));
+                }
+            }
             fuel = engine.TotalFuel;
             if (!GravshipUtility.TryGetPathFuelCost(home.Tile, destination, out float cost, out int distance,
                     10f, engine.FuelUseageFactor) || cost > fuel || distance * destination.LayerDef.rangeDistanceFactor > engine.MaxLaunchDistance)
@@ -1423,10 +1433,51 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check("insufficient floors return before departure", !invoked && returned && Choice(engine.launchInfo) == null);
     }
 
+    // Extend only the reservation geometry. Keep the transported ship unchanged.
+    private static readonly CellRect Extension = new(7, -3, 26, 7);
+    private static Thing surfaceRock, upperRock;
+    private static IntVec3 lumpCell;
+    private static bool surfaceSeeded, upperSeeded;
+
+    private static void ExtendWing(GenStepParams parms)
+    {
+        var ship = parms.gravship;
+        foreach (var cell in Extension.Cells) ship.Foundations.Add(cell, TerrainDefOf.Substructure);
+        Traverse.Create(ship).Field("occupiedRects").GetValue<List<CellRect>>().Add(Extension);
+    }
+
+    private static void RestoreWing(GenStepParams parms)
+    {
+        var ship = parms.gravship;
+        foreach (var cell in Extension.Cells) ship.Foundations.Remove(cell);
+        Traverse.Create(ship).Field("occupiedRects").GetValue<List<CellRect>>().Remove(Extension);
+    }
+
+    private static void SeedLump(Map map, IntVec3 root, HashSet<IntVec3> clearCells, GravshipPlacementUtility.ClearMode mode)
+    {
+        if (mode != GravshipPlacementUtility.ClearMode.NaturalRockOnly || surfaceRock != null) return;
+        // Every native lump is a subset of the first 2 * size radial cells.
+        int reach = GenRadial.RadialPattern.Take(2 * 180).Max(c => Math.Abs(c.x));
+        var offset = clearCells.First(c => c.x > Wing.x + 2 + reach && !Extension.ExpandedBy(2).Contains(c)
+            && (root + c).GetEdifice(map) == null);
+        lumpCell = root + offset;
+        surfaceRock = GenSpawn.Spawn(ThingDefOf.Sandstone, lumpCell, map);
+        map.roofGrid.SetRoof(lumpCell, RoofDefOf.RoofRockThick);
+        surfaceSeeded = surfaceRock.Spawned && lumpCell.GetRoof(map) == RoofDefOf.RoofRockThick;
+    }
+
     private static void SeedMountain(Map map, ABBandMap bands)
     {
         var marker = map.listerThings.AllThings.OfType<GravshipLandingMarker>().Single();
         var cell = bands.Translate(marker.Position, bands.surfaceBand + 1) + Wing;
+        if (surfaceRock != null)
+        {
+            var other = bands.Translate(lumpCell, bands.surfaceBand + 1);
+            map.terrainGrid.SetTerrain(other, TerrainDefOf.Sand);
+            upperRock = GenSpawn.Spawn(ThingDefOf.Sandstone, other, map);
+            map.roofGrid.SetRoof(other, RoofDefOf.RoofRockThick);
+            upperSeeded = upperRock.Spawned && other.GetRoof(map) == RoofDefOf.RoofRockThick;
+        }
         margin = cell + IntVec3.East * 2;
         map.terrainGrid.SetTerrain(margin, TerrainDefOf.Sand);
         mountain = GenSpawn.Spawn(ThingDefOf.Sandstone, margin, map);
@@ -1466,6 +1517,15 @@ public class GravshipFloors : Rwtf.Scenario
         if (!existing)
         {
             pad = marker.Position;
+            if (c.Parameter("longWing", "false") == "true")
+            {
+                var other = bands.Translate(lumpCell, 2);
+                c.Check("native surface lump clears rock and roof", surfaceSeeded && surfaceRock.Destroyed
+                    && !lumpCell.Roofed(map), new { offset = (lumpCell - pad).ToString() });
+                c.Check("surface lump preserves upper rock and roof", upperSeeded && upperRock.Spawned
+                    && other.GetEdifice(map) == upperRock && other.GetRoof(map) == RoofDefOf.RoofRockThick,
+                    new { rock = upperRock?.Spawned, roof = other.GetRoof(map)?.defName, cell = other.ToString() });
+            }
             c.Check("generated upper mountain cleared through second cell", seeded && mountain.Destroyed
                 && mountain.Position == margin && margin.GetEdifice(map) == null && !margin.Roofed(map)
                 && !(bands.Translate(pad, 2) + Wing).Roofed(map), new { rock = mountain.Position.ToString(), expected = margin.ToString() });

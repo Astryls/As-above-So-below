@@ -25,19 +25,43 @@ internal static class ABGravshipReservation
     private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
     {
         var clear = AccessTools.Method(typeof(GravshipPlacementUtility), nameof(ClearArea));
-        int calls = 0;
+        var adjacent = AccessTools.Method(typeof(GravshipPlacementUtility), nameof(GetCellsAdjacentToSubstructure));
+        int clears = 0, margins = 0;
         foreach (var i in instructions)
         {
-            if (!i.Calls(clear)) yield return i;
-            else
+            if (i.Calls(adjacent))
             {
-                calls++;
+                margins++;
+                yield return new CodeInstruction(OpCodes.Ldarg_2).MoveLabelsFrom(i);
+                yield return CodeInstruction.Call(typeof(ABGravshipReservation), nameof(DeckMargins));
+            }
+            else if (i.Calls(clear))
+            {
+                clears++;
                 yield return new CodeInstruction(OpCodes.Ldarg_2).MoveLabelsFrom(i);
                 yield return CodeInstruction.Call(typeof(ABGravshipReservation), nameof(Reserve));
             }
+            else yield return i;
         }
-        if (calls != (original.DeclaringType == typeof(GenStep_ReserveGravshipArea) ? 2 : 1))
+        if (margins != 1 || clears != (original.DeclaringType == typeof(GenStep_ReserveGravshipArea) ? 2 : 1))
             throw new InvalidOperationException("Missing gravship generation clearing");
+    }
+
+    private static HashSet<IntVec3> DeckMargins(IEnumerable<CellRect> rects, int expansion, GenStepParams parms)
+    {
+        var foundations = parms.gravship.Foundations.Keys;
+        if (!foundations.Any(c => c.y != 0))
+            return GetCellsAdjacentToSubstructure(rects, expansion);
+
+        // Odyssey adds planar lump offsets to these centers, retaining their level.
+        var cells = new HashSet<IntVec3>();
+        foreach (var deck in foundations.GroupBy(c => c.y))
+        {
+            var footprint = deck.Select(c => new CellRect(c.x, c.z, 1, 1));
+            foreach (var cell in GetCellsAdjacentToSubstructure(footprint, expansion))
+                cells.Add(new IntVec3(cell.x, deck.Key, cell.z));
+        }
+        return cells;
     }
 
     private static void Reserve(Map map, IntVec3 root, HashSet<IntVec3> cells, ClearMode mode, GenStepParams parms)
@@ -49,13 +73,15 @@ internal static class ABGravshipReservation
             return;
         }
 
-        // Odyssey chooses one site using the outline. Clear only the actual
-        // decks there, retaining its separate irregular rock pass.
-        foreach (var deck in ship.Foundations.Keys.GroupBy(c => c.y))
+        foreach (var deck in cells.GroupBy(c => c.y))
         {
-            var area = mode == ClearMode.NaturalRockOnly ? cells :
-                GetCellsAdjacentToSubstructure(deck.Select(c => new CellRect(c.x, c.z, 1, 1)), GenStep_GravshipMarker.ClearEdgeRadius);
-            if (deck.Key == 0) ClearArea(map, root, area, mode);
+            var area = deck.Select(c => new IntVec3(c.x, 0, c.z)).ToHashSet();
+            if (deck.Key == 0)
+            {
+                if (ABBandedGeneration.TryPendingSurfaceRect(map, out var surface, out _))
+                    area.RemoveWhere(c => !surface.Contains(root + c));
+                ClearArea(map, root, area, mode);
+            }
             else MapGenerator.GetOrGenerateVar<List<Clearance>>(Key).Add(new Clearance(root, deck.Key, area, mode));
         }
     }
@@ -85,7 +111,7 @@ internal static class ABGravshipReservation
     }
 
     [HarmonyPatch(typeof(GenStep_ReserveGravshipArea), nameof(GenStep_ReserveGravshipArea.SetStartSpot))]
-    private static class ProjectExhaust
+    private static class ProjectSite
     {
         private static void Prefix(ref HashSet<IntVec3> cells)
         {
