@@ -206,7 +206,7 @@ public class GravshipDecks : Rwtf.Scenario
         engine = (Building_GravEngine)Lower("GravEngine", 0, 0);
         console = Lower("PilotConsole", 0, 4).TryGetComp<CompPilotConsole>();
         if (Anchored)
-            Lower("GravAnchor", 12, 0);
+            Lower("GravAnchor", 12, -10);
         foreach (int x in new[] { -5, 5 })
             Lower("LargeChemfuelTank", x, 1).TryGetComp<CompRefuelable>().Refuel(750);
         for (int x = -6; x <= 4; x += 2)
@@ -441,6 +441,7 @@ public class GravshipDecks : Rwtf.Scenario
             engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
             var ready = engine.CanLaunch(console);
             c.Check("ready to launch", ready.Accepted, new { ready.Reason, fuel = engine.TotalFuel, engine.MaxLaunchDistance });
+            c.Check("fixture anchor policy", source.listerThings.AnyThingWithDef(ThingDefOf.GravAnchor) == Anchored);
             var sourceBands = source.GetComponent<ABBandMap>();
             c.Check("fixture unrelated rooftop bed has its own support",
                 source.listerThings.AllThings.Any(thing => thing.thingIDNumber == unrelatedId
