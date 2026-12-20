@@ -903,6 +903,61 @@ public class GravshipFloors : Rwtf.Scenario
         }
     }
 
+    private static void CheckDesignator(Context c, Map map, ThingDef up, IntVec3 origin, IntVec3 far)
+    {
+        var manager = Find.DesignatorManager;
+        if (Find.CurrentMap != map || manager.SelectedDesignator != null)
+            throw new InvalidOperationException("Expected the station map with no active designator");
+        var build = new Designator_Build(up);
+        var worker = up.PlaceWorkers.OfType<PlaceWorker_ABLinkApproach>().Single();
+        var rot = up.defaultPlacingRot;
+        var grid = map.terrainGrid;
+        var source = grid.TerrainAt(origin);
+        var landing = grid.TerrainAt(far);
+        var marsh = c.Def<TerrainDef>("MarshyTerrain");
+        bool fogged = far.Fogged(map);
+
+        void Switch(string label, IntVec3 cell, ThingDef placed)
+        {
+            ABLinkLanding.InvalidatePlacementCache();
+            int frame = Time.frameCount;
+            void Preview(ThingDef stuff, bool expected, string step)
+            {
+                build.SetStuffDef(stuff);
+                bool vanilla = GenConstruct.CanBuildOnTerrain(placed, cell, map, rot, stuffDef: stuff);
+                // Vanilla can reject the source before invoking the link worker.
+                var preview = worker.AllowsPlacing(up, origin, rot, map);
+                var designate = build.CanDesignateCell(origin);
+                c.Check(label + " " + step + " " + stuff.defName, Time.frameCount == frame && manager.SelectedDesignator == build
+                    && build.StuffDef == stuff && vanilla == expected && preview.Accepted == vanilla
+                    && designate.Accepted == vanilla,
+                    new { vanilla, preview = preview.Accepted, designate = designate.Accepted, designate.Reason });
+            }
+            Preview(ThingDefOf.Steel, false, "initial");
+            Preview(ThingDefOf.WoodLog, true, "switch");
+            Preview(ThingDefOf.Steel, false, "return");
+        }
+
+        try
+        {
+            manager.Select(build);
+            map.fogGrid.Unfog(far);
+            grid.SetTerrain(far, marsh);
+            Switch("destination marshy preview", far, ABLinkLanding.CounterpartDefFor(up));
+            grid.SetTerrain(far, TerrainDefOf.Soil);
+            grid.SetTerrain(origin, marsh);
+            Switch("source marshy preview", origin, up);
+        }
+        finally
+        {
+            manager.Deselect();
+            grid.SetTerrain(origin, source);
+            grid.SetTerrain(far, landing);
+            if (fogged) map.fogGrid.Refog(CellRect.SingleCell(far));
+            ABLinkLanding.InvalidatePlacementCache();
+        }
+    }
+
     private static void CheckSupport(Context c, Map map, ABBandMap bands, IntVec3 origin, Pawn pilot)
     {
         var grid = map.terrainGrid;
@@ -979,6 +1034,9 @@ public class GravshipFloors : Rwtf.Scenario
         grid.SetTerrain(origin, TerrainDefOf.Space);
         CheckFoundation(c.Def<TerrainDef>("Bridge"), false, LandingBlock.NeedsPlatform);
         CheckFoundation(c.Def<TerrainDef>("HeavyBridge"), true, LandingBlock.None);
+        CheckFoundation(c.Def<TerrainDef>("AncientHeavyBridge"), true, LandingBlock.None);
+        grid.SetTerrain(origin, c.Def<TerrainDef>("AB_RoofSurface"));
+        CheckSource("modded rooftop", true, LandingBlock.None);
         grid.SetTerrain(origin, original);
 
         Frame FinishFrame(ThingDef def, Rot4 rotation)
@@ -1000,6 +1058,7 @@ public class GravshipFloors : Rwtf.Scenario
         var mud = c.Def<TerrainDef>("Mud");
         grid.SetTerrain(far, mud);
         CheckTerrain("destination mud", up, far, false, LandingBlock.UnsupportedLanding);
+        CheckDesignator(c, map, up, origin, far);
         grid.SetTerrain(far, c.Def<TerrainDef>("MarshyTerrain"));
         void CheckMaterial(string label, ThingDef stuff, bool expected)
         {
