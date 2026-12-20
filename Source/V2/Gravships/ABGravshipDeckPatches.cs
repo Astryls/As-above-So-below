@@ -58,11 +58,22 @@ internal static class ABGravshipDeckDeparture
 [HarmonyPatch(typeof(Gravship), MethodType.Constructor, new[] { typeof(Building_GravEngine) })]
 internal static class ABGravshipDeckCapture
 {
-    private static void Postfix(Gravship __instance)
+    private static void Prefix(out Dictionary<Pawn, Area> __state)
+    {
+        // Odyssey clears surface passengers' source restrictions while copying areas.
+        var layout = ABGravshipDeckTransfer.Departing;
+        __state = layout?.Map.mapPawns.AllPawnsSpawned
+            .Where(pawn => layout.Surface.Contains(pawn.Position) || layout.Decks.Values.Any(cells => cells.Contains(pawn.Position)))
+            .Select(pawn => (pawn, area: pawn.playerSettings?.AreaRestrictionInPawnCurrentMap))
+            .Where(entry => entry.area != null)
+            .ToDictionary(entry => entry.pawn, entry => entry.area);
+    }
+
+    private static void Postfix(Gravship __instance, Dictionary<Pawn, Area> __state)
     {
         if (ABGravshipDeckTransfer.Departing is not { } layout)
             return;
-        ABGravshipDeckTransfer.Attach(__instance, ABGravshipDeckTransfer.Capture(layout));
+        ABGravshipDeckTransfer.Attach(__instance, ABGravshipDeckTransfer.Capture(layout, __instance, __state));
         ABGravshipDeckTransfer.RemoveCapturedRoofs(layout);
     }
 }

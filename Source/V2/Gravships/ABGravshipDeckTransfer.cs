@@ -34,11 +34,13 @@ internal static class ABGravshipDeckTransfer
     internal static bool ArrivingEnd(Building_ABStairs2 end) =>
         Arriving?.Links.Any(link => link.Lower == end || link.Upper == end) == true;
 
-    internal static ABGravshipDecks Capture(ABGravshipDeckLayout layout)
+    internal static ABGravshipDecks Capture(ABGravshipDeckLayout layout, Gravship ship, Dictionary<Pawn, Area> restrictions)
     {
         var payload = new ABGravshipDecks { Links = layout.Links };
         Map map = layout.Map;
         var bands = ABBands.CompOf(map);
+        var surfacePawns = ship.Pawns.ToList();
+        var stockpiles = new Dictionary<Zone_Stockpile, ABGravshipDeckZone>();
         foreach (var (offset, cells) in layout.Decks)
         {
             var deck = new ABGravshipDeck { Offset = offset };
@@ -79,18 +81,24 @@ internal static class ABGravshipDeckTransfer
                     PowerOn = thing.TryGetComp<CompPowerTrader>()?.PowerOn == true
                 });
 
+            var deckPawns = things.OfType<Pawn>().ToList();
+            payload.HomeAssigned.AddRange(deckPawns.Where(pawn => restrictions.GetValueOrDefault(pawn) == map.areaManager.Home));
+            foreach (var pawn in deckPawns)
+                pawn.playerSettings?.Notify_MapRemoved(map);
+
             foreach (var area in map.areaManager.AllAreas.OfType<Area_Allowed>())
             {
                 var owned = cells.Where(cell => area[cell]).Select(cell => cell - origin).ToList();
-                if (owned.Count > 0)
+                var assigned = (owned.Count > 0 ? deckPawns.Concat(surfacePawns) : deckPawns)
+                    .Where(pawn => restrictions.GetValueOrDefault(pawn) == area).ToList();
+                if (owned.Count > 0 || assigned.Count > 0)
                     deck.Areas.Add(new ABGravshipDeckArea
                     {
                         Label = area.Label,
                         RenamableLabel = area.RenamableLabel,
                         Color = area.Color,
                         Cells = owned,
-                        Assigned = things.OfType<Pawn>()
-                            .Where(pawn => pawn.playerSettings?.AreaRestrictionInPawnCurrentMap == area).ToList()
+                        Assigned = assigned
                     });
             }
 
@@ -104,6 +112,7 @@ internal static class ABGravshipDeckTransfer
                 {
                     saved.Settings = new StorageSettings();
                     saved.Settings.CopyFrom(stock.settings);
+                    stockpiles.Add(stock, saved);
                 }
                 else if (zone is Zone_Growing grow)
                 {
@@ -117,6 +126,16 @@ internal static class ABGravshipDeckTransfer
 
             payload.Decks.Add(deck);
         }
+        // Keep the exact zone association and clear the native reference before its source zone is deleted.
+        foreach (var giver in ship.Things.Concat(payload.Objects).OfType<IBillGiver>())
+            foreach (var bill in giver.BillStack.Bills)
+                if (bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile
+                    && bill.GetSlotGroup() is SlotGroup { parent: Zone_Stockpile stock }
+                    && stockpiles.TryGetValue(stock, out var saved))
+                {
+                    saved.DestinationBills.Add(bill);
+                    bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);
+                }
         return payload;
     }
 
@@ -225,6 +244,8 @@ internal static class ABGravshipDeckTransfer
         var payload = Payload(ship);
         var bands = ABBands.CompOf(map);
         var rotation = ship.Rotation;
+        var areas = new List<(ABGravshipDeckArea saved, Area_Allowed area)>();
+        var stockpiles = new List<(ABGravshipDeckZone saved, Zone_Stockpile stockpile)>();
         foreach (var deck in payload.Decks)
         {
             int band = bands.BandForLevel(deck.Offset);
@@ -285,11 +306,25 @@ internal static class ABGravshipDeckTransfer
                     map.designationManager.AddDesignation(new Designation(cell, saved.Designation, saved.DesignationColor));
             }
             foreach (var zone in deck.Zones)
-                zone.Restore(map, origin, rotation);
+                if (zone.Restore(map, origin, rotation) is Zone_Stockpile stockpile)
+                    stockpiles.Add((zone, stockpile));
             foreach (var area in deck.Areas)
-                area.Restore(map, origin, rotation);
+                if (area.Restore(map, origin, rotation) is { } allowed)
+                    areas.Add((area, allowed));
             bands.Open(band);
         }
+
+        foreach (var pawn in payload.HomeAssigned ?? Enumerable.Empty<Pawn>())
+            if (pawn?.MapHeld == map && pawn.playerSettings != null)
+                pawn.playerSettings.AreaRestrictionInPawnCurrentMap = map.areaManager.Home;
+        foreach (var (saved, area) in areas)
+            foreach (var pawn in saved.Assigned)
+                if (pawn?.MapHeld == map && pawn.playerSettings != null)
+                    pawn.playerSettings.AreaRestrictionInPawnCurrentMap = area;
+        foreach (var (saved, stockpile) in stockpiles)
+            foreach (var bill in saved.DestinationBills ?? Enumerable.Empty<Bill>())
+                if (bill?.Map == map && !bill.DeletedOrDereferenced)
+                    bill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, stockpile.GetSlotGroup());
 
         foreach (var link in payload.Links)
         {

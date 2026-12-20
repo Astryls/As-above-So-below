@@ -11,6 +11,7 @@ internal sealed class ABGravshipDecks : IExposable
 {
     public List<ABGravshipDeck> Decks = new();
     public List<ABGravshipStairPair> Links = new();
+    public List<Pawn> HomeAssigned = new();
 
     public IEnumerable<Thing> Objects => Decks.SelectMany(deck => deck.Objects).Select(item => item.Thing);
     public int Above => Decks.Max(deck => System.Math.Max(0, deck.Offset));
@@ -20,6 +21,7 @@ internal sealed class ABGravshipDecks : IExposable
     {
         Scribe_Collections.Look(ref Decks, "decks", LookMode.Deep);
         Scribe_Collections.Look(ref Links, "links", LookMode.Deep);
+        Scribe_Collections.Look(ref HomeAssigned, "homeAssigned", LookMode.Reference);
     }
 }
 
@@ -124,6 +126,7 @@ internal sealed class ABGravshipDeckZone : IExposable
     public StorageSettings Settings;
     public ThingDef Plant;
     public List<IntVec3> Cells = new();
+    public List<Bill> DestinationBills = new();
 
     public void ExposeData()
     {
@@ -135,9 +138,10 @@ internal sealed class ABGravshipDeckZone : IExposable
         Scribe_Deep.Look(ref Settings, "settings");
         Scribe_Defs.Look(ref Plant, "plant");
         Scribe_Collections.Look(ref Cells, "cells", LookMode.Value);
+        Scribe_Collections.Look(ref DestinationBills, "destinationBills", LookMode.Reference);
     }
 
-    public void Restore(Map map, IntVec3 origin, Rot4 rotation)
+    public Zone Restore(Map map, IntVec3 origin, Rot4 rotation)
     {
         Zone zone;
         if (Growing)
@@ -159,6 +163,7 @@ internal sealed class ABGravshipDeckZone : IExposable
         map.zoneManager.RegisterZone(zone);
         foreach (IntVec3 local in Cells)
             zone.AddCell(origin + PrefabUtility.GetAdjustedLocalPosition(local, rotation));
+        return zone;
     }
 }
 
@@ -178,17 +183,16 @@ internal sealed class ABGravshipDeckArea : IExposable
         Scribe_Collections.Look(ref Assigned, "assigned", LookMode.Reference);
     }
 
-    public void Restore(Map map, IntVec3 origin, Rot4 rotation)
+    public Area_Allowed Restore(Map map, IntVec3 origin, Rot4 rotation)
     {
         var area = map.areaManager.GetLabeled(Label) as Area_Allowed;
         if (area == null && !map.areaManager.TryMakeNewAllowed(out area))
-            return;
+            return null;
         area.SetLabel(Label);
         area.RenamableLabel = RenamableLabel;
         area.SetColor(Color);
         foreach (IntVec3 local in Cells)
             area[origin + PrefabUtility.GetAdjustedLocalPosition(local, rotation)] = true;
-        foreach (Pawn pawn in Assigned)
-            pawn.playerSettings.AreaRestrictionInPawnCurrentMap = area;
+        return area;
     }
 }
