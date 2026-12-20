@@ -8,6 +8,7 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>Filters SimpleFX splash and vapor effects on banded maps.</summary>
+    [StaticConstructorOnStartup]
     public static class SimpleFXCompat
     {
         private static FieldInfo fConsiderOutdoors;
