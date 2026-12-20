@@ -88,7 +88,7 @@ internal static class ABGravshipMembership
 
     internal static void Dirty(Map map, IntVec3 cell)
     {
-        if (map.substructureGrid != null && map.terrainGrid?.FoundationAt(cell)?.IsSubstructure == true
+        if (map.substructureGrid != null && cell.InBounds(map) && map.terrainGrid?.FoundationAt(cell)?.IsSubstructure == true
             && ABBands.CompOf(map)?.Banded == true)
             map.substructureGrid.MarkDirty();
     }

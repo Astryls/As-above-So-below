@@ -1382,6 +1382,7 @@ public class GravshipFloors : Rwtf.Scenario
             var origin = Find.Maps.SingleOrDefault(m => m.uniqueID == source);
             var cargo = map.listerThings.AllThings.Single(t => t.thingIDNumber == kept);
             c.Check(stage + " cargo", cargo.def == ThingDefOf.Gold && map.terrainGrid.FoundationAt(cargo.Position)?.IsSubstructure == true
+                && map.roofGrid.RoofAt(cargo.Position) == (thick ? RoofDefOf.RoofRockThick : null)
                 && !map.listerThings.AllThings.Any(t => t.thingIDNumber == left)
                 && (abandon ? origin == null : origin != null && origin.listerThings.AllThings.Any(t => t.thingIDNumber == left && t.Position == rejected)
                     && origin.terrainGrid.FoundationAt(rejected)?.IsSubstructure == true && origin.terrainGrid.FoundationAt(rock) == null),

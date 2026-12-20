@@ -123,6 +123,15 @@ public sealed class GravshipMembership : Rwtf.Scenario
         var flat = new List<IntVec3>();
         map.floodFiller.FloodFill(root, x => grid.FoundationAt(x) == Deck, x => flat.Add(x), limit);
         c.Check("one deck matches native order", engine.ValidSubstructure.SequenceEqual(flat));
+        var surfaceCells = CellRect.CenteredOn(root, 15).Cells.Where(x => grid.FoundationAt(x) != Deck)
+            .OrderBy(x => x.DistanceToSquared(root)).Take(limit + 1 - flat.Count).ToArray();
+        foreach (var cell in surfaceCells) Add(cell);
+        flat.Clear();
+        map.floodFiller.FloodFill(root, x => grid.FoundationAt(x) == Deck, x => flat.Add(x), limit);
+        c.Check("banded surface cutoff matches vanilla", flat.Count == limit
+            && engine.AllConnectedSubstructure.Count == limit + 1 && engine.ValidSubstructure.SequenceEqual(flat));
+        foreach (var cell in surfaceCells) Remove(cell);
+
         var high = At(2, 2);
         var mid = At(1, 2);
         var low = At(0, 2);
@@ -146,6 +155,12 @@ public sealed class GravshipMembership : Rwtf.Scenario
         Add(At(1, 4));
         Add(At(0, 4));
         Check("overhang and descent", At(0, 4), true);
+        // The tip of the overhang is the only route to both aligned neighbours.
+        Add(At(2, 4));
+        var cutoff = new HashSet<IntVec3>();
+        GravshipUtility.GetConnectedSubstructure(engine, cutoff, engine.AllConnectedSubstructure.Count - 1);
+        c.Check("above wins final slot before below", cutoff.Contains(At(2, 4)) && !cutoff.Contains(At(0, 4)));
+        Remove(At(2, 4));
         map.roofGrid.SetRoof(low, RoofDefOf.RoofRockThin);
         Check("thin natural barrier", high, false);
         map.roofGrid.SetRoof(low, RoofDefOf.RoofRockThick);
