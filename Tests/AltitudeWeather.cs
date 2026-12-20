@@ -11,6 +11,7 @@ using Verse;
 public sealed class AltitudeWeatherFixture : FixtureProvider
 {
     internal const float SurfaceC = 12f;
+    internal const float ColdC = -12f;
     internal const int MinLevel = -3;
     internal const int MaxLevel = 3;
     internal static readonly int[] Levels = Enumerable.Range(MinLevel, 7).ToArray();
@@ -18,17 +19,18 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
     public override FixtureContract Contract => new FixtureContract
     {
         Id = "aasb-altitude-weather",
-        Version = "1",
+        Version = "2",
         Intent = "Exercise temperature and snow on a terrestrial seven-floor map",
-        HorizonTicks = 7000,
+        HorizonTicks = 9600,
         Capabilities = new[] { "generated-map", "environment", "save-reload" },
         Interventions = new[]
         {
             "controlled-generation-temperature", "prepared-floor-and-roof-probes", "isolated-weather-and-wildlife",
+            "controlled-outdoor-temperature",
             "controlled-room-temperature", "controlled-hud-mouse-cell", "observed-overlay-dispatch",
             "prepared-melt-depth", "direct-weather-transitions",
         },
-        Invariants = new Dictionary<string, double> { { "bandCount", 7 }, { "surfaceBand", 3 }, { "surfaceC", SurfaceC } },
+        Invariants = new Dictionary<string, double> { { "bandCount", 7 }, { "surfaceBand", 3 }, { "surfaceC", SurfaceC }, { "coldC", ColdC } },
     };
 
     internal static ABBandMap Bands(Map map) => map.GetComponent<ABBandMap>();
@@ -49,6 +51,8 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
     internal static IntVec3 Interior(Map map) => Cell(map, MaxLevel, 15);
     internal static IntVec3 Roofed(Map map) => Cell(map, MaxLevel, 8);
     internal static IntVec3 UnderFloor(Map map) => Cell(map, 2, -5);
+    internal static IntVec3 UnderDistantFloor(Map map) => Cell(map, 1, -4);
+    internal static IntVec3 Exposed(Map map, int level) => Cell(map, level, level == MaxLevel ? 0 : level + 1);
 
     public override void Setup(Context c)
     {
@@ -59,7 +63,9 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
         float? oldTemperature = biome.constantOutdoorTemperature;
         var tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).First(i =>
             Find.WorldGrid[i].PrimaryBiome == biome && Find.WorldGrid[i].hilliness == Hilliness.Mountainous
-            && !Find.WorldObjects.AnyWorldObjectAt(i));
+            && !Find.WorldObjects.AnyWorldObjectAt(i) && GenTemperature.MinTemperatureAtTile(i) > 0f);
+        bool standard = Standard(c);
+        float generationC = standard ? ColdC : SurfaceC;
         var parent = (MapParent)WorldObjectMaker.MakeWorldObject(WorldObjectDefOf.Settlement);
         parent.Tile = tile;
         parent.SetFaction(Faction.OfPlayer);
@@ -67,15 +73,16 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
         c.ReleaseEnvironment();
 
         Map map;
+        float actualGenerationC;
         try
         {
             settings.upperLevels = settings.lowerLevels = MaxLevel;
             settings.allowMoreFloors = false;
-            bool standard = Standard(c);
             settings.skyTempOffsets = standard ? new List<float>(ABSettings.SkyPresets[1]) : new List<float> { 0f, 0f, 0f };
             settings.deepTempOffsets = standard ? new List<float>(ABSettings.DeepPresets[1]) : new List<float> { 0f, 0f, 0f };
-            biome.constantOutdoorTemperature = SurfaceC;
+            biome.constantOutdoorTemperature = generationC;
             map = MapGenerator.GenerateMap(new IntVec3(84, 1, 84), parent, parent.MapGeneratorDef);
+            actualGenerationC = map.mapTemperature.OutdoorTemp;
         }
         finally
         {
@@ -106,7 +113,9 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
             c.Check($"generation snow at {result.level}",
                 result.count == 0,
                 result);
-        c.Event("weather-generation", new { tile, bands.bandCount, bands.surfaceBand, seeded,
+        c.Check("generated at the requested outdoor temperature", actualGenerationC == generationC,
+            new { actualGenerationC, generationC });
+        c.Event("weather-generation", new { tile, bands.bandCount, bands.surfaceBand, generationC, seeded,
             sky = bands.climateSky, deep = bands.climateDeep,
             packages = LoadedModManager.RunningModsListForReading.Select(m => m.PackageId).ToArray() });
 
@@ -133,7 +142,13 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
         PreparePad(map, CellRect.CenteredOn(pillar, 1), gravel);
         GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.Steel), pillar, map);
         map.roofGrid.SetRoof(Roofed(map), RoofDefOf.RoofConstructed);
-        // The matched cell on +3 is solid floor, while the +2 precipitation probe has no roof.
+        for (int level = 0; level < MaxLevel; level++)
+        {
+            var exposed = Exposed(map, level);
+            for (int above = level + 1; above <= MaxLevel; above++)
+                map.terrainGrid.SetTerrain(bands.Translate(exposed, bands.surfaceBand + above), ABDefOf.AB_OpenAir);
+        }
+        map.terrainGrid.SetTerrain(bands.Translate(UnderDistantFloor(map), bands.surfaceBand + 2), ABDefOf.AB_OpenAir);
         map.roofCollapseBuffer.Clear();
         map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
         c.Event("weather-rooms-setup", new { room = RoomState(map, Interior(map)),
@@ -192,7 +207,7 @@ public sealed class AltitudeWeather : Rwtf.Scenario
     private static readonly float[] StandardOffsets = { -6f, -6f, -6f, 0f, -7f, -16f, -35f };
     private const string ProbeOwner = "rwtf.aasb.altitude-weather";
     private static IntVec3 mouseCell;
-    private static readonly List<(string Kind, float Alpha)> OverlayCalls = new List<(string, float)>();
+    private static readonly List<(WeatherOverlayDualPanner Overlay, float Alpha)> OverlayCalls = new();
     private float finalSnow;
     private int mapId;
 
@@ -200,8 +215,8 @@ public sealed class AltitudeWeather : Rwtf.Scenario
 
     private static void ObserveOverlay(WeatherOverlayDualPanner __instance)
     {
-        if (__instance.worldOverlayMat != null)
-            OverlayCalls.Add((__instance.GetType().Name, __instance.worldOverlayMat.color.a));
+        if ((__instance is WeatherOverlay_Rain or WeatherOverlay_SnowGentle) && __instance.worldOverlayMat != null)
+            OverlayCalls.Add((__instance, __instance.worldOverlayMat.color.a));
     }
 
     private static bool IsOutdoor(Map map, IntVec3 cell) => cell.GetRoom(map)?.UsesOutdoorTemperature != false;
@@ -216,7 +231,7 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         c.Check("temperature display at " + cell, actual == expected, new { actual, expected });
     }
 
-    private static void CheckTemperatureAndWeatherView(Context c)
+    private static void CheckTemperatureView(Context c)
     {
         var map = c.Map;
         var bands = AltitudeWeatherFixture.Bands(map);
@@ -236,10 +251,6 @@ public sealed class AltitudeWeather : Rwtf.Scenario
 
             harmony.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseCell), Type.EmptyTypes),
                 postfix: new HarmonyMethod(typeof(AltitudeWeather), nameof(SupplyMouseCell)) { priority = Priority.Last });
-            harmony.Patch(AccessTools.Method(typeof(WeatherOverlayDualPanner), nameof(WeatherOverlayDualPanner.DrawOverlay)),
-                prefix: new HarmonyMethod(typeof(AltitudeWeather), nameof(ObserveOverlay)));
-
-            map.skyManager.SkyManagerUpdate();
             foreach (int level in AltitudeWeatherFixture.Levels)
             {
                 var cell = AltitudeWeatherFixture.Cell(map, level);
@@ -251,15 +262,6 @@ public sealed class AltitudeWeather : Rwtf.Scenario
                     ABBandView.SetBand(map, bands.surfaceBand + level, preserveXZ: false) && ABBandView.CurrentLevel(map) == level);
                 ExpectDisplay(c, getter, cell, outside, expected);
                 ExpectDisplay(c, getter, new IntVec3(-8, 0, cell.z), outside, expected);
-                OverlayCalls.Clear();
-                map.weatherManager.DrawAllWeather();
-                bool rain = OverlayCalls.Any(call => call.Kind == nameof(WeatherOverlay_Rain));
-                bool snow = OverlayCalls.Any(call => call.Kind == nameof(WeatherOverlay_SnowGentle));
-                c.Check($"precipitation overlay dispatch at {level}",
-                    rain == (level >= 0 && expected >= 0f) && snow == (level > 0 && expected < 0f)
-                        && OverlayCalls.All(call => call.Alpha > 0f),
-                    new { overlays = OverlayCalls.Select(call => new { call.Kind, call.Alpha }).ToArray(),
-                        rainRate = map.weatherManager.RainRate });
             }
 
             var interior = AltitudeWeatherFixture.Interior(map);
@@ -280,7 +282,6 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         {
             (settings.skyTempOffsets, settings.deepTempOffsets, settings.bandTemperatureOffsets) = offsets;
             harmony.UnpatchAll(ProbeOwner);
-            OverlayCalls.Clear();
             ABBandView.SetBand(map, oldBand, preserveXZ: false);
         }
     }
@@ -292,54 +293,137 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         map.weatherManager.TransitionTo(weather);
     }
 
-    private static void WaitForCellSweep(Context c)
+    private static void CheckOverlays(Context c, WeatherDef weather, string stage)
     {
-        // Vanilla processes ceil(map.Area * 0.0006) consecutive shuffled cells per tick.
-        // Allow two full sweeps so each cell gets visited after cold rain can arm the mod.
-        int end = c.Tick + 3400;
-        c.Wait(() => c.Tick >= end, 3401, 150, "weather cell sweeps");
+        var map = c.Map;
+        var bands = AltitudeWeatherFixture.Bands(map);
+        int oldBand = ABBandView.CurrentBand(map);
+        var harmony = new Harmony(ProbeOwner);
+        try
+        {
+            harmony.Patch(AccessTools.Method(typeof(WeatherOverlayDualPanner), nameof(WeatherOverlayDualPanner.DrawOverlay)),
+                prefix: new HarmonyMethod(typeof(AltitudeWeather), nameof(ObserveOverlay)));
+            map.skyManager.SkyManagerUpdate();
+            foreach (int level in AltitudeWeatherFixture.Levels)
+            {
+                int band = bands.surfaceBand + level;
+                bands.Open(band);
+                ABBandView.SetBand(map, band, preserveXZ: false);
+                OverlayCalls.Clear();
+                map.weatherManager.DrawAllWeather();
+                bool expected = level < 0 ? OverlayCalls.Count == 0
+                    : OverlayCalls.Count > 0 && OverlayCalls.All(call =>
+                        call.Alpha > 0f && weather.Worker.overlays.Contains(call.Overlay));
+                c.Check($"{stage} native precipitation overlay at {level}",
+                    ABBandView.CurrentLevel(map) == level && expected,
+                    new { overlays = OverlayCalls.Select(call => new { kind = call.Overlay.GetType().Name, call.Alpha }).ToArray() });
+            }
+        }
+        finally
+        {
+            harmony.UnpatchAll(ProbeOwner);
+            OverlayCalls.Clear();
+            ABBandView.SetBand(map, oldBand, preserveXZ: false);
+        }
+    }
+
+    private static void WaitForCellSweeps(Context c, int sweeps, string stage)
+    {
+        // Vanilla visits consecutive shuffled cells, ceil(map.Area * 0.0006) per tick.
+        int cellsPerTick = (int)Math.Ceiling(c.Map.Area * 0.0006f);
+        int ticks = sweeps * (int)Math.Ceiling((double)c.Map.Area / cellsPerTick);
+        int end = c.Tick + ticks;
+        c.Wait(() => c.Tick >= end, ticks + 1, 120, stage);
+    }
+
+    private static void CheckCoverage(Context c, IntVec3 cell, bool localRoof, params int[] solidLevels)
+    {
+        var map = c.Map;
+        var bands = AltitudeWeatherFixture.Bands(map);
+        int level = bands.LevelOf(cell);
+        var actualSolidLevels = AltitudeWeatherFixture.Levels.Where(above => above > level &&
+            ABBands.IsSolid(bands, map.terrainGrid, bands.Translate(cell, bands.surfaceBand + above))).ToArray();
+        c.Check("precipitation probe coverage at " + cell,
+            cell.Roofed(map) == localRoof && actualSolidLevels.SequenceEqual(solidLevels)
+                && IsOutdoor(map, cell) && cell.GetTerrain(map).holdSnowOrSand,
+            new { localRoof = cell.Roofed(map), actualSolidLevels, solidLevels, outdoor = IsOutdoor(map, cell) });
+    }
+
+    private static void CheckRain(Context c, WeatherDef rain, string stage, float outdoorC, int sweeps)
+    {
+        var map = c.Map;
+        c.ConfigureEnvironment(null, outdoorC);
+        SetWeather(map, rain);
+        c.Check(stage + " has rain and zero native snowfall", Near(map.mapTemperature.OutdoorTemp, outdoorC)
+            && map.weatherManager.RainRate > 0.001f && Near(map.weatherManager.SnowRate, 0f));
+        CheckOverlays(c, rain, stage);
+        WaitForCellSweeps(c, sweeps, stage);
+        float totalDepth = map.snowGrid.TotalDepth;
+        c.Check(stage + " leaves the entire map without snow", Near(totalDepth, 0f), new { totalDepth });
     }
 
     public override void Assert(Context c)
     {
         var map = c.Map;
         mapId = map.uniqueID;
+        var exposed = AltitudeWeatherFixture.Levels.Where(level => level >= 0).Select(level => AltitudeWeatherFixture.Exposed(map, level)).ToArray();
         var roofed = AltitudeWeatherFixture.Roofed(map);
         var underFloor = AltitudeWeatherFixture.UnderFloor(map);
-        var upper = AltitudeWeatherFixture.Cell(map, 3, -5);
+        var underDistantFloor = AltitudeWeatherFixture.UnderDistantFloor(map);
         var interior = AltitudeWeatherFixture.Interior(map);
-        var levels = AltitudeWeatherFixture.Levels.Select(level => AltitudeWeatherFixture.Cell(map, level)).ToArray();
-        var probes = levels.Concat(new[] { roofed, underFloor, interior }).ToArray();
-        foreach (var cell in probes)
-            map.snowGrid.SetDepth(cell, 0f);
-        c.Check("roofed rain control uses outdoor temperature", roofed.Roofed(map) && IsOutdoor(map, roofed));
-        c.Check("upper-floor-only rain control has solid terrain above and no roof",
-            !underFloor.Roofed(map) && IsOutdoor(map, underFloor) && upper.GetTerrain(map).holdSnowOrSand);
-        SetWeather(map, c.Def<WeatherDef>("Rain"));
-        c.Check("rain with zero native snowfall", map.weatherManager.RainRate > 0.001f && Near(map.weatherManager.SnowRate, 0f));
-        CheckTemperatureAndWeatherView(c);
-        WaitForCellSweep(c);
-        foreach (var cell in probes)
+        var basement = AltitudeWeatherFixture.Cell(map, -1);
+        var rain = c.Def<WeatherDef>("Rain");
+        var snow = c.Def<WeatherDef>("SnowGentle");
+
+        foreach (var cell in exposed)
+            CheckCoverage(c, cell, false);
+        CheckCoverage(c, roofed, true);
+        CheckCoverage(c, underFloor, false, 3);
+        CheckCoverage(c, underDistantFloor, false, 3);
+        c.Check("basement snow probe is unroofed and thermally open",
+            !basement.Roofed(map) && IsOutdoor(map, basement) && basement.GetTerrain(map).holdSnowOrSand);
+
+        CheckTemperatureView(c);
+        CheckRain(c, rain, "warm rain", AltitudeWeatherFixture.SurfaceC, 1);
+        // Two sweeps also catch the old conversion hook, which took time to arm.
+        CheckRain(c, rain, "subzero rain", AltitudeWeatherFixture.ColdC, 2);
+
+        SetWeather(map, snow);
+        c.Check("native snowfall rate is active", map.weatherManager.SnowRate > 0.001f);
+        CheckOverlays(c, snow, "native snow");
+        WaitForCellSweeps(c, 1, "native snowfall");
+        foreach (var cell in exposed)
         {
             float depth = map.snowGrid.GetDepth(cell);
-            c.Check("warm rain leaves snow depth at zero at " + cell, Near(depth, 0f), new { depth });
+            c.Check("native snow accumulates on exposed floor at " + cell, depth > 0f, new { depth });
+        }
+        foreach (var cell in new[] { roofed, underFloor, underDistantFloor, interior, basement })
+        {
+            float depth = map.snowGrid.GetDepth(cell);
+            c.Check("native snow leaves protected probe clear at " + cell, Near(depth, 0f), new { depth });
         }
 
+        c.ConfigureEnvironment(null, AltitudeWeatherFixture.SurfaceC);
         SetWeather(map, c.Def<WeatherDef>("Clear"));
-        foreach (var cell in probes)
+        // Restore the heated room after the cold weather stages so its snow can melt.
+        interior.GetRoom(map).Temperature = 21f;
+        var outdoorMeltCells = AltitudeWeatherFixture.Levels.Select(level => AltitudeWeatherFixture.Cell(map, level))
+            .Concat(exposed).Distinct().ToArray();
+        foreach (var cell in outdoorMeltCells.Append(interior))
             map.snowGrid.SetDepth(cell, 0.8f);
-        int end = c.Tick + 1710;
-        c.Wait(() => c.Tick >= end, 1711, 100, "clear weather melt sweep");
-        foreach (int level in AltitudeWeatherFixture.Levels)
+        WaitForCellSweeps(c, 1, "clear weather melt");
+        // The sweep visits each cell once or twice. Vanilla melts 0.0058 × 12 °C per visit.
+        float melt = 0.0058f * AltitudeWeatherFixture.SurfaceC;
+        foreach (var cell in outdoorMeltCells)
         {
-            float depth = map.snowGrid.GetDepth(AltitudeWeatherFixture.Cell(map, level));
-            // The sweep visits each cell once or twice. Vanilla melts 0.0058 × 12 °C per visit.
-            float melt = 0.0058f * AltitudeWeatherFixture.SurfaceC;
-            c.Check($"clear weather melt at {level}", Near(depth, 0.8f - melt) || Near(depth, 0.8f - 2f * melt),
+            float depth = map.snowGrid.GetDepth(cell);
+            c.Check("clear weather melt at " + cell, IsOutdoor(map, cell)
+                && (Near(depth, 0.8f - melt) || Near(depth, 0.8f - 2f * melt)),
                 new { depth, initialDepth = 0.8f, melt });
         }
         float insideDepth = map.snowGrid.GetDepth(interior);
-        c.Check("upper interior melts snow at room temperature", insideDepth < 0.799f, new { insideDepth });
+        c.Check("upper interior melts snow at room temperature", !IsOutdoor(map, interior)
+            && insideDepth < 0.799f, new { insideDepth, roomC = interior.GetRoom(map).Temperature });
         finalSnow = map.snowGrid.GetDepth(AltitudeWeatherFixture.Cell(map, 3));
     }
 

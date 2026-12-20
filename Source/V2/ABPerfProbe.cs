@@ -240,10 +240,6 @@ namespace AsAboveSoBelow
                 + " mirrored of " + ABFleckMirror.considered
                 + " considered (0/0 = never viewed a band from below)");
             sb.AppendLine("  rim signals: " + Patch_MapDrawer_ABStackedRimSignal.StackedMirrors);
-            sb.AppendLine("  steady-effects melt patch (§36e-C1): "
-                + (ABBandSnowPatchLifetime.Installed ? "INSTALLED" : "not installed")
-                + " (installs " + ABBandSnowPatchLifetime.installs
-                + ", uninstalls " + ABBandSnowPatchLifetime.uninstalls + ")");
             sb.AppendLine("  layer regenerations (banded maps only):");
             for (int i = 0; i < LayerSlotCount; i++)
             {

@@ -803,13 +803,6 @@ namespace AsAboveSoBelow
             GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch, "CarveGutters");
             tail.Restart();
 
-            // AFTER the gutters are carved, deliberately: seeding walks the band rects and
-            // the gutter rows are only turned into (non-snow-holding) open air above.
-            ABBandWeather.SeedAltitudeSnow(map, bands);
-            ABGenProfile.Phase("SeedAltitudeSnow", tail.Elapsed.TotalMilliseconds);
-            GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch, "SeedAltitudeSnow");
-            tail.Restart();
-
             // §99 BAND DRESSING. Placed here for two reasons that are both about what has
             // ALREADY happened rather than about convenience:
             //   - the gutters exist, so no scatterer can straddle a seam;

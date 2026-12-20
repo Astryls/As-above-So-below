@@ -51,7 +51,7 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Suppresses splashes underground and where the overlay draws snow.</summary>
+        /// <summary>Suppresses splashes when viewing an underground floor.</summary>
         public static bool GateSplashes(Map map)
         {
             try
@@ -65,16 +65,7 @@ namespace AsAboveSoBelow
                 {
                     return true;
                 }
-                int level = ABBandView.CurrentLevel(map);
-                if (level < 0)
-                {
-                    return false; // underground: no rain to splash
-                }
-                if (level > 0 && map.mapTemperature.OutdoorTemp < 0f)
-                {
-                    return false; // the overlay patch is drawing this rain as snow
-                }
-                return true;
+                return ABBandView.CurrentLevel(map) >= 0;
             }
             catch (Exception e)
             {
