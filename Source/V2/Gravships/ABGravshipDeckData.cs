@@ -13,6 +13,7 @@ internal sealed class ABGravshipDecks : IExposable
     public List<ABGravshipStairPair> Links = new();
     public List<Pawn> HomeAssigned = new();
     public List<ABGravshipSurfaceStockpileBill> SurfaceStockpileBills = new();
+    public List<ABGravshipShelfBill> ShelfBills = new();
 
     public IEnumerable<Thing> Objects => Decks.SelectMany(deck => deck.Objects).Select(item => item.Thing);
     public int Above => Decks.Max(deck => System.Math.Max(0, deck.Offset));
@@ -24,6 +25,20 @@ internal sealed class ABGravshipDecks : IExposable
         Scribe_Collections.Look(ref Links, "links", LookMode.Deep);
         Scribe_Collections.Look(ref HomeAssigned, "homeAssigned", LookMode.Reference);
         Scribe_Collections.Look(ref SurfaceStockpileBills, "surfaceStockpileBills", LookMode.Deep);
+        Scribe_Collections.Look(ref ShelfBills, "shelfBills", LookMode.Deep);
+    }
+}
+
+internal sealed class ABGravshipShelfBill : IExposable
+{
+    public Bill Bill;
+    public Thing StoreShelf, IncludeShelf;
+
+    public void ExposeData()
+    {
+        Scribe_References.Look(ref Bill, "bill");
+        Scribe_References.Look(ref StoreShelf, "storeShelf");
+        Scribe_References.Look(ref IncludeShelf, "includeShelf");
     }
 }
 

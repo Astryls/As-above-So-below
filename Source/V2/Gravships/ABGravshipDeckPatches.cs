@@ -7,6 +7,7 @@ using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
 using Verse;
+using Verse.AI;
 
 namespace AsAboveSoBelow;
 
@@ -61,7 +62,7 @@ internal static class ABGravshipDeckCapture
     private sealed class SourceReferences
     {
         public Dictionary<Pawn, Area> Restrictions = new();
-        public List<(Thing giver, ABGravshipSurfaceStockpileBill saved)> SurfaceStockpileBills = new();
+        public List<(Thing carrier, ABGravshipSurfaceStockpileBill saved)> SurfaceStockpileBills = new();
     }
 
     private static void Prefix(out SourceReferences __state)
@@ -78,9 +79,7 @@ internal static class ABGravshipDeckCapture
         {
             if (thing is Pawn pawn && pawn.playerSettings?.AreaRestrictionInPawnCurrentMap is { } area)
                 __state.Restrictions.Add(pawn, area);
-            if (thing is not IBillGiver giver)
-                continue;
-            foreach (Bill bill in giver.BillStack.Bills)
+            foreach (Bill bill in ABGravshipDeckTransfer.BillsOn(thing))
             {
                 if (bill.GetStoreMode() != BillStoreModeDefOf.SpecificStockpile
                     || bill.GetSlotGroup() is not SlotGroup { parent: Zone_Stockpile stock })
@@ -99,14 +98,36 @@ internal static class ABGravshipDeckCapture
             return;
         var payload = ABGravshipDeckTransfer.Capture(layout, __instance, __state.Restrictions);
         ABGravshipDeckTransfer.Attach(__instance, payload);
-        foreach (var (giver, saved) in __state.SurfaceStockpileBills)
+        ABGravshipDeckTransfer.CopyStorageGroups(__instance, layout.Map, payload);
+        foreach (var (carrier, saved) in __state.SurfaceStockpileBills)
         {
-            if (!__instance.ContainsThing(giver))
+            if (!__instance.ContainsThing(carrier))
                 continue;
             payload.SurfaceStockpileBills.Add(saved);
             saved.Bill.SetStoreMode(BillStoreModeDefOf.DropOnFloor);
         }
         ABGravshipDeckTransfer.RemoveCapturedRoofs(layout);
+    }
+}
+
+[HarmonyPatch(typeof(Gravship), "CopyStorageGroups")]
+internal static class ABGravshipDeckCopyStorageGroups
+{
+    // The deck constructor postfix copies groups once both surface and upper members are known.
+    private static bool Prefix() => ABGravshipDeckTransfer.Departing == null;
+}
+
+[HarmonyPatch(typeof(Pawn_JobTracker), "CleanupCurrentJob")]
+internal static class ABGravshipDeckKeepCargo
+{
+    private static void Prefix(Pawn ___pawn, ref bool? carryThingAfterJobOverride)
+    {
+        // Pawn.DeSpawn stops the current job, which would drop cargo after capture.
+        if (ABGravshipDeckTransfer.Departing is { } layout && ___pawn.Map == layout.Map
+            && ___pawn.carryTracker?.CarriedThing != null
+            && layout.Decks.Values.Any(cells => cells.Contains(___pawn.Position))
+            && Current.Game.Gravship?.ContainsPawn(___pawn) == true)
+            carryThingAfterJobOverride = true;
     }
 }
 
