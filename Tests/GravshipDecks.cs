@@ -1093,6 +1093,8 @@ public class GravshipDecks : Rwtf.Scenario
 
             var designator = Find.GravshipController.MoveDesignator();
             Find.DesignatorManager.Select(designator);
+            if (Tall)
+                c.Check("landing designator opens on the destination surface", ABBandView.CurrentBand(target) == bands.surfaceBand);
             marker.GravshipRotation = returning ? Rot4.North : LandingRotation;
             landedRotation = LandingRotation;
             var rect = bands.RectOfBand(bands.surfaceBand).ContractedBy(10);

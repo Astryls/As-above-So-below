@@ -204,6 +204,22 @@ internal static class ABGravshipDeckDelivered
     }
 }
 
+[HarmonyPatch(typeof(Designator_MoveGravship), nameof(Designator_MoveGravship.Selected))]
+internal static class ABGravshipDeckLandingView
+{
+    private static void Prefix(Designator_MoveGravship __instance)
+    {
+        var map = Find.CurrentMap;
+        if (__instance.marker?.gravship is not { } ship || ABGravshipDeckTransfer.Payload(ship) == null
+            || ABBands.CompOf(map) is not { Banded: true } bands || ABBandView.CurrentBand(map) == bands.surfaceBand)
+            return;
+
+        // Existing-map arrival jumps to the packed map's center, which can be on another floor.
+        ABBandView.SetBand(map, bands.surfaceBand);
+        ABDesignatorClamp.ForgetMap(map);
+    }
+}
+
 [HarmonyPatch(typeof(Designator_MoveGravship), "ValidGravshipLocation")]
 internal static class ABGravshipDeckPreview
 {
