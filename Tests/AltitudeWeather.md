@@ -1,13 +1,10 @@
 # Altitude weather regression for #243
 
-The current fixture runs a seven-floor Desert settlement in two fresh games.
-The Default arm generates at 12 °C with zero climate offsets. The Standard arm
-generates at −12 °C on a tile with a warm vanilla seasonal history and uses the
-legacy Standard offset tables. Both arms expect zero generated snow on this
-tile. The test isolates altitude snow seeding while allowing vanilla's map
-generation step to use its own seasonal rules.
+The fixture generates a seven-floor Desert settlement at −12 °C on a tile
+with a warm vanilla seasonal history. It expects zero generated snow on this
+tile, where vanilla's seasonal generation rules do not seed snow.
 
-Both arms check these outcomes through the game entry points.
+The fixture checks these outcomes through the game entry points.
 
 - Native cell temperature and the HUD report the same outdoor temperature across
   floors and beyond the map edge. The roofed upper room reports its own 4 °C and
@@ -23,8 +20,9 @@ Both arms check these outcomes through the game entry points.
   suppressed on underground views.
 - In clear weather at 12 °C, outdoor test snow melts at vanilla's map rate per
   cell visit and the upper interior melts by its room temperature. The framework
-  reload preserves peak snow and colonist identity, plus the Standard arm's
-  legacy climate snapshots.
+  reload preserves peak snow and colonist identity.
+- The colony retains the configured wind factors from generation after the
+  settings are restored and after the checkpoint reload.
 
 Vanilla's `DoCellSteadyEffects` checks the local roof before invoking
 `AddFallenSnowAt`. AASB checks for solid overhead terrain only when vanilla
@@ -43,9 +41,8 @@ disposable profile and the shared game lease. The recorded run used a private
 copy of the standalone snapshot because the shared Mods directory already
 exposed a different AASB package.
 
-Supply two local JSON files with the same local absolute launcher, game, SDK,
-workspace, and mod paths. The relevant config fields are below. Use
-`"standard"` instead of `"default"` for the second file.
+Save a local `weather.json` and substitute absolute paths for the launcher,
+game, SDK, workspace and mods.
 
 ```json
 {
@@ -72,7 +69,7 @@ workspace, and mod paths. The relevant config fields are below. Use
   "fixtureMode": "scenario",
   "fixtureContract": {
     "id": "aasb-altitude-weather",
-    "version": "2",
+    "version": "3",
     "intent": "Exercise temperature and snow on a terrestrial seven-floor map",
     "horizonTicks": 9600,
     "capabilities": ["generated-map", "environment", "save-reload"],
@@ -80,32 +77,28 @@ workspace, and mod paths. The relevant config fields are below. Use
       "controlled-generation-temperature", "prepared-floor-and-roof-probes",
       "isolated-weather-and-wildlife", "controlled-outdoor-temperature", "controlled-room-temperature",
       "controlled-hud-mouse-cell", "observed-overlay-dispatch", "prepared-melt-depth",
-      "direct-weather-transitions"
+      "direct-weather-transitions", "configured-generation-wind"
     ],
     "invariants": {"bandCount": 7, "surfaceBand": 3, "surfaceC": 12, "coldC": -12}
-  },
-  "parameters": {"climate": "default"}
+  }
 }
 ```
 
-From the source checkout, set `evidence` to the local directory with the two
-configs and `workspace` to the common configured RWTF workspace. Set
-`weather_run_id` to a fresh label for each pair of runs.
+From the source checkout, set `evidence` to the directory containing the JSON
+file and `workspace` to the workspace configured in that file. Use a fresh
+`weather_tag` for each run.
 
 ```sh
 export PYTHONPATH=/sdk/RimWorldTestFramework/src/python
-python3 -m rwtf --config "$evidence/default.json" build --version 1.7 \
+python3 -m rwtf --config "$evidence/weather.json" build --version 1.7 \
   --adapter "$PWD/Tests/AltitudeWeather.cs"
-for climate in default standard; do
-  weather_tag="$climate-$weather_run_id"
-  python3 -m rwtf --config "$evidence/$climate.json" run --version 1.7 \
-    --case aasb.altitude-weather --ticks 600 --rendered --timeout 320 --tag "$weather_tag"
-  python3 -m rwtf --config "$evidence/$climate.json" validate "$workspace/runs/$weather_tag"
-done
+python3 -m rwtf --config "$evidence/weather.json" run --version 1.7 \
+  --case aasb.altitude-weather --ticks 600 --rendered --timeout 320 --tag "$weather_tag"
+python3 -m rwtf --config "$evidence/weather.json" validate "$workspace/runs/$weather_tag"
 ```
 
 The fixture covers one terrestrial biome with controlled weather, temperature
-and test geometry. The save includes one colonist for the upgrade check.
+and test geometry.
 
 ## Historical baseline before phases 2 and 3
 
@@ -163,3 +156,21 @@ contains the Standard sky and deep climate tables and 0.8 snow depth on the
 +3 centre probe at `(42, 0, 558)`. The same-assembly reload verified both the
 saved snow and the −23 °C readout after reapplying the controlled 12 °C surface.
 On an ordinary load the outdoor temperature follows the world and season.
+
+## Historical save upgrade
+
+Open the disposable copy with the candidate and check the seven-floor settlement,
+its colonist and the 0.8 snow depth at `(42, 0, 558)` before advancing time.
+After the next native room temperature update, compare outdoor temperatures on
+all seven floors to the map's outdoor temperature. Let the game tick in
+above-freezing weather until the existing snow starts to melt. Save under a
+new name and reload it. Verify the same settlement and colonist, the new snow
+depth and the original wind snapshot. The rewritten map XML should contain `AB2_climateWind` with the old
+values and omit `AB2_climateSky` and `AB2_climateDeep`. Verify the original
+file's SHA-256 again after the run.
+
+To check settings compatibility, start the candidate with a disposable
+`Mod_*_ABMod.xml` using the legacy `bandTemperatureOffsets`, `skyTempOffsets`
+and `deepTempOffsets` keys and nondefault `skyWindFactors`. Confirm the Wind
+tab shows those wind factors, then write and reload the settings. The rewritten
+file should preserve `skyWindFactors` and omit the three temperature keys.
