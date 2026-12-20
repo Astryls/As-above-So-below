@@ -172,6 +172,9 @@ public class GravshipFloors : Rwtf.Scenario
         Prefs.MaxNumberOfPlayerSettlements = 5;
         flightView = c.Parameter("flightView", "");
         Prefs.GravshipCutscenes = FilmFlight;
+        if (FilmFlight && LandDecks)
+            buttons.Patch(AccessTools.Method(typeof(GravshipCapturer), nameof(GravshipCapturer.Update)),
+                prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(RecordDeck)) { priority = Priority.First });
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
         construction = c.Parameter("LINK", "") != "";
         target = c.Parameter("TO", "ground");
@@ -381,6 +384,14 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check(phase + " initial view", ABBandView.CurrentLevel(map) == level, new { level });
     }
 
+    // Observe Odyssey's masked images before the compositor consumes them.
+    private static readonly List<Color32[]> deckPixels = new();
+    private static void RecordDeck(int ___framesToWait, Capture ___captureInProgress)
+    {
+        if (___framesToWait == 0 && ___captureInProgress?.engine != null)
+            deckPixels.Add(___captureInProgress.capture.Texture.GetPixels32());
+    }
+
     private int shipImages, wingGold;
     private Capture lastImage;
 
@@ -403,16 +414,31 @@ public class GravshipFloors : Rwtf.Scenario
             return texture.GetPixelBilinear((cell.x - bounds.minX + .5f) / bounds.Width,
                 (cell.z - bounds.minZ + .5f) / bounds.Height);
         }
-        var exposed = Sample(-4, 4);
-        var overlap = Sample(2, 3);
-        var wing = Sample(7, 3);
+        var output = texture.GetPixels32();
+        if (deckPixels.Count != 2 || deckPixels.Any(d => d.Length != output.Length))
+            throw new InvalidOperationException("Expected two same-size native deck captures");
+        int mismatch = 0, outsideBoth = 0;
+        for (int i = 0; i < output.Length; i++)
+            if (output[i].a != 0 && deckPixels[0][i].a == 0 && deckPixels[1][i].a == 0)
+                outsideBoth++;
+        // Check the centers of all occupied columns against the known fixture geometry.
+        for (int z = -6; z <= 6; z++)
+        for (int x = -6; x <= 7; x++)
+        {
+            bool upper = x >= -1 && z >= -4 && z <= 4;
+            if (!upper && x > 6) continue;
+            var offset = PrefabUtility.GetAdjustedLocalPosition(new IntVec3(x, 0, z), rotation);
+            var cell = (landing ? engine.Position : sourceRoot) + offset;
+            int col = (int)((cell.x - bounds.minX + .5f) * texture.width / bounds.Width);
+            int row = (int)((cell.z - bounds.minZ + .5f) * texture.height / bounds.Height);
+            int i = row * texture.width + col;
+            if (output[i].a == 0 || !output[i].Equals(deckPixels[upper ? 1 : 0][i])) mismatch++;
+        }
+        deckPixels.Clear();
         var gold = Sample(Wing.x, Wing.z);
-        var outside = Sample(7, 6);
-        c.Check(phase + " red lower deck, blue overlap and overhang, transparent outside",
-            exposed.a > .9f && exposed.r > exposed.b && overlap.a > .9f && overlap.b > overlap.r
-            && wing.a > .9f && wing.b > wing.r && outside.a < .1f,
-            new { exposed = exposed.ToString(), overlap = overlap.ToString(), wing = wing.ToString(),
-                outside = outside.ToString(), bounds = bounds.ToString() });
+        c.Check(phase + " correct native deck at every occupied center and no added opaque pixels",
+            mismatch == 0 && outsideBoth == 0 && Sample(7, 6).a < .1f,
+            new { mismatch, outsideBoth, bounds = bounds.ToString() });
         c.Check(phase + " gold on wing", gold.r > gold.b && gold.g > gold.b, new { gold = gold.ToString() });
     }
 
