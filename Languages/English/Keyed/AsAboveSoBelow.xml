@@ -111,7 +111,7 @@
   <AB_GravshipDecksRoof>Gravship roofs must be constructed and supported entirely by the ship.</AB_GravshipDecksRoof>
   <AB_GravshipDecksCapacity>This ship needs {0} floors above and {1} below the surface. The destination has {2} above and {3} below.</AB_GravshipDecksCapacity>
   <AB_GravshipDecksShortage>This ship needs {0} floors above and {1} below the surface. The destination has {2} above and {3} below. Shortfall: {4} above and {5} below.</AB_GravshipDecksShortage>
-  <AB_GravshipDecksOptIn>This ship needs {0} upper floors ({1} total). New maps are currently limited to {2} total floors. Enable extra floors in the mod settings or choose a tall enough existing map.</AB_GravshipDecksOptIn>
+  <AB_GravshipDecksOptIn>This ship needs {0} upper floors ({1} total). New maps are currently limited to {2} total floors. Enable “Allow more than {2} floors” under Diagnostics in the mod settings, or choose a tall enough existing map.</AB_GravshipDecksOptIn>
   <AB_GravshipDecksNewCapacity>This ship needs {0} upper floors ({1} total). New maps can fit at most {2} total floors.</AB_GravshipDecksNewCapacity>
   <AB_GravshipDecksLandingBlocked>The gravship needs a clear landing footprint on level {0}.</AB_GravshipDecksLandingBlocked>
   <AB_GravshipDecksMinimum>This ship needs at least {0} above and {1} below the surface.</AB_GravshipDecksMinimum>
