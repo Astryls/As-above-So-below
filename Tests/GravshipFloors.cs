@@ -46,7 +46,7 @@ public class GravshipFloors : Rwtf.Scenario
     private bool landing;
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override string ProgressionMode => "native-frames-v1";
-    public override FixtureProvider Fixture => new HomeFixture(ShipStairs);
+    public override FixtureProvider Fixture => new HomeFixture(this);
     protected virtual bool ShipStairs => false;
     private int stairId, oldEndId, newEndId;
 
@@ -89,8 +89,9 @@ public class GravshipFloors : Rwtf.Scenario
         RandomMentalStates = false, SuppressWildlife = true
     });
 
-    private sealed class HomeFixture(bool stairs) : FixtureProvider
+    private sealed class HomeFixture(GravshipFloors scenario) : FixtureProvider
     {
+        private bool stairs => scenario.ShipStairs;
         public override FixtureContract Contract => new()
         {
             Id = "foundation-0", Intent = "generated desert functional fixture", HorizonTicks = 10000,
@@ -136,7 +137,13 @@ public class GravshipFloors : Rwtf.Scenario
                     : !bands.Banded && c.Map.Size.z == 100)
                 && c.Map.mapPawns.AllPawnsSpawned.Count == 0
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
-            c.Check("original colony unchanged " + stage, pass);
+            if (scenario.abandon && c.Map.Tile == scenario.destination)
+            {
+                pass = c.Map.Size.x == 150 && !bands.Banded && c.Map.mapPawns.FreeColonistsSpawnedCount == 1
+                    && c.Map.mapPawns.FreeColonistsSpawned.Single().thingIDNumber == scenario.pilotId
+                    && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
+            }
+            c.Check("colony " + stage, pass);
             c.Event("fixture-validation", new { stage, supported = true, passed = pass, invariants = Contract.Invariants });
         }
     }
@@ -188,7 +195,10 @@ public class GravshipFloors : Rwtf.Scenario
             return thing;
         }
 
-        Spawn("GravAnchor", 10, 0);
+        capacity = SurfaceOnly && c.Parameter("capacity", "false") == "true";
+        abandon = capacity && c.Parameter("abandon", "false") == "true";
+        thick = capacity && c.Parameter("thick", "false") == "true";
+        if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
         engineId = engine.thingIDNumber;
         console = Spawn("PilotConsole", 0, 4).TryGetComp<CompPilotConsole>();
@@ -348,6 +358,7 @@ public class GravshipFloors : Rwtf.Scenario
                 c.Check("only surface stair is aboard", engine.OnValidSubstructure(stair)
                     && !engine.OnValidSubstructure(other) && other.Counterparts.Single() == stair);
             }
+            if (capacity) CheckCapacity(c);
             Exclusions(c);
             CheckFailure(c);
             PrepareTarget(c);
@@ -386,6 +397,12 @@ public class GravshipFloors : Rwtf.Scenario
         }
         if (frame == 105)
         {
+            if (capacity)
+                c.Check("marked deck at launch", engine.ValidSubstructureAt(rock) && !engine.ValidSubstructureAt(rejected)
+                    && home.roofGrid.RoofAt(rock) == (thick ? RoofDefOf.RoofRockThick : null)
+                    && rock.GetThingList(home).Any(t => t.thingIDNumber == kept)
+                    && rejected.GetThingList(home).Any(t => t.thingIDNumber == left),
+                    new { thick, kept, left, aboard = rock.ToString(), excluded = rejected.ToString() });
             c.ReleaseForNativeTransition();
             press = "Confirm".Translate();
         }
@@ -455,7 +472,7 @@ public class GravshipFloors : Rwtf.Scenario
         else if (Layers)
             Mine(c, map, map.GetComponent<ABBandMap>());
         c.Check("confirmed launch spent fuel", engine.TotalFuel < fuel);
-        Current.Game.CurrentMap = home;
+        Current.Game.CurrentMap = abandon ? map : home;
         c.AcquireNativeMap();
         Configure(c);
         return true;
@@ -1292,6 +1309,58 @@ public class GravshipFloors : Rwtf.Scenario
         return args[1];
     }
 
+    // Surface-only capacity controls. Mark one cell on either side of the native cutoff.
+    private int kept, left, source;
+    private bool capacity, abandon, thick;
+    private IntVec3 rejected, rock;
+
+    private void CheckCapacity(Context c)
+    {
+        source = home.uniqueID;
+        var center = engine.Position;
+        int limit = (int)engine.GetStatValue(StatDefOf.SubstructureSupport);
+        var deck = new HashSet<IntVec3>(engine.ValidSubstructure);
+        var cells = CellRect.CenteredOn(center, 15).Cells.Where(x => !deck.Contains(x))
+            .OrderBy(x => x.DistanceToSquared(center)).ToList();
+        var color = AccessTools.Method(typeof(SubstructureGrid), "CellBoolDrawerGetExtraColorInt");
+        Color At(IntVec3 x) => (Color)color.Invoke(home.substructureGrid, new object[] { home.cellIndices.CellToIndex(x) });
+        foreach (int delta in new[] { -1, 0, 1, 90 })
+        {
+            foreach (var x in cells.Where(x => !deck.Contains(x)).Take(limit + delta - deck.Count))
+            {
+                home.terrainGrid.SetFoundation(x, TerrainDefOf.Substructure);
+                deck.Add(x);
+            }
+            var loose = engine.AllConnectedSubstructure;
+            var valid = engine.ValidSubstructure;
+            var extra = loose.Except(valid).ToArray();
+            GravshipUtility.PreLaunchConfirmation(engine, () => {});
+            var box = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single();
+            string warning = box.text.Resolve();
+            box.Close();
+            c.Check("flat " + delta, loose.SetEquals(deck) && valid.SequenceEqual(loose.Take(limit))
+                && extra.Length == Math.Max(0, delta) && loose.All(x => GravshipUtility.InsideFootprint(x, home))
+                && valid.All(x => At(x) == GravshipUtility.ConnectedSubstructureColor)
+                && extra.All(x => At(x) == GravshipUtility.DisconnectedSubstructureColor)
+                && warning.Contains("DisconnectedSubstructure".Translate().Resolve().CapitalizeFirst()) == (delta > 0)
+                && engine.CanLaunch(console).Accepted, new { limit, delta, loose = loose.Count, valid = valid.Count,
+                warning, all = String.Join(" ", loose), excess = String.Join(" ", extra), cyan = At(center).ToString(),
+                red = extra.Length > 0 ? At(extra[0]).ToString() : "" });
+        }
+        rejected = engine.AllConnectedSubstructure.Except(engine.ValidSubstructure).First();
+        rock = engine.ValidSubstructure.Last();
+        home.roofGrid.SetRoof(rock, RoofDefOf.RoofRockThick);
+        GravshipUtility.PreLaunchConfirmation(engine, () => {});
+        var thickBox = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single();
+        var message = thickBox.text.Resolve();
+        thickBox.Close();
+        c.Check("thick roof", engine.ValidSubstructure.Contains(rock) && engine.CanLaunch(console).Accepted
+            && message.Contains("SubstructureUnderRockRoof".Translate().Resolve().CapitalizeFirst()), new { message, cell = rock.ToString() });
+        if (!thick) home.roofGrid.SetRoof(rock, null);
+        kept = GenSpawn.Spawn(ThingDefOf.Gold, rock, home).thingIDNumber;
+        left = GenSpawn.Spawn(ThingDefOf.Steel, rejected, home).thingIDNumber;
+    }
+
     private void Verify(Context c, string stage)
     {
         var map = Current.Game.FindMap(destination);
@@ -1307,6 +1376,17 @@ public class GravshipFloors : Rwtf.Scenario
                 && Traverse.Create(choice).Field("above").GetValue<int>() == 0
                 && Traverse.Create(choice).Field("below").GetValue<int>() == 1);
             return;
+        }
+        if (capacity)
+        {
+            var origin = Find.Maps.SingleOrDefault(m => m.uniqueID == source);
+            var cargo = map.listerThings.AllThings.Single(t => t.thingIDNumber == kept);
+            c.Check(stage + " cargo", cargo.def == ThingDefOf.Gold && map.terrainGrid.FoundationAt(cargo.Position)?.IsSubstructure == true
+                && !map.listerThings.AllThings.Any(t => t.thingIDNumber == left)
+                && (abandon ? origin == null : origin != null && origin.listerThings.AllThings.Any(t => t.thingIDNumber == left && t.Position == rejected)
+                    && origin.terrainGrid.FoundationAt(rejected)?.IsSubstructure == true && origin.terrainGrid.FoundationAt(rock) == null),
+                new { kept, left, abandon, retained = origin != null, landed = cargo.Position.ToString(),
+                    roof = map.roofGrid.RoofAt(cargo.Position)?.defName });
         }
         var landed = map.listerThings.AllThings.OfType<Building_GravEngine>().Single();
         c.Check(stage + " choice consumed", Choice(landed.launchInfo) == null);

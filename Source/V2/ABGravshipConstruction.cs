@@ -35,12 +35,19 @@ internal static class ABGravshipFootprint
         var center = maker.Position;
         if (bands == null || !bands.Banded) return loc.InHorDistOf(center, radius);
         if (bands.InGutter(loc) || !loc.InBounds(maker.Map)) return false;
-        int target = bands.LevelOf(loc);
+        return TryCenter(maker, bands, bands.BandOf(loc), out center) && loc.InHorDistOf(center, radius);
+    }
+
+    internal static bool TryCenter(Thing maker, ABBandMap bands, int band, out IntVec3 center)
+    {
+        center = maker.Position;
+        int target = band - bands.surfaceBand;
         int source = bands.LevelOf(center);
         if (target < 0 || source < 0 || Math.Abs(target - source) > 2) return false;
-        if (source == target) return loc.InHorDistOf(center, radius);
+        if (source == target) return true;
         if (maker is Building_GravEngine ? source != 0 : maker.def != ThingDefOf.GravFieldExtender) return false;
-        return loc.InHorDistOf(bands.Translate(center, bands.BandOf(loc)), radius);
+        center = bands.Translate(center, band);
+        return true;
     }
 }
 
