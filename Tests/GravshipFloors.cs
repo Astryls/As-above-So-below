@@ -150,7 +150,9 @@ public class GravshipFloors : Rwtf.Scenario
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             if (scenario.abandon && c.Map.Tile == scenario.destination)
             {
-                pass = c.Map.Size.x == 150 && bands.Banded == scenario.LandDecks
+                // Odyssey sizes open space to this ship. Ground uses the configured settlement size.
+                int expectedWidth = scenario.target == "open" ? 100 : 150;
+                pass = c.Map.Size.x == expectedWidth && bands.Banded == scenario.LandDecks
                     && !Find.Maps.Contains(scenario.home)
                     && c.Map.mapPawns.FreeColonistsSpawned.Select(p => p.thingIDNumber).ToHashSet().SetEquals(
                         scenario.LandDecks ? scenario.crew : new[] { scenario.pilotId })
@@ -210,7 +212,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
 
         capacity = SurfaceOnly && c.Parameter("capacity", "false") == "true";
-        abandon = (capacity || FilmFlight && LandDecks) && c.Parameter("abandon", "false") == "true";
+        abandon = (capacity || LandDecks) && c.Parameter("abandon", "false") == "true";
         thick = capacity && c.Parameter("thick", "false") == "true";
         if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
