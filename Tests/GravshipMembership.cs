@@ -21,7 +21,7 @@ public sealed class GravshipMembership : Rwtf.Scenario
     public override string ProgressionMode => "native-frames-v1";
     public override FixtureProvider Fixture => new HomeFixture();
 
-    private sealed class HomeFixture : FixtureProvider
+    internal sealed class HomeFixture(int upper = 3) : FixtureProvider
     {
         public override FixtureContract Contract => new()
         {
@@ -34,7 +34,7 @@ public sealed class GravshipMembership : Rwtf.Scenario
 
         public override void Setup(Context c)
         {
-            ABMod.Settings.upperLevels = 3;
+            ABMod.Settings.upperLevels = upper;
             ABMod.Settings.lowerLevels = 1;
             PlanetTile tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
                 .First(t => t.Tile.PrimaryBiome == BiomeDefOf.Desert && t.Tile.hilliness == Hilliness.Flat
@@ -62,7 +62,7 @@ public sealed class GravshipMembership : Rwtf.Scenario
             var center = ABBands.CompOf(map).RectOfBand(1).CenterCell;
             // Generated rock can reach above a flat desert tile. Clear all
             // tested bands before introducing one barrier at a time.
-            for (int level = 0; level <= 3; level++)
+            for (int level = 0; level <= upper; level++)
             foreach (var cell in CellRect.CenteredOn(ABBands.CompOf(map).Translate(center, level + 1), 21).Cells)
             {
                 foreach (var thing in cell.GetThingList(map).ToList())
@@ -76,7 +76,7 @@ public sealed class GravshipMembership : Rwtf.Scenario
         public override void Validate(Context c, string stage)
         {
             var bands = ABBands.CompOf(c.Map);
-            bool pass = c.Map.Size.x == 100 && c.Map.Biome.defName == "Desert" && bands.bandCount == 5
+            bool pass = c.Map.Size.x == 100 && c.Map.Biome.defName == "Desert" && bands.bandCount == upper + 2
                 && bands.surfaceBand == 1 && bands.bandHeight == 100 && c.Map.mapPawns.AllPawnsSpawned.Count == 0
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             c.Check("empty home " + stage, pass);
@@ -294,4 +294,240 @@ public sealed class GravshipMembership : Rwtf.Scenario
         c.Map.terrainGrid.RemoveFoundation(high, false);
         c.Check("exposed after reload", high.GetTerrain(c.Map) == ABDefOf.AB_OpenAir && !engine.ValidSubstructureAt(high));
     }
+}
+
+public sealed class GravshipFacilities : Rwtf.Scenario
+{
+    private static readonly List<(Vector3 from, Vector3 to)> drawn = new();
+    private static void RecordLine(Vector3 __0, Vector3 __1) => drawn.Add((__0, __1));
+
+    public override string Id => "floors.gravship.facilities";
+    public override string Intent => "Native gravship equipment, links and active fields through deck four";
+    public override string EvidenceLevel => "direct-api";
+    public override string[] SupportedGameVersions => new[] { "1.7" };
+    public override string[] RequiredPackages => new[] { "ludeon.rimworld.odyssey", "astryl.AsAboveSoBelow2" };
+    public override string ProgressionMode => "native-frames-v1";
+    public override FixtureProvider Fixture => new GravshipMembership.HomeFixture(5);
+
+    private IEnumerator<bool> steps;
+    private float remainingFuel;
+
+    public override bool AdvanceNative(Context c)
+    {
+        steps ??= Exercise(c).GetEnumerator();
+        return !steps.MoveNext();
+    }
+
+    private IEnumerable<bool> Exercise(Context c)
+    {
+        var map = c.Map;
+        var grid = map.terrainGrid;
+        var bands = ABBands.CompOf(map);
+        IntVec3 At(int level, int x = 0, int z = 0) =>
+            bands.RectOfBand(bands.BandForLevel(level)).CenterCell + new IntVec3(x, 0, z);
+        void Add(IntVec3 cell) => grid.SetFoundation(cell, TerrainDefOf.Substructure);
+        Thing Spawn(string def, IntVec3 cell)
+        {
+            var t = ThingMaker.MakeThing(c.Def<ThingDef>(def));
+            t.SetFaction(Faction.OfPlayer);
+            return GenSpawn.Spawn(t, cell, map, Rot4.North);
+        }
+        CompGravshipFacility Facility(string def, IntVec3 cell) => Spawn(def, cell).TryGetComp<CompGravshipFacility>();
+
+        foreach (var cell in CellRect.CenteredOn(At(0), 6).Cells) Add(cell);
+        Add(At(1));
+        foreach (var cell in CellRect.CenteredOn(At(2), 4).Cells) Add(cell);
+        Add(At(3));
+        foreach (var cell in CellRect.CenteredOn(At(4), 5).Cells) Add(cell);
+        var engine = (Building_GravEngine)Spawn("GravEngine", At(0));
+        c.Bind("engine", engine);
+        var links = engine.AffectedByFacilities;
+        bool Covers(int level, int x = 0) => GravshipUtility.InsideFootprint(At(level, x), map);
+        var worker = new PlaceWorker_InRangeOfGravEngine();
+        bool CanPlace(int x) => worker.AllowsPlacing(ThingDefOf.GravFieldExtender, At(2, x), Rot4.North, map);
+        c.Check("engine field", !Covers(-1) && Covers(0) && Covers(1) && Covers(2) && !Covers(3)
+            && !Covers(4) && engine.AllConnectedSubstructure.Contains(At(4)) && !engine.ValidSubstructureAt(At(4)));
+        c.Check("placement boundary", CanPlace(18) && !CanPlace(19)
+            && links.CanPotentiallyLinkTo(ThingDefOf.GravFieldExtender, At(2, 18), Rot4.North)
+            && !links.CanPotentiallyLinkTo(ThingDefOf.GravFieldExtender, At(2, 19), Rot4.North));
+        var support = engine.GetStatValue(StatDefOf.SubstructureSupport);
+        ABBandView.SetBand(map, bands.BandForLevel(2), false);
+        yield return false;
+        Find.ResearchManager.FinishProject(c.Def<ResearchProjectDef>("BasicGravtech"), false);
+        var build = new Designator_Build(ThingDefOf.GravFieldExtender);
+        Add(At(2, 19));
+        var permitted = build.CanDesignateCell(At(2, 3));
+        var refused = build.CanDesignateCell(At(2, 19));
+        c.Check("upper extender designator", !DebugSettings.godMode && build.Visible && permitted.Accepted
+            && !refused.Accepted && refused.Reason == "MessageMustBePlacedInRangeOfGravEngine".Translate().Resolve(),
+            new { build.Visible, allowed = permitted.Reason, denied = refused.Reason });
+        grid.RemoveFoundation(At(2, 19), false);
+        var ext = Facility("GravFieldExtender", At(2, 3));
+        c.Bind("extender", ext.parent);
+        c.Check("overlapping fields and provider boundary", ext.engine == engine && ext.CanBeActive && Covers(2)
+            && Covers(3) && Covers(4, 19) && !Covers(4, 20) && !Covers(5) && engine.ValidSubstructureAt(At(4))
+            && !GravshipUtility.InsideFootprint(At(4), map, thingToExclude: ext.parent)
+            && engine.GetStatValue(StatDefOf.SubstructureSupport) > support
+            && !ext.CompInspectStringExtra().Contains("MessageMustBePlacedInRangeOfGravEngine".Translate().Resolve()));
+
+        var far = Facility("PilotConsole", At(0, 4));
+        var console = Facility("PilotConsole", At(2, 0, 1));
+        c.Bind("console", console.parent);
+        c.Check("near console supplants far", console.engine == engine && far.engine == null);
+        links.Notify_ThingChanged();
+        c.Check("ordered relink and simultaneous limit", console.engine == engine && far.engine == null
+            && engine.GravshipComponents.OfType<CompPilotConsole>().Single() == console);
+        far.parent.Destroy();
+        var tie = Facility("PilotConsole", At(4, 0, -2));
+        c.Check("equal distances use projected z", tie.engine == engine && console.engine == null);
+        links.Notify_ThingChanged();
+        c.Check("same tie after ordered relink", tie.engine == engine && console.engine == null);
+        tie.parent.Destroy();
+        c.Check("console linked again", console.engine == engine && console.CanBeActive);
+        console.parent.DeSpawn();
+        GenSpawn.Spawn(console.parent, At(4, 0, 1), map, Rot4.North);
+        c.Check("console on extended deck", console.engine == engine && console.CanBeActive);
+        var tank = Facility("ChemfuelTank", At(4, -4, 2));
+        var fuel = tank.parent.TryGetComp<CompRefuelable>();
+        fuel.Refuel(200);
+        var optimizer = Facility("FuelOptimizer", At(4, 3, 2));
+        var thruster = (CompGravshipThruster)Facility("SmallThruster", At(4, 0, -5));
+        var shield = Facility("GravshipShieldGenerator", At(4, -3, -2));
+        foreach (var comp in new[] { tank, optimizer, thruster, shield }) c.Bind(comp.parent.def.defName, comp.parent);
+        c.Check("shield unpowered", shield.engine == engine && !shield.CanBeActive);
+        Spawn("GravcorePowerCell", At(4, -1, -2));
+        var power = shield.parent.TryGetComp<CompPowerTrader>();
+        var interceptor = shield.parent.TryGetComp<CompGravshipShieldGenerator>();
+        int start = Find.TickManager.TicksGame;
+        while ((!power.PowerOn || interceptor.currentHitPoints <= 0) && Find.TickManager.TicksGame - start < 360)
+            yield return false;
+        c.Check("shield charges", power.PowerOn && shield.CanBeActive && interceptor.currentHitPoints > 0,
+            new { power.PowerOn, interceptor.currentHitPoints });
+        var flick = shield.parent.TryGetComp<CompFlickable>();
+        flick.DoFlick();
+        c.Check("shield switched off", !power.PowerOn && !shield.CanBeActive);
+        flick.DoFlick();
+        start = Find.TickManager.TicksGame;
+        while (!power.PowerOn && Find.TickManager.TicksGame - start < 360) yield return false;
+        c.Check("shield powered again", power.PowerOn && shield.CanBeActive);
+        c.Check("native fuel and savings", engine.TotalFuel == fuel.Fuel && engine.TotalFuel >= 200
+            && engine.MaxFuel == fuel.Props.fuelCapacity && engine.FuelSavingsPercent == optimizer.Props.fuelSavingsPercent);
+        var neighbors = new List<PlanetTile>();
+        Find.WorldGrid.GetTileNeighbors(map.Tile, neighbors);
+        float before = fuel.Fuel;
+        GravshipUtility.TryGetPathFuelCost(map.Tile, neighbors[0], out float cost, out _);
+        engine.ConsumeFuel(neighbors[0]);
+        remainingFuel = fuel.Fuel;
+        c.Check("engine consumes tank fuel", cost > 0 && remainingFuel == before - cost && remainingFuel > 0);
+        var exhaust = new List<IntVec3>();
+        thruster.Props.GetExclusionZone(thruster.parent.Position, thruster.parent.Rotation, ref exhaust);
+        var blocker = exhaust.Last();
+        var below = bands.Translate(blocker, bands.surfaceBand);
+        c.Check("north thruster and lower deck clear", thruster.parent.Rotation == Rot4.North
+            && blocker == At(4, 0, -6) && engine.ValidSubstructureAt(below) && thruster.CanBeActive
+            && engine.MaxLaunchDistance > 0);
+        Add(blocker);
+        thruster.CompTickRare();
+        c.Check("installed deck blocks thrust", thruster.Blocked && !thruster.CanBeActive && engine.MaxLaunchDistance == 0);
+        grid.RemoveFoundation(blocker, false);
+        thruster.CompTickRare();
+        c.Check("thrust returns", !thruster.Blocked && thruster.CanBeActive && engine.MaxLaunchDistance > 0);
+
+        var bench = Spawn("TableMachining", At(0, -4, -2));
+        var cabinet = Spawn("ToolCabinet", At(2, -3, -2));
+        var control = bench.TryGetComp<CompAffectedByFacilities>();
+        c.Check("tool cabinet stays local", !control.LinkedFacilitiesListForReading.Contains(cabinet));
+        var local = Spawn("ToolCabinet", At(0, -3, 2));
+        c.Check("same deck tool cabinet", control.LinkedFacilitiesListForReading.Contains(local));
+
+        ABBandView.SetBand(map, bands.BandForLevel(4), false);
+        Find.CameraDriver.SetRootPosAndSize(At(4).ToVector3Shifted(), 12f);
+        yield return false;
+        Find.Selector.Select(console.parent, false);
+        yield return false;
+        yield return false;
+        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "equipment-console.png"));
+        yield return false;
+        var observer = new Harmony("aasb.tests.selected-links");
+        var draw = AccessTools.Method(typeof(GenDraw), nameof(GenDraw.DrawLineBetween),
+            new[] { typeof(Vector3), typeof(Vector3), typeof(Material), typeof(float) });
+        observer.Patch(draw, prefix: new HarmonyMethod(typeof(GravshipFacilities), nameof(RecordLine)));
+        try
+        {
+            foreach (int level in new[] { 0, 2 })
+            {
+                Thing selected = level == 0 ? console.parent : engine;
+                Thing linked = level == 0 ? engine : console.parent;
+                if (level == 2)
+                {
+                    Find.Selector.ClearSelection();
+                    Find.Selector.Select(engine, false);
+                }
+                ABBandView.SetBand(map, bands.BandForLevel(level), false);
+                Find.CameraDriver.SetRootPosAndSize(At(level).ToVector3Shifted(), 12f);
+                drawn.Clear();
+                yield return false;
+                yield return false;
+                Vector3 Viewed(Thing t) => t.TrueCenter() +
+                    (bands.Translate(t.Position, bands.BandForLevel(level)) - t.Position).ToVector3();
+                c.Check("retained selection link on " + level, Find.Selector.IsSelected(selected)
+                    && drawn.Any(line => line.from == Viewed(selected) && line.to == Viewed(linked)),
+                    new { lines = drawn.Count });
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, $"equipment-link-{level}.png"));
+                yield return false;
+            }
+        }
+        finally
+        {
+            observer.Unpatch(draw, HarmonyPatchType.Prefix, observer.Id);
+        }
+        Find.Selector.ClearSelection();
+        Find.DesignatorManager.Select(new Designator_Build(TerrainDefOf.Substructure));
+        foreach (var stage in new[] { "engine", "extended", "blocked", "restored" })
+        {
+            int level = stage == "engine" ? 2 : 4;
+            if (stage == "blocked") map.roofGrid.SetRoof(At(1), RoofDefOf.RoofRockThick);
+            if (stage == "restored") map.roofGrid.SetRoof(At(1), null);
+            ABBandView.SetBand(map, bands.BandForLevel(level), false);
+            Find.CameraDriver.SetRootPosAndSize(At(level).ToVector3Shifted(), 20f);
+            yield return false;
+            yield return false;
+            bool active = stage != "blocked";
+            var field = Traverse.Create(typeof(SubstructureGrid)).Field("tmpFootprintCells").GetValue<List<IntVec3>>();
+            c.Check(stage + " native provider field", ext.CanBeActive == active && Covers(4) == active
+                && engine.ValidSubstructureAt(At(4)) == active && tank.CanBeActive == active
+                && engine.TotalFuel == (active ? remainingFuel : 0) && engine.FuelSavingsPercent > 0 == active
+                && engine.GetStatValue(StatDefOf.SubstructureSupport) > support == active
+                && field.Contains(At(level, 19)) == active && field.All(x => bands.LevelOf(x) == level),
+                new { ext.CanBeActive, engine.TotalFuel, engine.FuelSavingsPercent, cells = field.Count });
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, $"equipment-{stage}.png"));
+            yield return false;
+        }
+        Find.DesignatorManager.Deselect();
+        var loose = Facility("GravFieldExtender", At(4, 4, -2));
+        ext.parent.DeSpawn();
+        c.Check("loose extender supports itself", loose.CanBeActive && engine.ValidSubstructureAt(At(4)));
+        loose.parent.Destroy();
+        c.Check("provider loss", !Covers(4) && !engine.ValidSubstructureAt(At(4)) && engine.AllConnectedSubstructure.Contains(At(4))
+            && !tank.CanBeActive && engine.TotalFuel == 0 && engine.GetStatValue(StatDefOf.SubstructureSupport) == support);
+        GenSpawn.Spawn(ext.parent, At(2, 3), map);
+        yield return false;
+    }
+
+    private void Verify(Context c, string stage)
+    {
+        var engine = c.Subject<Building_GravEngine>("engine");
+        foreach (var key in new[] { "extender", "console", "ChemfuelTank", "SmallThruster", "FuelOptimizer", "GravshipShieldGenerator" })
+        {
+            var comp = c.Subject<Thing>(key).TryGetComp<CompGravshipFacility>();
+            c.Check(stage + " " + key, comp.engine == engine && engine.GravshipComponents.Contains(comp)
+                && comp.CanBeActive && engine.OnValidSubstructure(comp.parent),
+                new { linked = comp.engine == engine, comp.CanBeActive, valid = engine.OnValidSubstructure(comp.parent),
+                    power = comp.parent.TryGetComp<CompPowerTrader>()?.PowerOn });
+        }
+        c.Check(stage + " fuel and thrust", engine.TotalFuel == remainingFuel && engine.MaxLaunchDistance > 0);
+    }
+
+    public override void Assert(Context c) => Verify(c, "end");
+    public override void AfterReload(Context c) => Verify(c, "reload");
 }
