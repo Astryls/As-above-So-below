@@ -17,3 +17,11 @@ rwtf --config "$CONFIG" build --version 1.7 --adapter "$PWD/Tests/$ADAPTER.cs"
 rwtf --config "$CONFIG" run --version 1.7 --case "$CASE" --ticks 9000 --timeout 300 --rendered --tag "$TAG"
 rwtf --config "$CONFIG" validate "$WORKSPACE/runs/$TAG"
 ```
+
+## Equipment and extender coverage
+
+Use the same standalone rendered configuration and adapter as the stacked case, with case `floors.gravship.facilities` and empty parameters. The scenario generates a surface, a basement and five upper levels. It supplies the foundations and buildings directly, finishes Basic Gravtech for the build designator, fills the tank and calls the thruster's native rare tick after changing its exhaust path. Power and shield charging advance in game frames.
+
+Check the extender designator on +2, the active field on +4 and the cutoff at +5. The case compares the console that wins during spawn and during relinking, including a tie on horizontal distance. A machining table and two cabinets check ordinary facility links. A natural roof blocks the sole path to the upper decks, then its removal restores support. A second extender exercises loose support before removal of both providers. After the first extender returns, the scenario checks six linked equipment types, thrust range and remaining fuel before and after save and reload.
+
+Inspect `equipment-console.png` for the selected upper console, `equipment-engine.png` for the overlapping field on +2 and `equipment-extended.png`, `equipment-blocked.png` and `equipment-restored.png` for the +4 overlay. This case covers placement checks, activation and fuel consumption. It excludes construction jobs, piloting, launch direction in flight, shield interception and third-party equipment.
