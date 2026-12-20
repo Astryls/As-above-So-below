@@ -664,8 +664,11 @@ public class GravshipDecks : Rwtf.Scenario
                 InTransit(c, marker.gravship, "pending");
             var bands = target.GetComponent<ABBandMap>();
             c.Check("selected destination floors", SingleDeck ? !bands.Banded : bands.Banded && bands.bandCount == 2);
-            c.Check("fuel spent once at launch", Math.Abs(engine.TotalFuel - expectedFuel) < 0.1f,
-                new { beforeFuel, expectedFuel, actual = engine.TotalFuel });
+            float actualFuel = marker.gravship.Things
+                .Where(thing => thing.TryGetComp<CompGravshipFacility>()?.Props.providesFuel == true)
+                .Sum(thing => thing.TryGetComp<CompRefuelable>()?.Fuel ?? 0f);
+            c.Check("fuel spent once at launch", Math.Abs(actualFuel - expectedFuel) < 0.1f,
+                new { beforeFuel, expectedFuel, actualFuel });
             if (StopAt == "pending")
             {
                 Finish(c);
