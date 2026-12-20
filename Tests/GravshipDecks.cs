@@ -64,7 +64,7 @@ public sealed class GravshipDecksReturn : GravshipDecks
 
 public class GravshipDecks : Rwtf.Scenario
 {
-    private sealed class DeckFixture : FixtureProvider
+    private sealed class DeckFixture(bool flight) : FixtureProvider
     {
         public override FixtureContract Contract => new()
         {
@@ -105,8 +105,10 @@ public class GravshipDecks : Rwtf.Scenario
         public override void Validate(Context c, string stage)
         {
             var bands = c.Map.GetComponent<ABBandMap>();
-            bool passed = (c.Map.Size.x == 256 || c.Map.Size.x == 150) && bands.Banded && bands.BandExists(bands.surfaceBand + 1)
-                && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
+            bool shipMap = (c.Map.Size.x == 256 || c.Map.Size.x == 150) && bands.Banded
+                && bands.BandExists(bands.surfaceBand + 1);
+            bool flightCheckpoint = flight && c.Map.Size.x == 150 && !bands.Banded;
+            bool passed = (shipMap || flightCheckpoint) && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
             c.Check("fixture invariants " + stage, passed, new { size = c.Map.Size.ToString(), bands.bandCount });
             c.Event("fixture-validation", new { stage, supported = true, passed, invariants = Contract.Invariants });
         }
@@ -120,7 +122,7 @@ public class GravshipDecks : Rwtf.Scenario
     protected virtual bool Ritual => false;
     protected virtual bool Return => false;
     protected virtual bool CaptureMedia => true;
-    public override FixtureProvider Fixture => new DeckFixture();
+    public override FixtureProvider Fixture => new DeckFixture(StopAt == "flight");
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override string ProgressionMode => "native-frames-v1";
     private readonly Harmony hooks = new("aasb.tests.gravship.decks");
@@ -130,7 +132,7 @@ public class GravshipDecks : Rwtf.Scenario
     private static readonly Harmony roofHooks = new("aasb.tests.gravship.roofs");
     private int frame, phase, reached;
     private int landedTick;
-    private Map source;
+    private Map source, flightCheckpointMap;
     private PlanetTile sourceTile, destination;
     private Building_GravEngine engine;
     private CompPilotConsole console;
@@ -404,7 +406,8 @@ public class GravshipDecks : Rwtf.Scenario
 
     private void Finish(Context c)
     {
-        Current.Game.CurrentMap = Anchored ? source : Current.Game.FindMap(destination);
+        Current.Game.CurrentMap = StopAt == "flight" ? flightCheckpointMap
+            : Anchored ? source : Current.Game.FindMap(destination);
         c.AcquireNativeMap();
         Configure(c);
     }
@@ -482,7 +485,7 @@ public class GravshipDecks : Rwtf.Scenario
                 c.Check("switch off refuses linked launch", !engine.CanLaunch(console).Accepted);
                 ABMod.Settings.experimentalGravshipDecks = true;
                 PlanetTile failed = Targets().First(t => t != destination);
-                Generate(failed, 0);
+                flightCheckpointMap = Generate(failed, 0);
                 bool departed = false;
                 bool backed = false;
                 SettlementProximityGoodwillUtility.CheckConfirmSettle(failed, () => departed = true, () => backed = true, engine);
