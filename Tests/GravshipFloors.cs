@@ -220,11 +220,15 @@ public class GravshipFloors : Rwtf.Scenario
         if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
         engineId = engine.thingIDNumber;
-        console = Spawn("PilotConsole", 0, 4).TryGetComp<CompPilotConsole>();
-        foreach (int x in new[] { -4, 4 })
-            Spawn("LargeChemfuelTank", x, 0).TryGetComp<CompRefuelable>().Refuel(750);
-        for (int x = -6; x <= 4; x += 2)
-            Spawn("LargeThruster", x, -6);
+        propulsion = LandDecks && c.Parameter("propulsion", "false") == "true";
+        if (!propulsion)
+        {
+            console = Spawn("PilotConsole", 0, 4).TryGetComp<CompPilotConsole>();
+            foreach (int x in new[] { -4, 4 })
+                Spawn("LargeChemfuelTank", x, 0).TryGetComp<CompRefuelable>().Refuel(750);
+            for (int x = -6; x <= 4; x += 2)
+                Spawn("LargeThruster", x, -6);
+        }
         engine.ForceSubstructureDirty();
         destination = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
             .OrderBy(t => (Find.WorldGrid.GetTileCenter(t) - Find.WorldGrid.GetTileCenter(home.Tile)).sqrMagnitude)
@@ -482,6 +486,13 @@ public class GravshipFloors : Rwtf.Scenario
 
     public override bool AdvanceNative(Context c)
     {
+        if (frame == 1 && propulsion)
+        {
+            if (shield.currentHitPoints <= 0 && ++chargeFrames < 360) return false;
+            c.Check("upper shield charged before departure", shield.currentHitPoints > 0
+                && shield.parent.TryGetComp<CompGravshipFacility>().CanBeActive, new { chargeFrames, shield.currentHitPoints });
+            console.StartChoosingDestination_NewTemp();
+        }
         frame++;
         if (FilmFlight) ObserveFlight(c);
         if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out");
@@ -561,21 +572,15 @@ public class GravshipFloors : Rwtf.Scenario
             if (!GravshipUtility.TryGetPathFuelCost(home.Tile, destination, out float cost, out int distance,
                     10f, engine.FuelUseageFactor) || cost > fuel || distance * destination.LayerDef.rangeDistanceFactor > engine.MaxLaunchDistance)
                 throw new InvalidOperationException($"Unreachable fixture destination {destination}, distance {distance}, fuel {cost}/{fuel}");
+            if (propulsion)
+            {
+                remainingFuel = fuel - cost;
+                CheckPropulsion(c, engine, Rot4.North, fuel, "departure");
+            }
             c.Check("ship ready", console.engine == engine && engine.CanLaunch(console).Accepted
                 && engine.ValidSubstructure.Contains(pilot.Position), new { fuel, engine.MaxLaunchDistance, reason = engine.CanLaunch(console).Reason });
             SelectView(c, home, "departure");
-            console.StartChoosingDestination_NewTemp();
-        }
-        // Facility linking is a separate experiment. Supply the inactive
-        // thruster to the native preview from its actual packed PositionData.
-        if (LandDecks && !FilmFlight && Find.CurrentGravship is { Spawned: true } flight && !injected)
-        {
-            var data = Traverse.Create(flight).Field("things").GetValue<Dictionary<Thing, PositionData>>();
-            var exhaust = Traverse.Create(flight).Field("thrusters").GetValue<Dictionary<Thing, PositionData>>();
-            var placed = data.Keys.Single(t => t.thingIDNumber == upperThruster);
-            c.Event("upper-exhaust-fixture", new { upperThruster, active = exhaust.ContainsKey(placed) });
-            exhaust[placed] = data[placed];
-            injected = true;
+            if (!propulsion) console.StartChoosingDestination_NewTemp();
         }
         if (existing && frame == 35)
         {
@@ -674,6 +679,18 @@ public class GravshipFloors : Rwtf.Scenario
         }
         if (Current.Game.Gravship != null || !engine.Spawned)
             return false;
+        if (propulsion && pictureFrames < 10)
+        {
+            Current.Game.CurrentMap = map;
+            var band = ABBands.CompOf(map).surfaceBand + 1;
+            var center = ABBands.CompOf(map).Translate(engine.Position, band);
+            ABBandView.SetBand(map, band, false);
+            Find.CameraDriver.SetRootPosAndSize(center.ToVector3Shifted(), 10f);
+            if (++pictureFrames < 10) return false;
+            c.Check("upper equipment viewport", ABBandView.CurrentBand(map) == band && Find.CameraDriver.CurrentViewRect.Contains(center));
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "propulsion.png"));
+            return false;
+        }
         if (target == "station" && work == null)
         {
             // Remove the combat challenge in this fixture. Let Site.Tick send the
@@ -1542,8 +1559,15 @@ public class GravshipFloors : Rwtf.Scenario
         return args[1];
     }
 
-    // The travel case accepts rotation 0–3 for a two-deck checkpoint and placement.
-    private bool injected;
+    private bool propulsion;
+    private int pictureFrames;
+    private int upperConsole, upperTank, upperShield, upperPower, chargeFrames;
+    private CompGravshipShieldGenerator shield;
+    private static readonly IntVec3 ShieldOffset = new(5, 0, 3);
+    private float remainingFuel;
+    private static readonly IntVec3 ThrusterOffset = new(2, 0, -4);
+    private static readonly IntVec3 ConsoleOffset = new(0, 0, 3);
+    private static readonly IntVec3 TankOffset = new(2, 0, 0);
     private int upperThruster, stationary;
     private IntVec3 pad, wingCell;
     private static Thing mountain;
@@ -1672,6 +1696,20 @@ public class GravshipFloors : Rwtf.Scenario
                 new { originalRooms, rockPasses, roomsEnabled, roomsRestored });
         var move = Find.GravshipController.MoveDesignator();
         var marker = move.marker;
+        if (propulsion)
+        {
+            var ship = marker.gravship;
+            var thrust = ship.Thrusters.Single().TryGetComp<CompGravshipThruster>();
+            var tank = ship.Things.Single(t => t.thingIDNumber == upperTank).TryGetComp<CompRefuelable>();
+            var generator = ship.Things.Single(t => t.thingIDNumber == upperShield);
+            c.Check("packed shield retains power", ship.PoweredOn[generator]
+                && ship.ConnectParents[generator].thingIDNumber == upperPower);
+            c.Check("upper equipment powered flight", ship.PilotConsole.thingIDNumber == upperConsole
+                && thrust.parent.thingIDNumber == upperThruster
+                && ship.launchDirection == IntVec3.North * thrust.Props.directionInfluence
+                && tank.Fuel == remainingFuel && tank.Fuel < fuel,
+                new { upperThruster, upperConsole, upperTank, direction = ship.launchDirection.ToString(), tank.Fuel, remainingFuel });
+        }
         var surface = bands.RectOfBand(bands.surfaceBand);
         if (target != "ground")
         {
@@ -1748,10 +1786,17 @@ public class GravshipFloors : Rwtf.Scenario
             map.roofGrid.SetRoof(shadow, RoofDefOf.RoofConstructed);
             var underneath = move.CanDesignateCell(pad);
             map.roofGrid.SetRoof(shadow, null);
+            if (propulsion)
+            {
+                var exhaust = new List<IntVec3>();
+                var thrust = marker.gravship.Thrusters.Single().TryGetComp<CompGravshipThruster>();
+                thrust.Props.GetExclusionZone(PrefabUtility.GetAdjustedLocalPosition(ThrusterOffset, rot), rot, ref exhaust);
+                c.Check("upper exhaust preview " + rot.AsInt, exhaust.ToHashSet().SetEquals(marker.ThrusterCells));
+            }
             c.Check("manual rotation " + rot.AsInt, good.Accepted && underneath.Accepted && !bad.Accepted && bad.Reason.Contains("+1")
                 && marker.GravshipCells.Count() == 178 && marker.GravshipCells.All(x => x.y == 0)
-                && marker.ThrusterCells.All(x => x.y == 0) && (FilmFlight || marker.gravship.ThrusterPlacements.Any(x =>
-                    x.Key.thingIDNumber == upperThruster && x.Value.local.y == 1))
+                && marker.ThrusterCells.All(x => x.y == 0) && marker.gravship.ThrusterPlacements.Any(x =>
+                    x.Key.thingIDNumber == upperThruster && x.Value.local.y == 1 && x.Value.rotation == rot)
                 && !move.CanDesignateCell(above).Accepted && !move.CanDesignateCell(surface.Min).Accepted
                 && !move.CanDesignateCell(surface.Max).Accepted,
                 new { good = good.Reason, bad = bad.Reason, upper = upper.ToString(), count = marker.GravshipCells.Count(),
@@ -1805,6 +1850,61 @@ public class GravshipFloors : Rwtf.Scenario
         }
     }
 
+    private void CheckPropulsion(Context c, Building_GravEngine motor, Rot4 rotation, float expectedFuel, string stage)
+    {
+        var map = motor.Map;
+        var bands = ABBands.CompOf(map);
+        var upper = bands.Translate(motor.Position, bands.surfaceBand + 1);
+        CompGravshipFacility Component(int id, IntVec3 offset)
+        {
+            var comp = motor.GravshipComponents.Single(x => x.parent.thingIDNumber == id);
+            var pos = upper + PrefabUtility.GetAdjustedLocalPosition(offset, rotation);
+            var facing = comp.parent.def.rotatable ? rotation : comp.parent.def.defaultPlacingRot;
+            c.Check(stage + " linked " + comp.parent.def.defName, comp.engine == motor && comp.CanBeActive
+                && comp.parent.Position == pos && comp.parent.Rotation == facing,
+                new { id, expected = pos.ToString(), actual = comp.parent.Position.ToString(), comp.CanBeActive });
+            return comp;
+        }
+        if (stage != "departure")
+        {
+            var generator = Component(upperShield, ShieldOffset).parent;
+            var power = generator.TryGetComp<CompPowerTrader>();
+            var charge = generator.TryGetComp<CompGravshipShieldGenerator>().currentHitPoints;
+            c.Check(stage + " shield powered", power.PowerOn && power.connectParent?.parent.thingIDNumber == upperPower
+                && charge > 0, new { upperShield, upperPower, charge, power.PowerOn });
+        }
+        var controls = (CompPilotConsole)Component(upperConsole, ConsoleOffset);
+        var tank = Component(upperTank, TankOffset).parent.TryGetComp<CompRefuelable>();
+        var thrust = (CompGravshipThruster)Component(upperThruster, ThrusterOffset);
+        var exhaust = new List<IntVec3>();
+        thrust.Props.GetExclusionZone(thrust.parent.Position, thrust.parent.Rotation, ref exhaust);
+        var blocker = exhaust.Last();
+        c.Check(stage + " upper equipment operational", motor.ValidSubstructureAt(controls.parent.InteractionCell)
+            && tank.Fuel == expectedFuel && motor.TotalFuel == tank.Fuel && motor.MaxLaunchDistance > 0
+            && motor.ValidSubstructureAt(bands.Translate(blocker, bands.surfaceBand)) && !thrust.Blocked,
+            new { tank.Fuel, expectedFuel, motor.MaxLaunchDistance, blocker = blocker.ToString() });
+        if (stage == "departure")
+        {
+            thrust.Breakdownable.DoBreakdown();
+            c.Check("broken thruster prevents launch", !thrust.CanBeActive && motor.MaxLaunchDistance == 0
+                && !motor.CanLaunch(controls).Accepted);
+            thrust.Breakdownable.Notify_Repaired();
+            c.Check("repaired thruster restores launch", motor.CanLaunch(controls).Accepted);
+        }
+        if (stage == "reload")
+        {
+            map.terrainGrid.SetFoundation(blocker, TerrainDefOf.Substructure);
+            thrust.CompTickRare();
+            c.Check("same deck exhaust blocked after reload", thrust.Blocked && !thrust.CanBeActive && motor.MaxLaunchDistance == 0);
+            map.terrainGrid.RemoveFoundation(blocker, false);
+            thrust.CompTickRare();
+            c.Check("cleared exhaust restores thrust", !thrust.Blocked && thrust.CanBeActive && motor.MaxLaunchDistance > 0);
+            tank.parent.DeSpawn();
+            c.Check("removed upper tank disconnects", motor.TotalFuel == 0 && motor.MaxFuel == 0
+                && !motor.GravshipComponents.Any(x => x.parent == tank.parent));
+        }
+    }
+
     private void VerifyLanding(Context c, Map map, Building_GravEngine landed, string stage)
     {
         var bands = ABBands.CompOf(map);
@@ -1814,6 +1914,7 @@ public class GravshipFloors : Rwtf.Scenario
         var thruster = FindId(upperThruster);
         c.Check(stage + " upper thruster", bands.LevelOf(thruster.Position) == 1 && thruster.Rotation == rotation,
             new { upperThruster, position = thruster.Position.ToString() });
+        if (propulsion) CheckPropulsion(c, landed, rotation, remainingFuel, stage);
         if (FilmFlight) c.Check(stage + " gold on upper wing",
             FindId(wingGold).Position == bands.Translate(landed.Position, 2) + Rotate(Wing));
         if (target == "ground") c.Check(stage + " stationary under overhang", FindId(stationary).Position == wingCell
@@ -1877,7 +1978,19 @@ public class GravshipFloors : Rwtf.Scenario
             }
         }
         if (LandDecks)
-            upperThruster = Install(home, c.Def<ThingDef>("LargeThruster"), upper + new IntVec3(2, 0, -4)).thingIDNumber;
+            upperThruster = Install(home, c.Def<ThingDef>("LargeThruster"), upper + ThrusterOffset).thingIDNumber;
+        if (propulsion)
+        {
+            console = Install(home, ThingDefOf.PilotConsole, upper + ConsoleOffset).TryGetComp<CompPilotConsole>();
+            upperConsole = console.parent.thingIDNumber;
+            var tank = Install(home, c.Def<ThingDef>("LargeChemfuelTank"), upper + TankOffset);
+            upperTank = tank.thingIDNumber;
+            tank.TryGetComp<CompRefuelable>().Refuel(750);
+            shield = Install(home, c.Def<ThingDef>("GravshipShieldGenerator"), upper + ShieldOffset)
+                .TryGetComp<CompGravshipShieldGenerator>();
+            upperShield = shield.parent.thingIDNumber;
+            upperPower = Install(home, c.Def<ThingDef>("GravcorePowerCell"), upper + ShieldOffset + IntVec3.East * 2).thingIDNumber;
+        }
         var cabin = upper + Cabin;
         foreach (var wall in CellRect.CenteredOn(cabin, 1).EdgeCells)
             Install(home, ThingDefOf.Wall, wall);
