@@ -67,8 +67,7 @@ internal sealed class ABGravshipFloors
             return true;
         }
 
-        if (tile.Layer.IsRootSurface ? !NewGround(tile, parent)
-            : tile.LayerDef != PlanetLayerDefOf.Orbit || !SupportsOrbit(parent))
+        if (!NewDestination(tile, parent))
             return true;
 
         settleAction = new ABGravshipFloors(gravEngine, tile, parent, launch, cancelAction,
@@ -128,6 +127,15 @@ internal sealed class ABGravshipFloors
     private static bool NewGround(PlanetTile tile, MapParent parent) =>
         tile.Layer.IsRootSurface && parent == null && tile.LayerDef.DefaultWorldObject == tile.LayerDef.SettlementWorldObjectDef;
 
+    private static bool NewDestination(PlanetTile tile, MapParent parent) =>
+        NewGround(tile, parent) || tile.LayerDef == PlanetLayerDefOf.Orbit && SupportsNewOrbit(parent);
+
+    internal static bool SupportsDecks(Map map) => map.Tile.Layer.IsRootSurface
+        || map.Tile.LayerDef == PlanetLayerDefOf.Orbit && ABOrbitRules.OrbitalLanding(map)
+            && (SupportsNewOrbit(map.Parent) || map.Parent.def == PlanetLayerDefOf.Orbit.DefaultWorldObject
+                || map.Parent.def == PlanetLayerDefOf.Orbit.SettlementWorldObjectDef && map.Parent.Faction == Faction.OfPlayer
+                || map.generatorDef == MapGeneratorDefOf.OrbitalRelay);
+
     private static int Above(ABGravshipDeckLayout layout) => layout?.Decks.Keys.Max() ?? 0;
     private static int Below(ABGravshipDeckLayout layout) => Math.Max(0, -(layout?.Decks.Keys.Min() ?? 0));
 
@@ -139,14 +147,15 @@ internal sealed class ABGravshipFloors
         var reason = ABGravshipDeckLayout.Inspect(engine, out layout);
         if (reason != null || layout == null)
             return reason;
-        if (!tile.Layer.IsRootSurface)
-            return "AB_GravshipDecksGroundOnly".Translate();
+        if (ABOrbitRules.IsSpaceTile(tile) && layout.OrbitalFootingProblem() is { } footing)
+            return footing;
         var parent = Find.WorldObjects.MapParentAt(tile);
         var map = Current.Game.FindMap(tile) ?? parent?.Map;
         if (map != null)
-            return ABGravshipDeckTransfer.CheckCapacity(Above(layout), Below(layout), map);
-        if (!NewGround(tile, parent))
-            return "AB_GravshipDecksGroundOnly".Translate();
+            return SupportsDecks(map) ? ABGravshipDeckTransfer.CheckCapacity(Above(layout), Below(layout), map)
+                : "AB_GravshipDecksDestinationUnsupported".Translate();
+        if (!NewDestination(tile, parent))
+            return "AB_GravshipDecksDestinationUnsupported".Translate();
 
         return NewMapCapacityProblem(Above(layout), Below(layout));
     }
@@ -181,7 +190,7 @@ internal sealed class ABGravshipFloors
         back();
     }
 
-    private static bool SupportsOrbit(MapParent parent)
+    private static bool SupportsNewOrbit(MapParent parent)
     {
         // OrbitalItemStash also uses BasicAsteroidMapParent.
         return parent == null && PlanetLayerDefOf.Orbit.DefaultWorldObject.defName == "Space"
@@ -278,7 +287,9 @@ internal sealed class ABGravshipFloors
         if (problem == null && layout != null)
         {
             var counts = ABFloorPlan.Normalize(above, below, ABMod.Settings.allowMoreFloors);
-            if (engine.launchInfo != trip || Current.Game.FindMap(tile) != null
+            var parent = Find.WorldObjects.MapParentAt(tile);
+            if (engine.launchInfo != trip || Current.Game.FindMap(tile) != null || parent?.HasMap == true
+                || (parent?.ID ?? -1) != parentId
                 || above < Above(layout) || below < Below(layout) || counts != (above, below))
                 problem = "AB_GravshipDecksDestinationChanged".Translate();
             else
@@ -352,6 +363,24 @@ internal sealed class ABGravshipFloors
             Messages.Message(reason, MessageTypeDefOf.RejectInput, historical: false);
             return false;
         }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var query = AccessTools.Method(typeof(FastTileFinder), nameof(FastTileFinder.Query));
+            return new CodeMatcher(instructions)
+                .MatchStartForward(new CodeMatch(i => i.Calls(query)))
+                .ThrowIfInvalid("Missing abort landing tile query")
+                .Advance(1)
+                .Insert(CodeInstruction.Call(typeof(AbortLanding), nameof(SafeAbortTiles)))
+                .InstructionEnumeration();
+        }
+
+        private static IEnumerable<PlanetTile> SafeAbortTiles(IEnumerable<PlanetTile> tiles)
+        {
+            if (Find.CurrentGravship is not { } ship || ABGravshipDeckTransfer.Payload(ship) == null)
+                return tiles;
+            return tiles.Where(tile => !Find.WorldObjects.AnyWorldObjectAt(tile) && NewDestination(tile, null));
+        }
     }
 
     [HarmonyPatch]
@@ -375,10 +404,9 @@ internal sealed class ABGravshipFloors
                     arriving = choice;
             }
 
-            // Odyssey's abort-landing command can send the intact ship to a different
-            // unvisited ground tile. That tile still needs space for the saved payload.
+            // An aborted landing on an unvisited tile still needs room for the payload.
             if (arriving == null && ABGravshipDeckTransfer.Payload(gravship) is { } deck
-                && gravship.destinationTile.Valid && NewGround(gravship.destinationTile,
+                && gravship.destinationTile.Valid && NewDestination(gravship.destinationTile,
                     Find.WorldObjects.MapParentAt(gravship.destinationTile)))
                 arriving = new Choice { tile = gravship.destinationTile, above = deck.Above, below = deck.Below };
         }
@@ -398,7 +426,7 @@ internal sealed class ABGravshipFloors
                 if (parent.def != PlanetLayerDefOf.Orbit.DefaultWorldObject)
                     return null;
             }
-            else if (parent.ID != choice.parentId || !SupportsOrbit(parent))
+            else if (parent.ID != choice.parentId || !SupportsNewOrbit(parent))
                 return null;
         }
         return new ABBandPlan(size.x, size.z, choice.above + choice.below + 1, choice.below);

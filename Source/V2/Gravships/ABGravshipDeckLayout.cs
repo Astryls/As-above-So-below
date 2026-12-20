@@ -33,8 +33,8 @@ internal sealed class ABGravshipDeckLayout
         var ends = StairsAt(map, surface);
         if (ABMod.Settings?.experimentalGravshipDecks != true)
             return ends.Count == 0 ? null : "AB_GravshipDecksDisabled".Translate();
-        if (!map.Tile.Layer.IsRootSurface || bands.LevelOf(engine.Position) != 0)
-            return ends.Count == 0 ? null : "AB_GravshipDecksGroundOnly".Translate();
+        if (bands.LevelOf(engine.Position) != 0)
+            return ends.Count == 0 ? null : "AB_GravshipDecksSurfaceEngine".Translate();
         if (!surface.All(bands.RectOfBand(bands.surfaceBand).Contains))
             return ends.Count == 0 ? null : "AB_GravshipDecksBoundary".Translate();
 
@@ -97,6 +97,8 @@ internal sealed class ABGravshipDeckLayout
 
         if (candidate.Decks.Count == 0)
             return null;
+        if (!ABGravshipFloors.SupportsDecks(map))
+            return "AB_GravshipDecksDestinationUnsupported".Translate();
         if (!RoofsTravelWithSupports(map, surface))
             return "AB_GravshipDecksRoof".Translate();
         layout = candidate;
@@ -105,6 +107,16 @@ internal sealed class ABGravshipDeckLayout
 
     private static List<Building_ABStairs2> StairsAt(Map map, HashSet<IntVec3> cells) =>
         cells.Select(cell => cell.GetEdifice(map)).OfType<Building_ABStairs2>().Distinct().ToList();
+
+    internal string OrbitalFootingProblem()
+    {
+        var bands = ABBands.CompOf(Map);
+        foreach (var (level, cells) in Decks)
+            if (level > 1 && cells.Any(cell => !ABSkySync.CanCarryOrbitalDeck(
+                Map.terrainGrid.FoundationAt(bands.Translate(cell, bands.BandForLevel(level - 1))))))
+                return "AB_GravshipDecksOrbitalFooting".Translate(level - 1);
+        return null;
+    }
 
     private static bool TryLink(Building_ABStairs2 end, Map map, ABBandMap bands, int targetBand,
         HashSet<IntVec3> lower, out Building_ABStairs2 far)
@@ -125,6 +137,7 @@ internal sealed class ABGravshipDeckLayout
     {
         var grid = map.terrainGrid;
         var rect = bands.RectOfBand(band);
+        bool orbital = ABOrbitRules.OrbitalLanding(map);
         // Follow the supported roof from each link. A solid edge into another platform
         // makes the boundary ambiguous, even when that platform is empty.
         while (pending.TryDequeue(out IntVec3 cell))
@@ -133,7 +146,7 @@ internal sealed class ABGravshipDeckLayout
                 continue;
             IntVec3 below = bands.Translate(cell, band - 1);
             var terrain = grid.BaseTerrainAt(cell);
-            if (!lower.Contains(below) || grid.TempTerrainAt(cell) != null
+            if (!lower.Contains(below) || !ABSkySync.ProjectsUpperLevel(map, below) || grid.TempTerrainAt(cell) != null
                 || (terrain != ABDefOf.AB_RoofSurface || map.roofGrid.RoofAt(below) != RoofDefOf.RoofConstructed)
                 && (terrain != ABDefOf.AB_WallTop || !TravelingWall(map, below, lower)))
                 return "AB_GravshipDecksAmbiguous".Translate();
@@ -142,7 +155,8 @@ internal sealed class ABGravshipDeckLayout
             foreach (var delta in GenAdj.CardinalDirections)
             {
                 IntVec3 neighbor = cell + delta;
-                if (rect.Contains(neighbor) && !upper.Contains(neighbor) && grid.TerrainAt(neighbor) != ABDefOf.AB_OpenAir)
+                if (rect.Contains(neighbor) && !upper.Contains(neighbor)
+                    && !ABOrbitRules.EmptyUpperTerrain(grid.TerrainAt(neighbor), orbital))
                     pending.Enqueue(neighbor);
             }
         }

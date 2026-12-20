@@ -150,6 +150,7 @@ internal static class ABGravshipDeckTransfer
     internal static void ClearSource(ABGravshipDeckLayout layout)
     {
         var map = layout.Map;
+        var empty = ABOrbitRules.OrbitalLanding(map) ? TerrainDefOf.Space : ABDefOf.AB_OpenAir;
         foreach (var cells in layout.Decks.Values)
         {
             foreach (var zone in cells.Select(cell => map.zoneManager.ZoneAt(cell)).OfType<Zone>().Distinct().ToList())
@@ -157,7 +158,7 @@ internal static class ABGravshipDeckTransfer
             foreach (var cell in cells)
             {
                 map.terrainGrid.RemoveGravshipTerrainUnsafe(cell, map.cellIndices.CellToIndex(cell));
-                map.terrainGrid.SetTerrain(cell, ABDefOf.AB_OpenAir);
+                map.terrainGrid.SetTerrain(cell, empty);
                 map.gasGrid.ClearCellUnsafe(cell);
                 foreach (var designation in map.designationManager.AllDesignationsAt(cell).ToList())
                     map.designationManager.RemoveDesignation(designation);
@@ -174,6 +175,7 @@ internal static class ABGravshipDeckTransfer
     {
         foreach (var cell in layout.Surface.Concat(layout.Decks.Values.SelectMany(deck => deck)))
             ABSkySync.SyncAbove(layout.Map, cell);
+        ABBands.CompOf(layout.Map).orbitalGravshipSupports?.ExceptWith(layout.Surface);
         layout.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
     }
 
@@ -196,8 +198,8 @@ internal static class ABGravshipDeckTransfer
     {
         if (Payload(ship) is not { } payload)
             return null;
-        if (!map.Tile.Layer.IsRootSurface)
-            return "AB_GravshipDecksGroundOnly".Translate();
+        if (!ABGravshipFloors.SupportsDecks(map))
+            return "AB_GravshipDecksDestinationUnsupported".Translate();
         if (payload.Below > 0)
             return "AB_GravshipDecksBelowSurface".Translate();
         if (CheckCapacity(payload.Above, payload.Below, map) is { } shortage)
@@ -207,6 +209,25 @@ internal static class ABGravshipDeckTransfer
         var surface = bands.RectOfBand(bands.surfaceBand);
         if (!surface.Contains(root) || ship.Foundations.Keys.Any(local => !surface.Contains(root + local)))
             return "AB_GravshipDecksBoundary".Translate();
+        bool orbital = ABOrbitRules.OrbitalLanding(map);
+        if (orbital)
+        {
+            if (ship.Foundations.Keys.Any(local => map.terrainGrid.FoundationAt(root + local)?.IsSubstructure == true))
+                return "AB_GravshipDecksLandingBlocked".Translate(0);
+            foreach (var deck in payload.Decks)
+            {
+                var unsupported = deck.Cells.Where(saved => !ABSkySync.CanCarryOrbitalDeck(saved.Foundation));
+                if (!unsupported.Any())
+                    continue;
+                var above = payload.Decks.Find(other => other.Offset == deck.Offset + 1);
+                if (above != null)
+                {
+                    var footing = unsupported.Select(saved => saved.Local).ToHashSet();
+                    if (above.Cells.Any(saved => footing.Contains(saved.Local)))
+                        return "AB_GravshipDecksOrbitalFooting".Translate(deck.Offset);
+                }
+            }
+        }
 
         int firstUpper = bands.BandForLevel(1);
         var surfaceSupports = ship.Roofs.Where(pair => pair.Item2 != null).Select(pair => root + pair.Item1).ToHashSet();
@@ -215,7 +236,7 @@ internal static class ABGravshipDeckTransfer
                 surfaceSupports.UnionWith(GenAdj.OccupiedRect(root + position.local, position.rotation, thing.def.Size).Cells);
 
         if (surfaceSupports.Any(cell => !surface.Contains(cell)
-            || !EmptyLandingCell(map, bands.Translate(cell, firstUpper))))
+            || !EmptyLandingCell(map, bands.Translate(cell, firstUpper), orbital)))
             return "AB_GravshipDecksLandingBlocked".Translate(1);
 
         foreach (var deck in payload.Decks)
@@ -227,9 +248,9 @@ internal static class ABGravshipDeckTransfer
             var cells = deck.Cells.Select(saved => At(origin, saved.Local, rotation)).ToHashSet();
             if (cells.Any(cell => !inset.Contains(cell)))
                 return "AB_GravshipDecksBoundary".Translate();
-            if (cells.Any(cell => !EmptyLandingCell(map, cell) || GenAdj.CardinalDirections.Any(delta =>
+            if (cells.Any(cell => !EmptyLandingCell(map, cell, orbital) || GenAdj.CardinalDirections.Any(delta =>
                 rect.Contains(cell + delta) && !cells.Contains(cell + delta)
-                && map.terrainGrid.TerrainAt(cell + delta) != ABDefOf.AB_OpenAir)))
+                && !ABOrbitRules.EmptyUpperTerrain(map.terrainGrid.TerrainAt(cell + delta), orbital))))
                 return "AB_GravshipDecksLandingBlocked".Translate(deck.Offset);
 
             var needsClearAbove = deck.Cells.Where(saved => saved.Roof != null)
@@ -244,14 +265,14 @@ internal static class ABGravshipDeckTransfer
                     needsClearAbove.UnionWith(footprint);
             }
             if (bands.BandExists(band + 1)
-                && needsClearAbove.Any(cell => !EmptyLandingCell(map, bands.Translate(cell, band + 1))))
+                && needsClearAbove.Any(cell => !EmptyLandingCell(map, bands.Translate(cell, band + 1), orbital)))
                 return "AB_GravshipDecksLandingBlocked".Translate(deck.Offset + 1);
         }
         return null;
     }
 
-    private static bool EmptyLandingCell(Map map, IntVec3 cell) =>
-        map.terrainGrid.TopTerrainAt(cell) == ABDefOf.AB_OpenAir && map.terrainGrid.UnderTerrainAt(cell) == null
+    private static bool EmptyLandingCell(Map map, IntVec3 cell, bool orbital) =>
+        ABOrbitRules.EmptyUpperTerrain(map.terrainGrid.TopTerrainAt(cell), orbital) && map.terrainGrid.UnderTerrainAt(cell) == null
         && map.terrainGrid.FoundationAt(cell) == null && map.terrainGrid.TempTerrainAt(cell) == null && !cell.Roofed(map)
         && map.zoneManager.ZoneAt(cell) == null && cell.GetThingList(map).All(ABGravshipDeckLayout.Transient);
 
@@ -362,6 +383,13 @@ internal static class ABGravshipDeckTransfer
     {
         var payload = Payload(ship);
         var bands = ABBands.CompOf(map);
+        if (ABOrbitRules.OrbitalLanding(map))
+        {
+            bands.orbitalGravshipSupports ??= new HashSet<IntVec3>();
+            foreach (var deck in payload.Decks.Where(deck => deck.Offset == 1))
+                foreach (var saved in deck.Cells)
+                    bands.orbitalGravshipSupports.Add(At(root, saved.Local, ship.Rotation));
+        }
         foreach (IntVec3 local in ship.Foundations.Keys)
             ABSkySync.SyncAbove(map, root + local);
         foreach (var deck in payload.Decks)
