@@ -172,13 +172,35 @@ internal static class ABGravshipLinkLines
         ABGravshipFacilities.Pair(thing.def, other) || ABGravshipFacilities.Pair(other, thing.def)
             ? ABUIGeometry.LiftToView(thing.Map, thing.TrueCenter()) : thing.TrueCenter();
 
-    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
+    private static Vector3 SelectedLink(Thing selected, Thing linked, out Vector3 end)
     {
+        end = Endpoint(linked, selected.def);
+        return Endpoint(selected, linked.def);
+    }
+
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original, ILGenerator generator)
+    {
+        bool selection = original.Name == nameof(CompFacility.PostDrawExtraSelectionOverlays);
+        var end = selection ? generator.DeclareLocal(typeof(Vector3)) : null;
+        bool pending = false;
         var center = AccessTools.Method(typeof(GenThing), nameof(GenThing.TrueCenter), new[] { typeof(Thing) });
         bool displaced = original.Name == nameof(CompAffectedByFacilities.DrawRedLineToPotentiallySupplantedFacility);
         foreach (var x in instructions)
         {
             if (!x.Calls(center)) { yield return x; continue; }
+            if (selection)
+            {
+                // Keep the first Thing on the stack until we know both ends of the link.
+                pending = !pending;
+                if (pending) yield return new CodeInstruction(OpCodes.Nop).MoveLabelsFrom(x);
+                else
+                {
+                    yield return new CodeInstruction(OpCodes.Ldloca, end).MoveLabelsFrom(x);
+                    yield return CodeInstruction.Call(typeof(ABGravshipLinkLines), nameof(SelectedLink));
+                    yield return new CodeInstruction(OpCodes.Ldloc, end);
+                }
+                continue;
+            }
             if (original.IsStatic) yield return new CodeInstruction(OpCodes.Ldarg_0);
             else if (displaced || original.DeclaringType == typeof(PlaceWorker_InRangeOfGravEngine))
             {

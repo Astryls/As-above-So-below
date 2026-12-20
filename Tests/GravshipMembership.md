@@ -24,4 +24,6 @@ Use the same standalone rendered configuration and adapter as the stacked case, 
 
 Check the extender designator on +2, the active field on +4 and the cutoff at +5. The case compares the console that wins during spawn and during relinking, including a tie on horizontal distance. A machining table and two cabinets check ordinary facility links. A natural roof blocks the sole path to the upper decks, then its removal restores support. A second extender exercises loose support before removal of both providers. After the first extender returns, the scenario checks six linked equipment types, thrust range and remaining fuel before and after save and reload.
 
+The adapter records native link endpoints while switching from +4 to ground with the console selected, then to +2 with the engine selected. Inspect `equipment-link-0.png` and `equipment-link-2.png` for those views.
+
 Inspect `equipment-console.png` for the selected upper console, `equipment-engine.png` for the overlapping field on +2 and `equipment-extended.png`, `equipment-blocked.png` and `equipment-restored.png` for the +4 overlay. This case covers placement checks, activation and fuel consumption. It excludes construction jobs, piloting, launch direction in flight, shield interception and third-party equipment.

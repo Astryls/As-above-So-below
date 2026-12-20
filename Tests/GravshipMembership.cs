@@ -298,6 +298,9 @@ public sealed class GravshipMembership : Rwtf.Scenario
 
 public sealed class GravshipFacilities : Rwtf.Scenario
 {
+    private static readonly List<(Vector3 from, Vector3 to)> drawn = new();
+    private static void RecordLine(Vector3 __0, Vector3 __1) => drawn.Add((__0, __1));
+
     public override string Id => "floors.gravship.facilities";
     public override string Intent => "Native gravship equipment, links and active fields through deck four";
     public override string EvidenceLevel => "direct-api";
@@ -445,6 +448,39 @@ public sealed class GravshipFacilities : Rwtf.Scenario
         yield return false;
         ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "equipment-console.png"));
         yield return false;
+        var observer = new Harmony("aasb.tests.selected-links");
+        var draw = AccessTools.Method(typeof(GenDraw), nameof(GenDraw.DrawLineBetween),
+            new[] { typeof(Vector3), typeof(Vector3), typeof(Material), typeof(float) });
+        observer.Patch(draw, prefix: new HarmonyMethod(typeof(GravshipFacilities), nameof(RecordLine)));
+        try
+        {
+            foreach (int level in new[] { 0, 2 })
+            {
+                Thing selected = level == 0 ? console.parent : engine;
+                Thing linked = level == 0 ? engine : console.parent;
+                if (level == 2)
+                {
+                    Find.Selector.ClearSelection();
+                    Find.Selector.Select(engine, false);
+                }
+                ABBandView.SetBand(map, bands.BandForLevel(level), false);
+                Find.CameraDriver.SetRootPosAndSize(At(level).ToVector3Shifted(), 12f);
+                drawn.Clear();
+                yield return false;
+                yield return false;
+                Vector3 Viewed(Thing t) => t.TrueCenter() +
+                    (bands.Translate(t.Position, bands.BandForLevel(level)) - t.Position).ToVector3();
+                c.Check("retained selection link on " + level, Find.Selector.IsSelected(selected)
+                    && drawn.Any(line => line.from == Viewed(selected) && line.to == Viewed(linked)),
+                    new { lines = drawn.Count });
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, $"equipment-link-{level}.png"));
+                yield return false;
+            }
+        }
+        finally
+        {
+            observer.Unpatch(draw, HarmonyPatchType.Prefix, observer.Id);
+        }
         Find.Selector.ClearSelection();
         Find.DesignatorManager.Select(new Designator_Build(TerrainDefOf.Substructure));
         foreach (var stage in new[] { "engine", "extended", "blocked", "restored" })
