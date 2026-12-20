@@ -6,19 +6,6 @@ using Verse;
 
 namespace AsAboveSoBelow
 {
-    /// <summary>
-    /// Mod settings.
-    ///
-    /// REWRITTEN FOR V2. The V1 version carried 79 fields and a seven-tab window covering
-    /// pocket-level generation, vertical links, per-level biomes, incident policy and a
-    /// dozen compat bridges - all of which described a model V2 does not have. Rather than
-    /// prune it field by field, this is the settings surface V2 actually reads, which the
-    /// compiler can confirm: nine fields, every one of them consumed by a live V2 call site.
-    ///
-    /// Dropped settings simply stop being scribed. Old saves and old config files keep their
-    /// unknown keys in Config/Mod_*.xml and RimWorld ignores them, so downgrading is lossy
-    /// but nothing errors on load.
-    /// </summary>
     public class ABSettings : ModSettings
     {
         // ---- diagnostics ---------------------------------------------------
@@ -33,78 +20,24 @@ namespace AsAboveSoBelow
         /// be slightly longer. See ABPathBandScope for the heuristic policy.</summary>
         public float pathHeuristic = 1f;
 
-        // ---- climate -------------------------------------------------------
-        //
-        // Per-level temperature offsets and wind factors. SNAPSHOTTED onto ABBandMap at
-        // generation (see ABBandMap.SnapshotClimate) so changing them never re-climates an
-        // existing colony. Always three entries each: the level plan tops out at 3 up and
-        // 3 down, and showing all six regardless of the current plan lets a player tune a
-        // layout before they choose it.
-
-        /// <summary>Master switch for altitude temperature (B of the 2026-08 perf pass).
-        /// OFF does not merely zero the effect - ABPatchLifecycle REMOVES the
-        /// GenTemperature postfix entirely, so the 174k+ calls/window pay nothing. The
-        /// lifecycle also auto-idles the patch when every offset is zero (the shipped
-        /// default) or no banded map exists, so this toggle is the manual override on
-        /// top of that automatic behaviour, not the only gate.</summary>
-        public bool bandTemperatureOffsets = true;
-
-        /// <summary>⚠ ALTITUDE TEMPERATURE SHIPS OFF: these default to all-zero via
-        /// <see cref="OffTempDefaults"/> in EnsureClimateLists. The classic curves live
-        /// on as the presets below; ABBandEnv.Default* remain only as FromTable's
-        /// last-ditch fallback for a null settings object. Existing installs keep
-        /// whatever their config XML already scribes.</summary>
-        public List<float> skyTempOffsets;
-
-        public List<float> deepTempOffsets;
-
         public List<float> skyWindFactors;
 
-        /// <summary>Climate presets. Not just convenience: they give the numbers a story, so
-        /// a player who does not want to reason about lapse rates still gets a coherent
-        /// mountain rather than whatever the sliders happened to be left at.</summary>
-        public static readonly float[][] SkyPresets =
+        public void EnsureWindFactors()
         {
-            new[] { -4f, -9f, -18f },   // Gentle - the peak is cold, not lethal
-            new[] { -7f, -16f, -35f },  // Standard - +2 is the seasonal line, +3 a permanent cap
-            new[] { -10f, -24f, -50f }  // Alpine - only the surface is comfortable
-        };
-
-        public static readonly float[][] DeepPresets =
-        {
-            new[] { -4f, -4f, -4f },
-            new[] { -6f, -6f, -6f },
-            new[] { -8f, -10f, -12f }
-        };
-
-        /// <summary>Rebuild any climate list that is missing or the wrong length. Called on
-        /// load and before every read: a hand-edited config or a version that shipped a
-        /// different level cap must not produce an index-out-of-range deep inside the
-        /// temperature patch.</summary>
-        private static readonly float[] OffTempDefaults = { 0f, 0f, 0f };
-
-        public void EnsureClimateLists()
-        {
-            skyTempOffsets = Fix(skyTempOffsets, OffTempDefaults);
-            deepTempOffsets = Fix(deepTempOffsets, OffTempDefaults);
-            skyWindFactors = Fix(skyWindFactors, ABBandEnv.DefaultSkyWindFactors);
-        }
-
-        private static List<float> Fix(List<float> list, float[] defaults)
-        {
-            if (list == null)
+            var defaults = ABBandEnv.DefaultSkyWindFactors;
+            if (skyWindFactors == null)
             {
-                return new List<float>(defaults);
+                skyWindFactors = new List<float>(defaults);
+                return;
             }
-            while (list.Count < defaults.Length)
+            while (skyWindFactors.Count < defaults.Length)
             {
-                list.Add(defaults[list.Count]);
+                skyWindFactors.Add(defaults[skyWindFactors.Count]);
             }
-            if (list.Count > defaults.Length)
+            if (skyWindFactors.Count > defaults.Length)
             {
-                list.RemoveRange(defaults.Length, list.Count - defaults.Length);
+                skyWindFactors.RemoveRange(defaults.Length, skyWindFactors.Count - defaults.Length);
             }
-            return list;
         }
 
         // ---- level plan ----------------------------------------------------
@@ -347,13 +280,10 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref ioStackTour, "ioStackTour", false);
             Scribe_Values.Look(ref psFreezeAvatarWhilePeeking, "psFreezeAvatarWhilePeeking",
                 true);
-            Scribe_Values.Look(ref bandTemperatureOffsets, "bandTemperatureOffsets", true);
-            Scribe_Collections.Look(ref skyTempOffsets, "skyTempOffsets", LookMode.Value);
-            Scribe_Collections.Look(ref deepTempOffsets, "deepTempOffsets", LookMode.Value);
             Scribe_Collections.Look(ref skyWindFactors, "skyWindFactors", LookMode.Value);
             if (Scribe.mode == LoadSaveMode.PostLoadInit || Scribe.mode == LoadSaveMode.LoadingVars)
             {
-                EnsureClimateLists();
+                EnsureWindFactors();
             }
         }
 
@@ -363,7 +293,7 @@ namespace AsAboveSoBelow
         {
             Performance,
             Visuals,
-            Climate,
+            Wind,
             Sky,
             Basement,
             Arrivals,
@@ -404,7 +334,7 @@ namespace AsAboveSoBelow
         /// </summary>
         public void DoWindowContents(Rect inRect)
         {
-            EnsureClimateLists();
+            EnsureWindFactors();
 
             Rect body = new Rect(inRect.x, inRect.y + TabDrawer.TabHeight,
                 inRect.width, inRect.height - TabDrawer.TabHeight);
@@ -413,7 +343,7 @@ namespace AsAboveSoBelow
             tabRecords.Clear();
             AddTab("AB_TabPerformance", Tab.Performance);
             AddTab("AB_TabVisuals", Tab.Visuals);
-            AddTab("AB_TabClimate", Tab.Climate);
+            AddTab("AB_TabWind", Tab.Wind);
             AddTab("AB_TabSky", Tab.Sky);
             AddTab("AB_TabBasement", Tab.Basement);
             AddTab("AB_TabArrivals", Tab.Arrivals);
@@ -438,7 +368,7 @@ namespace AsAboveSoBelow
                 {
                     case Tab.Performance: DoPerformance(list); break;
                     case Tab.Visuals: DoVisuals(list); break;
-                    case Tab.Climate: DoClimate(list); break;
+                    case Tab.Wind: DoWind(list); break;
                     case Tab.Sky: DoSky(list); break;
                     case Tab.Basement: DoBasement(list); break;
                     case Tab.Arrivals: DoArrivals(list); break;
@@ -455,24 +385,8 @@ namespace AsAboveSoBelow
                 Log.ErrorOnce(ABLog.Tag + " settings tab " + tab + " threw: " + e,
                     0x5E77 ^ (int)tab);
             }
-            // ⚠ NEVER LET THE MEASURED HEIGHT FALL BELOW THE VIEWPORT.
-            //
-            // This is the whole of the blank-tab bug, and it is a self-sustaining latch.
-            // The scroll view needs its content height a frame in advance, so it is measured
-            // from the previous frame's CurHeight. If any frame draws short - because the
-            // content threw partway, or simply because it was the first frame - the next
-            // frame gets a window that small, which CLIPS everything past it, so the frame
-            // after measures short again. It never recovers. Climate latched at 40px: the
-            // heading drew, everything below it was clipped, and the clipped region included
-            // the error text that would have explained why.
-            //
-            // The Performance tab escaped only because its content happened to fit inside the
-            // initial 600px on the very first frame, which is why exactly one tab worked and
-            // made this look like a dispatch problem for four launches.
-            //
-            // Flooring at the viewport height is also just correct: content shorter than the
-            // viewport should not scroll, and can never need a smaller rect than the window
-            // it sits in.
+            // Keep the scroll content at least as tall as the viewport so short frames
+            // cannot clip the rest of the tab on subsequent frames.
             viewHeights[index] = Mathf.Max(list.CurHeight + 16f, inner.height);
             list.End();
             Widgets.EndScrollView();
@@ -575,133 +489,23 @@ namespace AsAboveSoBelow
             }
         }
 
-        // ---- climate tab -----------------------------------------------------
+        // ---- wind tab --------------------------------------------------------
 
-        /// <summary>A concrete surface temperature to show the offsets against. The live map
-        /// when there is one, otherwise a plain 20 C - an offset alone ("-35") means nothing
-        /// to most players, but "20 C surface becomes -15 C here" does.</summary>
-        private static float ReferenceTemp()
+        private void DoWind(Listing_Standard list)
         {
-            Map m = Current.ProgramState == ProgramState.Playing ? Find.CurrentMap : null;
-            if (m != null)
-            {
-                try
-                {
-                    return m.mapTemperature.OutdoorTemp;
-                }
-                catch
-                {
-                }
-            }
-            return 20f;
-        }
-
-        private void DoClimate(Listing_Standard list)
-        {
-            Text.Font = GameFont.Medium;
-            list.Label("AB_TabClimate".Translate());
-            Text.Font = GameFont.Small;
-
-            // Defensive: every consumer below indexes these by position. EnsureClimateLists
-            // runs at the top of DoWindowContents, but if it ever failed to produce three
-            // entries the loops would draw nothing and the pane would look empty rather than
-            // broken, which is a much harder thing to diagnose.
-            if (skyTempOffsets.Count < 3 || deepTempOffsets.Count < 3 || skyWindFactors.Count < 3)
-            {
-                Color bad = GUI.color;
-                GUI.color = WarnRed;
-                list.Label("Climate lists not initialised (" + skyTempOffsets.Count + "/"
-                    + deepTempOffsets.Count + "/" + skyWindFactors.Count + ").");
-                GUI.color = bad;
-                return;
-            }
-
             Color old = GUI.color;
             GUI.color = NoteDim;
-            list.Label("AB_ClimateNewColonyNote".Translate());
+            list.Label("AB_WindNewColonyNote".Translate());
+            list.Label("AB_WindNote".Translate());
             GUI.color = old;
-            list.Gap(4f);
-
-            list.CheckboxLabeled("AB_ClimateMaster".Translate(), ref bandTemperatureOffsets,
-                "AB_ClimateMasterTip".Translate());
-            GUI.color = NoteDim;
-            list.Label((ABPatchLifecycle.Applied
-                ? "AB_ClimatePatchActive"
-                : "AB_ClimatePatchDormant").Translate());
-            list.Label("AB_ClimateOffHint".Translate());
-            GUI.color = old;
-            list.Gap(4f);
-
-            Rect presetRow = list.GetRect(30f);
-            float w = presetRow.width / 4f - 7f;
-            if (Widgets.ButtonText(new Rect(presetRow.x, presetRow.y, w, 30f),
-                "AB_PresetOff".Translate()))
-            {
-                ApplyPresetOff();
-            }
-            if (Widgets.ButtonText(new Rect(presetRow.x + w + 9f, presetRow.y, w, 30f),
-                "AB_PresetGentle".Translate()))
-            {
-                ApplyPreset(0);
-            }
-            if (Widgets.ButtonText(new Rect(presetRow.x + (w + 9f) * 2f, presetRow.y, w, 30f),
-                "AB_PresetStandard".Translate()))
-            {
-                ApplyPreset(1);
-            }
-            if (Widgets.ButtonText(new Rect(presetRow.x + (w + 9f) * 3f, presetRow.y, w, 30f),
-                "AB_PresetAlpine".Translate()))
-            {
-                ApplyPreset(2);
-            }
-            list.Gap(10f);
-
-            float reference = ReferenceTemp();
-
-            list.Label("AB_ClimateSkyHeading".Translate());
-            for (int i = 0; i < skyTempOffsets.Count; i++)
-            {
-                list.Label("AB_ClimateLevelTemp".Translate("+" + (i + 1),
-                    skyTempOffsets[i].ToString("0"),
-                    (reference + skyTempOffsets[i]).ToString("0")));
-                skyTempOffsets[i] = Mathf.Round(list.Slider(skyTempOffsets[i], -60f, 0f));
-            }
-
             list.Gap(6f);
-            list.Label("AB_ClimateDeepHeading".Translate());
-            for (int i = 0; i < deepTempOffsets.Count; i++)
-            {
-                list.Label("AB_ClimateLevelTemp".Translate("-" + (i + 1),
-                    deepTempOffsets[i].ToString("0"),
-                    (reference + deepTempOffsets[i]).ToString("0")));
-                deepTempOffsets[i] = Mathf.Round(list.Slider(deepTempOffsets[i], -30f, 15f));
-            }
 
-            list.Gap(6f);
-            list.Label("AB_ClimateWindHeading".Translate());
-            GUI.color = NoteDim;
-            list.Label("AB_ClimateWindNote".Translate());
-            GUI.color = old;
             for (int i = 0; i < skyWindFactors.Count; i++)
             {
-                list.Label("AB_ClimateLevelWind".Translate("+" + (i + 1),
+                list.Label("AB_WindLevel".Translate("+" + (i + 1),
                     Mathf.RoundToInt((skyWindFactors[i] - 1f) * 100f).ToString()));
                 skyWindFactors[i] = Mathf.Round(list.Slider(skyWindFactors[i], 1f, 3f) * 20f) / 20f;
             }
-        }
-
-        private void ApplyPreset(int index)
-        {
-            skyTempOffsets = new List<float>(SkyPresets[index]);
-            deepTempOffsets = new List<float>(DeepPresets[index]);
-        }
-
-        /// <summary>The shipped default: no altitude temperature. One button beats
-        /// dragging six sliders to zero.</summary>
-        private void ApplyPresetOff()
-        {
-            skyTempOffsets = new List<float>(OffTempDefaults);
-            deepTempOffsets = new List<float>(OffTempDefaults);
         }
 
         // ---- sky tab ---------------------------------------------------------
