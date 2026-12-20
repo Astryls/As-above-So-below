@@ -52,7 +52,7 @@ public class GravshipFloors : Rwtf.Scenario
 
     private string target;
     private bool Layers => !SaveInFlight && !SurfaceOnly && target is ("asteroid" or "basic");
-    private int InitialAbove => ShipStairs || construction ? 2 : Layers ? 3 : 1;
+    private int InitialAbove => ShipStairs || transport || construction ? 2 : Layers ? 3 : 1;
     private int InitialBelow => !construction && Layers && target == "asteroid" ? 2 : 1;
     private readonly Dictionary<int, int> counts = new();
     private readonly HashSet<IntVec3> mined = new();
@@ -91,7 +91,7 @@ public class GravshipFloors : Rwtf.Scenario
 
     private sealed class HomeFixture(GravshipFloors scenario) : FixtureProvider
     {
-        private bool stairs => scenario.ShipStairs;
+        private bool banded => scenario.ShipStairs || scenario.transport;
         public override FixtureContract Contract => new()
         {
             Id = "foundation-0", Intent = "generated desert functional fixture", HorizonTicks = 10000,
@@ -104,7 +104,8 @@ public class GravshipFloors : Rwtf.Scenario
         public override void Setup(Context c)
         {
             ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 0;
-            if (stairs)
+            scenario.transport = scenario.SaveInFlight && c.Parameter("rotation", "") != "";
+            if (banded)
             {
                 ABMod.Settings.upperLevels = 1;
                 PlanetTile tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
@@ -133,7 +134,7 @@ public class GravshipFloors : Rwtf.Scenario
         {
             var bands = c.Map.GetComponent<ABBandMap>();
             bool pass = c.Map.Size.x == 100 && c.Map.Biome.defName == "Desert"
-                && (stairs ? bands.bandCount == 2 && bands.surfaceBand == 0 && bands.bandHeight == 100
+                && (banded ? bands.bandCount == 2 && bands.surfaceBand == 0 && bands.bandHeight == 100
                     : !bands.Banded && c.Map.Size.z == 100)
                 && c.Map.mapPawns.AllPawnsSpawned.Count == 0
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
@@ -172,7 +173,7 @@ public class GravshipFloors : Rwtf.Scenario
         ABMod.Settings.lowerLevels = InitialBelow;
         ABMod.Settings.allowMoreFloors = false;
 
-        IntVec3 center = ShipStairs ? home.GetComponent<ABBandMap>().RectOfBand(0).CenterCell : home.Center;
+        IntVec3 center = ShipStairs || transport ? home.GetComponent<ABBandMap>().RectOfBand(0).CenterCell : home.Center;
         foreach (var cell in CellRect.CenteredOn(center, 15).Cells)
         {
             foreach (var thing in cell.GetThingList(home).ToList())
@@ -358,6 +359,7 @@ public class GravshipFloors : Rwtf.Scenario
                 c.Check("only surface stair is aboard", engine.OnValidSubstructure(stair)
                     && !engine.OnValidSubstructure(other) && other.Counterparts.Single() == stair);
             }
+            if (transport) LoadDecks(c);
             if (capacity) CheckCapacity(c);
             Exclusions(c);
             CheckFailure(c);
@@ -366,7 +368,7 @@ public class GravshipFloors : Rwtf.Scenario
             if (!GravshipUtility.TryGetPathFuelCost(home.Tile, destination, out float cost, out int distance,
                     10f, engine.FuelUseageFactor) || cost > fuel || distance * destination.LayerDef.rangeDistanceFactor > engine.MaxLaunchDistance)
                 throw new InvalidOperationException($"Unreachable fixture destination {destination}, distance {distance}, fuel {cost}/{fuel}");
-            c.Check("single deck ready", console.engine == engine && engine.CanLaunch(console).Accepted
+            c.Check("ship ready", console.engine == engine && engine.CanLaunch(console).Accepted
                 && engine.ValidSubstructure.Contains(pilot.Position), new { fuel, engine.MaxLaunchDistance, reason = engine.CanLaunch(console).Reason });
             console.StartChoosingDestination_NewTemp();
         }
@@ -1309,6 +1311,148 @@ public class GravshipFloors : Rwtf.Scenario
         return args[1];
     }
 
+    // The travel case accepts rotation 0–3 for a two-deck checkpoint and placement.
+    private bool transport;
+    private readonly int[] cargo = new int[2];
+    private readonly int[] crew = new int[2];
+    private IntVec3 sourceRoot;
+    private static readonly IntVec3 Freight = new(3, 0, 4);
+    private static readonly IntVec3 Berth = new(0, 0, -3);
+    private static readonly IntVec3 Cabin = new(5, 0, 0);
+    private static readonly IntVec3 Wing = new(7, 0, 4);
+
+    private static void ClearPad(Map map, IntVec3 root, TerrainDef terrain)
+    {
+        foreach (var cell in CellRect.CenteredOn(root, 10).Cells)
+        {
+            foreach (var thing in cell.GetThingList(map).ToList())
+                if (thing.def.destroyable) thing.Destroy();
+            map.roofGrid.SetRoof(cell, null);
+            map.terrainGrid.SetTerrain(cell, terrain);
+            map.fogGrid.Unfog(cell);
+        }
+    }
+
+    private void LoadDecks(Context c)
+    {
+        sourceRoot = engine.Position;
+        var upper = ABBands.CompOf(home).Translate(sourceRoot, 1);
+        ClearPad(home, upper, ABDefOf.AB_OpenAir);
+        home.roofGrid.SetRoof(sourceRoot + Freight, RoofDefOf.RoofConstructed);
+        c.Check("upper backing starts on roof", ABBands.IsRooftop((upper + Freight).GetTerrain(home)));
+        foreach (var cell in CellRect.FromLimits(upper + new IntVec3(-1, 0, -4), upper + Wing).Cells)
+            home.terrainGrid.SetFoundation(cell, TerrainDefOf.Substructure);
+        var cabin = upper + Cabin;
+        foreach (var wall in CellRect.CenteredOn(cabin, 1).EdgeCells)
+            Install(home, ThingDefOf.Wall, wall);
+        home.roofGrid.SetRoof(cabin, RoofDefOf.RoofConstructed);
+        var room = cabin.GetRoom(home);
+        c.Check("enclosed upper cabin", room.CellCount == 1 && !room.UsesOutdoorTemperature);
+        room.Temperature = 37f;
+        var passenger = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist,
+            Faction.OfPlayer, forceGenerateNewPawn: true, canGeneratePawnRelations: false));
+        GenSpawn.Spawn(passenger, upper + Berth, home);
+        passenger.drafter.Drafted = true;
+        crew[0] = pilotId;
+        crew[1] = passenger.thingIDNumber;
+        for (int i = 0; i <= 1; i++)
+        {
+            var cell = (i == 0 ? sourceRoot : upper) + Freight;
+            cargo[i] = GenSpawn.Spawn(i == 0 ? ThingDefOf.Steel : ThingDefOf.Gold, cell, home).thingIDNumber;
+            var zone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, home.zoneManager) { label = "Hold" + i };
+            home.zoneManager.RegisterZone(zone);
+            zone.AddCell(cell);
+            home.areaManager.TryMakeNewAllowed(out var area);
+            area.SetLabel("Deck" + i);
+            area[cell] = true;
+            home.areaManager.NoRoof[cell + IntVec3.West] = true;
+        }
+        engine.ForceSubstructureDirty();
+        c.Check("stacked membership and overhang", engine.ValidSubstructure.Count == 169 + 81
+            && engine.ValidSubstructureAt(upper + Wing) && !engine.ValidSubstructureAt(sourceRoot + Wing),
+            new { count = engine.ValidSubstructure.Count, cargo, crew });
+    }
+
+    private void CheckDecks(Context c, Gravship ship, string stage)
+    {
+        var upper = ABBands.CompOf(c.Map).Translate(sourceRoot, 1);
+        c.Check(stage + " retained source", (sourceRoot + Freight).GetTerrain(c.Map) == TerrainDefOf.Sand
+            && !(sourceRoot + Freight).Roofed(c.Map) && (upper + Freight).GetTerrain(c.Map) == ABDefOf.AB_OpenAir
+            && (upper + Berth).GetTerrain(c.Map) == ABDefOf.AB_OpenAir && c.Map.zoneManager.ZoneAt(upper + Freight) == null,
+            new { upper = (upper + Freight).GetTerrain(c.Map).defName, berth = (upper + Berth).GetTerrain(c.Map).defName });
+        c.Check(stage + " projected bounds", ship.Bounds.Width == 14 && ship.Bounds.Height == 13
+            && ship.engineToCenter == new Vector3(1, 0, .5f) && ship.Foundations.Count == 250,
+            new { bounds = ship.Bounds.ToString(), center = ship.engineToCenter.ToString(), ship.Foundations.Count });
+
+        var rot = new Rot4(int.Parse(c.Parameter("rotation", "0")));
+        IntVec3 Rotate(IntVec3 cell) => PrefabUtility.GetAdjustedLocalPosition(cell, rot);
+        if (stage == "travel")
+            c.Check("projected camera bounds", ship.capture.captureBounds == ship.Bounds.MovedBy(sourceRoot.x, sourceRoot.z).ExpandedBy(1),
+                new { bounds = ship.capture.captureBounds.ToString() });
+        if (stage == "reload")
+            c.Check("rotation persisted", ship.Rotation == rot);
+        ship.Rotation = rot;
+        var cabin = Rotate(Cabin);
+        cabin.y = 1;
+        c.Check(stage + " cabin reading", ship.RoomTemperatures.Any(r => r.local == cabin && Math.Abs(r.temperature - 37f) < .1f),
+            new { readings = string.Join(",", ship.RoomTemperatures.Select(r => $"{r.local} {r.temperature}")) });
+        for (int i = 0; i <= 1; i++)
+        {
+            var item = ship.Things.Single(t => t.thingIDNumber == cargo[i]);
+            var person = ship.Pawns.Single(t => t.thingIDNumber == crew[i]);
+            var freight = Rotate(Freight);
+            var berth = Rotate(Berth);
+            freight.y = berth.y = i;
+            c.Check(stage + " local deck " + i, !item.Spawned && !person.Spawned
+                && ship.ThingPlacements[item].local == freight && ship.PawnPlacements[person].local == berth
+                && ship.Foundations.ContainsKey(freight) && ship.areas.stockpiles.Count(z => z.RelativeCells.Contains(freight)) == 1
+                && ship.areas.allowedAreas.Count(a => a.RelativeCells.Contains(freight)) == 1
+                && ship.OccupiedRects.Any(r => r.Contains(Rotate(Wing))),
+                new { cargo = cargo[i], crew = crew[i], freight = ship.ThingPlacements[item].local.ToString(),
+                    berth = ship.PawnPlacements[person].local.ToString(), rotation = rot.AsInt });
+        }
+
+        if (stage != "reload") return;
+        // RWTF's checkpoint has no following frame loop. Invoke the controller's
+        // placement step directly on a prepared map after the real flight reload.
+        Find.WorldObjects.Remove(ship);
+        var parent = SettleUtility.AddNewHome(destination, Faction.OfPlayer);
+        var map = GetOrGenerateMapUtility.GetOrGenerateMap(destination, new IntVec3(150, 1, 150), parent.def);
+        var bands = ABBands.CompOf(map);
+        var root = bands.RectOfBand(bands.surfaceBand).CenterCell;
+        c.Check("different slot height and surface", bands.bandHeight == 150 && bands.surfaceBand == 1
+            && bands.BandExists(2), new { bands.bandHeight, bands.surfaceBand, bands.bandCount });
+        ClearPad(map, root, TerrainDefOf.Sand);
+        ClearPad(map, bands.Translate(root, 2), ABDefOf.AB_OpenAir);
+        var canary = GenSpawn.Spawn(ThingDefOf.Silver, root + Rotate(Wing), map);
+        int decorations = ABAirSpawnGuard.decorMoved;
+        Traverse.Create(Find.GravshipController).Method("PlaceGravship", ship, root, map).GetValue();
+        var room = (bands.Translate(root, 2) + Rotate(Cabin)).GetRoom(map);
+        c.Check("restored cabin", !room.UsesOutdoorTemperature && Math.Abs(room.Temperature - 37f) < .1f,
+            new { room.CellCount, room.Temperature });
+        c.Check("cargo not moved as scenery", decorations == ABAirSpawnGuard.decorMoved,
+            new { decorations, ABAirSpawnGuard.decorMoved, ABAirSpawnGuard.lastIntercept });
+        c.Check("stationary canary", canary.Spawned && canary.Position == root + Rotate(Wing)
+            && map.terrainGrid.FoundationAt(canary.Position) == null
+            && map.terrainGrid.FoundationAt(bands.Translate(canary.Position, 2)) == TerrainDefOf.Substructure,
+            new { canary.thingIDNumber, position = canary.Position.ToString() });
+        for (int i = 0; i <= 1; i++)
+        {
+            var cell = bands.Translate(root, i + 1) + Rotate(Freight);
+            var person = map.mapPawns.AllPawnsSpawned.Single(p => p.thingIDNumber == crew[i]);
+            var item = map.listerThings.AllThings.Single(t => t.thingIDNumber == cargo[i]);
+            c.Check("landed deck " + i, person.Position == bands.Translate(root, i + 1) + Rotate(Berth)
+                && item.Position == cell && map.terrainGrid.FoundationAt(cell) == TerrainDefOf.Substructure
+                && cell.GetTerrain(map) == (i == 0 ? TerrainDefOf.MetalTile : TerrainDefOf.Substructure)
+                && cell.Roofed(map) == (i == 0) && map.zoneManager.ZoneAt(cell)?.label == "Hold" + i
+                && map.areaManager.GetLabeled("Deck" + i)[cell] && map.areaManager.NoRoof[cell + Rotate(IntVec3.West)],
+                new { cargo = item.thingIDNumber, crew = person.thingIDNumber, freight = item.Position.ToString(),
+                    berth = person.Position.ToString(), terrain = cell.GetTerrain(map).defName, roof = cell.Roofed(map),
+                    zone = map.zoneManager.ZoneAt(cell)?.label, expected = cell.ToString(), area = map.areaManager.GetLabeled("Deck" + i)?[cell],
+                    noRoof = map.areaManager.NoRoof[cell + Rotate(IntVec3.West)] });
+        }
+    }
+
     // Surface-only capacity controls. Mark one cell on either side of the native cutoff.
     private int kept, left, source;
     private bool capacity, abandon, thick;
@@ -1369,11 +1513,12 @@ public class GravshipFloors : Rwtf.Scenario
             var ship = Find.CurrentGravship;
             c.Check(stage + " in transit", ship.Spawned && ship.destinationTile == destination && map == null
                 && ship.Engine.thingIDNumber == engineId && ship.Pawns.Any(p => p.thingIDNumber == pilotId));
+            if (transport) CheckDecks(c, ship, stage);
             var choice = Choice(ship.Engine.launchInfo);
             c.Check(stage + " trip selection", choice != null
                 && Traverse.Create(choice).Field("tile").GetValue<PlanetTile>() == destination
                 && Traverse.Create(choice).Field("parentId").GetValue<int>() == (siteId == 0 ? -1 : siteId)
-                && Traverse.Create(choice).Field("above").GetValue<int>() == 0
+                && Traverse.Create(choice).Field("above").GetValue<int>() == (transport ? 1 : 0)
                 && Traverse.Create(choice).Field("below").GetValue<int>() == 1);
             return;
         }
