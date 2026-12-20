@@ -12,6 +12,7 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
 {
     internal const float SurfaceC = 12f;
     internal const float ColdC = -12f;
+    internal static readonly float[] WindFactors = { 1.25f, 1.6f, 2f };
     internal const int MinLevel = -3;
     internal const int MaxLevel = 3;
     internal static readonly int[] Levels = Enumerable.Range(MinLevel, 7).ToArray();
@@ -19,7 +20,7 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
     public override FixtureContract Contract => new FixtureContract
     {
         Id = "aasb-altitude-weather",
-        Version = "2",
+        Version = "3",
         Intent = "Exercise temperature and snow on a terrestrial seven-floor map",
         HorizonTicks = 9600,
         Capabilities = new[] { "generated-map", "environment", "save-reload" },
@@ -28,20 +29,12 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
             "controlled-generation-temperature", "prepared-floor-and-roof-probes", "isolated-weather-and-wildlife",
             "controlled-outdoor-temperature",
             "controlled-room-temperature", "controlled-hud-mouse-cell", "observed-overlay-dispatch",
-            "prepared-melt-depth", "direct-weather-transitions",
+            "prepared-melt-depth", "direct-weather-transitions", "configured-generation-wind",
         },
         Invariants = new Dictionary<string, double> { { "bandCount", 7 }, { "surfaceBand", 3 }, { "surfaceC", SurfaceC }, { "coldC", ColdC } },
     };
 
     internal static ABBandMap Bands(Map map) => map.GetComponent<ABBandMap>();
-    internal static bool Standard(Context c)
-    {
-        string climate = c.Parameter("climate", "default");
-        if (climate != "standard" && climate != "default")
-            throw new Unsupported("climate must be default or standard");
-        return climate == "standard";
-    }
-
     internal static IntVec3 Cell(Map map, int level, int xOffset = 0)
     {
         var bands = Bands(map);
@@ -59,13 +52,13 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
         var settings = ABMod.Settings;
         var biome = c.Def<BiomeDef>("Desert");
         var floors = (settings.upperLevels, settings.lowerLevels, settings.allowMoreFloors);
-        var offsets = (settings.skyTempOffsets, settings.deepTempOffsets);
+        var windFactors = settings.skyWindFactors;
+        c.Check("default wind factors", Enumerable.Range(1, MaxLevel)
+            .Select(ABBandEnv.WindFactorForLevel).SequenceEqual(new[] { 1.15f, 1.3f, 1.5f }));
         float? oldTemperature = biome.constantOutdoorTemperature;
         var tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).First(i =>
             Find.WorldGrid[i].PrimaryBiome == biome && Find.WorldGrid[i].hilliness == Hilliness.Mountainous
             && !Find.WorldObjects.AnyWorldObjectAt(i) && GenTemperature.MinTemperatureAtTile(i) > 0f);
-        bool standard = Standard(c);
-        float generationC = standard ? ColdC : SurfaceC;
         var parent = (MapParent)WorldObjectMaker.MakeWorldObject(WorldObjectDefOf.Settlement);
         parent.Tile = tile;
         parent.SetFaction(Faction.OfPlayer);
@@ -78,16 +71,15 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
         {
             settings.upperLevels = settings.lowerLevels = MaxLevel;
             settings.allowMoreFloors = false;
-            settings.skyTempOffsets = standard ? new List<float>(ABSettings.SkyPresets[1]) : new List<float> { 0f, 0f, 0f };
-            settings.deepTempOffsets = standard ? new List<float>(ABSettings.DeepPresets[1]) : new List<float> { 0f, 0f, 0f };
-            biome.constantOutdoorTemperature = generationC;
+            settings.skyWindFactors = new List<float>(WindFactors);
+            biome.constantOutdoorTemperature = ColdC;
             map = MapGenerator.GenerateMap(new IntVec3(84, 1, 84), parent, parent.MapGeneratorDef);
             actualGenerationC = map.mapTemperature.OutdoorTemp;
         }
         finally
         {
             (settings.upperLevels, settings.lowerLevels, settings.allowMoreFloors) = floors;
-            (settings.skyTempOffsets, settings.deepTempOffsets) = offsets;
+            settings.skyWindFactors = windFactors;
             biome.constantOutdoorTemperature = oldTemperature;
         }
         Current.Game.CurrentMap = map;
@@ -113,10 +105,10 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
             c.Check($"generation snow at {result.level}",
                 result.count == 0,
                 result);
-        c.Check("generated at the requested outdoor temperature", actualGenerationC == generationC,
-            new { actualGenerationC, generationC });
-        c.Event("weather-generation", new { tile, bands.bandCount, bands.surfaceBand, generationC, seeded,
-            sky = bands.climateSky, deep = bands.climateDeep,
+        c.Check("generated at the requested outdoor temperature", actualGenerationC == ColdC,
+            new { actualGenerationC, expected = ColdC });
+        CheckWind(c, bands);
+        c.Event("weather-generation", new { tile, bands.bandCount, bands.surfaceBand, actualGenerationC, seeded,
             packages = LoadedModManager.RunningModsListForReading.Select(m => m.PackageId).ToArray() });
 
         var gravel = c.Def<TerrainDef>("Gravel");
@@ -184,6 +176,17 @@ public sealed class AltitudeWeatherFixture : FixtureProvider
         }
     }
 
+    internal static void CheckWind(Context c, ABBandMap bands)
+    {
+        c.Check("colony wind snapshot", bands.climateWind?.SequenceEqual(WindFactors) == true);
+        foreach (int level in Levels)
+        {
+            float expected = level < 0 ? 0f : level == 0 ? 1f : WindFactors[level - 1];
+            float actual = ABBandEnv.WindFactorForLevel(bands, level);
+            c.Check($"wind factor at {level}", actual == expected, new { expected, actual });
+        }
+    }
+
     public override void Validate(Context c, string stage)
     {
         var bands = Bands(c.Map);
@@ -204,7 +207,6 @@ public sealed class AltitudeWeather : Rwtf.Scenario
     public override string[] RequiredCapabilities => new[] { "generated-map", "environment", "save-reload" };
     public override FixtureProvider Fixture => new AltitudeWeatherFixture();
 
-    private static readonly float[] StandardOffsets = { -6f, -6f, -6f, 0f, -7f, -16f, -35f };
     private const string ProbeOwner = "rwtf.aasb.altitude-weather";
     private static IntVec3 mouseCell;
     private static readonly List<(WeatherOverlayDualPanner Overlay, float Alpha)> OverlayCalls = new();
@@ -240,15 +242,8 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         int oldBand = ABBandView.CurrentBand(map);
         string outside = "Outdoors".Translate().CapitalizeFirst();
         float expected = map.mapTemperature.OutdoorTemp;
-        var settings = ABMod.Settings;
-        var offsets = (settings.skyTempOffsets, settings.deepTempOffsets, settings.bandTemperatureOffsets);
-        bool standard = AltitudeWeatherFixture.Standard(c);
         try
         {
-            settings.skyTempOffsets = standard ? new List<float>(ABSettings.SkyPresets[1]) : new List<float> { 0f, 0f, 0f };
-            settings.deepTempOffsets = standard ? new List<float>(ABSettings.DeepPresets[1]) : new List<float> { 0f, 0f, 0f };
-            settings.bandTemperatureOffsets = true;
-
             harmony.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseCell), Type.EmptyTypes),
                 postfix: new HarmonyMethod(typeof(AltitudeWeather), nameof(SupplyMouseCell)) { priority = Priority.Last });
             foreach (int level in AltitudeWeatherFixture.Levels)
@@ -280,7 +275,6 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         }
         finally
         {
-            (settings.skyTempOffsets, settings.deepTempOffsets, settings.bandTemperatureOffsets) = offsets;
             harmony.UnpatchAll(ProbeOwner);
             ABBandView.SetBand(map, oldBand, preserveXZ: false);
         }
@@ -436,11 +430,7 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         c.Check("weather map and colonist reloaded", map.uniqueID == mapId && colonist.Map == map && colonist.Spawned);
         c.Check("peak snow depth survives reload", Near(map.snowGrid.GetDepth(peak), finalSnow),
             new { before = finalSnow, after = map.snowGrid.GetDepth(peak) });
-        bool standard = AltitudeWeatherFixture.Standard(c);
-        c.Check("legacy climate snapshots survive reload",
-            standard ? bands.climateSky?.SequenceEqual(StandardOffsets.Skip(4)) == true
-                    && bands.climateDeep?.SequenceEqual(StandardOffsets.Take(3).Reverse()) == true
-                : bands.climateSky == null && bands.climateDeep == null);
+        AltitudeWeatherFixture.CheckWind(c, bands);
         bool found = GenTemperature.TryGetTemperatureForCell(peak, map, out float actual);
         float expected = map.mapTemperature.OutdoorTemp;
         c.Check("peak outdoor temperature survives reload", found && Near(actual, expected), new { actual, expected });
