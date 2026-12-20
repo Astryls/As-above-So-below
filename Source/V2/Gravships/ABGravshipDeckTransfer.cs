@@ -345,6 +345,11 @@ internal static class ABGravshipDeckTransfer
                 if (bill?.Map == map && !bill.DeletedOrDereferenced)
                     bill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, stockpile.GetSlotGroup());
 
+        foreach (var saved in payload.SurfaceStockpileBills ?? Enumerable.Empty<ABGravshipSurfaceStockpileBill>())
+            if (saved.Bill?.Map == map && !saved.Bill.DeletedOrDereferenced
+                && map.zoneManager.ZoneAt(At(root, saved.Local, rotation)) is Zone_Stockpile surfaceStockpile)
+                saved.Bill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, surfaceStockpile.GetSlotGroup());
+
         foreach (var link in payload.Links)
         {
             link.Lower.AddCounterpart(link.Upper);

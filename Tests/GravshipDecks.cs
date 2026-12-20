@@ -166,7 +166,11 @@ public class GravshipDecks : Rwtf.Scenario
             }
 
             if (standardWidth)
+            {
+                // The new-map decoration window expires before player construction starts.
+                c.Step();
                 return;
+            }
             // MapRecipe checks its unstacked dimensions. Carve the supported fixture
             // layout before adding the ship. Destination maps use normal generation.
             roofStage = "fixture carve";
@@ -233,7 +237,7 @@ public class GravshipDecks : Rwtf.Scenario
     private readonly IntVec3 decoyCell = new(4, 0, -3);
     private readonly IntVec3 areaCell = new(3, 0, 2);
     private readonly Dictionary<int, string> areaAssignments = new();
-    private readonly List<(int bench, int stockLevel, string destinationBill, string controlBill)> billAssignments = new();
+    private readonly List<(int bench, int stockLevel, IntVec3 stockLocal, string destinationBill, string controlBill)> billAssignments = new();
     private Rot4 landedRotation;
     private float beforeFuel, expectedFuel;
     private int engineId, passengerId, ladderId, upperId, unrelatedId;
@@ -395,6 +399,8 @@ public class GravshipDecks : Rwtf.Scenario
                     {
                         passenger.Position = next + seat;
                         identities[passengerId] = (UpperDecks, seat);
+                        var topBed = At(ThingDefOf.Bed, next + new IntVec3(-1, 0, 3), owned: false);
+                        identities.Add(topBed.thingIDNumber, (UpperDecks, topBed.Position - next));
                         AddBills(At(ThingDef.Named("CraftingSpot"), next + new IntVec3(1, 0, -3)), stock, level + 1, next);
                     }
                     else
@@ -418,6 +424,11 @@ public class GravshipDecks : Rwtf.Scenario
                 var destinationStock = Tall ? (Zone_Stockpile)source.zoneManager.ZoneAt(DeckOrigin(UpperDecks) + zoneCell) : stock;
                 AddBills(Lower("CraftingSpot", 1, -3), destinationStock, 0, origin);
                 AddBills(At(ThingDef.Named("CraftingSpot"), upper + new IntVec3(1, 0, -3)), stock, 1, upper);
+                if (Tall)
+                {
+                    var top = DeckOrigin(UpperDecks);
+                    AddBills(At(ThingDef.Named("CraftingSpot"), top + new IntVec3(-1, 0, -3)), decoy, UpperDecks, top);
+                }
             }
 
             roofCells.AddRange(floor.Cells.Select(cell => (0, cell - origin)));
@@ -551,8 +562,12 @@ public class GravshipDecks : Rwtf.Scenario
         stack.AddBill(destinationBill);
         stack.AddBill(controlBill);
         destinationBill.SetStoreMode(BillStoreModeDefOf.SpecificStockpile, stockpile.GetSlotGroup());
-        int stockLevel = source.GetComponent<ABBandMap>().LevelOf(stockpile.Cells.Single());
-        billAssignments.Add((bench.thingIDNumber, stockLevel, destinationBill.GetUniqueLoadID(), controlBill.GetUniqueLoadID()));
+        var bands = source.GetComponent<ABBandMap>();
+        IntVec3 stockCell = stockpile.Cells.Single();
+        int stockLevel = bands.LevelOf(stockCell);
+        IntVec3 stockLocal = stockCell - bands.Translate(origin, bands.BandForLevel(stockLevel));
+        billAssignments.Add((bench.thingIDNumber, stockLevel, stockLocal,
+            destinationBill.GetUniqueLoadID(), controlBill.GetUniqueLoadID()));
         identities.Add(bench.thingIDNumber, (level, bench.Position - deckOrigin));
     }
 
@@ -702,12 +717,12 @@ public class GravshipDecks : Rwtf.Scenario
         var decoy = map.zoneManager.ZoneAt(Cell(0, decoyCell)) as Zone_Stockpile;
         c.Check(stage + " distinct same-name stockpiles on both decks", stock != null && decoy != null
             && stock != decoy && stock.label == decoy.label);
-        foreach (var (bench, stockLevel, destinationBill, controlBill) in billAssignments)
+        foreach (var (bench, stockLevel, stockLocal, destinationBill, controlBill) in billAssignments)
         {
             var stack = ((IBillGiver)map.listerThings.AllThings.Single(thing => thing.thingIDNumber == bench)).BillStack;
-            var expectedStock = (Zone_Stockpile)map.zoneManager.ZoneAt(Cell(stockLevel, zoneCell));
+            var expectedStock = (Zone_Stockpile)map.zoneManager.ZoneAt(Cell(stockLevel, stockLocal));
             var bill = stack.Bills.Single(item => item.GetUniqueLoadID() == destinationBill);
-            c.Check(stage + " original bill references its upper stockpile " + bench,
+            c.Check(stage + " original bill references its exact stockpile " + bench,
                 expectedStock != null && bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile
                     && ReferenceEquals(bill.GetSlotGroup(), expectedStock.GetSlotGroup()));
             var control = stack.Bills.Single(item => item.GetUniqueLoadID() == controlBill);
@@ -792,6 +807,7 @@ public class GravshipDecks : Rwtf.Scenario
             foreach (var (id, expected) in identities)
             {
                 var thing = source.listerThings.AllThings.Single(t => t.thingIDNumber == id);
+                c.Check("fixture source level " + id, sourceBands.LevelOf(thing.Position) == expected.level);
                 c.Event("source-identity", new { id, faction = thing.Faction?.Name, cell = thing.Position.ToString(),
                     level = sourceBands.LevelOf(thing.Position), offset = expected.local.ToString(),
                     roof = source.roofGrid.RoofAt(thing.Position)?.defName,
@@ -825,7 +841,11 @@ public class GravshipDecks : Rwtf.Scenario
                     VerifyAssignments(c, "source", source, landed: false);
                 c.Check("vanilla footprint stays planar", !engine.ValidSubstructure.Contains(passenger.Position));
                 c.Check("upstairs passenger counted", GravshipUtility.IsOnboardGravship_NewTemp(passenger.Position,
-                    engine, passenger, desperate: false, respectAllowedAreas: false));
+                    engine, passenger, desperate: Tall, respectAllowedAreas: false));
+                if (Tall)
+                    c.Check("boarding still respects the upstairs pawn's allowed area",
+                        !GravshipUtility.IsOnboardGravship_NewTemp(passenger.Position, engine, passenger,
+                            desperate: true, respectAllowedAreas: true));
                 ABMod.Settings.experimentalGravshipDecks = false;
                 c.Check("switch off refuses linked launch", !engine.CanLaunch(console).Accepted);
                 ABMod.Settings.experimentalGravshipDecks = true;
@@ -992,7 +1012,7 @@ public class GravshipDecks : Rwtf.Scenario
         if (phase is 2 or 4)
         {
             var dialog = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single(w => w.GetType().Name == "DestinationDialog");
-            c.Check("destination chooser minimum", Traverse.Create(dialog).Field("above").GetValue<int>() == (SingleDeck ? 0 : 1));
+            c.Check("destination chooser minimum", Traverse.Create(dialog).Field("above").GetValue<int>() == (SingleDeck ? 0 : UpperDecks));
             if (phase == 2)
             {
                 ++promptFrames;
@@ -1199,6 +1219,19 @@ public class GravshipDecks : Rwtf.Scenario
             if (passenger.Position != At(engine.Map, UpperDecks, identities[passengerId].local))
                 return false;
             returning = true;
+            if (Tall)
+            {
+                var map = engine.Map;
+                var bands = map.GetComponent<ABBandMap>();
+                foreach (var cell in engine.ValidSubstructure)
+                    for (int level = 1; level <= UpperDecks; level++)
+                        foreach (var trash in bands.Translate(cell, bands.BandForLevel(level)).GetThingList(map)
+                            .OfType<Filth>().ToList())
+                        {
+                            c.Event("fixture-clean-filth", new { cell = trash.Position.ToString(), def = trash.def.defName });
+                            trash.Destroy();
+                        }
+            }
             destination = sourceTile;
             engine.cooldownCompleteTick = -1;
             engine.launchInfo = new LaunchInfo { pilot = pilot, quality = 1 };
