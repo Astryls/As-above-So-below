@@ -174,3 +174,32 @@ To check settings compatibility, start the candidate with a disposable
 and `deepTempOffsets` keys and nondefault `skyWindFactors`. Confirm the Wind
 tab shows those wind factors, then write and reload the settings. The rewritten
 file should preserve `skyWindFactors` and omit the three temperature keys.
+
+## SimpleFX compatibility
+
+Build the same adapter and run `aasb.simplefx-weather` for 600 exercise
+ticks with `--rendered`. Use the weather config above and replace the
+fixture contract's ID with `aasb-simplefx-weather` and its intent with
+`Exercise the registered SimpleFX hooks on a generated settlement`. Append
+these four interventions to the existing contract.
+
+- `controlled-camera-rectangle`
+- `controlled-world-tile-temperature`
+- `temporary-nonbanded-map`
+- `scoped-simplefx-settings-and-observers`
+
+Select Vapor Revaporized (Workshop-3238776309, 1.7) and a Splashes package
+that exposes `SimpleFxSplashes.SplashesUtility.ProcessSplashes(Map)` in the
+mod list. A disposable local assembly with that method can verify the
+Splashes prefix's dispatch when the matching package is unavailable.
+For the standalone AASB startup check, omit both packages and set
+`"parameters": {"simplefx": "absent"}`.
+
+The probe checks Harmony's registered prefixes and observes which original
+methods execute and which Vapor flecks reach the game's fleck manager. It
+calls the real Vapor method with controlled samples and runs the vanilla
+steady-effects entry point on a heated and cooled room. The fixed camera
+rectangle puts hidden and invalid cells inside Vapor's expanded view to
+isolate floor filtering. The world tile temperature and AASB map outdoor
+temperature are independent in the Vapor settings check. The probe calls
+Splashes at surface, upper, underground and nonbanded views.
