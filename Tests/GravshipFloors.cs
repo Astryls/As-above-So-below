@@ -122,11 +122,13 @@ public class GravshipFloors : Rwtf.Scenario
                 var parent = SettleUtility.AddNewHome(tile, Faction.OfPlayer);
                 Current.Game.CurrentMap = GetOrGenerateMapUtility.GetOrGenerateMap(tile, new IntVec3(100, 1, 100), parent.def);
                 c.Rebind(false);
-                foreach (var placeholder in Find.Maps.Where(map => map != c.Map).ToList())
-                    Current.Game.DeinitAndRemoveMap(placeholder, false);
             }
             else
                 new MapRecipe { Seed = 43210, Size = 100, Biome = "Desert", Weather = "Clear", Temperature = 21 }.Generate(c);
+            // A retained bootstrap map becomes CurrentMap on abandonment.
+            if (banded || scenario.SurfaceOnly && c.Parameter("flightView", "") != "")
+                foreach (var placeholder in Find.Maps.Where(map => map != c.Map).ToList())
+                    Current.Game.DeinitAndRemoveMap(placeholder, false);
             Configure(c);
             foreach (var pawn in c.Map.mapPawns.AllPawnsSpawned.ToList())
             {
