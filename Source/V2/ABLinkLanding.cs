@@ -333,9 +333,6 @@ namespace AsAboveSoBelow
             }
 
             bool orbital = ABOrbitRules.OrbitalLanding(map);
-            // CanBuildOnTerrain would also inspect hidden cells and bare space.
-            TerrainAffordanceDef landingNeed = orbital
-                ? cpDef.GetTerrainAffordanceNeed(CounterpartStuff(cpDef, stuff)) : null;
             for (int b = 0; b < report.Bands.Count; b++)
             {
                 int band = report.Bands[b];
@@ -433,24 +430,17 @@ namespace AsAboveSoBelow
                         }
                     }
                 }
+                bool needMaterial = orbital;
+                TerrainAffordanceDef landingNeed = null;
                 foreach (IntVec3 c in far)
                 {
                     if (!seeThroughFog && c.Fogged(map))
                     {
                         continue;
                     }
-                    if (orbital && !ABOrbitRules.CanLandAt(map, c, landingNeed))
-                    {
-                        if (report.Reason == LandingBlock.None)
-                        {
-                            report.Reason = LandingBlock.UnsupportedLanding;
-                            report.BlockedBand = band;
-                            report.BlockedCell = c;
-                        }
-                        report.AddBlocked(c);
-                        if (!collectAll)
-                            return;
-                    }
+                    Building_ABStairs2 matchingEnd = null;
+                    LandingBlock cellReason = LandingBlock.None;
+                    Thing blocker = null;
                     List<Thing> things = c.GetThingList(map);
                     for (int i = 0; i < things.Count; i++)
                     {
@@ -462,7 +452,7 @@ namespace AsAboveSoBelow
                         LandingBlock why = Classify(t, cpDef, farPos, rot, ignore, owner, out Building_ABStairs2 adopt);
                         if (adopt != null)
                         {
-                            report.Adopt[band] = adopt;
+                            matchingEnd = adopt;
                             continue;
                         }
                         // Never excavate an asteroid, clear a station ruin or displace a
@@ -471,23 +461,40 @@ namespace AsAboveSoBelow
                             || (t is Building && GenSpawn.SpawningWipes(cpDef, t.def))
                             || t.def.entityDefToBuild is TerrainDef))
                             why = LandingBlock.Protected;
-                        if (why == LandingBlock.None)
+                        if (why != LandingBlock.None && cellReason == LandingBlock.None)
                         {
-                            continue;
-                        }
-                        if (report.Reason == LandingBlock.None)
-                        {
-                            report.Reason = why;
-                            report.Blocker = t;
-                            report.BlockedBand = band;
-                            report.BlockedCell = c;
-                        }
-                        report.AddBlocked(c);
-                        if (!collectAll)
-                        {
-                            return;
+                            cellReason = why;
+                            blocker = t;
                         }
                     }
+                    // A matching end occupies the whole footprint, so the first visible cell
+                    // identifies the material for this band without looking under fog.
+                    if (needMaterial)
+                    {
+                        ThingDef endStuff = matchingEnd != null ? matchingEnd.Stuff : CounterpartStuff(cpDef, stuff);
+                        landingNeed = cpDef.GetTerrainAffordanceNeed(endStuff);
+                        needMaterial = false;
+                    }
+                    // Preserve terrain priority over things on the same cell.
+                    if (orbital && !ABOrbitRules.CanLandAt(map, c, landingNeed))
+                    {
+                        cellReason = LandingBlock.UnsupportedLanding;
+                        blocker = null;
+                    }
+                    if (matchingEnd != null && (collectAll || cellReason == LandingBlock.None))
+                        report.Adopt[band] = matchingEnd;
+                    if (cellReason == LandingBlock.None)
+                        continue;
+                    if (report.Reason == LandingBlock.None)
+                    {
+                        report.Reason = cellReason;
+                        report.Blocker = blocker;
+                        report.BlockedBand = band;
+                        report.BlockedCell = c;
+                    }
+                    report.AddBlocked(c);
+                    if (!collectAll)
+                        return;
                 }
             }
         }

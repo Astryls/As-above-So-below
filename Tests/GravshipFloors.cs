@@ -1011,6 +1011,42 @@ public class GravshipFloors : Rwtf.Scenario
         }
         CheckMaterial("steel", ThingDefOf.Steel, false);
         CheckMaterial("wood", ThingDefOf.WoodLog, true);
+
+        void CheckOrphan(ThingDef sourceStuff, ThingDef endStuff, bool expected)
+        {
+            var orphan = (Building_ABStairs2)ThingMaker.MakeThing(down, endStuff);
+            orphan.SetFactionDirect(Faction.OfPlayer);
+            // Spawn a lone end without letting it create its own partner.
+            var spawning = AccessTools.Field(typeof(Building_ABStairs2), "counterpartInSpawn");
+            var previous = spawning.GetValue(null);
+            try
+            {
+                spawning.SetValue(null, orphan);
+                GenSpawn.Spawn(orphan, far, map, Rot4.North);
+            }
+            finally
+            {
+                spawning.SetValue(null, previous);
+            }
+            var ladder = (Building_ABStairs2)ThingMaker.MakeThing(up, sourceStuff);
+            ladder.SetFactionDirect(Faction.OfPlayer);
+            var report = ABLinkLanding.Check(map, up, origin, Rot4.North, true, ladder, Faction.OfPlayer);
+            GenSpawn.Spawn(ladder, origin, map, Rot4.North);
+            bool adopted = ladder.Counterparts.SingleOrDefault() == orphan
+                && orphan.Counterparts.SingleOrDefault() == ladder;
+            c.Check("destination marshy soil orphan " + sourceStuff.defName + " to " + endStuff.defName,
+                orphan.Spawned && orphan.Stuff == endStuff && ladder.Spawned
+                && (expected ? report.Ok && adopted
+                    : report.Reason == LandingBlock.UnsupportedLanding && report.BlockedCell == far
+                        && !ladder.Counterparts.Any() && !orphan.Counterparts.Any()),
+                new { landing = report.Reason.ToString(), adopted });
+            ladder.Destroy();
+            if (orphan.Spawned)
+                orphan.Destroy();
+        }
+        CheckOrphan(ThingDefOf.Steel, ThingDefOf.WoodLog, true);
+        CheckOrphan(ThingDefOf.WoodLog, ThingDefOf.Steel, false);
+
         // Only the counterpart stops using the material's requirement for this probe.
         var useStuff = down.useStuffTerrainAffordance;
         try
