@@ -14,10 +14,11 @@ using Verse.AI;
 using Verse.AI.Group;
 
 // Issues #28 and #31: what a vertical link does to the landing on the other floor. Standalone rwtf adapter (needs
-// Harmony and this mod, plus Odyssey for landing.matrix); build it with `rwtf build --adapter Tests/LinkLanding.cs` and run with `--rendered`,
+// Harmony and this mod, plus Odyssey for landing.matrix and landing.roofs); build it with `rwtf build --adapter Tests/LinkLanding.cs` and run with `--rendered`,
 // because the cases save screenshots for review. Host config: fixtureContract mirrors LandingFixture.Contract,
 // fixtureMode "scenario", progression "native-frames-v1".
 //
+//   landing.roofs         Rooftop generation and live sync on terrestrial and simulated vacuum terrain.
 //   landing.matrix        Placement refusals with the red ghost, the far end spawned onto clear ground, rock, ore,
 //                         a ruin, a player wall/bench/blueprint, a steam geyser (far and near), the construction gate,
 //                         Retry connection, ordinary teardown, the three-floor ladder (#31) and orphan adoption.
@@ -30,7 +31,7 @@ using Verse.AI.Group;
 //
 // Map: 192 x 192, three bands of 62 rows in 64-row slots. Band 0 (z 0..61) is the generated basement, band 1
 // (z 64..125) the surface, band 2 (z 128..189) the sky. Each case works on its own column of plots.
-public sealed class LandingFixture : FixtureProvider
+public class LandingFixture : FixtureProvider
 {
     public override FixtureContract Contract => new FixtureContract
     {
@@ -92,11 +93,16 @@ public sealed class LandingFixture : FixtureProvider
 
         var bands = ABBands.CompOf(c.Map);
         AccessTools.Method(typeof(ABBandMap), "Setup").Invoke(bands, new object[] { 3, 62, 1 });
-        AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBandedGeneration"), "Carve").Invoke(null,
-            new object[] { c.Map, bands });
+        Carve(c, bands);
         AccessTools.Method(typeof(ABBandMap), "FinalizeInit").Invoke(bands, null);
         c.Map.roofCollapseBuffer.Clear();
         c.Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+    }
+
+    protected virtual void Carve(Context c, ABBandMap bands)
+    {
+        AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBandedGeneration"), "Carve").Invoke(null,
+            new object[] { c.Map, bands });
     }
 
     public override void Validate(Context c, string stage)
@@ -114,6 +120,92 @@ public sealed class LandingFixture : FixtureProvider
         pawn.jobs?.StopAll();
         pawn.DeSpawn();
         Find.WorldPawns.PassToWorld(pawn, PawnDiscardDecideMode.KeepForever);
+    }
+}
+
+public sealed class RoofProjection : LandingCase
+{
+    public override string Id => "landing.roofs";
+    public override string Intent => "Sky generation and roof changes agree independently of link placement";
+    public override string EvidenceLevel => "direct-api";
+    public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2", "ludeon.rimworld.odyssey" };
+    public override FixtureProvider Fixture => new RoofFixture();
+
+    private sealed class RoofFixture : LandingFixture
+    {
+        protected override void Carve(Context c, ABBandMap bands)
+        {
+            var map = c.Map;
+            var grid = map.terrainGrid;
+            var roof = map.roofGrid;
+            var cases = new (TerrainDef ground, TerrainDef foundation, bool projects)[]
+            {
+                (TerrainDefOf.Soil, null, false),
+                (TerrainDefOf.Vacstone_Rough, null, true),
+                (TerrainDefOf.Vacstone_RoughHewn, null, true),
+                (TerrainDefOf.Vacstone_Rough.smoothedTerrain, null, true),
+                (TerrainDefOf.OrbitalPlatform, null, true),
+                (TerrainDefOf.MechanoidPlatform, null, true),
+                (TerrainDefOf.Space, null, false),
+                (TerrainDefOf.Space, c.Def<TerrainDef>("Bridge"), false),
+                (TerrainDefOf.Space, c.Def<TerrainDef>("HeavyBridge"), true),
+                (TerrainDefOf.Space, TerrainDefOf.Substructure, false),
+            };
+            var cells = bands.RectOfBand(bands.surfaceBand).ContractedBy(8).Cells
+                .Where(x => !x.Roofed(map) && !x.GetThingList(map).Any() && grid.FoundationAt(x) == null
+                    && x.GetTerrain(map).natural && x.Standable(map)).Take(cases.Length).ToArray();
+            var biome = map.Biome;
+            var priorVacuum = biome.inVacuum;
+            try
+            {
+                biome.inVacuum = true;
+                for (int i = 0; i < cases.Length; i++)
+                {
+                    var cell = cells[i];
+                    var (ground, foundation, _) = cases[i];
+                    grid.SetTerrain(cell, ground);
+                    if (foundation != null)
+                        grid.SetFoundation(cell, foundation);
+                    roof.SetRoof(cell, RoofDefOf.RoofConstructed);
+                    // Generation must overwrite a third terrain, even if SetRoof already synced the column.
+                    grid.SetTerrain(bands.Translate(cell, bands.surfaceBand + 1), TerrainDefOf.Soil);
+                }
+                base.Carve(c, bands);
+                for (int i = 0; i < cases.Length; i++)
+                {
+                    var cell = cells[i];
+                    var above = bands.Translate(cell, bands.surfaceBand + 1);
+                    var (ground, foundation, projects) = cases[i];
+                    var label = (foundation ?? ground).defName;
+                    var expected = projects ? ABDefOf.AB_RoofSurface : ABDefOf.AB_OpenAir;
+                    c.Check("generated roof " + label, grid.BaseTerrainAt(cell) == ground
+                        && grid.FoundationAt(cell) == foundation && cell.Roofed(map) && above.GetTerrain(map) == expected);
+                    roof.SetRoof(cell, null);
+                    c.Check("removed roof " + label, above.GetTerrain(map) == ABDefOf.AB_OpenAir);
+                    roof.SetRoof(cell, RoofDefOf.RoofConstructed);
+                    c.Check("synced roof " + label, above.GetTerrain(map) == expected);
+                    roof.SetRoof(cell, null);
+                }
+            }
+            finally
+            {
+                biome.inVacuum = priorVacuum;
+            }
+        }
+    }
+
+    protected override void Arrange(Context c)
+    {
+        var below = At(96, Surface);
+        var above = At(96, Sky);
+        SurfacePlot(96, 96);
+        ClearCell(above);
+        Map.terrainGrid.SetTerrain(below, TerrainDefOf.Soil);
+        Map.terrainGrid.SetTerrain(above, ABDefOf.AB_OpenAir);
+        Map.roofGrid.SetRoof(below, RoofDefOf.RoofConstructed);
+        c.Check("terrestrial soil projects", above.GetTerrain(Map) == ABDefOf.AB_RoofSurface);
+        Map.roofGrid.SetRoof(below, null);
+        c.Check("terrestrial roof removed", above.GetTerrain(Map) == ABDefOf.AB_OpenAir);
     }
 }
 

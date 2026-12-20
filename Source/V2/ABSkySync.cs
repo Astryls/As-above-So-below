@@ -323,6 +323,43 @@ namespace AsAboveSoBelow
             return null;
         }
 
+        // Roof and wall tops use the ground below a floor, independently of link placement.
+        internal static bool ProjectsUpperLevel(Map map, IntVec3 below)
+        {
+            if (!ABOrbitRules.InVacuum(map))
+                return true;
+            if (!below.InBounds(map))
+                return false;
+
+            TerrainGrid grid = map.terrainGrid;
+            TerrainDef foundation = grid.FoundationAt(below);
+            if (foundation != null)
+                return foundation.bridge && !foundation.IsSubstructure && HasAffordance(foundation, TerrainAffordanceDefOf.Heavy);
+
+            return ProjectsRoofInVacuum(grid.BaseTerrainAt(below));
+        }
+
+        private static bool ProjectsRoofInVacuum(TerrainDef terrain)
+        {
+            if (terrain == null || terrain.exposesToVacuum || terrain.isFoundation || terrain.IsSubstructure)
+                return false;
+
+            if (terrain == TerrainDefOf.Vacstone_Rough || terrain == TerrainDefOf.Vacstone_RoughHewn
+                || terrain == TerrainDefOf.Vacstone_Rough.smoothedTerrain)
+                return true;
+
+            if (terrain.natural && !terrain.canEverTerraform && !terrain.layerable
+                && HasAffordance(terrain, TerrainAffordanceDefOf.Walkable) && HasAffordance(terrain, TerrainAffordanceDefOf.Heavy))
+                return true;
+
+            return terrain.defName != null && terrain.defName.IndexOf("Platform", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool HasAffordance(TerrainDef terrain, TerrainAffordanceDef affordance)
+        {
+            return affordance != null && terrain.affordances?.Contains(affordance) == true;
+        }
+
         internal static bool IsRooftopRoof(RoofDef roof)
         {
             return roof != null && (!roof.isNatural || roof == RoofDefOf.RoofRockThin);
@@ -335,7 +372,7 @@ namespace AsAboveSoBelow
             RoofDef roofDef = map.roofGrid.RoofAt(below);
             if (IsRooftopRoof(roofDef))
             {
-                if (!ABOrbitRules.ProjectsUpperLevel(map, below))
+                if (!ProjectsUpperLevel(map, below))
                 {
                     return ABDefOf.AB_OpenAir;
                 }
@@ -354,7 +391,7 @@ namespace AsAboveSoBelow
 
             if (roofDef != null)
             {
-                if (ABOrbitRules.ProjectsUpperLevel(map, below) && ABSkyBandGen.PregenRoofOver(map, below))
+                if (ProjectsUpperLevel(map, below) && ABSkyBandGen.PregenRoofOver(map, below))
                 {
                     return ABDefOf.AB_RoofSurface;
                 }
@@ -369,7 +406,7 @@ namespace AsAboveSoBelow
         // also admit buildings such as nutrient paste dispensers.
         internal static TerrainDef UnroofedTerrain(Map map, IntVec3 below)
         {
-            return below.GetEdificeSafe(map)?.def?.holdsRoof == true && ABOrbitRules.ProjectsUpperLevel(map, below)
+            return below.GetEdificeSafe(map)?.def?.holdsRoof == true && ProjectsUpperLevel(map, below)
                 ? ABDefOf.AB_WallTop
                 : ABDefOf.AB_OpenAir;
         }
