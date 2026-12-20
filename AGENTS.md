@@ -29,7 +29,9 @@ When you use them:
 
 This mod makes vanilla work across multiple floors. It has behaviour of its own, but only where vanilla has none. Where vanilla already defines a behaviour, use vanilla's. A player should see what vanilla would do if vanilla had floors.
 
-Before you write or change a behaviour, read the decompiled vanilla code to see whether vanilla already covers it. If it does, do the same thing across floors. For every check, exclusion, list, fallback or special case you add to it, ask: can I point to the vanilla code that does this? If you can't, don't add it. This applies even when the addition seems safer. If vanilla allows something, allow it. If vanilla errors, error.
+Before you write or change a behaviour, read the decompiled vanilla code to see whether vanilla already covers it. If it does, do the same thing across floors. For every check, exclusion, list, fallback or special case that changes what the game does, ask: can I point to the vanilla code that does this? If you can't, don't add it. This applies even when the addition seems safer. If vanilla excludes something, exclude it. If vanilla allows it, allow it. If vanilla errors, error.
+
+This rule covers behaviour, not the mod's own plumbing. Code that makes floors work has no vanilla counterpart and may need its own checks. Those checks must not change the outcome vanilla would give.
 
 Past agents broke this by being cautious. Each extra guard made the mod behave differently from what players expect, and those differences are bugs.
 
