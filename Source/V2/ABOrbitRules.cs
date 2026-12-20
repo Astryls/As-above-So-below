@@ -42,10 +42,16 @@ internal static class ABOrbitRules
 
     internal static bool OrbitalLanding(Map map) => InVacuum(map) && IsSpaceTile(map.Tile);
 
-    internal static bool CanLandAt(Map map, IntVec3 cell)
+    internal static bool CanLandAt(Map map, IntVec3 cell, TerrainAffordanceDef need)
     {
+        if (map.terrainGrid.FoundationAt(cell)?.IsSubstructure == true)
+            return false;
+
+        // A mixed footprint can span existing ground and temporary footing. The
+        // landing classifier separately protects all terrain plans on either.
         TerrainDef terrain = cell.GetTerrain(map);
-        return terrain == TerrainDefOf.Space || terrain == ABDefOf.AB_OrbitalLanding || PlatformGround(map, cell);
+        return terrain == TerrainDefOf.Space || terrain == ABDefOf.AB_OrbitalLanding
+            || need == null || cell.GetAffordances(map).Contains(need);
     }
 
     internal static bool ProjectsUpperLevel(Map map, IntVec3 below)
@@ -73,11 +79,6 @@ internal static class ABOrbitRules
             if (cell.GetTerrain(map) == TerrainDefOf.Space || map.terrainGrid.FoundationAt(cell)?.IsSubstructure == true)
                 return false;
         }
-
-        if (ignore?.def.entityDefToBuild == link && ignore is IConstructible construction)
-            stuff = construction.EntityToBuildStuff();
-        else if (ignore?.def == link)
-            stuff = ignore.Stuff;
 
         if (!hasFog)
             return GenConstruct.CanBuildOnTerrain(link, origin, map, rotation, ignore, stuff);

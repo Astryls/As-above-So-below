@@ -322,7 +322,7 @@ namespace AsAboveSoBelow
                 Thing outer = counterpartInSpawn;
                 try
                 {
-                    Thing thing = ThingMaker.MakeThing(thingDef, Stuff ?? GenStuff.DefaultStuffFor(thingDef));
+                    Thing thing = ThingMaker.MakeThing(thingDef, ABLinkLanding.CounterpartStuff(thingDef, Stuff));
                     if (Faction != null)
                     {
                         thing.SetFactionDirect(Faction);

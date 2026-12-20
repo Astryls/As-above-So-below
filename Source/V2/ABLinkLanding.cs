@@ -176,6 +176,9 @@ namespace AsAboveSoBelow
             return DefDatabase<ThingDef>.GetNamedSilentFail(name);
         }
 
+        internal static ThingDef CounterpartStuff(ThingDef counterpart, ThingDef stuff) =>
+            stuff ?? GenStuff.DefaultStuffFor(counterpart);
+
         /// <summary>The bands a link at <paramref name="origin"/> would land on, ignoring the
         /// orbit rule (callers check that separately and say so).</summary>
         public static void TargetBands(ABBandMap bands, ThingDef linkDef, IntVec3 origin, List<int> into)
@@ -315,6 +318,11 @@ namespace AsAboveSoBelow
                 return;
             }
 
+            if (ignore?.def.entityDefToBuild == linkDef && ignore is IConstructible construction)
+                stuff = construction.EntityToBuildStuff();
+            else if (ignore?.def == linkDef)
+                stuff = ignore.Stuff;
+
             CellRect own = GenAdj.OccupiedRect(origin, rot, linkDef.Size);
             if (!ABOrbitRules.CanStartLink(map, linkDef, origin, rot, own, !seeThroughFog, ignore, stuff))
             {
@@ -325,6 +333,9 @@ namespace AsAboveSoBelow
             }
 
             bool orbital = ABOrbitRules.OrbitalLanding(map);
+            // CanBuildOnTerrain would also inspect hidden cells and bare space.
+            TerrainAffordanceDef landingNeed = orbital
+                ? cpDef.GetTerrainAffordanceNeed(CounterpartStuff(cpDef, stuff)) : null;
             for (int b = 0; b < report.Bands.Count; b++)
             {
                 int band = report.Bands[b];
@@ -428,7 +439,7 @@ namespace AsAboveSoBelow
                     {
                         continue;
                     }
-                    if (orbital && !ABOrbitRules.CanLandAt(map, c))
+                    if (orbital && !ABOrbitRules.CanLandAt(map, c, landingNeed))
                     {
                         if (report.Reason == LandingBlock.None)
                         {

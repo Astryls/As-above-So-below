@@ -979,12 +979,93 @@ public class GravshipFloors : Rwtf.Scenario
         CheckFoundation(c.Def<TerrainDef>("HeavyBridge"), true, LandingBlock.None);
         grid.SetTerrain(origin, original);
 
+        Frame FinishFrame(ThingDef def, Rot4 rotation)
+        {
+            var frame = (Frame)ThingMaker.MakeThing(def.frameDef, ThingDefOf.Steel);
+            frame.SetFactionDirect(Faction.OfPlayer);
+            GenSpawn.Spawn(frame, origin, map, rotation);
+            var supplies = ThingMaker.MakeThing(ThingDefOf.Steel);
+            supplies.stackCount = def.costStuffCount;
+            frame.resourceContainer.TryAdd(supplies);
+            frame.workDone = frame.WorkToBuild;
+            frame.CompleteConstruction(pilot);
+            return frame;
+        }
+
         var far = bands.Translate(origin, bands.surfaceBand + 1);
         grid.SetTerrain(far, TerrainDefOf.Soil);
-        CheckTerrain("destination soil", up, far, true, LandingBlock.UnsupportedLanding);
+        CheckTerrain("destination soil", up, far, true, LandingBlock.None);
+        var mud = c.Def<TerrainDef>("Mud");
+        grid.SetTerrain(far, mud);
+        CheckTerrain("destination mud", up, far, false, LandingBlock.UnsupportedLanding);
+        grid.SetTerrain(far, c.Def<TerrainDef>("MarshyTerrain"));
+        void CheckMaterial(string label, ThingDef stuff, bool expected)
+        {
+            var frame = (Frame)ThingMaker.MakeThing(up.frameDef, stuff);
+            bool vanilla = GenConstruct.CanBuildOnTerrain(down, far, map, Rot4.North, stuffDef: stuff);
+            var report = ABLinkLanding.Check(map, up, origin, Rot4.North, true, frame, Faction.OfPlayer);
+            c.Check("destination marshy soil " + label, vanilla == expected && report.Ok == vanilla,
+                new { vanilla, landing = report.Reason.ToString() });
+        }
+        CheckMaterial("steel", ThingDefOf.Steel, false);
+        CheckMaterial("wood", ThingDefOf.WoodLog, true);
+        // Only the counterpart stops using the material's requirement for this probe.
+        var useStuff = down.useStuffTerrainAffordance;
+        try
+        {
+            down.useStuffTerrainAffordance = false;
+            CheckMaterial("wood with fixed counterpart requirement", ThingDefOf.WoodLog, false);
+        }
+        finally
+        {
+            down.useStuffTerrainAffordance = useStuff;
+        }
+        grid.SetTerrain(far, TerrainDefOf.Soil);
+        var counterpart = ABLinkLanding.CounterpartDefFor(stairs);
+        var second = GenAdj.OccupiedRect(far, Rot4.East, counterpart.Size).Cells.Single(x => x != far);
+        LandingReport East(bool throughFog) =>
+            ABLinkLanding.Check(map, stairs, origin, Rot4.East, throughFog, null, Faction.OfPlayer);
+        map.fogGrid.Unfog(far);
+        grid.SetTerrain(second, TerrainDefOf.Soil);
+        c.Check("rotated destination soil", East(true).Ok
+            && GenConstruct.CanBuildOnTerrain(counterpart, far, map, Rot4.East, stuffDef: ThingDefOf.Steel));
+        map.fogGrid.Refog(CellRect.SingleCell(second));
+        c.Check("hidden supported destination", East(false).Ok);
+        grid.SetTerrain(second, mud);
+        c.Check("hidden destination mud deferred", second.Fogged(map) && East(false).Ok
+            && !GenConstruct.CanBuildOnTerrain(counterpart, far, map, Rot4.East, stuffDef: ThingDefOf.Steel)
+            && East(true).BlockedCell == second);
+        var stairsFrame = FinishFrame(stairs, Rot4.East);
+        c.Check("hidden destination mud pauses stocked frame", stairsFrame.Spawned && stairsFrame.IsCompleted()
+            && stairsFrame.IsForbidden(Faction.OfPlayer) && !second.Fogged(map)
+            && second.GetTerrain(map) == mud);
+        stairsFrame.Destroy(DestroyMode.Vanish);
+        c.Check("visible destination mud blocks rotated stairs", East(false).Reason == LandingBlock.UnsupportedLanding);
+        grid.SetTerrain(second, TerrainDefOf.Space);
+        grid.SetTerrain(far, mud);
+        c.Check("mixed landing still rejects visible mud", East(false).Reason == LandingBlock.UnsupportedLanding);
+        grid.SetTerrain(far, TerrainDefOf.Soil);
+        var plan = GenConstruct.PlaceBlueprintForBuild(c.Def<TerrainDef>("HeavyBridge"), second, map,
+            Rot4.North, Faction.OfPlayer, null);
+        c.Check("mixed landing protects terrain plan", plan.Spawned && East(true).Reason == LandingBlock.Protected);
+        plan.Destroy(DestroyMode.Cancel);
+        c.Check("mixed landing accepted", East(true).Ok);
+        var linkThing = ThingMaker.MakeThing(stairs, ThingDefOf.Steel);
+        linkThing.SetFaction(Faction.OfPlayer);
+        var source = (Building_ABStairs2)GenSpawn.Spawn(linkThing, origin, map, Rot4.East);
+        var end = source.Counterparts.Single();
+        c.Check("mixed landing adds only missing footing", end.def == counterpart && end.Stuff == linkThing.Stuff
+            && end.Rotation == Rot4.East && end.Position == far && far.GetTerrain(map) == TerrainDefOf.Soil
+            && second.GetTerrain(map) == ABDefOf.AB_OrbitalLanding);
+        source.Destroy();
+        c.Check("mixed landing cleanup preserves soil", end.Destroyed && far.GetTerrain(map) == TerrainDefOf.Soil
+            && second.GetTerrain(map) == TerrainDefOf.Space);
         grid.SetTerrain(far, TerrainDefOf.Space);
         grid.SetFoundation(far, TerrainDefOf.Substructure);
         CheckTerrain("destination substructure", up, far, true, LandingBlock.UnsupportedLanding);
+        grid.SetTerrain(far, TerrainDefOf.MetalTile);
+        CheckTerrain("destination floored substructure", up, far, true, LandingBlock.UnsupportedLanding);
+        grid.RemoveTopLayer(far, false);
         grid.RemoveFoundation(far, false);
         CheckTerrain("destination space", up, far, false, LandingBlock.None);
         var elevator = c.Def<ThingDef>("AB2_Elevator");
@@ -993,14 +1074,7 @@ public class GravshipFloors : Rwtf.Scenario
         map.fogGrid.Refog(CellRect.SingleCell(far));
         c.Check("hidden obstruction", Allowed(up, false) && !Allowed(up) && !Allowed(elevator) && far.Fogged(map));
         // Force a stocked frame through the completion check while the wall is hidden.
-        var frame = (Frame)ThingMaker.MakeThing(up.frameDef, ThingDefOf.Steel);
-        frame.SetFactionDirect(Faction.OfPlayer);
-        GenSpawn.Spawn(frame, origin, map, Rot4.North);
-        var supplies = ThingMaker.MakeThing(ThingDefOf.Steel);
-        supplies.stackCount = up.costStuffCount;
-        frame.resourceContainer.TryAdd(supplies);
-        frame.workDone = frame.WorkToBuild;
-        frame.CompleteConstruction(pilot);
+        var frame = FinishFrame(up, Rot4.North);
         c.Check("hidden rock pauses stocked frame", frame.Spawned && frame.IsForbidden(Faction.OfPlayer)
             && frame.IsCompleted() && !far.Fogged(map) && obstruction.Spawned && far.GetEdifice(map) == obstruction);
         frame.Destroy(DestroyMode.Vanish);
