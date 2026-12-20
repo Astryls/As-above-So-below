@@ -84,6 +84,9 @@
 
   <!-- Colony floors -->
   <AB_FloorsHeading>Floors</AB_FloorsHeading>
+  <AB_GravshipObstructed>Overhead obstructions will leave part of this ship behind. Blocked or disconnected cells and their contents will stay here. Affected cells: {0}</AB_GravshipObstructed>
+  <AB_GravshipObstacleLocation>Level +{0} at ({1}, {2})</AB_GravshipObstacleLocation>
+  <AB_GravshipChanged>Launch conditions changed. Start the launch again.</AB_GravshipChanged>
   <AB_GravshipMissingLevel>This gravship needs level +{0} at the destination.</AB_GravshipMissingLevel>
   <AB_GravshipObstruction>Level +{0} at {1}: {2}</AB_GravshipObstruction>
   <AB_SurfaceOnly>Surface only</AB_SurfaceOnly>

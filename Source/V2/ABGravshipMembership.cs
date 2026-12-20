@@ -38,6 +38,12 @@ internal static class ABGravshipMembership
             return;
         }
 
+        Traverse(map, bands, root, pass, process, limit);
+    }
+
+    internal static void Traverse(Map map, ABBandMap bands, IntVec3 root, Predicate<IntVec3> pass,
+        Func<IntVec3, bool> process, int limit)
+    {
         if (bands.LevelOf(root) < 0 || bands.InGutter(root) || !pass(root)) return;
         var visited = new HashSet<IntVec3> { root };
         var queue = new Queue<IntVec3>();
