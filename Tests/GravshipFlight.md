@@ -1,0 +1,17 @@
+# Rendered gravship flight
+
+Use the [membership fixture](GravshipMembership.md), `Tests/GravshipFloors.cs`, the 1.7 rendered runner and 9000 native ticks. Run each row under a fresh tag. Leave `TO` at ground.
+
+| Case | Parameters |
+| --- | --- |
+| `floors.gravship.surface` | `{"flightView":"surface","capacity":"true","abandon":"true"}` |
+| `floors.gravship.landing` | `{"flightView":"surface","rotation":"0"}` |
+| `floors.gravship.landing` | `{"flightView":"upper","rotation":"0","abandon":"true"}` |
+
+The fixture starts after the ritual. It drives the pilot console and enabled picker and confirmation buttons with native cutscenes on. It skips nearby settlement candidates so world travel spans multiple ticks. The stacked landing fixture still exercises the move designator and obstruction checks. Flight leaves Odyssey's thruster list intact. The upper thruster travels as cargo.
+
+For the upper run the adapter supplies a Page Up event directly to the floor input component on the source map and selects +1 before confirming the landing marker. During each stacked cutscene it supplies a floor key while the camera is locked. Check that the key is left unconsumed. The normal landing marker jumps to the engine floor before the cutscene.
+
+Inspect the `flight` events in `events.jsonl` for tick, ship ID, endpoints, native traveled fraction and world DrawPos. Each changed fraction must move the same ship forward in planet view. The unanchored runs require a mapless interval. Inspect `flight-*.png` in numeric order to see both cutscenes and the world transition. Verify that the camera follows the engine floor and the ship stays visible until it flies away. The adapter checks landed identities and repeats them after reload.
+
+This test does not claim upper-deck compositing, active upper propulsion, a player-driven launch ritual or compatibility with third-party camera and scheduling mods.
