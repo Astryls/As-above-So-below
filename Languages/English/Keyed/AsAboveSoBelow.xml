@@ -96,6 +96,22 @@
   <AB_WindNoneUnderground>Underground: no wind</AB_WindNoneUnderground>
 
   <!-- Colony floors -->
+  <AB_GravshipDecksExperimental>Experimental multi-deck gravships</AB_GravshipDecksExperimental>
+  <AB_GravshipDecksExperimentalTip>Carry a supported upper deck connected to the ship by player-owned stairs or ladders. Ground travel currently supports the surface and level +1.</AB_GravshipDecksExperimentalTip>
+  <AB_GravshipDecksDisabled>Enable experimental multi-deck gravships to travel with a connected stair or ladder.</AB_GravshipDecksDisabled>
+  <AB_GravshipDecksGroundOnly>Multi-deck gravships require a surface engine and a ground landing site with room for the upper deck.</AB_GravshipDecksGroundOnly>
+  <AB_GravshipDecksBoundary>The gravship must fit within each occupied floor.</AB_GravshipDecksBoundary>
+  <AB_GravshipDecksExternalLink>The link at {0} must connect two complete endpoints on the ship’s surface and upper deck.</AB_GravshipDecksExternalLink>
+  <AB_GravshipDecksAmbiguous>The upper deck must rest on the ship roof or walls and have a clear boundary from other construction.</AB_GravshipDecksAmbiguous>
+  <AB_GravshipDecksUnsupportedThing>The upper deck cannot carry {0}.</AB_GravshipDecksUnsupportedThing>
+  <AB_GravshipDecksPartialThing>The upper deck does not contain the full footprint of {0}.</AB_GravshipDecksPartialThing>
+  <AB_GravshipDecksHeight>Remove construction or cargo above the upper deck before launch.</AB_GravshipDecksHeight>
+  <AB_GravshipDecksZone>The upper deck cannot carry all of zone {0}.</AB_GravshipDecksZone>
+  <AB_GravshipDecksRoof>Gravship roofs must be constructed and supported entirely by the ship.</AB_GravshipDecksRoof>
+  <AB_GravshipDecksCapacity>This ship needs {0} floors above and {1} below the surface. The destination has {2} above and {3} below.</AB_GravshipDecksCapacity>
+  <AB_GravshipDecksLandingBlocked>The gravship needs a clear landing footprint on level {0}.</AB_GravshipDecksLandingBlocked>
+  <AB_GravshipDecksMinimum>This ship needs at least {0} above and {1} below the surface.</AB_GravshipDecksMinimum>
+  <AB_GravshipDecksDestinationChanged>The ship or destination changed. Choose the landing site again.</AB_GravshipDecksDestinationChanged>
   <AB_FloorsHeading>Floors</AB_FloorsHeading>
   <AB_SurfaceOnly>Surface only</AB_SurfaceOnly>
   <AB_FloorsTotal>Total floors (includes surface)</AB_FloorsTotal>

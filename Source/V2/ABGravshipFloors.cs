@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimWorld;
@@ -14,39 +15,106 @@ namespace AsAboveSoBelow;
 [HarmonyPatch(typeof(SettlementProximityGoodwillUtility), nameof(SettlementProximityGoodwillUtility.CheckConfirmSettle))]
 internal sealed class ABGravshipFloors
 {
+    private readonly Building_GravEngine engine;
     private readonly LaunchInfo trip;
+    private readonly int minimumAbove;
+    private readonly int minimumBelow;
     private readonly PlanetTile tile;
     private readonly int parentId;
     private readonly Action launch;
     private readonly Action back;
 
-    private ABGravshipFloors(LaunchInfo trip, PlanetTile tile, MapParent parent, Action launch, Action back)
+    private ABGravshipFloors(Building_GravEngine engine, PlanetTile tile, MapParent parent, Action launch, Action back,
+        int minimumAbove, int minimumBelow)
     {
-        this.trip = trip;
+        this.engine = engine;
+        trip = engine.launchInfo;
         this.tile = tile;
         parentId = parent?.ID ?? -1;
         this.launch = launch;
         this.back = back;
+        this.minimumAbove = minimumAbove;
+        this.minimumBelow = minimumBelow;
     }
 
-    private static void Prefix(PlanetTile tile, ref Action settleAction, Action cancelAction, Building_GravEngine gravEngine)
+    private static bool Prefix(PlanetTile tile, ref Action settleAction, Action cancelAction, Building_GravEngine gravEngine)
     {
-        if (!ABV2.Enabled || ABMod.Settings == null || gravEngine?.launchInfo == null || cancelAction == null
-            || !tile.Valid || Current.Game.FindMap(tile) != null)
-            return;
+        if (!ABV2.Enabled || ABMod.Settings == null || gravEngine?.launchInfo == null || cancelAction == null || !tile.Valid)
+            return true;
+
+        if (DestinationProblem(gravEngine, tile, out var layout) is { } reason)
+        {
+            Reject(reason, cancelAction);
+            return false;
+        }
 
         MapParent parent = Find.WorldObjects.MapParentAt(tile);
-        if (parent?.HasMap == true)
-            return;
-        if (tile.Layer.IsRootSurface)
+        Action launch = settleAction;
+        if (Current.Game.FindMap(tile) != null || parent?.HasMap == true)
         {
-            if (parent != null || tile.LayerDef.DefaultWorldObject != tile.LayerDef.SettlementWorldObjectDef)
-                return;
+            settleAction = () =>
+            {
+                if (DestinationProblem(gravEngine, tile, out var current) is { } problem)
+                    Reject(problem, cancelAction);
+                else if (current != null && Current.Game.FindMap(tile) == null && parent?.HasMap != true)
+                    Reject("AB_GravshipDecksDestinationChanged".Translate(), cancelAction);
+                else if (current != null && FuelProblem(gravEngine, tile) is { } fuel)
+                    Reject(fuel, cancelAction);
+                else
+                    launch();
+            };
+            return true;
         }
-        else if (tile.LayerDef != PlanetLayerDefOf.Orbit || !SupportsOrbit(parent))
-            return;
 
-        settleAction = new ABGravshipFloors(gravEngine.launchInfo, tile, parent, settleAction, cancelAction).Prompt;
+        if (tile.Layer.IsRootSurface ? !NewGround(tile, parent)
+            : tile.LayerDef != PlanetLayerDefOf.Orbit || !SupportsOrbit(parent))
+            return true;
+
+        settleAction = new ABGravshipFloors(gravEngine, tile, parent, launch, cancelAction,
+            Above(layout), Below(layout)).Prompt;
+        return true;
+    }
+
+    private static bool NewGround(PlanetTile tile, MapParent parent) =>
+        tile.Layer.IsRootSurface && parent == null && tile.LayerDef.DefaultWorldObject == tile.LayerDef.SettlementWorldObjectDef;
+
+    private static int Above(ABGravshipDeckLayout layout) => layout?.Decks.Keys.Max() ?? 0;
+    private static int Below(ABGravshipDeckLayout layout) => Math.Max(0, -(layout?.Decks.Keys.Min() ?? 0));
+
+    private static string DestinationProblem(Building_GravEngine engine, PlanetTile tile, out ABGravshipDeckLayout layout)
+    {
+        layout = null;
+        if (!engine.Spawned)
+            return "AB_GravshipDecksDestinationChanged".Translate();
+        var reason = ABGravshipDeckLayout.Inspect(engine, out layout);
+        if (reason != null || layout == null)
+            return reason;
+        if (!tile.Layer.IsRootSurface)
+            return "AB_GravshipDecksGroundOnly".Translate();
+        var parent = Find.WorldObjects.MapParentAt(tile);
+        var map = Current.Game.FindMap(tile) ?? parent?.Map;
+        if (map != null)
+            return ABGravshipDeckTransfer.CheckCapacity(Above(layout), Below(layout), map);
+        return NewGround(tile, parent) ? null : "AB_GravshipDecksGroundOnly".Translate();
+    }
+
+    private static string FuelProblem(Building_GravEngine engine, PlanetTile tile)
+    {
+        if (DebugSettings.ignoreGravshipRange)
+            return null;
+        if (!GravshipUtility.TryGetPathFuelCost(engine.Map.Tile, tile, out var cost, out var distance,
+            fuelFactor: engine.FuelUseageFactor))
+            return "CannotLaunchDestination".Translate();
+        if (cost > engine.TotalFuel)
+            return "CannotLaunchNotEnoughFuel".Translate();
+        return distance > Mathf.FloorToInt(engine.MaxLaunchDistance / tile.LayerDef.rangeDistanceFactor)
+            ? "TransportPodDestinationBeyondMaximumRange".Translate() : null;
+    }
+
+    private static void Reject(string reason, Action back)
+    {
+        Messages.Message(reason, MessageTypeDefOf.RejectInput, historical: false);
+        back();
     }
 
     private static bool SupportsOrbit(MapParent parent)
@@ -82,16 +150,27 @@ internal sealed class ABGravshipFloors
         private int above;
         private int below;
         private readonly bool hasWarning;
+        private readonly ABGravshipFloors request;
 
         public DestinationDialog(ABGravshipFloors request, Dialog_MessageBox warning)
             : base(warning?.text ?? "", "Confirm".Translate(), null, "GoBack".Translate(), request.back,
                 cancelAction: request.back)
         {
+            this.request = request;
             hasWarning = warning != null;
             var settings = ABMod.Settings;
             allowMore = settings.allowMoreFloors;
-            (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
+            (above, below) = Normalize(settings.upperLevels, settings.lowerLevels);
             buttonAAction = acceptAction = () => request.Confirm(above, below);
+        }
+
+        private bool NeedsDecks => request.minimumAbove > 0 || request.minimumBelow > 0;
+
+        private (int, int) Normalize(int upper, int lower)
+        {
+            int limit = ABFloorPlan.Limit(allowMore) - 1;
+            upper = Math.Clamp(upper, request.minimumAbove, limit - request.minimumBelow);
+            return (upper, Math.Clamp(lower, request.minimumBelow, limit - upper));
         }
 
         private float ControlsHeight => ABFloorChooser.ControlsHeight(ABFloorChooser.FloorWidth, allowMore, false) + 52f;
@@ -105,8 +184,14 @@ internal sealed class ABGravshipFloors
             float width = ABFloorChooser.FloorWidth;
             float height = ControlsHeight;
             Widgets.BeginGroup(new Rect((inRect.width - width) / 2, 0, width, height));
-            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, configureLimit: false);
-            if (Widgets.ButtonText(new Rect(0, height - 48, width, 36), "AB_SurfaceOnly".Translate()))
+            allowMore = ABMod.Settings.allowMoreFloors;
+            (above, below) = Normalize(above, below);
+            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, configureLimit: false,
+                minimumAbove: request.minimumAbove, minimumBelow: request.minimumBelow);
+            var bottom = new Rect(0, height - 48, width, 42);
+            if (NeedsDecks)
+                Widgets.Label(bottom, "AB_GravshipDecksMinimum".Translate(request.minimumAbove, request.minimumBelow));
+            else if (Widgets.ButtonText(bottom, "AB_SurfaceOnly".Translate()))
                 above = below = 0;
             Widgets.EndGroup();
 
@@ -120,6 +205,22 @@ internal sealed class ABGravshipFloors
 
     private void Confirm(int above, int below)
     {
+        string problem = DestinationProblem(engine, tile, out var layout);
+        if (problem == null && layout != null)
+        {
+            var counts = ABFloorPlan.Normalize(above, below, ABMod.Settings.allowMoreFloors);
+            if (engine.launchInfo != trip || Current.Game.FindMap(tile) != null
+                || above < Above(layout) || below < Below(layout) || counts != (above, below))
+                problem = "AB_GravshipDecksDestinationChanged".Translate();
+            else
+                problem = FuelProblem(engine, tile);
+        }
+        if (problem != null)
+        {
+            Reject(problem, back);
+            return;
+        }
+        Choices.Remove(trip);
         Choices.Add(trip, new Choice
         {
             tile = tile, above = above, below = below,
@@ -190,6 +291,13 @@ internal sealed class ABGravshipFloors
                 if (choice.tile == gravship.destinationTile && Current.Game.FindMap(choice.tile) == null)
                     arriving = choice;
             }
+
+            // Odyssey's abort-landing command can send the intact ship to a different
+            // unvisited ground tile. That tile still needs space for the saved payload.
+            if (arriving == null && ABGravshipDeckTransfer.Payload(gravship) is { } deck
+                && gravship.destinationTile.Valid && NewGround(gravship.destinationTile,
+                    Find.WorldObjects.MapParentAt(gravship.destinationTile)))
+                arriving = new Choice { tile = gravship.destinationTile, above = deck.Above, below = deck.Below };
         }
 
         private static void Finalizer(Choice __state) => arriving = __state;
