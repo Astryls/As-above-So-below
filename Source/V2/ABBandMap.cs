@@ -41,6 +41,9 @@ namespace AsAboveSoBelow
         /// <summary>Which band index is the surface (level 0).</summary>
         public int surfaceBand;
 
+        // Surface substructure cells carrying a validated upper deck in orbit.
+        internal HashSet<IntVec3> orbitalGravshipSupports;
+
         /// <summary>ABRockTops.DefaultRock's cache. Not saved: it is worked out again from the
         /// world tile.</summary>
         internal ThingDef defaultTopRock;
@@ -539,6 +542,8 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref bandCount, "AB2_bandCount", 1);
             Scribe_Values.Look(ref bandHeight, "AB2_bandHeight", 0);
             Scribe_Values.Look(ref surfaceBand, "AB2_surfaceBand", 0);
+            if (Scribe.mode != LoadSaveMode.Saving || orbitalGravshipSupports is { Count: > 0 })
+                Scribe_Collections.Look(ref orbitalGravshipSupports, "AB2_orbitalGravshipSupports", LookMode.Value);
             Scribe_Collections.Look(ref climateWind, "AB2_climateWind", LookMode.Value);
             Scribe_Defs.Look(ref basementBiome, "AB2_basementBiome");
             Scribe_Collections.Look(ref openedBands, "AB2_openedBands", LookMode.Value);

@@ -353,7 +353,9 @@ namespace AsAboveSoBelow
                     return true;
                 }
 
-                if (ABAirSpawnGuard.DecorationWindowOpenFor(map) && ABAirSpawnGuard.IsLooseDecoration(newThing) && aBBandMap2.BandOf(loc) != aBBandMap2.surfaceBand)
+                if (ABAirSpawnGuard.DecorationWindowOpenFor(map) && ABAirSpawnGuard.IsLooseDecoration(newThing)
+                    && aBBandMap2.BandOf(loc) != aBBandMap2.surfaceBand
+                    && !ABGravshipDeckTransfer.RestoresAt(newThing, map, loc))
                 {
                     if (ABBandSafety.TryFindSurfaceCell(map, aBBandMap2, loc, needStandable: true, out var result))
                     {
