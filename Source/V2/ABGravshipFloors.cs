@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimWorld;
@@ -15,39 +17,66 @@ namespace AsAboveSoBelow;
 internal sealed class ABGravshipFloors
 {
     private readonly LaunchInfo trip;
+    private readonly int top;
     private readonly PlanetTile tile;
     private readonly int parentId;
     private readonly Action launch;
     private readonly Action back;
 
-    private ABGravshipFloors(LaunchInfo trip, PlanetTile tile, MapParent parent, Action launch, Action back)
+    private ABGravshipFloors(LaunchInfo trip, int top, PlanetTile tile, MapParent parent, Action launch, Action back)
     {
         this.trip = trip;
+        this.top = top;
         this.tile = tile;
         parentId = parent?.ID ?? -1;
         this.launch = launch;
         this.back = back;
     }
 
-    private static void Prefix(PlanetTile tile, ref Action settleAction, Action cancelAction, Building_GravEngine gravEngine)
+    private static int Top(Building_GravEngine engine)
+    {
+        var bands = ABBands.CompOf(engine.Map);
+        int top = 0;
+        if (bands?.Banded == true)
+            foreach (var cell in engine.ValidSubstructure)
+                top = Math.Max(top, bands.LevelOf(cell));
+        return top;
+    }
+
+    private static bool TooShort(int top, int above, Action back)
+    {
+        if (top <= above) return false;
+        Messages.Message("AB_GravshipMissingLevel".Translate(top), MessageTypeDefOf.RejectInput, false);
+        back();
+        return true;
+    }
+
+    private static bool Prefix(PlanetTile tile, ref Action settleAction, Action cancelAction, Building_GravEngine gravEngine)
     {
         if (!ABV2.Enabled || ABMod.Settings == null || gravEngine?.launchInfo == null || cancelAction == null
-            || !tile.Valid || Current.Game.FindMap(tile) != null)
-            return;
+            || !tile.Valid)
+            return true;
+        if (Current.Game.FindMap(tile) is { } existing)
+        {
+            var bands = ABBands.CompOf(existing);
+            int above = bands?.Banded == true ? bands.bandCount - bands.surfaceBand - 1 : 0;
+            return !TooShort(Top(gravEngine), above, cancelAction);
+        }
 
         MapParent parent = Find.WorldObjects.MapParentAt(tile);
         if (parent?.HasMap == true)
-            return;
-        if (tile.Layer.IsRootSurface)
-        {
-            if (parent != null || tile.LayerDef.DefaultWorldObject != tile.LayerDef.SettlementWorldObjectDef)
-                return;
-        }
-        else if (tile.LayerDef != PlanetLayerDefOf.Orbit || !SupportsOrbit(parent))
-            return;
+            return true;
+        int top = Top(gravEngine);
+        if (!Supported(tile, parent))
+            return !TooShort(top, 0, cancelAction);
 
-        settleAction = new ABGravshipFloors(gravEngine.launchInfo, tile, parent, settleAction, cancelAction).Prompt;
+        settleAction = new ABGravshipFloors(gravEngine.launchInfo, top, tile, parent, settleAction, cancelAction).Prompt;
+        return true;
     }
+
+    private static bool Supported(PlanetTile tile, MapParent parent) => tile.Layer.IsRootSurface
+        ? parent == null && tile.LayerDef.DefaultWorldObject == tile.LayerDef.SettlementWorldObjectDef
+        : tile.LayerDef == PlanetLayerDefOf.Orbit && SupportsOrbit(parent);
 
     private static bool SupportsOrbit(MapParent parent)
     {
@@ -78,6 +107,8 @@ internal sealed class ABGravshipFloors
 
     private sealed class DestinationDialog : Dialog_MessageBox
     {
+        private readonly int minimum;
+        private readonly int limit;
         private bool allowMore;
         private int above;
         private int below;
@@ -89,8 +120,12 @@ internal sealed class ABGravshipFloors
         {
             hasWarning = warning != null;
             var settings = ABMod.Settings;
-            allowMore = settings.allowMoreFloors;
-            (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
+            minimum = request.top;
+            bool requiredExtra = !settings.allowMoreFloors && minimum >= ABFloorPlan.StandardLimit;
+            allowMore = settings.allowMoreFloors || requiredExtra;
+            limit = requiredExtra ? minimum + 1 : ABFloorPlan.Limit(allowMore);
+            (above, below) = requiredExtra ? (minimum, 0)
+                : ABFloorPlan.Normalize(Math.Max(settings.upperLevels, minimum), settings.lowerLevels, allowMore);
             buttonAAction = acceptAction = () => request.Confirm(above, below);
         }
 
@@ -105,8 +140,11 @@ internal sealed class ABGravshipFloors
             float width = ABFloorChooser.FloorWidth;
             float height = ControlsHeight;
             Widgets.BeginGroup(new Rect((inRect.width - width) / 2, 0, width, height));
-            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, configureLimit: false);
-            if (Widgets.ButtonText(new Rect(0, height - 48, width, 42), "AB_SurfaceOnly".Translate()))
+            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, configureLimit: false, minAbove: minimum, maxFloors: limit);
+            var bottom = new Rect(0, height - 48, width, 42);
+            if (minimum > 0)
+                Widgets.Label(bottom, "AB_GravshipMissingLevel".Translate(minimum));
+            else if (Widgets.ButtonText(bottom, "AB_SurfaceOnly".Translate()))
                 above = below = 0;
             Widgets.EndGroup();
 
@@ -120,6 +158,7 @@ internal sealed class ABGravshipFloors
 
     private void Confirm(int above, int below)
     {
+        if (TooShort(top, above, back)) return;
         Choices.Remove(trip);
         Choices.Add(trip, new Choice
         {
@@ -134,6 +173,57 @@ internal sealed class ABGravshipFloors
         {
             Choices.Remove(trip);
             throw;
+        }
+    }
+
+    // Resume the native abort at its already chosen tile. A valid start
+    // value skips the random search on reentry, leaving all consequences
+    // (including the negative outcome roll) until the player confirms.
+    [HarmonyPatch(typeof(WorldComponent_GravshipController), "AbortLanding")]
+    private static class Abort
+    {
+        [ThreadStatic] private static PlanetTile? confirmed;
+        private static PlanetTile Initial() => confirmed ?? PlanetTile.Invalid;
+
+        private static bool Prompt(WorldComponent_GravshipController controller, PlanetTile tile)
+        {
+            if (confirmed != null) return false;
+            var ship = Find.CurrentGravship;
+            int top = ship.Foundations.Keys.Max(c => c.y);
+            if (top == 0) return false;
+            var parent = Find.WorldObjects.MapParentAt(tile);
+            if (parent?.HasMap == true || !Supported(tile, parent))
+            {
+                Messages.Message("AB_GravshipMissingLevel".Translate(top), MessageTypeDefOf.RejectInput, false);
+                return true;
+            }
+            new ABGravshipFloors(ship.Engine.launchInfo, top, tile, parent, Resume, () => { }).Prompt();
+            return true;
+
+            void Resume()
+            {
+                confirmed = tile;
+                try { Traverse.Create(controller).Method("AbortLanding").GetValue(); }
+                finally { confirmed = null; }
+            }
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            var code = instructions.ToList();
+            int seed = code.FindIndex(i => i.LoadsField(AccessTools.Field(typeof(PlanetTile), "Invalid")));
+            int commit = code.FindIndex(i => i.StoresField(AccessTools.Field(typeof(WorldComponent_GravshipController), "landingMap"))) - 2;
+            int tile = code.FindIndex(i => i.StoresField(AccessTools.Field(typeof(Gravship), "destinationTile"))) - 1;
+            if (seed < 0 || commit <= seed || tile <= commit || !code[tile].IsLdloc()
+                || !code[commit].IsLdarg(0) || code[commit + 1].opcode != OpCodes.Ldnull)
+                throw new InvalidOperationException("Missing gravship abort boundary");
+            code[seed] = CodeInstruction.Call(typeof(Abort), nameof(Initial)).MoveLabelsFrom(code[seed]);
+            var resume = generator.DefineLabel();
+            var start = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[commit]);
+            code[commit].labels.Add(resume);
+            code.InsertRange(commit, new[] { start, code[tile].Clone(), CodeInstruction.Call(typeof(Abort), nameof(Prompt)),
+                new CodeInstruction(OpCodes.Brfalse, resume), new CodeInstruction(OpCodes.Ret) });
+            return code;
         }
     }
 
@@ -226,7 +316,7 @@ internal static class ABGravshipSurfaceEdge
             || !ABOrbitRules.IsSpaceTile(map.Tile))
             return;
 
-        CellRect surface = bands.RectOfBand(bands.surfaceBand);
+        CellRect surface = bands.RectOfBand(ABGravshipLanding.CheckingUpper ? bands.BandOf(cell) : bands.surfaceBand);
         if (cell.z == surface.minZ || cell.z == surface.maxZ)
             __result = "GravshipInNoBuildArea".Translate();
     }

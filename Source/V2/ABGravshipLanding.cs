@@ -1,0 +1,193 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection.Emit;
+using HarmonyLib;
+using RimWorld;
+using RimWorld.Planet;
+using Verse;
+
+namespace AsAboveSoBelow;
+
+internal static class ABGravshipLanding
+{
+    private static IntVec3 Project(IntVec3 cell) => new(cell.x, 0, cell.z);
+
+    private static void ProjectList(List<IntVec3> cells)
+    {
+        if (cells == null || !cells.Any(c => c.y != 0)) return;
+        var projected = cells.Select(Project).Distinct().ToList();
+        cells.Clear();
+        cells.AddRange(projected);
+    }
+
+    [HarmonyPatch(typeof(GravshipLandingMarker), nameof(GravshipLandingMarker.CacheCells))]
+    private static class Marker
+    {
+        private static void Postfix(List<IntVec3> ___gravshipCells, List<IntVec3> ___thrusterCells)
+        {
+            ProjectList(___gravshipCells);
+            ProjectList(___thrusterCells);
+        }
+    }
+
+    private static readonly Func<IntVec3, Map, AcceptanceReport> NativeCell =
+        AccessTools.Method(typeof(Designator_MoveGravship), "IsValidCell")
+            .CreateDelegate<Func<IntVec3, Map, AcceptanceReport>>();
+
+    [ThreadStatic] private static bool upper;
+    internal static bool CheckingUpper => upper;
+
+    // The designator adds the local offset to a surface root. Keep that
+    // coordinate for drawing and translate only at the map queries.
+    private static IntVec3 Physical(IntVec3 cell, Map map) =>
+        ABGravshipTransport.Unpack(Project(cell), new IntVec3(0, cell.y, 0), map);
+
+    private static TerrainDef Contact(IntVec3 cell, Map map)
+    {
+        if (cell.y == 0) return cell.GetTerrain(map);
+        var bands = ABBands.CompOf(map);
+        if (bands?.BandExists(bands.BandForLevel(cell.y)) != true
+            || !bands.RectOfBand(bands.surfaceBand).Contains(Project(cell))) return TerrainDefOf.Space;
+        var physical = Physical(cell, map);
+        if (!physical.InBounds(map)) return TerrainDefOf.Space;
+        var terrain = physical.GetTerrain(map);
+        return terrain == ABDefOf.AB_OpenAir ? TerrainDefOf.Space : terrain;
+    }
+
+    private static AcceptanceReport Validate(IntVec3 cell, Map map)
+    {
+        var bands = ABBands.CompOf(map);
+        if (cell.y != 0 && bands?.BandExists(bands.BandForLevel(cell.y)) != true)
+            return "AB_GravshipMissingLevel".Translate(cell.y);
+        if (bands?.Banded == true && !bands.RectOfBand(bands.surfaceBand).Contains(Project(cell)))
+            return "GravshipOutOfBounds".Translate();
+        var physical = Physical(cell, map);
+        bool old = upper;
+        upper = cell.y != 0;
+        try
+        {
+            var result = NativeCell(physical, map);
+            if (!result.Accepted && upper)
+                return "AB_GravshipObstruction".Translate(cell.y, physical.ToString(), result.Reason);
+            return result;
+        }
+        finally { upper = old; }
+    }
+
+    [HarmonyPatch(typeof(Designator_MoveGravship), "ValidGravshipLocation")]
+    private static class Manual
+    {
+        private static IEnumerable<IntVec3> Decks(GravshipLandingMarker marker) => marker.gravship.Foundations.Keys;
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var cells = AccessTools.PropertyGetter(typeof(GravshipLandingMarker), "GravshipCells");
+            var terrain = AccessTools.Method(typeof(GridsUtility), nameof(GridsUtility.GetTerrain));
+            int sites = 0;
+            foreach (var i in instructions)
+            {
+                if (i.Calls(cells) || i.Calls(terrain) || i.Calls(NativeCell.Method))
+                {
+                    sites++;
+                    i.operand = i.Calls(cells) ? AccessTools.Method(typeof(Manual), nameof(Decks))
+                        : AccessTools.Method(typeof(ABGravshipLanding), i.Calls(terrain) ? nameof(Contact) : nameof(Validate));
+                    i.opcode = OpCodes.Call;
+                }
+                yield return i;
+            }
+            if (sites != 3) throw new InvalidOperationException("Missing gravship designation queries");
+        }
+
+        private static void Postfix(List<IntVec3> validCells, List<IntVec3> invalidCells)
+        {
+            if (validCells == null || invalidCells == null) return;
+            ProjectList(validCells);
+            ProjectList(invalidCells);
+            if (invalidCells.Count == 0) return;
+            var invalid = invalidCells.ToHashSet();
+            validCells.RemoveAll(invalid.Contains);
+        }
+    }
+
+    // Orbit has two full-width blockers to constrain the marker to the
+    // surface. A carried upper deck still checks every other blocker.
+    [HarmonyPatch(typeof(Designator_MoveGravship), "IsValidCell")]
+    private static class Orbit
+    {
+        private static List<CellRect> Blockers(Map map)
+        {
+            if (!upper || !ABOrbitRules.IsSpaceTile(map.Tile) || map.landingBlockers == null) return map.landingBlockers;
+            var bands = ABBands.CompOf(map);
+            var surface = bands.RectOfBand(bands.surfaceBand);
+            var south = new CellRect(0, 0, map.Size.x, surface.minZ);
+            int z = surface.maxZ + 1;
+            var north = new CellRect(0, z, map.Size.x, map.Size.z - z);
+            var actual = new List<CellRect>(map.landingBlockers);
+            actual.Remove(south);
+            actual.Remove(north);
+            return actual;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var field = AccessTools.Field(typeof(Map), nameof(Map.landingBlockers));
+            foreach (var i in instructions)
+                yield return i.LoadsField(field) ? CodeInstruction.Call(typeof(Orbit), nameof(Blockers)).MoveLabelsFrom(i) : i;
+        }
+    }
+
+    [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.WorldComponentOnGUI))]
+    private static class Confirm
+    {
+        private static bool TryBegin(GravshipLandingMarker marker, WorldComponent_GravshipController controller)
+        {
+            var cells = marker.gravship.Foundations.Keys;
+            if (cells.Any(c => c.y != 0))
+                foreach (var local in cells)
+                {
+                    var report = Validate(marker.Position + local, marker.Map);
+                    if (report.Accepted) continue;
+                    Messages.Message(report.Reason, MessageTypeDefOf.RejectInput, false);
+                    return false;
+                }
+            marker.BeginLanding(controller);
+            return true;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            var next = generator.DefineLabel();
+            return new CodeMatcher(instructions)
+                .MatchStartForward(new CodeMatch(i => i.Calls(AccessTools.Method(typeof(GravshipLandingMarker), "BeginLanding"))))
+                .ThrowIfInvalid("Missing gravship confirmation")
+                .SetInstructionAndAdvance(CodeInstruction.Call(typeof(Confirm), nameof(TryBegin)))
+                .Insert(new CodeInstruction(OpCodes.Brtrue, next), new CodeInstruction(OpCodes.Ret))
+                .Advance(2).AddLabels(new[] { next }).InstructionEnumeration();
+        }
+    }
+
+    [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.InitiateLanding))]
+    private static class Effects
+    {
+        private static IEnumerable<IntVec3> Offsets(GravshipLandingMarker marker, Map map) =>
+            marker.gravship.Foundations.Keys.Select(c => ABGravshipTransport.Unpack(IntVec3.Zero, c, map));
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var cells = AccessTools.PropertyGetter(typeof(GravshipLandingMarker), "GravshipCells");
+            int sites = 0;
+            foreach (var i in instructions)
+            {
+                // The first use frames the curtain. The second drives trees and pollution.
+                if (i.Calls(cells) && ++sites == 2)
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_2).MoveLabelsFrom(i);
+                    yield return CodeInstruction.Call(typeof(Effects), nameof(Offsets));
+                }
+                else yield return i;
+            }
+            if (sites != 2) throw new InvalidOperationException("Missing gravship landing effects");
+        }
+    }
+}
