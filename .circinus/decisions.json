@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "next": 5,
+  "items": [
+    {
+      "header": "Merge scope",
+      "question": "How should the ZadesSC fork come into the mod?",
+      "options": [
+        {
+          "label": "Whole fork on a branch, with tag and zip backup (Recommended",
+          "description": "Their tree on a new git branch; our .circinus sidecars and Changelog restored; main and a pre-zades-merge tag kept for rollback."
+        },
+        {
+          "label": "Whole fork, straight onto main",
+          "description": "Same content, no separate branch. Rollback is still the tag and the zip."
+        },
+        {
+          "label": "Pick themes one at a time",
+          "description": "Take only the themes you name from the list (e.g. gravships, vehicle ramps); slower, and theirs is interdependent."
+        }
+      ],
+      "multi": false,
+      "why": "Decides how the 595 changed files land and how you roll back.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797820328402,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Whole fork on a branch, with tag and zip backup (Recommended"
+        ],
+        "text": "",
+        "at": 1797820410596,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 1
+    },
+    {
+      "header": "RimWorld 1.6",
+      "question": "The fork is 1.7 only. Keep our frozen 1.6 DLL folder so 1.6 players still load the old build?",
+      "options": [
+        {
+          "label": "Keep the frozen 1.6 build (Recommended)",
+          "description": "Add a v1.6 entry back to LoadFolders and keep 1.6 in supportedVersions; 1.6 players stay on the build 0086 behaviour."
+        },
+        {
+          "label": "Drop 1.6, as the fork does",
+          "description": "1.7 only. 1.6 players see the mod as incompatible."
+        }
+      ],
+      "multi": false,
+      "why": "Their LoadFolders and About.xml remove 1.6 entirely.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797820328402,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Keep the frozen 1.6 build (Recommended)"
+        ],
+        "text": "",
+        "at": 1797820420208,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 2
+    },
+    {
+      "header": "About.xml text",
+      "question": "Their About.xml replaces our description with a one line blurb and sets modVersion 2.0.3. Which do we keep?",
+      "options": [
+        {
+          "label": "Their manifest, our description (Recommended)",
+          "description": "Take their dependencies, loadAfter, incompatibilities and 2.0.3; keep our description text."
+        },
+        {
+          "label": "Their About.xml as is",
+          "description": "One line description, modVersion 2.0.3."
+        },
+        {
+          "label": "Our About.xml, add their new incompatibilities",
+          "description": "Keep our version number and text; merge in their six new incompatibleWith entries and loadAfter lines."
+        }
+      ],
+      "multi": false,
+      "why": "The description is your copy, so I won't replace it without asking.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797820328402,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Their About.xml as is"
+        ],
+        "text": "",
+        "at": 1797820431170,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 3
+    },
+    {
+      "n": 4,
+      "header": "ZadesSC fork merge",
+      "question": "How to take the ZadesSC/As-above-So-below fork, whether to keep 1.6, and which About.xml to keep",
+      "options": [],
+      "multi": false,
+      "why": "The operator judges the fork superior to our line and wants it merged, play tested and verified, with a local copy to roll back or review anything he dislikes.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797820456235,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Take the whole fork as it is, on a branch, with a pre-zades-merge tag and a zip backup for rollback. Keep the frozen 1.6 build so 1.6 players still load. Use the fork's About.xml as is (one-line description, modVersion 2.0.3).",
+        "at": 1797820456235,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    }
+  ]
+}
