@@ -43,6 +43,20 @@ namespace AsAboveSoBelow
 
         private static Material wallLineMat;
 
+        private static readonly Dictionary<int, Material> wallLineMatsByQueue = new Dictionary<int, Material>();
+
+        /// <summary>The wall line in another queue: a line drawn on a wall's own print has to draw
+        /// after the wall, and the wall's cutout queue is above the line's.</summary>
+        private static Material WallLineMatAt(int queue)
+        {
+            if (!wallLineMatsByQueue.TryGetValue(queue, out Material mat))
+            {
+                mat = new Material(WallLineMat) { name = "ABRoofEdgeWallLineOnWall", renderQueue = queue };
+                wallLineMatsByQueue[queue] = mat;
+            }
+            return mat;
+        }
+
         private static Material WallLineMat
         {
             get
@@ -254,7 +268,11 @@ namespace AsAboveSoBelow
             // To the south the line goes on the wall's own top edge, over its print, where the
             // outline of that wall's unlinked stretch beside it runs: on the rooftop side it would
             // sit one line width higher and show as a step.
-            if ((mask & 4) != 0 && (cell + IntVec3.South).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.South, wall)) AddRect(lines, cell + IntVec3.South, Rect.MinMaxRect(inner.xMin, 1f - w, inner.xMax, 1f), FootCoverAltitude);
+            if ((mask & 4) != 0 && (cell + IntVec3.South).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.South, wall))
+            {
+                Material upperAtlas = SectionLayer_ABMountainCap.LinkedAtlasFor(map.edificeGrid[cell + IntVec3.South]);
+                AddRect(GetSubMesh(WallLineMatAt(upperAtlas.renderQueue)), cell + IntVec3.South, Rect.MinMaxRect(inner.xMin, 1f - w, inner.xMax, 1f), FootCoverAltitude);
+            }
             if ((mask & 2) != 0 && (cell + IntVec3.East).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.East, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
             if ((mask & 8) != 0 && (cell + IntVec3.West).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.West, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
             // Notches are drawn over the rooftop, not cleared: they lie inside the part the
