@@ -299,7 +299,7 @@ public sealed class RegisteredNativePortalScenario : NativePortalRoutingScenario
         Type edgeType = AccessTools.Inner(core, "Edge");
         object frame = Activator.CreateInstance(frameType);
         object context = Activator.CreateInstance(contextType, true);
-        var edgeConstructor = AccessTools.Constructor(edgeType, new[] { typeof(int), typeof(int), typeof(int) });
+        var edgeConstructor = AccessTools.Constructor(edgeType, new[] { typeof(int), typeof(int), typeof(int), typeof(bool) });
         var edgesField = AccessTools.Field(contextType, "Edges");
         var edges = (System.Collections.IDictionary)Activator.CreateInstance(edgesField.FieldType);
         int from = c.Map.cellIndices.CellToIndex(entry);
@@ -323,7 +323,7 @@ public sealed class RegisteredNativePortalScenario : NativePortalRoutingScenario
         void AddEdge(int start, int end, int ticks)
         {
             Array lane = Array.CreateInstance(edgeType, 1);
-            lane.SetValue(edgeConstructor.Invoke(new object[] { end, ticks, 1 }), 0);
+            lane.SetValue(edgeConstructor.Invoke(new object[] { end, ticks, 1, false }), 0);
             edges.Add(start, lane);
         }
     }
