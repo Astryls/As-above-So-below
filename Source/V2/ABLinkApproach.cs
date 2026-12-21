@@ -152,9 +152,27 @@ namespace AsAboveSoBelow
                 return IntVec3.Invalid;
             }
             Map map = link.Map;
-            if (map == null || !TryGet(link, out ABApproach a))
+            if (map == null)
             {
-                return IntVec3.Invalid; // elevator, or nothing rotatable to point at
+                return IntVec3.Invalid;
+            }
+            if (link is Building_ABStairs2 car && car.LinksAllLevels)
+            {
+                // A car is open on every side: step out onto any free floor beside it, so the rider does not end
+                // the order standing in a lane the next rider needs.
+                foreach (IntVec3 c in GenAdj.CellsAdjacentCardinal(link))
+                {
+                    if (c.InBounds(map) && c.Standable(map) && c.GetDoor(map) == null
+                        && ABBands.SameBand(map, c, link.Position))
+                    {
+                        return c;
+                    }
+                }
+                return IntVec3.Invalid;
+            }
+            if (!TryGet(link, out ABApproach a))
+            {
+                return IntVec3.Invalid; // nothing rotatable to point at
             }
             IntVec3 c = a.outside;
             // Avoid ending the travel order in another doorway.

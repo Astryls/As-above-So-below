@@ -501,7 +501,7 @@ namespace AsAboveSoBelow
                     mine = "Connects to level" + (levels.Count > 1 ? "s " : " ")
                         + string.Join(", ", levels);
                 }
-                if (levels.Count > 0 && !LinksAllLevels
+                if (levels.Count > 0
                     && !counterparts.Any(c => c != null && c.Spawned && ABNativePortals.Crossable(this, c)))
                 {
                     mine = "Not connected: " + "AB_LinkNotCrossable".Translate();
@@ -510,13 +510,6 @@ namespace AsAboveSoBelow
             if (lastBlock != null && !AnyLiveCounterpart)
             {
                 mine += ": " + lastBlock;
-            }
-            if (LinksAllLevels)
-            {
-                // Not crossable and not stitched (native routing has no elevator yet). The building and its shaft
-                // stay; a connection problem is still reported under it.
-                string disabled = "AB_ElevatorDisabled".Translate();
-                mine = lastBlock != null && !AnyLiveCounterpart ? disabled + "\n" + mine : disabled;
             }
             return string.IsNullOrEmpty(s) ? mine : s + "\n" + mine;
         }

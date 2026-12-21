@@ -192,8 +192,7 @@ namespace AsAboveSoBelow
                 return;
             }
 
-            // Only pairs native routing can cross are stitched (elevators pending their rework, the anchor spike, a
-            // mouth off its level): a stitched pair the pather cannot cross is a job offered forever and never done.
+            // Only pairs native routing can cross are stitched (not the anchor spike, not a mouth off its level): a stitched pair the pather cannot cross is a job offered forever and never done.
             if (!ABNativePortals.Crossable(a, b))
             {
                 return;
@@ -357,8 +356,7 @@ namespace AsAboveSoBelow
 
         private static bool Rearm(Map map, Pair p)
         {
-            if (!ABNativePortals.Crossable(p.a, p.b, out ABApproach first, out ABApproach second, out _, out _)
-                || !first.mouth.Walkable(map) || !second.mouth.Walkable(map))
+            if (!ABNativePortals.AnyMouthWalkable(map, p.a, p.b))
             {
                 // Other footprint cells can still have Portal regions when the actual
                 // mouth is blocked. Remove those shortcuts so work scans stop offering

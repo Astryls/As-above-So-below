@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Old save test: load a 1.5.x As above, So below II save on the merged 2.0.3 build (zades-merge) and check what survives.",
+      "cause": "1.5.7 save loads clean on 2.0.3: links, column net, zones, rooftops, hauling across levels all kept. Old elevators stop connecting (fork disables them), and a mid-crossing pawn stops at the stairs."
+    },
+    {
       "symptom": "Reviewing the ZadesSC/As-above-So-below fork (main) for a merge into the mod, with a rollback copy and a play test.",
       "cause": "ZadesSC fork merged whole on branch zades-merge (build 0114, 2.0.3), 1.6 kept frozen. Run #5 clean: stairs crossing, level +1 view, cross-level fire OK. Rollback: tag pre-zades-merge + zip."
     },
@@ -52,11 +56,6 @@
     {
       "symptom": "In-game test of build 0069: god-mode ladder links (#864) and cross-level combat parity (#849, #334).",
       "cause": "Run #10 on build 0069, confirmed by the operator: god-mode ladders connect, and cross-level combat parity works in game. The rock-ledge look is unchanged: no rendering code differs from v1.5.5.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "Fixing god-mode placed ladders (and other links) not connecting to the level above or below.",
-      "cause": "God-mode links fixed (build 0069): far end owned before spawn, link ends and carriers exempt from spawn relocation. Also review follow-ups on combat. Not run in game yet.",
       "version": "1.5.6"
     }
   ]

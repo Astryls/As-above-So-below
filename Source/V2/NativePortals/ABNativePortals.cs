@@ -18,6 +18,9 @@ internal static class ABNativePortals
     private const string HarmonyId = "astryl.asabovesobelow.nativeportals";
     private static readonly ConditionalWeakTable<Map, Geometry> graphs = new();
     private static readonly ConcurrentDictionary<IntPtr, SearchContext> pending = new();
+    // Prepare asks every link end the same two permission questions for one pawn; an elevator shaft is up to
+    // 4 lanes x 42 level pairs, so the answers are kept for the one request.
+    [ThreadStatic] private static Dictionary<Building_Door, bool> passable;
     private static bool active;
     private delegate void PatherAction(Pawn_PathFollower pather);
     private static PatherAction setupNextCell, arrive;
@@ -88,7 +91,7 @@ internal static class ABNativePortals
             harmony.Patch(Require(follower, "TryEnterNextPathCell"), prefix: Hook(nameof(WhileHolding)));
             harmony.Patch(Require(follower, "NeedNewPath"), prefix: Hook(nameof(WhileHolding)));
             active = true;
-            Log.Message(ABLog.Tag + " Native portal pathfinding active for ordinary stairs and ladders.");
+            Log.Message(ABLog.Tag + " Native portal pathfinding active for stairs, ladders and elevators.");
         }
         catch (Exception exception)
         {
@@ -118,6 +121,12 @@ internal static class ABNativePortals
         var geometry = new Geometry();
         foreach (var pair in ABWormhole.PortalPairs(map))
         {
+            if (ElevatorCrossable(pair.Key, pair.Value, out int ride))
+            {
+                AddElevatorLanes(geometry, pair.Key, pair.Value, ride);
+                continue;
+            }
+
             if (!Crossable(pair.Key, pair.Value, out ABApproach first, out ABApproach second, out int firstDelay,
                     out int secondDelay))
             {
@@ -133,7 +142,63 @@ internal static class ABNativePortals
     /// <summary>Whether native routing can cross between these two link ends: both directional (not the elevator),
     /// both with a portal delay, both mouths on a level, on different levels. The ONE rule: ABWormhole only stitches
     /// regions for pairs that pass it, so region reachability never offers a trip the pather cannot make.</summary>
-    internal static bool Crossable(Building_Door a, Building_Door b) => Crossable(a, b, out _, out _, out _, out _);
+    internal static bool Crossable(Building_Door a, Building_Door b) =>
+        Crossable(a, b, out _, out _, out _, out _) || ElevatorCrossable(a, b, out _);
+
+    /// <summary>Two cars of one elevator shaft on different levels. A car has no open side: every footprint cell
+    /// is a lane of its own, entered from any direction, and its counterpart is the cell at the same offset in the
+    /// other car. The ride costs the same both ways, so one delay serves both directions.</summary>
+    internal static bool ElevatorCrossable(Building_Door a, Building_Door b, out int ride)
+    {
+        ride = 0;
+        if (a is not Building_ABStairs2 ca || b is not Building_ABStairs2 cb || !ca.LinksAllLevels || !cb.LinksAllLevels
+            || !a.Spawned || !b.Spawned || a.Map != b.Map || !ABBands.Banded(a.Map))
+            return false;
+        Map map = a.Map;
+        CellRect ra = a.OccupiedRect(), rb = b.OccupiedRect();
+        if (ra.Width != rb.Width || ra.Height != rb.Height || ABBands.SameBand(map, a.Position, b.Position))
+            return false;
+        foreach (IntVec3 cell in ra)
+            if (!cell.InBounds(map) || ABBands.InGutter(map, cell))
+                return false;
+        foreach (IntVec3 cell in rb)
+            if (!cell.InBounds(map) || ABBands.InGutter(map, cell))
+                return false;
+        return ABStairAnim.TryPortalDelay(a, b, out ride);
+    }
+
+    private static void AddElevatorLanes(Geometry geometry, Building_Door a, Building_Door b, int ride)
+    {
+        CellRect ra = a.OccupiedRect(), rb = b.OccupiedRect();
+        for (int dz = 0; dz < ra.Height; dz++)
+        {
+            for (int dx = 0; dx < ra.Width; dx++)
+            {
+                var ca = new IntVec3(ra.minX + dx, 0, ra.minZ + dz);
+                var cb = new IntVec3(rb.minX + dx, 0, rb.minZ + dz);
+                geometry.Links.Add(new Link(a, b, ca, cb, ride));
+                geometry.Links.Add(new Link(b, a, cb, ca, ride));
+            }
+        }
+    }
+
+    /// <summary>Whether this pair's crossing can be taken at all: for stairs both mouths, for an elevator any one
+    /// lane (a car with a crate on one cell still rides from the other three).</summary>
+    internal static bool AnyMouthWalkable(Map map, Building_Door a, Building_Door b)
+    {
+        if (ElevatorCrossable(a, b, out _))
+        {
+            CellRect ra = a.OccupiedRect(), rb = b.OccupiedRect();
+            for (int dz = 0; dz < ra.Height; dz++)
+                for (int dx = 0; dx < ra.Width; dx++)
+                    if (new IntVec3(ra.minX + dx, 0, ra.minZ + dz).Walkable(map)
+                        && new IntVec3(rb.minX + dx, 0, rb.minZ + dz).Walkable(map))
+                        return true;
+            return false;
+        }
+        return Crossable(a, b, out ABApproach first, out ABApproach second, out _, out _)
+            && first.mouth.Walkable(map) && second.mouth.Walkable(map);
+    }
 
     internal static bool Crossable(Building_Door a, Building_Door b, out ABApproach first, out ABApproach second,
         out int firstDelay, out int secondDelay)
@@ -178,8 +243,14 @@ internal static class ABNativePortals
     internal static bool CanCommit(Pawn pawn, Link planned)
     {
         Map map = pawn.Map;
-        if (map == null || pawn.Position != planned.Entry || !CanUseMouths(map, pawn, planned)
-            || !Crossable(planned.Near, planned.Far, out ABApproach near, out ABApproach far, out _, out _)
+        if (map == null || pawn.Position != planned.Entry || !CanUseMouths(map, pawn, planned))
+            return false;
+        if (ElevatorCrossable(planned.Near, planned.Far, out int ride))
+        {
+            if (ride != planned.Delay)
+                return false;
+        }
+        else if (!Crossable(planned.Near, planned.Far, out ABApproach near, out ABApproach far, out _, out _)
             || near.mouth != planned.Entry || far.mouth != planned.Exit)
             return false;
 
@@ -271,11 +342,13 @@ internal static class ABNativePortals
 
         bool animated = ABMod.Settings?.transitAnim == true;
         var links = new Dictionary<int, List<Edge>>();
+        passable ??= new Dictionary<Building_Door, bool>();
+        passable.Clear();
         int slot = ABBands.CompOf(request.map).Slot;
         bool canProject = slot > 0 && ABNativePortalKernel.ValidMoveCosts(job.moveTicksCardinal, job.moveTicksDiagonal);
         foreach (Link link in GraphFor(request.map).Links)
         {
-            if (!CanUseMouths(request.map, pawn, link))
+            if (!CanUseMouthsCached(request.map, pawn, link))
                 continue;
             int from = job.indices.CellToIndex(link.Entry);
             int to = job.indices.CellToIndex(link.Exit);
@@ -300,6 +373,27 @@ internal static class ABNativePortals
             CanProject = canProject,
             Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray())
         };
+    }
+
+    // CanUseMouths with each end's permission asked once per request. Same answer, link for link.
+    private static bool CanUseMouthsCached(Map map, Pawn pawn, Link link)
+    {
+        if (!link.Near.Spawned || !link.Far.Spawned || link.Near.Map != map || link.Far.Map != map)
+            return false;
+        if (pawn == null)
+            return link.Entry.Walkable(map) && link.Exit.Walkable(map);
+        return link.Entry.WalkableBy(map, pawn) && link.Exit.WalkableBy(map, pawn)
+            && Passable(pawn, link.Near) && Passable(pawn, link.Far);
+    }
+
+    private static bool Passable(Pawn pawn, Building_Door end)
+    {
+        if (!passable.TryGetValue(end, out bool ok))
+        {
+            ok = !end.IsForbiddenToPass(pawn) && end.CanPhysicallyPass(pawn);
+            passable[end] = ok;
+        }
+        return ok;
     }
 
     private static unsafe IntPtr PathKey(ref PathFinderJob job) =>
