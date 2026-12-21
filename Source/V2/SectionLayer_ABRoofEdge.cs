@@ -22,6 +22,7 @@ namespace AsAboveSoBelow
     /// (Patch_MapDrawer_ABStackedRimSignal) sends AB_StackedRoofEdge up from the floor below.
     /// Kill switch: Rendering.
     /// </summary>
+    [StaticConstructorOnStartup]
     public class SectionLayer_ABRoofEdge : SectionLayer
     {
         /// <summary>Outline width, in cells.</summary>
