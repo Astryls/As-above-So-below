@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Reflection.Emit;
+using HarmonyLib;
+using RimWorld;
 using Verse;
 using Verse.Noise;
 
@@ -8,25 +12,12 @@ namespace AsAboveSoBelow
     /// THE canonical band-local coordinate rewrite, extracted so that every consumer of the
     /// FIELD row of the slicing rule (§1) shares one definition.
     ///
-    /// The rewrite is <c>z' = (z % Slot) + surfaceBand * Slot</c>: a FOLD of every band onto
-    /// the surface band's own rows.
+    /// The rewrite is <c>z' = (z % Slot) + (map.Size.z - bandHeight) / 2</c>:
     ///   - the MODULO puts every band on the same rows, so a map-spanning field (a coast, a
     ///     crater rim, an island falloff) lands in the same place on every level, which is
     ///     what a stacked colony wants;
-    ///   - the OFFSET is the surface band's first row, so for the surface itself the rewrite
-    ///     is the IDENTITY and every other band reads the field where the surface reads it.
-    ///
-    /// ⚠ THE OFFSET USED TO BE <c>(map.Size.z - bandHeight) / 2</c>, A WINDOW CENTRED ON THE
-    /// STACK, and that was only ever right by coincidence. It assumed every field was
-    /// stack-centred (vanilla's <c>Translate(-Size.z/2)</c> idiom); fields built on
-    /// <c>map.Center</c> have been SURFACE-centred since <c>Patch_Map_ABSurfaceCenter</c>, and
-    /// with the default one-below-one-above plan the two centres coincide, so nobody noticed.
-    /// On any other plan a stack-centred window sampled a surface-centred field a whole band
-    /// off (VLE's Crater, HotSprings under DressBand). §100 (<c>ABBandFieldCentre</c>) now
-    /// rewrites the stack-centred idiom to the surface centre at the <c>Translate</c>
-    /// constructor, so EVERY positioned field is surface-centred and the fold is the one
-    /// remap that is right for all of them on every plan. Do not reintroduce a centred window
-    /// here without also removing that patch; the two are one decision.
+    ///   - the OFFSET re-centres that window on the field's own centre, giving exactly the
+    ///     view an ordinary bandHeight-tall map would have had.
     ///
     /// NO SCALING, deliberately - see the long rationale on
     /// <c>Patch_TileMutatorWorker_Coast_ABBandLocal</c>. Stretching band-local z across the
@@ -42,8 +33,6 @@ namespace AsAboveSoBelow
     {
         /// <summary>Band geometry for the map currently being generated, or false when this
         /// is an ordinary unbanded map (in which case every caller must leave vanilla alone).
-        /// <paramref name="offset"/> is the surface band's first row - the fold target, and
-        /// the row the surface's own coordinates already start at.
         ///
         /// Reads the PENDING layout rather than a live ABBandMap because all of these callers
         /// run during map generation, where <c>Banded</c> is still false (§14 engine facts).
@@ -57,17 +46,20 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            if (!ABBandedGeneration.TryPendingSurfaceRect(map, out CellRect surface, out int s) || s <= 0)
+
+            if (!ABBandedGeneration.TryPendingSurfaceRect(map, out var surface, out var slot2) || slot2 <= 0)
             {
                 return false;
             }
-            int h = surface.Height;
-            if (h <= 0 || h >= map.Size.z)
+
+            int height = surface.Height;
+            if (height <= 0 || height >= map.Size.z)
             {
-                return false; // unbanded, or a degenerate plan - leave vanilla untouched
+                return false;
             }
-            bandHeight = h;
-            slot = s;
+
+            bandHeight = height;
+            slot = slot2;
             offset = surface.minZ;
             return true;
         }
@@ -121,6 +113,35 @@ namespace AsAboveSoBelow
         internal static ModuleBase Wrap(ModuleBase module, int slot, int offset)
         {
             return module == null ? null : new BandLocalModule(module, slot, offset);
+        }
+    }
+
+    [HarmonyPatch(typeof(TileMutatorWorker_Plateau), nameof(TileMutatorWorker_Plateau.Init))]
+    internal static class Patch_TileMutatorWorker_Plateau_ABBandSize
+    {
+        private static IntVec3 PlateauSize(Map map)
+        {
+            IntVec3 size = map.Size;
+            if (ABGuard.On(ABGuard.LevelGen) && ABBandLocal.TryBandGeometry(map, out int height, out _, out _))
+            {
+                size.z = height;
+            }
+            return size;
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var sizeGetter = AccessTools.PropertyGetter(typeof(Map), nameof(Map.Size));
+            var plateauSize = AccessTools.Method(typeof(Patch_TileMutatorWorker_Plateau_ABBandSize), nameof(PlateauSize));
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.Calls(sizeGetter))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = plateauSize;
+                }
+                yield return instruction;
+            }
         }
     }
 }

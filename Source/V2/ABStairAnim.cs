@@ -1,5 +1,5 @@
+using System;
 using System.Collections.Generic;
-using System.Threading;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -19,17 +19,13 @@ namespace AsAboveSoBelow
     /// PatherArrived, so the leg never completed, the job re-issued StartPath, TrySegment
     /// re-segmented, and the order read as doing nothing.
     ///
-    /// The delay is now BEFORE the hop again, by user request, and the #297 trap is avoided
-    /// by a different mechanism, which lives in ABWormholePather.BeginCrossing:
-    ///
-    ///   THE TRANSIT DECISION IS STILL MADE AND CONSUMED IN THE SAME TICK IT ALWAYS WAS.
-    ///   The record leaves `pending` exactly as before; nothing gates the carry. What is
-    ///   deferred is only the POSITION WRITE, by a self-contained timer that cannot decline
-    ///   to fire. The pawn is held by StopDead + StaggerFor, not by refusing an arrival.
+    /// ABWormholePather holds the pawn on the entry mouth with its native path intact.
+    /// It consumes the portal edge when the entry clip is ready and the exit is clear,
+    /// then this renderer starts the emerge clip at the pawn's new position.
     ///
     /// The payoff is that this file gets much smaller and much more honest:
     ///  - NO GHOST. During the entry clip the pawn is genuinely at the origin, so its own
-    ///    ordinary draw plays the clip. DrawGhosts and the hide pose are retired.
+    ///    ordinary draw plays the clip. There is no ghost pass and no hide pose.
     ///  - NO MISMATCH. §73 shipped a known, user-accepted lie: for the whole clip the pawn
     ///    was logically at the destination (hittable there, turret-targetable) while drawn a
     ///    band away. That is gone - body and sprite agree on every tick again.
@@ -43,10 +39,7 @@ namespace AsAboveSoBelow
     /// shader with a hard-coded cyan multiply. That is a cloak, not a fade. Scale remains
     /// the only vanish channel.
     ///
-    /// ⚠ FACING IS A REAL CHANNEL AND WE NEVER USED IT (rule 41). PawnDrawParms.facing is a
-    /// plain writable Rot4 on the struct our GetDrawParms postfix already takes by ref.
-    /// Nobody set it, so a pawn walking north into a stairwell kept whatever the pather left
-    /// it with - usually south, i.e. walking backwards down the stairs.
+    /// Body draw parameters use the clip facing when supplied.
     ///
     /// ⚠ FORWARD IS A PROPERTY OF THE LINK, NEVER OF THE ARRIVAL (rule 42). The art leads
     /// the way it faces and is entered from the opposite edge (measured: every *_south
@@ -78,15 +71,65 @@ namespace AsAboveSoBelow
         // as fast as it did on screen. If the motion now reads hurried rather than the
         // crossing reading long, DOUBLE these - that is the other defensible reading of the
         // same approval, and it costs 2.67s per staircase.
+        /// <summary>The entry hold for a crossable link - the ONE delay, used both to price the crossing in native
+        /// routing (ABNativePortals) and to hold the pawn (Begin): the def's own <see cref="ABBandStairsExt.portalDelayTicks"/>
+        /// when set, else this mod's values, else the stairs value for any other directional link (another mod's
+        /// stairs). Zero for anything that is not a link, and for the elevator, whose ride depends on which level it goes
+        /// to: ask the two-end overload for that.</summary>
+        internal static bool TryPortalDelay(Building_Door link, out int ticks)
+        {
+            int own = link.def.GetModExtension<ABBandStairsExt>()?.portalDelayTicks ?? 0;
+            if (own > 0)
+            {
+                ticks = own;
+                return true;
+            }
+            ticks = link.def.defName switch
+            {
+                "AB2_LadderUp" or "AB2_LadderDown" => LadderEntry,
+                "AB2_StairsUp" or "AB2_StairsDown" => StairsEntry,
+                "AB2_VehicleRampUp" or "AB2_VehicleRampDown" => StairsEntry,
+                "AB2_GrandStairsUp" or "AB2_GrandStairsDown" => GrandEntry,
+                _ => 0
+            };
+            if (ticks == 0 && link is Building_ABStairs2 && ABLinkApproach.Directional(link))
+            {
+                ticks = StairsEntry;
+            }
+            return ticks > 0;
+        }
+
+        /// <summary>The hold for one crossing from near to far: the elevator's ride grows with the levels it
+        /// travels, every other link holds its own fixed delay. Native routing prices each edge with this and
+        /// Begin holds the pawn for exactly this, so the search and the ride agree.</summary>
+        internal static bool TryPortalDelay(Building_Door near, Building_Door far, out int ticks)
+        {
+            if (near is Building_ABStairs2 car && car.LinksAllLevels)
+            {
+                ticks = 0;
+                ABBandMap bands = car.Map != null ? ABBands.CompOf(car.Map) : null;
+                if (bands == null || far == null || !far.Spawned || far.Map != car.Map)
+                {
+                    return false;
+                }
+                int levels = Mathf.Abs(bands.BandOf(far.Position) - bands.BandOf(car.Position));
+                if (levels == 0)
+                {
+                    return false;
+                }
+                ticks = ElevatorBoard + ElevatorPerLevel * levels;
+                return true;
+            }
+            return TryPortalDelay(near, out ticks);
+        }
+
         private const int StairsEntry = 90;
         private const int GrandEntry = 90;
         private const int LadderEntry = 110;
-
-        /// <summary>Elevator rides scale with distance, but sub-linearly and capped: a
-        /// sky-to-basement ride is three times the levels, not three times the patience.</summary>
-        private const int ElevEntryBase = 90;
-        private const int ElevEntryPerLevel = 16;
-        private const int ElevEntryMax = 130;
+        // Operator's choice: one level is a touch slower than a flight of stairs, three levels take 150 against
+        // the stairs' 270.
+        private const int ElevatorBoard = 75;
+        private const int ElevatorPerLevel = 25;
 
         /// <summary>V1's arrival flourish was 22 ticks for every link type and it does not
         /// need to be longer: the pawn is already where it belongs, this only eases it out
@@ -175,10 +218,8 @@ namespace AsAboveSoBelow
             public int facing;           // -1 = leave vanilla facing alone
         }
 
-        /// <summary>pawn id -> live clip. Empty almost always. Written ONLY from the main
-        /// thread (begin / carry / sweep / clear); read from Unity job worker threads via
-        /// TryGetPose, which is safe because ticks and draws do not overlap and the count
-        /// guard below keeps the common case off the bucket chain entirely.</summary>
+        // Ticks update clips on the main thread. The loader can clear them
+        // between games while tick and draw workers are idle.
         private static readonly Dictionary<int, Clip> clips = new Dictionary<int, Clip>();
 
         private static readonly List<int> tmpExpired = new List<int>();
@@ -190,25 +231,11 @@ namespace AsAboveSoBelow
         // ⚠ A SILENT EARLY-RETURN IS INDISTINGUISHABLE FROM AN UNIMPLEMENTED FEATURE (§14).
         internal static int PopsStarted;
         internal static int CarriesSeen;
-        internal static int AnimFramesApplied;
-        internal static int CacheVetoes;
-
-        internal static void NoteAnimApplied()
-        {
-            Interlocked.Increment(ref AnimFramesApplied);
-        }
-
-        internal static void NoteCacheVeto()
-        {
-            Interlocked.Increment(ref CacheVetoes);
-        }
 
         internal static string CountersLine()
         {
             return "transit clips: started " + PopsStarted
                 + ", carried " + CarriesSeen
-                + ", anim frames " + AnimFramesApplied
-                + ", cache vetoes " + CacheVetoes
                 + ", live " + clips.Count;
         }
 
@@ -376,19 +403,13 @@ namespace AsAboveSoBelow
             c.phase = Phase.Entry;
             c.phaseStart = Find.TickManager.TicksGame;
 
-            int climb;
-            switch (c.kind)
+            // ⚠ THE HOLD IS THE PORTAL DELAY, NOT A PROPERTY OF THE CLIP (#38 review). Native routing prices the
+            // crossing with TryPortalDelay(near, far); holding for anything else makes the search lie (a third-party stair
+            // overridden to 10 ticks costing 10 but holding 90, a "ServiceLadder" priced as stairs but held as a
+            // ladder). KindOf only picks the art.
+            if (!TryPortalDelay(near, far, out int climb))
             {
-                case ClipKind.Grand: climb = GrandEntry; break;
-                case ClipKind.Ladder: climb = LadderEntry; break;
-                case ClipKind.Elevator:
-                {
-                    int levels = Mathf.Max(1, Mathf.Abs(toBand - fromBand));
-                    climb = Mathf.Min(ElevEntryMax,
-                        ElevEntryBase + ElevEntryPerLevel * (levels - 1));
-                    break;
-                }
-                default: climb = StairsEntry; break;
+                return false;
             }
             c.entryTicks = climb;
             c.emergeTicks = EmergeTicks;
@@ -455,25 +476,13 @@ namespace AsAboveSoBelow
             c.travelZ = 0f;
             if (far != null)
             {
-                // The far link's drawn mouth, relative to the cell the pawn was set down
-                // on. The emerge walks from there to zero, so the pawn climbs out of the
-                // opening instead of appearing beside it.
-                //
-                // ⚠ §85: THE MOUTH, NOT THE MIDDLE. This was TrueCenter - the centre of the
-                // whole building - so on a 2x2 staircase the clip began with the pawn drawn
-                // standing on the solid half of the art and walking out THROUGH it. The
-                // anchor is now the midpoint of the OPEN EDGE, which for a 1x1 ladder is
-                // still exactly TrueCenter. Combined with a landing cell one step outside
-                // that edge, the emerge is a single cell of travel out of the hole.
+                // Align the emerge clip to the drawn opening while the pawn
+                // resumes walking from its footprint mouth.
                 Vector2 a = ArtOff(far);
                 Vector3 mouth = ABLinkApproach.MouthPoint(far);
                 Vector3 landAt = landing.ToVector3Shifted();
                 c.ox = mouth.x + a.x - landAt.x;
                 c.oz = mouth.z + a.y - landAt.z;
-                // Exit direction = mouth -> landing, i.e. the walk we are about to draw.
-                // Equal to -far.Rotation.FacingCell whenever the landing is on the far
-                // link's entry side (rule 42); taken from the real vector so that it stays
-                // honest when LandingCell had to settle for somewhere else.
                 float ex = -c.ox;
                 float ez = -c.oz;
                 float el = Mathf.Sqrt(ex * ex + ez * ez);
@@ -511,28 +520,11 @@ namespace AsAboveSoBelow
             return clips.ContainsKey(pawn.thingIDNumber);
         }
 
-        /// <summary>
-        /// RETIRED BY §78 AND DELIBERATELY LEFT AS A CONSTANT FALSE.
-        ///
-        /// It used to mean "this pawn's sprite is at the origin mouth while its body is
-        /// already at the destination", which gated the see-below pass and the name label.
-        /// With the delay un-inverted that state cannot occur: during the entry half the
-        /// pawn IS at the origin, and after the carry it IS at the destination. Kept so the
-        /// two call sites in ABBelowDynamicDraw and the label patch need no edit, and named
-        /// here rather than deleted silently so the next reader knows it is answered, not
-        /// forgotten (§14).
-        /// </summary>
+        /// <summary>Always false: a pawn's sprite and body are on the same floor for the
+        /// whole clip. Nothing in this mod calls it.</summary>
         public static bool IsGhosting(Pawn pawn)
         {
             return false;
-        }
-
-        /// <summary>
-        /// RETIRED BY §78. See IsGhosting. The ghost pass existed only because the pawn had
-        /// already been teleported; there is no longer anything to redraw anywhere.
-        /// </summary>
-        public static void DrawGhosts(Map map)
-        {
         }
 
         /// <summary>
@@ -617,7 +609,11 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            int age = Find.TickManager.TicksGame - c.phaseStart;
+            TickManager ticks = Find.TickManager;
+            if (ticks == null)
+                return false;
+
+            int age = ticks.TicksGame - c.phaseStart;
             if (age < 0)
             {
                 return false;
@@ -655,55 +651,35 @@ namespace AsAboveSoBelow
         /// </summary>
         private static ClipPose EntryPose(Clip c, float p, int ageTicks)
         {
-            ClipPose o = default;
-            o.facing = FaceOf(c.dirX, c.dirZ);
-
-            float ease = Smooth(p);
-            bool ladder = c.kind == ClipKind.Ladder;
-
-            // ⚠ A LADDER IS CLIMBED SQUARE-ON, SO ITS FACING IS FIXED, NOT DERIVED.
-            // FaceOf reads the horizontal travel direction, which on a ladder is only the
-            // incidental offset between the approach tile and the rungs - so an ascent that
-            // happened to leave northward looked right while a descent faced the camera and
-            // read as a pawn riding the rungs backwards. A climber shows the player their
-            // BACK whichever way they are going, so pin it rather than deriving it. Stairs,
-            // grand stairs and elevators still derive: they are entered from a side and the
-            // travel direction is real information there.
-            if (ladder)
+            ClipPose result = new ClipPose
             {
-                o.facing = FaceNorth;
-            }
-            bool elevator = c.kind == ClipKind.Elevator;
-
-            // Ladders get a slower, taller rung cadence; an elevator has no footfall at all.
-            float period = ladder ? 16f : 12f;
-            float amp = ladder ? 0.08f : 0.05f;
-            float bob = elevator ? 0f
-                : Mathf.Abs(Mathf.Sin(ageTicks * Mathf.PI / period)) * amp;
-
-            // §85.15: RECEDE EITHER WAY. The direction changes only where the pawn goes,
-            // not whether it is leaving.
-            float vert = (c.up ? ClimbRise : ClimbSink) * ease;
-            float k = 1f - ClimbRecede * ease;
-
-            o.offX = c.travelX * ease;
-            o.offZ = c.travelZ * ease + bob + vert;
-            o.sx = o.sz = k;
-
-            // Alternating sway, one cycle per two steps. Stairs only: a ladder is climbed
-            // square-on, and a swaying elevator passenger reads as drunk.
-            o.rot = (ladder || elevator) ? 0f
-                : Mathf.Sin(ageTicks * Mathf.PI / 24f) * 3f;
-
-            if (elevator)
+                facing = FaceOf(c.dirX, c.dirZ)
+            };
+            float num = Smooth(p);
+            bool flag = c.kind == ClipKind.Ladder;
+            if (flag)
             {
-                // The car takes the load and the cable judders. Realtime, not progress, so
-                // it does not visibly step at low game speeds.
-                o.offX += Mathf.Sin(Time.realtimeSinceStartup * 41f) * 0.02f;
-                // Riding the car means facing out of it, not along the shaft.
-                o.facing = Opposite(o.facing);
+                result.facing = 0;
             }
-            return o;
+
+            bool flag2 = c.kind == ClipKind.Elevator;
+            float num2 = (flag ? 16f : 12f);
+            float num3 = (flag ? 0.08f : 0.05f);
+            float num4 = (flag2 ? 0f : (Mathf.Abs(Mathf.Sin((float)ageTicks * Mathf.PI / num2)) * num3));
+            float num5 = (c.up ? 0.3f : (-0.35f)) * num;
+            float sz = 1f - 0.28f * num;
+            result.offX = c.travelX * num;
+            result.offZ = c.travelZ * num + num4 + num5;
+            result.sx = (result.sz = sz);
+            result.rot = ((flag | flag2) ? 0f : (Mathf.Sin((float)ageTicks * Mathf.PI / 24f) * 3f));
+            if (flag2)
+            {
+                // Driven by the clip's age, not the clock: poses are read on the render job's worker threads.
+                result.offX += Mathf.Sin(ageTicks * 0.68f) * 0.02f;
+                result.facing = Opposite(result.facing);
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -722,33 +698,24 @@ namespace AsAboveSoBelow
         /// </summary>
         private static ClipPose EmergePose(Clip c, float q)
         {
-            ClipPose o = default;
-            o.facing = FaceOf(c.dirX, c.dirZ);
-
-            // Pinned for the same reason as the climb - see EntryPose. The arrival flourish
-            // has to agree with the clip that preceded it, or the pawn spins on landing.
+            ClipPose result = new ClipPose
+            {
+                facing = FaceOf(c.dirX, c.dirZ)
+            };
             if (c.kind == ClipKind.Ladder)
             {
-                o.facing = FaceNorth;
+                result.facing = 0;
             }
 
-            // Ease-out remainder: 1 the instant the pawn lands, 0 once settled.
-            float e = 1f - Mathf.Clamp01(q);
-            e *= e;
-
-            // §85.15: APPEAR EITHER WAY - start short of full size and grow into it. The
-            // vertical term stays inverted by direction and is now the ONLY thing that is:
-            // arriving from below starts sunken and rises, from above starts raised and
-            // settles. Getting THAT backwards is what makes a descent end by rising out of
-            // the floor.
-            float vert = c.up ? -EmergeVert : EmergeVert;
-            float k = 1f - EmergeAppear * e;
-
-            o.offX = c.ox * e;
-            o.offZ = (c.oz + vert) * e;
-            o.sx = o.sz = k;
-            o.rot = 0f;
-            return o;
+            float num = 1f - Mathf.Clamp01(q);
+            num *= num;
+            float num2 = (c.up ? (-0.3f) : 0.3f);
+            float sz = 1f - 0.18f * num;
+            result.offX = c.ox * num;
+            result.offZ = (c.oz + num2) * num;
+            result.sx = (result.sz = sz);
+            result.rot = 0f;
+            return result;
         }
     }
 

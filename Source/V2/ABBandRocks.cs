@@ -58,11 +58,12 @@ namespace AsAboveSoBelow
 
         /// <summary>The band's rock palette and its matching noise set.</summary>
         internal static void ForBand(Map map, ABBandMap bands, int band,
-            out List<ThingDef> rocks, out List<Perlin> noises)
+            out List<ThingDef> rocks, out List<Perlin> noises, out TerrainDef gravel)
         {
             Palette p = PaletteFor(map, BiomeOfBand(map, bands, band));
             rocks = p.rocks;
             noises = p.noises;
+            gravel = p.gravel;
         }
 
         /// <summary>The gravel this band's biome wants under its rock (§99.A2).</summary>
@@ -90,8 +91,12 @@ namespace AsAboveSoBelow
         {
             try
             {
+                if (band < bands.surfaceBand && !ABOrbitRules.InVacuum(map))
+                {
+                    return ABBandEnv.BasementBiomeOf(map, bands);
+                }
                 CellRect rect = bands.RectOfBand(band);
-                return ABBandEnv.BiomeOf(map, rect.CenterCell) ?? map.Biome;
+                return ABBandEnv.BiomeOf(map, bands, rect.CenterCell) ?? map.Biome;
             }
             catch
             {
@@ -209,40 +214,6 @@ namespace AsAboveSoBelow
                 }
             }
             return tilePalette;
-        }
-
-        /// <summary>
-        /// Every rock that can appear anywhere on this map, across all bands.
-        ///
-        /// The mountain-cap renderer builds materials from the tile's rock list; once bands
-        /// can carry their own stone, a band rock absent from that list would render with a
-        /// missing material. Rule 34: invisible = absent from every layer.
-        /// </summary>
-        internal static List<ThingDef> AllRocksOnMap(Map map)
-        {
-            List<ThingDef> result = new List<ThingDef>();
-            ABBandMap bands = ABBands.CompOf(map);
-            if (bands == null || !bands.Banded)
-            {
-                result.AddRange(Find.World.NaturalRockTypesIn(map.Tile));
-                return result;
-            }
-            for (int band = 0; band < bands.bandCount; band++)
-            {
-                Palette p = PaletteFor(map, BiomeOfBand(map, bands, band));
-                for (int i = 0; i < p.rocks.Count; i++)
-                {
-                    if (!result.Contains(p.rocks[i]))
-                    {
-                        result.Add(p.rocks[i]);
-                    }
-                }
-            }
-            if (result.Count == 0)
-            {
-                result.AddRange(Find.World.NaturalRockTypesIn(map.Tile));
-            }
-            return result;
         }
     }
 }

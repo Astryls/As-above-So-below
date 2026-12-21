@@ -1,6 +1,32 @@
 Changelog
 As above, So below II
 
+## 2.0.3 - unreleased
+
+This version takes in the ZadesSC fork of the mod whole.
+
+New
+- Gravships can carry decks on upper levels. Odyssey's launch, flight, landing, cargo and passengers work across them.
+- You choose the floors for a new settlement founded from a caravan or reached by gravship.
+- Vehicle ramps (5 by 5) let Vehicle Framework ground vehicles drive between levels.
+- Drop pods, shuttles, skyfallers and raid drops land on the level whose roof or ground they reach.
+- Construction on an exposed wall top is refused.
+
+Changes
+- The view of lower levels is drawn by compositing each floor's own image. Selection, zones and plans on a lower level can be picked through openings.
+- Every level uses vanilla temperature, rain and snow. The altitude climate presets are gone.
+- Colonies keep vanilla map sizes, and the number of levels above and below is set separately.
+- Basements are dug with vanilla's cave tunnels, and the colony shares one steam geyser count across all levels.
+- RimWorld 1.6 keeps the last 1.6 build unchanged. Every change in this version is for RimWorld 1.7.
+- Elevators run on the new routing. Pawns step into the car from any side and ride straight to any level: 75 ticks plus 25 per level, so a three level ride takes 150 ticks where stairs take 270. Elevators in existing saves reconnect on load.
+- A new elevator, staircase or ladder clears only its own footprint on the other level. On a sky level the car stands alone until you build floor around it.
+- Saves from 1.5.x load. A pawn who was halfway through a crossing when the game was saved stops at the near end of the stairs and needs a new order.
+
+Fixes
+- Instant beams and Combat Extended lasers hit and draw on every level they pass through.
+- Missed shots and scatter stay inside the level they were fired on.
+- With Vanilla Factions Expanded Tribals, stairs and ladders keep its construction research as their prerequisite, whatever the load order.
+
 ## 1.5.6 - unreleased
 
 Fixed

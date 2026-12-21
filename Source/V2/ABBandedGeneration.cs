@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,39 +18,52 @@ namespace AsAboveSoBelow
         /// <summary>When on, newly generated player colony maps are banded.</summary>
         public static bool Enabled = true;
 
-        /// <summary>Bands per column, from the player's level plan. 3 (one below, one
-        /// above) is the default; 1 means an ordinary unbanded map. Was a const until the
-        /// level plan made it a per-colony choice - every consumer already looped on
-        /// `bands.bandCount`, so this const was the only thing pinning it to 3.</summary>
-        public static int BandCount => ABMapSizeLimit.BandCount;
+        /// <summary>Configured floor count, including the surface.</summary>
+        public static int BandCount => BandCountFor(PlanetTile.Invalid);
 
-        /// <summary>Index of the surface band = however many levels sit below it.</summary>
-        public static int SurfaceBand => ABMapSizeLimit.SurfaceBand;
+        /// <summary>Surface index for a ground colony.</summary>
+        public static int SurfaceBand => ABFloorPlan.CountsFor(PlanetTile.Invalid).below;
+
+        private static int BandCountFor(PlanetTile tile)
+        {
+            var (above, below) = ABFloorPlan.CountsFor(tile);
+            return above + below + 1;
+        }
+    }
+
+    /// <summary>The band layout of a colony map: the per-level size and how the levels
+    /// stack along z. A level need not be square.</summary>
+    internal sealed class ABBandPlan
+    {
+        public readonly int width;
+        public readonly int bandHeight;
+        public readonly int bandCount;
+        public readonly int surfaceBand;
+
+        public ABBandPlan(int width, int bandHeight, int bandCount, int surfaceBand)
+        {
+            this.width = width;
+            this.bandHeight = bandHeight;
+            this.bandCount = bandCount;
+            this.surfaceBand = surfaceBand;
+        }
+
+        public bool Banded => bandCount > 1;
+
+        public int Slot => ABBandMap.SlotFor(bandHeight);
+
+        public int StackedZ => bandCount * Slot;
+
+        public int SurfaceMinZ => surfaceBand * Slot;
+
+        /// <summary>Whether a map of this size is this layout's stack.</summary>
+        public bool IsStack(int x, int z) => Banded && x == width && z == StackedZ;
     }
 
     /// <summary>
-    /// V2 - creating a banded map.
-    ///
-    /// Two hooks on the single MapGenerator.GenerateMap entry point:
-    ///  - PREFIX inflates mapSize.z from h to bandCount * (h + Gutter) and records the
-    ///    intended layout. The caller's own IntVec3 is untouched (it is passed by value
-    ///    from Game.InitNewGame), so World.info.initialMapSize stays the SURFACE size -
-    ///    which matters, because every other map in the game is sized from it.
-    ///  - POSTFIX runs after every GenStep and carves the non-surface bands: vanilla has
-    ///    by then generated ordinary content across the whole tall map, and we overwrite
-    ///    everything outside the surface band with rock (below) and open air (above).
-    ///
-    /// Why carve after rather than constrain vanilla during: vanilla GenSteps are not
-    /// rect-scoped and there are dozens of them (plus modded ones). Letting them run and
-    /// then overwriting is O(cells) once at generation, and is robust against any GenStep
-    /// we have never heard of. The cost is a one-off ~3x generation time.
-    ///
-    /// KNOWN LIMITATION (documented, not hidden): the surface band is a horizontal slice
-    /// of a 3x-tall generated map, so tile features anchored to the MAP EDGE - coastlines
-    /// above all, and to a lesser degree rivers and roads - can land in a carved band and
-    /// be lost. Continuous noise (elevation, fertility, rock) slices correctly and looks
-    /// normal. The real fix is Stage 4 transplant (generate a normal map, move it into the
-    /// band), which is also the save-migration path.
+    /// Inflates player colony maps into a stack of floor bands. The pending layout guides
+    /// GenSteps until the in-window carve sets up the map component and fills the basement,
+    /// sky and gutter rows. Vanilla then finalizes the carved map.
     /// </summary>
     public static class ABBandedGeneration
     {
@@ -62,32 +76,25 @@ namespace AsAboveSoBelow
 
         private static PendingLayout pending;
 
-        /// <summary>The surface band's rect for a map that is CURRENTLY being generated.
-        ///
-        /// Needed because ABBandMap.Setup only runs in the GenerateMap postfix, so for the
-        /// whole duration of map generation <c>bands.Banded</c> is still false and every
-        /// band helper answers as if the map were ordinary. Anything that has to be
-        /// band-correct DURING generation has to read the pending layout instead.
-        /// </summary>
-        /// <summary>
-        /// Is a REAL map generation in flight for this map?
-        ///
-        /// ⚠ THIS IS NOT <c>TryPendingSurfaceRect</c> AND THE DIFFERENCE IS DELIBERATE.
-        /// That method answers "what is this map's band layout", and it answers for a MAP
-        /// PREVIEW too - by design, because every generation-time patch that shapes terrain
-        /// must produce the same answer in the preview as in the real thing, or the preview
-        /// is a picture of a different map.
-        ///
-        /// This one answers "is this the real colony being built", which is a different
-        /// question with a different consumer: anything that owns SHARED MUTABLE STATE.
-        /// Map Preview runs gensteps on a BACKGROUND THREAD, so a profiler, a counter or a
-        /// cache keyed on "generation is happening" must key on this, not on the layout.
-        /// </summary>
+        // Region generation must use the actual map, including when a GenStep reads
+        // regions on another map. Preview dimensions alone cannot authorize this change.
+        internal static bool InPendingGutter(Map map, IntVec3 cell)
+        {
+            PendingLayout layout = pending;
+            return layout != null && ReferenceEquals(map, MapGenerator.mapBeingGenerated)
+                && cell.z % ABBandMap.SlotFor(layout.bandHeight) >= layout.bandHeight;
+        }
+
+        /// <summary>Whether a real banded generation is pending and the caller has a map.
+        /// This is a shared generation flag for instrumentation. It does not identify the
+        /// map being generated or report inferred preview layouts.</summary>
         internal static bool RealGenerationInFlight(Map map)
         {
             return map != null && pending != null;
         }
 
+        /// <summary>Surface rectangle from the pending generation, or inferred from preview
+        /// dimensions. The pending branch assumes the caller is operating on the generated map.</summary>
         internal static bool TryPendingSurfaceRect(Map map, out CellRect surface, out int slot)
         {
             surface = default(CellRect);
@@ -116,184 +123,185 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        /// <summary>Recover the band layout from a map's dimensions alone - see the preview
-        /// note in TryPendingSurfaceRect. Requires the current level plan to be the one the
-        /// size was built from, which for a preview is true by construction.</summary>
-        /// <summary>⚠ TEMPORARY DIAGNOSTIC (w18): the inference is what a MAP PREVIEW relies
-        /// on, and it is silent about WHY it declined. Logged once per map (reference
-        /// compare, no allocation) so a preview generation reports the size it actually
-        /// received exactly once instead of once per genstep patch.</summary>
+        // Suppress repeated layout diagnostics for the same map.
         private static Map inferLoggedFor;
 
-        private static bool TryInferredSurfaceRect(Map map, out CellRect surface, out int slot)
+        internal static void ForgetDiagnostic(Map map)
         {
-            surface = default(CellRect);
+            if (map == null || inferLoggedFor == map)
+            {
+                inferLoggedFor = null;
+            }
+        }
+
+        internal static bool TryInferredSurfaceRect(Map map, out CellRect surface, out int slot)
+        {
+            surface = default;
             slot = 0;
-            // Tile-aware, like the prefix: an orbital map has no basement band, so its
-            // stack is shorter than the settings' default and its surface is band 0.
-            int bands = ABMapSizeLimit.BandCountFor(map.Tile);
-            int surfaceBand = ABMapSizeLimit.SurfaceBandFor(map.Tile);
-            bool logThis = !ReferenceEquals(inferLoggedFor, map);
-            if (logThis)
+            // A Map Preview stack, which need not be square, is recognised by the layout the
+            // preview was sized from.
+            ABBandPlan previewed = MapPreviewCompat.PreviewLayoutFor(map.Size.x, map.Size.z);
+            if (previewed != null)
+            {
+                slot = previewed.Slot;
+                surface = new CellRect(0, previewed.SurfaceMinZ, previewed.width, previewed.bandHeight);
+                return true;
+            }
+            var (above, num2) = ABFloorPlan.CountsFor(map.Tile);
+            int num = above + num2 + 1;
+            bool flag = inferLoggedFor != map;
+            if (flag)
             {
                 inferLoggedFor = map;
             }
-            if (!ABV2.Enabled || bands <= 1)
+
+            if (!ABV2.Enabled || num <= 1)
             {
-                if (logThis)
+                if (flag)
                 {
-                    ABLog.Dev("V2: inferred layout DECLINED for " + map.Size
-                        + " - enabled=" + ABV2.Enabled + " bands=" + bands);
+                    ABLog.Dev("V2: inferred layout DECLINED for " + map.Size.ToString() + " - enabled=" + ABV2.Enabled + " bands=" + num);
                 }
+
                 return false;
             }
-            int bandHeight = map.Size.x;
-            int s = ABBandMap.SlotFor(bandHeight);
-            if (s <= 0 || bands * s != map.Size.z)
+
+            int x = map.Size.x;
+            int num3 = ABBandMap.SlotFor(x);
+            if (num3 <= 0 || num * num3 != map.Size.z)
             {
-                if (logThis)
+                if (flag)
                 {
-                    ABLog.Dev("V2: inferred layout DECLINED for " + map.Size
-                        + " - expected z=" + (bands * s) + " (bands=" + bands + " x slot=" + s
-                        + " from width " + bandHeight + "), got z=" + map.Size.z
-                        + ". THIS MAP IS NOT STACKED.");
+                    ABLog.Dev("V2: inferred layout DECLINED for " + map.Size.ToString() + " - expected z=" + num * num3 + " (bands=" + num + " x slot=" + num3 + " from width " + x + "), got z=" + map.Size.z + ". THIS MAP IS NOT STACKED.");
                 }
+
                 return false;
             }
-            slot = s;
-            surface = new CellRect(0, surfaceBand * s, map.Size.x, bandHeight);
-            if (logThis)
+
+            slot = num3;
+            surface = new CellRect(0, num2 * num3, map.Size.x, x);
+            if (flag)
             {
-                ABLog.Dev("V2: inferred layout ACCEPTED for " + map.Size + " - bands=" + bands
-                    + " slot=" + s + " surface rows " + surface.minZ + ".." + surface.maxZ);
+                ABLog.Dev("V2: inferred layout ACCEPTED for " + map.Size.ToString() + " - bands=" + num + " slot=" + num3 + " surface rows " + surface.minZ + ".." + surface.maxZ);
             }
+
             return true;
         }
 
-        private static bool ShouldBand(MapParent parent, bool isPocketMap)
+        /// <summary>Uses the requested dimensions for each floor. Preview and generation
+        /// share this plan so they use the same height and surface offset.</summary>
+        internal static ABBandPlan PlanLayout(PlanetTile tile, int x, int z)
+        {
+            var (above, below) = ABFloorPlan.CountsFor(tile);
+            return new ABBandPlan(x, z, above + below + 1, below);
+        }
+
+        private static ABBandPlan LayoutFor(MapParent parent, IntVec3 size, MapGeneratorDef generator, bool isPocketMap)
         {
             if (!ABV2.Enabled || isPocketMap || parent == null)
             {
-                return false;
+                return null;
             }
-            // Only the player's own colony maps. Raid-target maps, caravan ambushes and
-            // every pocket map stay ordinary - banding those would triple their cost for
-            // no benefit and would drag the whole world into V2 semantics.
-            return parent is Settlement s && s.Faction != null && s.Faction.IsPlayer;
+            bool colony = parent is Settlement && parent.Faction?.IsPlayer == true;
+            if (ABOrbitRules.IsSpaceTile(parent.Tile))
+            {
+                if (colony && generator == MapGeneratorDefOf.OrbitalRelay && Find.GameInitData?.startingTile == parent.Tile)
+                    return PlanLayout(parent.Tile, size.x, size.z);
+
+                // Only a confirmed trip authorizes banding a non-settlement.
+                return ABGravshipFloors.TakeLayout(parent, size);
+            }
+            if (!colony)
+                return null;
+
+            return ABCaravanFloors.TakeLayout(parent, size)
+                ?? ABGravshipFloors.TakeLayout(parent, size)
+                ?? PlanLayout(parent.Tile, size.x, size.z);
         }
 
-        [HarmonyPatch(typeof(MapGenerator), nameof(MapGenerator.GenerateMap))]
+        [HarmonyPatch(typeof(MapGenerator), "GenerateMap")]
         public static class Patch_MapGenerator_GenerateMap
         {
-            private static void Prefix(ref IntVec3 mapSize, MapParent parent, bool isPocketMap)
+            private static void Prefix(ref IntVec3 mapSize, MapParent parent, MapGeneratorDef mapGenerator, bool isPocketMap)
             {
                 pending = null;
                 try
                 {
-                    if (!ShouldBand(parent, isPocketMap))
+                    ABBandPlan layout = LayoutFor(parent, mapSize, mapGenerator, isPocketMap);
+                    if (layout != null)
                     {
-                        return;
+                        if (!layout.Banded)
+                        {
+                            ABLog.Dev("V2: generating an ordinary single-floor map.");
+                            return;
+                        }
+
+                        pending = new PendingLayout
+                        {
+                            bandCount = layout.bandCount,
+                            bandHeight = layout.bandHeight,
+                            surfaceBand = layout.surfaceBand
+                        };
+                        mapSize = new IntVec3(layout.width, mapSize.y, layout.StackedZ);
+                        ABLog.Dev($"V2: banding new colony map -> {mapSize} ({layout.bandCount} floors of "
+                            + $"{layout.bandHeight} rows, slot {layout.Slot}, surface band {layout.surfaceBand}).");
                     }
-                    // Cap the BAND size before inflating. Enforced here as well as in the
-                    // chooser so a scenario, another mod or an old config cannot slip a
-                    // 325-wide colony past it - that would be ~317k cells through the
-                    // pathfinding grid job every request.
-                    int tileBands = ABMapSizeLimit.BandCountFor(parent.Tile);
-                    int capped = ABMapSizeLimit.Clamp(mapSize.z, tileBands);
-                    int cappedX = ABMapSizeLimit.Clamp(mapSize.x, tileBands);
-                    if (capped != mapSize.z || cappedX != mapSize.x)
-                    {
-                        ABLog.Dev("V2: clamped colony map from " + mapSize.x + "x" + mapSize.z
-                            + " to " + cappedX + "x" + capped + " (unclamp in mod settings).");
-                        mapSize = new IntVec3(cappedX, mapSize.y, capped);
-                    }
-                    // THE PLAN IS READ FOR THIS TILE, NOT FROM THE SETTINGS ALONE. In orbit
-                    // the lower count is zero whatever the default says (ABOrbitRules rule
-                    // 1): there is nothing under a platform to dig into, and a rock
-                    // basement hanging in vacuum was exactly what the VGE2 orbital start
-                    // produced before this line.
-                    int bandCount = ABMapSizeLimit.BandCountFor(parent.Tile);
-                    int surfaceBand = ABMapSizeLimit.SurfaceBandFor(parent.Tile);
-                    if (bandCount <= 1)
-                    {
-                        // The player asked for no levels above or below: an ordinary map.
-                        // Banding a single band would leave Banded false anyway, but the
-                        // gutter carve and the z inflation would still run.
-                        ABLog.Dev("V2: level plan is a single level - generating an ordinary map.");
-                        return;
-                    }
-                    int h = mapSize.z;
-                    pending = new PendingLayout
-                    {
-                        bandCount = bandCount,
-                        bandHeight = h,
-                        surfaceBand = surfaceBand
-                    };
-                    int slot = ABBandMap.SlotFor(h);
-                    mapSize = new IntVec3(mapSize.x, mapSize.y, bandCount * slot);
-                    ABLog.Dev("V2: banding new colony map -> " + mapSize + " (" + bandCount
-                        + " bands of " + h + " + " + (slot - h) + " gutter, slot " + slot
-                        + ", surface band " + surfaceBand
-                        + (ABOrbitRules.IsSpaceTile(parent.Tile) ? ", orbit: no basement" : "")
-                        + ").");
                 }
-                catch (Exception e)
+                catch (Exception ex)
                 {
                     pending = null;
-                    Log.Error(ABLog.Tag + " V2: band size inflation failed, generating an ordinary map: " + e);
+                    Log.Error("[As above, So below] V2: band size inflation failed, generating an ordinary map: " + ex);
                 }
             }
 
             private static void Postfix(Map __result)
             {
-                PendingLayout p = pending;
-                pending = null;
-                if (p == null || __result == null)
+                PendingLayout pending = ABBandedGeneration.pending;
+                ABBandedGeneration.pending = null;
+                if (pending == null || __result == null)
                 {
                     return;
                 }
+
                 try
                 {
-                    ABBandMap bands = __result.GetComponent<ABBandMap>();
-                    if (bands == null)
+                    ABBandMap component = __result.GetComponent<ABBandMap>();
+                    if (component == null)
                     {
-                        Log.Error(ABLog.Tag + " V2: ABBandMap component missing on a banded map.");
+                        Log.Error("[As above, So below] V2: ABBandMap component missing on a banded map.");
                         return;
                     }
-                    // The heavy work (Setup + Rescue + Carve) has already happened in the
-                    // GenerateContentsIntoMap postfix below, INSIDE the generation window.
-                    // This safety net only fires if that patch somehow did not run.
+
                     if (!carved)
                     {
-                        Log.Warning(ABLog.Tag + " V2: in-window carve did not run; carving"
-                            + " post-init (slow path).");
-                        bands.Setup(p.bandCount, p.bandHeight, p.surfaceBand);
-                        bands.SnapshotClimate(ABMod.Settings);
-                        ABPatchLifecycle.Recheck("post-init-carve");
-                        var slow = System.Diagnostics.Stopwatch.StartNew();
-                        ABStructureFit.RescueStraddlingStructures(__result, bands);
-                        RescueStrandedColonists(__result, bands);
-                        Carve(__result, bands);
-                        carveMs = slow.Elapsed.TotalMilliseconds;
+                        Log.Warning("[As above, So below] V2: in-window carve did not run; carving post-init (slow path).");
+                        component.Setup(pending.bandCount, pending.bandHeight, pending.surfaceBand);
+                        component.SnapshotWind(ABMod.Settings);
+                        Stopwatch stopwatch = Stopwatch.StartNew();
+                        ABStructureFit.RescueStraddlingStructures(__result, component);
+                        RescueStrandedColonists(__result, component);
+                        Carve(__result, component);
+                        carveMs = stopwatch.Elapsed.TotalMilliseconds;
                     }
-                    var watch = System.Diagnostics.Stopwatch.StartNew();
-                    FixPlayerStartSpot(__result, bands);
-                    ABGenProfile.Report(__result, carveMs, watch.Elapsed.TotalMilliseconds);
-                    // Open the decoration window LAST, so it covers exactly the period after
-                    // generation is finished and before the map ticks - which is when every
-                    // LongEventHandler.ExecuteWhenFinished decorator (VEF's ObjectSpawnsDef
-                    // among them) drops its scenery onto a map it believes is one level.
+
+                    Stopwatch stopwatch2 = Stopwatch.StartNew();
+                    if (!ABOrbitRules.IsSpaceTile(__result.Tile))
+                        FixPlayerStartSpot(__result, component);
+                    ABGenProfile.Report(__result, carveMs, stopwatch2.Elapsed.TotalMilliseconds);
                     ABAirSpawnGuard.ArmDecorationWindow(__result);
                 }
-                catch (Exception e)
+                catch (Exception ex)
                 {
-                    Log.Error(ABLog.Tag + " V2: band carve failed: " + e);
+                    Log.Error("[As above, So below] V2: band carve failed: " + ex);
                 }
-                finally
-                {
-                    carved = false;
-                    carveMs = 0;
-                }
+            }
+
+            // The post-init fallback can still replay the steps after an in-window fault.
+            private static void Finalizer()
+            {
+                pending = null;
+                carved = false;
+                carveMs = 0.0;
+                ABBandDressing.ClearGeneration();
             }
         }
 
@@ -309,10 +317,12 @@ namespace AsAboveSoBelow
         /// deliberately placing content into non-surface bands. See the long note at the
         /// assignment site in Carve.
         ///
-        /// A plain static, matching <c>ABSkySync.Suspended</c>: the carve runs on whichever
-        /// single thread is inside the generation window, and both flags share one lifetime.
+        /// A map reference also identifies the colony to generation-time cell pickers.
+        /// The carve and its sky-sync suspension run on the generation thread.
         /// </summary>
-        internal static bool CarveInProgress;
+        internal static Map CarvingMap { get; private set; }
+
+        internal static bool CarveInProgress => CarvingMap != null;
 
         /// <summary>
         /// Carves INSIDE the generation window - the single biggest map-gen optimization
@@ -341,96 +351,75 @@ namespace AsAboveSoBelow
         ///     as it does on load - previously Setup ran after Map.FinalizeInit, so every
         ///     Banded-gated hook in it silently no-opped for a brand-new colony.
         /// </summary>
-        [HarmonyPatch(typeof(MapGenerator), nameof(MapGenerator.GenerateContentsIntoMap))]
+        [HarmonyPatch(typeof(MapGenerator), "GenerateContentsIntoMap")]
         public static class Patch_GenerateContents_ABCarveInWindow
         {
-            /// <summary>
-            /// §99: capture EXACTLY the gensteps that ran, from the engine's own argument.
-            ///
-            /// The band dressing pass needs to re-run a subset of them per band, and the
-            /// obvious source - <c>MapGeneratorDef.genSteps</c> - is the wrong one: it misses
-            /// everything tile mutators, DLCs and mods inject at runtime, which on a modded
-            /// profile is most of the interesting content. The argument is the ground truth
-            /// and it is a public signature, so it cannot rot the way a private static field
-            /// name can (rule 62: finished-answer tables rot, and so do foreign field names).
-            /// </summary>
-            private static void Prefix(IEnumerable<GenStepWithParams> genStepDefs)
+            private static void Prefix(IEnumerable<GenStepWithParams> genStepDefs, Map map)
             {
-                ABBandDressing.CaptureSteps(genStepDefs);
+                if (pending == null)
+                    return;
+
+                if (!ABOrbitRules.IsSpaceTile(map.Tile))
+                {
+                    ABBandDressing.CaptureSteps(genStepDefs);
+                    return;
+                }
+
+                // Odyssey checks these rectangles for both the initial reservation
+                // and manual marker placement. Orbit ignores the normal edge strip.
+                if (map == MapGenerator.mapBeingGenerated && TryPendingSurfaceRect(map, out var surface, out _))
+                {
+                    if (surface.minZ > 0)
+                        map.landingBlockers.Add(new CellRect(0, 0, map.Size.x, surface.minZ));
+                    int north = surface.maxZ + 1;
+                    if (north < map.Size.z)
+                        map.landingBlockers.Add(new CellRect(0, north, map.Size.x, map.Size.z - north));
+                }
             }
 
             private static void Postfix(Map map)
             {
-                PendingLayout p = pending;
-                if (p == null || map == null || carved)
+                PendingLayout pending = ABBandedGeneration.pending;
+                if (pending == null || map == null || carved)
                 {
                     return;
                 }
+
                 try
                 {
-                    ABBandMap bands = map.GetComponent<ABBandMap>();
-                    if (bands == null)
+                    ABBandMap component = map.GetComponent<ABBandMap>();
+                    if (component != null)
                     {
-                        return; // GenerateMap postfix will complain and slow-path it
+                        ABGenProfile.Disarm();
+                        component.Setup(pending.bandCount, pending.bandHeight, pending.surfaceBand);
+                        component.SnapshotWind(ABMod.Settings);
+                        Stopwatch stopwatch = Stopwatch.StartNew();
+                        Stopwatch stopwatch2 = Stopwatch.StartNew();
+                        ABStructureFit.RescueStraddlingStructures(map, component);
+                        ABGenProfile.Phase("StructureFit", stopwatch2.Elapsed.TotalMilliseconds);
+                        RescueStrandedColonists(map, component);
+                        CellRect cellRect = component.RectOfBand(component.surfaceBand);
+                        if (GeologicalLandformsCompat.DiagEnabled)
+                        {
+                            GeologicalLandformsCompat.Diag("V2: surface band BEFORE carve [" + GeologicalLandformsCompat.CensusOf(map, cellRect.minZ, cellRect.Height) + "]\n    edifices: " + GeologicalLandformsCompat.TopEdificesIn(map, cellRect.minZ, cellRect.Height));
+                        }
+
+                        Carve(map, component);
+                        ABGravshipReservation.ClearAfterCarve(map, component);
+                        ABGLBiomeGridSync.Sync(map, component, "carve");
+                        ABLog.Dev("V2: §100 field centring this session: " + Patch_Translate_ABSurfaceCentre.redirected + " half-stack translate(s) moved to the surface centre, " + Patch_TileMutatorWorker_River_ABBandEdgeNodes.rebased + " river edge-node pair(s) rebased onto the band.");
+                        if (GeologicalLandformsCompat.DiagEnabled)
+                        {
+                            GeologicalLandformsCompat.Diag("V2: surface band AFTER  carve [" + GeologicalLandformsCompat.CensusOf(map, cellRect.minZ, cellRect.Height) + "] (bandCount=" + component.bandCount + " surfaceBand=" + component.surfaceBand + " mapSize=" + map.Size.ToString() + ")");
+                        }
+
+                        carveMs = stopwatch.Elapsed.TotalMilliseconds;
+                        carved = true;
                     }
-                    // Stop the genstep profiler first so the carve's own DeepProfiler
-                    // traffic (from GenSpawn internals) cannot pollute the genstep table.
-                    ABGenProfile.Disarm();
-                    bands.Setup(p.bandCount, p.bandHeight, p.surfaceBand);
-                    // Freeze the climate onto the colony at the same moment as its shape:
-                    // read live from settings instead and moving a slider would re-climate
-                    // every existing save.
-                    bands.SnapshotClimate(ABMod.Settings);
-                    // The map just became banded with a freshly frozen climate - ask the
-                    // patch lifecycle to converge (defers itself off the loader thread).
-                    ABPatchLifecycle.Recheck("in-window-carve");
-                    var watch = System.Diagnostics.Stopwatch.StartNew();
-                    // Structures BEFORE pawns: a scenario that starts the colony sealed
-                    // inside a vault places its pawns within the rect, so moving the
-                    // structure first carries them along and leaves the pawn rescue with
-                    // nothing to do. See ABStructureFit.RescueStraddlingStructures.
-                    var fit = System.Diagnostics.Stopwatch.StartNew();
-                    ABStructureFit.RescueStraddlingStructures(map, bands);
-                    ABGenProfile.Phase("StructureFit", fit.Elapsed.TotalMilliseconds);
-                    RescueStrandedColonists(map, bands);
-                    // §56.9 PROBE: brackets the carve so "a genstep did it" and "we did it"
-                    // can never again be confused. Costs one surface-band walk under DevMode.
-                    // ⚠ Gated on DiagEnabled, not just wrapped in Diag: CensusOf and
-                    // TopEdificesIn each walk the entire surface band and the latter
-                    // allocates a dictionary. C# evaluates arguments first, so an ungated
-                    // call would pay all of that on every colony generation for every
-                    // player. The band-level ASSERTIONS inside CarveInner stay unconditional.
-                    CellRect probe = bands.RectOfBand(bands.surfaceBand);
-                    if (GeologicalLandformsCompat.DiagEnabled)
-                    {
-                        GeologicalLandformsCompat.Diag("V2: surface band BEFORE carve ["
-                            + GeologicalLandformsCompat.CensusOf(map, probe.minZ, probe.Height) + "]"
-                            + "\n    edifices: "
-                            + GeologicalLandformsCompat.TopEdificesIn(map, probe.minZ, probe.Height));
-                    }
-                    Carve(map, bands);
-                    // The bands exist now, so GL's biome grid can be told what each level
-                    // is (§56s). After the carve, not before: the basement biome is chosen
-                    // by the cavern carve.
-                    ABGLBiomeGridSync.Sync(map, bands, "carve");
-                    ABLog.Dev("V2: §100 field centring this session: "
-                        + Patch_Translate_ABSurfaceCentre.redirected + " half-stack translate(s)"
-                        + " moved to the surface centre, "
-                        + Patch_TileMutatorWorker_River_ABBandEdgeNodes.rebased + " river edge-node"
-                        + " pair(s) rebased onto the band.");
-                    if (GeologicalLandformsCompat.DiagEnabled)
-                    {
-                        GeologicalLandformsCompat.Diag("V2: surface band AFTER  carve ["
-                            + GeologicalLandformsCompat.CensusOf(map, probe.minZ, probe.Height)
-                            + "] (bandCount=" + bands.bandCount + " surfaceBand=" + bands.surfaceBand
-                            + " mapSize=" + map.Size + ")");
-                    }
-                    carveMs = watch.Elapsed.TotalMilliseconds;
-                    carved = true;
                 }
-                catch (Exception e)
+                catch (Exception ex)
                 {
-                    Log.Error(ABLog.Tag + " V2: in-window band carve failed: " + e);
+                    Log.Error("[As above, So below] V2: in-window band carve failed: " + ex);
                 }
             }
         }
@@ -661,11 +650,42 @@ namespace AsAboveSoBelow
 
         private static void Carve(Map map, ABBandMap bands)
         {
+            // The spawn guards and sky projection must stand down while we
+            // deliberately place rock outside the surface band.
+            bool wasSuspended = ABSkySync.Suspended;
+            Map previousMap = CarvingMap;
+            ABSkySync.Suspended = true;
+            CarvingMap = map;
+            try
+            {
+                if (ABOrbitRules.IsSpaceTile(map.Tile))
+                {
+                    CarveGutters(map, bands);
+                    ABAsteroidLayers.Generate(map, bands);
+                    return;
+                }
+
+                CarveGround(map, bands, syncDressing: !wasSuspended);
+            }
+            finally
+            {
+                ABBandDressing.ClearFloraFallbacks();
+                CarvingMap = previousMap;
+                ABSkySync.Suspended = wasSuspended;
+            }
+        }
+
+        private static void CarveGround(Map map, ABBandMap bands, bool syncDressing)
+        {
             // §99.A: the palette is now resolved PER BAND, from the band's own biome, so a
             // basement running a cavern biome is built from that biome's stone rather than
             // the surface tile's. Reset here rather than lazily - the cache is keyed on
             // BiomeDef, which is a global def, and carrying it between colonies would hand
             // this map the noise fields generated for the last one (rule 21).
+            string caveChoice = ABMod.Settings?.basementBiomeChoice ?? ABBasementBiomes.RandomChoice;
+            bool carveBasements = bands.surfaceBand > 0 && caveChoice != ABBasementBiomes.NoneChoice;
+            bands.basementBiome = carveBasements ? ABBasementBiomes.Resolve(map, caveChoice) : null;
+
             ABBandRocks.Reset();
             ABBandBiomeTerrain.Reset();
             List<ThingDef> rocks = Find.World.NaturalRockTypesIn(map.Tile).ToList();
@@ -675,35 +695,11 @@ namespace AsAboveSoBelow
             }
             List<Perlin> noises = ABRockGen.MakeNoises(rocks.Count);
 
-            // Per-op sky sync is pure waste during a bulk carve - ABSkyBandGen derives the
-            // sky terrain from final state right after. See ABSkySync.Suspended.
-            ABSkySync.Suspended = true;
-            // ⚠⚠ §57: AND THE SPAWN GUARDS MUST STAND DOWN TOO.
-            //
-            // When the carve moved inside the generation window it gained a side effect
-            // nobody costed: `bands.Setup` now runs BEFORE it, so `bands.Banded` is true
-            // while the carve runs and every Banded-gated hook is live - including the
-            // GenSpawn interceptors whose entire job is to move things OUT of non-surface
-            // bands. The carve spawns basement rock into exactly those bands on purpose, so
-            // an armed guard relocates the basement onto the surface, block by block.
-            // Measured at run #46 before this flag existed: +18,075 edifices in the surface
-            // band, 512 open cells left of 36,100.
-            //
-            // The carve is the authority on where band content goes. Nothing may second-
-            // guess it while it runs.
-            CarveInProgress = true;
-            try
-            {
-                CarveInner(map, bands, rocks, noises);
-            }
-            finally
-            {
-                CarveInProgress = false;
-                ABSkySync.Suspended = false;
-            }
+            CarveInner(map, bands, rocks, noises, carveBasements, syncDressing);
         }
 
-        private static void CarveInner(Map map, ABBandMap bands, List<ThingDef> rocks, List<Perlin> noises)
+        private static void CarveInner(Map map, ABBandMap bands, List<ThingDef> rocks,
+            List<Perlin> noises, bool carveBasements, bool syncDressing)
         {
             // §56.11 PROBE: the surface band must be untouched by every phase below. Sampled
             // after each one so a violation names its own culprit instead of being inferred
@@ -747,12 +743,12 @@ namespace AsAboveSoBelow
                 // ABRockGen.PickIndex indexes the noise list by rock index, so they can
                 // never be sourced separately (rule 16).
                 ABBandRocks.ForBand(map, bands, band, out List<ThingDef> bandRocks,
-                    out List<Perlin> bandNoises);
+                    out List<Perlin> bandNoises, out TerrainDef bandGravel);
                 if (band < bands.surfaceBand)
                 {
                     // depth 1 = the level immediately below the surface. Ore richness and
                     // cave openness both scale with it.
-                    FillRock(map, rect, bandRocks, bandNoises, bands.surfaceBand - band);
+                    FillRock(map, rect, bandRocks, bandNoises, bandGravel, bands.surfaceBand - band);
                     ABGenProfile.Phase("FillRock band " + band, phase.Elapsed.TotalMilliseconds);
                     GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch,
                         "FillRock+ScatterOres band " + band);
@@ -760,7 +756,10 @@ namespace AsAboveSoBelow
                     // Then optionally hollow it back out into a living cave system.
                     // Runs on the filled rock deliberately: the carve reads and destroys
                     // the rock it opens, and the untouched remainder becomes the walls.
-                    ABCavernGen.Generate(map, bands, band);
+                    if (carveBasements)
+                    {
+                        ABCavernGen.Generate(map, bands, band, bands.basementBiome, bandRocks, bandNoises, bandGravel);
+                    }
                     ABGenProfile.Phase("CavernGen band " + band, phase.Elapsed.TotalMilliseconds);
                     GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch,
                         "ABCavernGen band " + band);
@@ -805,13 +804,6 @@ namespace AsAboveSoBelow
             GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch, "CarveGutters");
             tail.Restart();
 
-            // AFTER the gutters are carved, deliberately: seeding walks the band rects and
-            // the gutter rows are only turned into (non-snow-holding) open air above.
-            ABBandWeather.SeedAltitudeSnow(map, bands);
-            ABGenProfile.Phase("SeedAltitudeSnow", tail.Elapsed.TotalMilliseconds);
-            GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch, "SeedAltitudeSnow");
-            tail.Restart();
-
             // §99 BAND DRESSING. Placed here for two reasons that are both about what has
             // ALREADY happened rather than about convenience:
             //   - the gutters exist, so no scatterer can straddle a seam;
@@ -821,7 +813,16 @@ namespace AsAboveSoBelow
             //     exactly as it walked 18,075 basement rocks upstairs at run #46 (§57).
             // And still AHEAD of the basement refog below, so cave dressing is hidden until
             // it is mined out, like any vanilla mountain content.
-            ABBandDressing.Dress(map, bands);
+            // Dressing skips the surface. Only an intermediate sky band can change
+            // support for another sky band, so the usual one-up map needs no queue.
+            if (syncDressing && bands.BandExists(bands.surfaceBand + 2) && ABGuard.On(ABGuard.RoofSync))
+            {
+                ABSkySync.DressWithDeferredSync(map, bands);
+            }
+            else
+            {
+                ABBandDressing.Dress(map, bands);
+            }
             ABGenProfile.Phase("BandDressing", tail.Elapsed.TotalMilliseconds);
             GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch, "BandDressing");
             tail.Restart();
@@ -840,23 +841,8 @@ namespace AsAboveSoBelow
             ABGenProfile.Phase("Refog", tail.Elapsed.TotalMilliseconds);
         }
 
-        // The generation-time SNOW SEEDING that used to live here is deliberately gone.
-        //
-        // It blanketed level +2 and above in snow the moment the map was made, whenever the
-        // level's effective temperature was below -2 C. As a design that reads badly: the
-        // player buys three upper levels and the top one arrives pre-frozen, which makes the
-        // highest and most expensive level look like a different biome rather than a higher
-        // part of the same mountain.
-        //
-        // The real snow line is NOT lost with it, and that is why removing this is safe:
-        // vanilla melts and accumulates snow using each CELL's own temperature, and
-        // ABBandEnv's per-level temperature offset already makes high levels cold. So high
-        // ground still collects snow from actual snowfall and holds it after the surface has
-        // thawed, and the line still moves with the seasons - it is just earned rather than
-        // painted on at t=0.
-
         private static void FillRock(Map map, CellRect rect, List<ThingDef> rocks,
-            List<Perlin> noises, int depth)
+            List<Perlin> noises, TerrainDef fallbackGravel, int depth)
         {
             TerrainGrid terrain = map.terrainGrid;
             foreach (IntVec3 c in rect)
@@ -866,11 +852,6 @@ namespace AsAboveSoBelow
                     continue;
                 }
                 ThingDef rock = rocks[ABRockGen.PickIndex(noises, c)];
-                // §99.A2: the biome's own gravel, not a hardcoded Gravel. Vanilla writes
-                // `biomeDef.gravelTerrain ?? TerrainDefOf.Gravel` (MapGenUtility:651);
-                // Pyroclastic Conflagration wants AB_VolcanicGravel and would otherwise
-                // have had correct obsidian stone standing on wrong ground.
-                TerrainDef fallbackGravel = ABBandRocks.GravelAt(map, c);
                 // KEEP vanilla's rock when it is exactly the rock we would spawn.
                 // RocksFromGrid has already filled the mountainous share of this band, so a
                 // destroy+respawn pair here is pure waste whenever the def matches - and the
@@ -908,8 +889,8 @@ namespace AsAboveSoBelow
             ABOreGen.ScatterOres(map, rect, Mathf.Min(density, 30f));
         }
 
-        /// <summary>The seam rows. Impassable open air, permanently fogged, no roof - so
-        /// no region, room or temperature zone can ever span two bands implicitly.</summary>
+        /// <summary>Fill the seam rows with impassable, unroofed open air. The gutter region
+        /// filter keeps these cells out of rooms and prevents links through the seam.</summary>
         private static void CarveGutters(Map map, ABBandMap bands)
         {
             TerrainDef air = ABDefOf.AB_OpenAir;

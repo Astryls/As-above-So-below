@@ -1,4 +1,5 @@
 using System;
+using RimWorld.Planet;
 using UnityEngine;
 using Verse;
 
@@ -45,6 +46,13 @@ namespace AsAboveSoBelow
                 Map map = Find.CurrentMap;
                 if (map == null || !ABGuard.On(ABGuard.Camera)
                     || !ABBands.Banded(map) || Find.CurrentMap.Disposed)
+                {
+                    return;
+                }
+                // Floor keys and Ctrl+wheel move the map camera. Honor the same
+                // locks as CameraDriver.AnythingPreventsCameraMotion.
+                if (Find.WindowStack.WindowsPreventCameraMotion || WorldRendererUtility.WorldSelected
+                    || !Current.Game.PlayerHasControl)
                 {
                     return;
                 }

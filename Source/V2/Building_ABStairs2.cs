@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using RimWorld;
 using Verse;
 
@@ -16,6 +18,10 @@ namespace AsAboveSoBelow
         /// <summary>The elevator: one shaft member on EVERY level of the column, all
         /// pairwise linked, instead of a single far end. levelDelta is ignored when set.</summary>
         public bool linksAllLevels;
+
+        /// <summary>Ticks a pawn is held at the mouth before crossing (native routing's portal delay). 0 uses this
+        /// mod's value for its own links, and the stairs value for another mod's directional link.</summary>
+        public int portalDelayTicks;
 
         /// <summary>
         /// WHERE THE ART'S OPENING IS, one entry per rotation in Rot4 order (north, east,
@@ -42,10 +48,8 @@ namespace AsAboveSoBelow
     ///
     /// Subclasses Building_Door because a door cell is the only thing that becomes a
     /// RegionType.Portal region, and Portal is what lets ABWormhole join two bands
-    /// WITHOUT merging their rooms, temperatures or vacuum. Door behaviour proper is
-    /// suppressed (AlwaysOpen / FreePassage) - a stairwell is a hole, not a door - while
-    /// the inherited forbidden-passage and pawn-permission semantics are kept, because
-    /// those are exactly right for a shaft.
+    /// without merging their rooms, temperatures or vacuum. The connector stays open,
+    /// and native routing still checks whether either end is forbidden to the pawn.
     ///
     /// Spawning one does four things: carve a landing on the far side, spawn the
     /// counterpart directly above/below (bands are aligned 1:1, so the far cell is the
@@ -56,17 +60,12 @@ namespace AsAboveSoBelow
     public class Building_ABStairs2 : Building_Door
     {
         /// <summary>Every far end this link connects to. Stairs and ladders have exactly
-        /// one; the elevator has one per other level of the column.
-        ///
-        /// This replaced a single scribed `counterpart` reference - the rework the elevator
-        /// was deferred for. Old saves are migrated in ExposeData: the legacy
-        /// "AB2_counterpart" key is still read and merged into the list at PostLoadInit, so
-        /// pre-elevator stairs keep their pairing across the upgrade.</summary>
+        /// one; the elevator has one per other level of the column.</summary>
         private List<Building_ABStairs2> counterparts = new List<Building_ABStairs2>();
 
-        private Building_ABStairs2 legacyCounterpart;
-
         public IReadOnlyList<Building_ABStairs2> Counterparts => counterparts;
+
+        public bool AnyLiveCounterpart => ABLinkLanding.HasLiveCounterpart(this, null);
 
         /// <summary>The end a camera-jump or go-order should prefer: the one on the band the
         /// player is looking at (they are looking at where they want to go), else the first
@@ -104,7 +103,12 @@ namespace AsAboveSoBelow
 
         /// <summary>Guards the recursive spawn: the counterpart must not try to build its
         /// own counterpart back again.</summary>
-        private static bool spawningCounterpart;
+        /// <summary>The far end this mod is spawning right now (after its landing preflight passed), or null. Scoped
+        /// to that one instance: a link spawned re-entrantly from a callback during it is treated normally.</summary>
+        private static Thing counterpartInSpawn;
+
+        /// <summary>Whether <paramref name="t"/> is the far end this mod is spawning right now.</summary>
+        internal static bool IsCounterpartInSpawn(Thing t) => t != null && t == counterpartInSpawn;
 
         /// <summary>Guards shaft collapse: destroying one member destroys them all, and
         /// each of those DeSpawns must not re-enter the collapse.</summary>
@@ -120,58 +124,17 @@ namespace AsAboveSoBelow
 
         protected override bool AlwaysOpen => true;
 
-        /// <summary>
-        /// ⚠ FALSE, AND THAT IS THE FIX FOR "MANHUNTER PACKS CLIMB THE STAIRS".
-        ///
-        /// FreePassage true means vanilla NEVER CONSULTS PERMISSION AT ALL:
-        /// `CanPhysicallyPass` short-circuits on it, so a factionless manhunter used the
-        /// stairwell exactly like a colonist and any colony with an unwalled stairwell had a
-        /// free route to every level. Returning false lets the permission check below run.
-        ///
-        /// ⚠ THIS DOES NOT RE-OPEN THE PATHING STALL DOCUMENTED IN SpawnSetup. That stall
-        /// needed `(!door.Open || door.TicksTillFullyOpened > 0)`, and the openInt latch set
-        /// there keeps Open true and TicksTillFullyOpened at 0 forever. FreePassage is not
-        /// part of that condition.
-        ///
-        /// ⚠ AND IT CHANGES ONLY THE PERMISSION SURFACE. Temperature equalization, region
-        /// type and the room graph all key off `openInt`, which is untouched - so the
-        /// stairwell remains physically and thermally the hole it always was.
-        /// </summary>
-        public override bool FreePassage => false;
+        // Directional connectors stay open. Skip vanilla's nearby-pawn scan in WillCloseSoon.
+        public override bool FreePassage => Open && ABLinkApproach.Directional(this);
 
-        /// <summary>
-        /// Vanilla's own door permission, restored. It already encodes exactly the wanted
-        /// behaviour and we do not need to invent any of it:
-        ///   colonists      - CanOpenAnyDoor, pass.
-        ///   colony animals - GenAI.MachinesLike(player, animal), pass.
-        ///   raiders        - humanlike, CanOpenAnyDoor, pass. Stairs are not a wall.
-        ///   manhunters and
-        ///   wild animals   - hostile to a player-factioned door, REFUSED.
-        ///
-        /// ⚠ THE EXPLICIT OVERRIDE STAYS RATHER THAN BEING DELETED so nobody restores
-        /// `=> true` to "fix pathing". Returning false here CANNOT cause the SpawnSetup
-        /// stall: that path is gated on `door.PawnCanOpen(pawn)` being TRUE, so a pawn we
-        /// refuse is excluded from the region and never approaches at all.
-        ///
-        /// ONE ADDITION TO VANILLA'S LIST: a NEUTRAL, NON-PREDATOR wild animal may use a
-        /// stairwell. A stairwell is a hole in the floor, not a door, and a grazing herd
-        /// wandering up to a summit is the same picture as one wandering across a valley.
-        /// Vanilla refuses it only because the animal cannot "open" a player-faction door -
-        /// the door metaphor, not a design. Predators are still refused (a wolf must not
-        /// hunt through the base), and so is anything hostile - manhunters, aggro mental
-        /// states, insects - which keeps the hostile-through-open clause in
-        /// ABStairsPermission the only path a hostile animal has, and that clause is
-        /// stripped there. Colony animals were always allowed (MachinesLike).
-        /// </summary>
         public override bool PawnCanOpen(Pawn p)
         {
             if (base.PawnCanOpen(p))
             {
                 return true;
             }
-            return p != null && p.RaceProps != null && p.RaceProps.Animal
-                   && !p.RaceProps.predator && p.Faction == null
-                   && !p.InAggroMentalState && !p.HostileTo(this);
+
+            return p != null && p.RaceProps != null && p.RaceProps.Animal && !p.RaceProps.predator && p.Faction == null && !p.InAggroMentalState && !p.HostileTo(this);
         }
 
         /// <summary>No sliding door halves. The def uses MapMeshOnly so the graphic is
@@ -191,54 +154,14 @@ namespace AsAboveSoBelow
         {
             base.SpawnSetup(map, respawningAfterLoad);
 
-            // FORCE THE DOOR PERMANENTLY OPEN. This is the fix for pawns freezing beside a
-            // stairwell, and it is subtle enough to be worth spelling out.
-            //
-            // Pawn_PathFollower.NextCellDoorToWaitForOrManuallyOpen returns a door - making
-            // the pawn stand still in a Stance_Cooldown instead of stepping - when ALL of:
-            //     door.SlowsPawns && (!door.Open || door.TicksTillFullyOpened > 0)
-            //         && door.PawnCanOpen(pawn)
-            //
-            // Every one of those was true for a stairwell:
-            //   * SlowsPawns is `DoorPowerOn ? TicksToOpenNow > 20 : true` - a link has no
-            //     power comp, so it takes the unpowered branch and is ALWAYS true.
-            //   * PawnCanOpen is overridden to true here.
-            //   * Open is `openInt`, and openInt only ever flips inside Building_Door.Tick.
-            //     In the tickerType Never era (see history below) Tick NEVER RAN, so
-            //     openInt stayed false for the life of the building.
-            //
-            // So the pawn asked the door to open, waited TicksTillFullyOpened, the door
-            // could not possibly open, and it retried forever. Overriding AlwaysOpen did not
-            // help because AlwaysOpen only feeds StuckOpen and the auto-close logic - it
-            // never assigns openInt.
-            //
-            // Setting both fields directly is what a ticking door would have reached on its
-            // own. FreePassage/BlocksPawn were already correct, which is exactly why the
-            // diagnostics looked clean: links armed 9/9, CanReach true, a 15-node path
-            // found, every neighbour walkable - and a pawn that would not move.
-            //
-            // ⚠ HISTORY - THE TICKER IS NOW NORMAL, AND THE LATCH IS STILL REQUIRED.
-            // The def shipped <tickerType>Never</tickerType> for six windows, which made
-            // this latch the only thing keeping links open. But Building_Door.Tick is
-            // also where vanilla runs GenTemperature.EqualizeTemperaturesThroughBuilding,
-            // so a never-ticking link's portal room kept whatever temperature heat pushed
-            // into it FOREVER (field report: a stair end pinned at 716 C after a fire,
-            // burning every pawn that crossed; independently diagnosed by Workshop mod
-            // 3788710126). The ticker is Normal now and the latch's job shifted rather
-            // than vanished: it makes Open true from the FIRST tick (no 45-tick opening
-            // stall, and ABStairsPermission's "permanently Open by our own hand" premise
-            // holds from spawn), and the pin is one-way because AlwaysOpen=true keeps
-            // both close paths - the ticksUntilClose countdown and
-            // CanTryCloseAutomatically - unreachable. Nothing a tick does can un-open a
-            // link.
+            // AlwaysOpen prevents closing. Initialize the door fully open so the
+            // path follower never waits for an opening animation on approach.
             openInt = true;
             ticksSinceOpen = AlreadyFullyOpen;
 
-            if (respawningAfterLoad)
+            if (respawningAfterLoad || (GravshipPlacementUtility.placingGravship && counterparts.Count > 0))
             {
-                // Links are runtime state; rebuild them from the saved counterpart refs.
-                // Each pair links when its SECOND end spawns (the first end sees the other
-                // still unspawned and skips); ABWormhole.Link dedupes, so both trying is fine.
+                // The second end to spawn restores the runtime link for a saved or packed pair.
                 for (int i = 0; i < counterparts.Count; i++)
                 {
                     if (counterparts[i] != null && counterparts[i].Spawned)
@@ -248,198 +171,197 @@ namespace AsAboveSoBelow
                 }
                 return;
             }
-            if (spawningCounterpart)
+            if (counterpartInSpawn == this)
             {
                 return;
             }
             TryEstablish(map);
         }
 
-        private void TryEstablish(Map map)
+        /// <summary>
+        /// Connects this link. Issue #28: every landing is validated (fog included) BEFORE
+        /// anything is carved or spawned. If any landing is blocked - only reachable through dev
+        /// spawns, map generation, tests or other mods, because placement, the construction gate
+        /// and frame completion all refuse it first - nothing is connected and nothing is carved:
+        /// the link stands "Not connected" with a message and a Retry connection button. For the
+        /// elevator this is all or nothing, never a partial shaft.
+        /// </summary>
+        internal bool TryEstablish(Map map)
         {
-            ABBandMap bands = ABBands.CompOf(map);
-            if (bands == null || !bands.Banded)
+            ABBandMap aBBandMap = ABBands.CompOf(map);
+            if (aBBandMap == null || !aBBandMap.Banded)
             {
-                // Backstop only: PlaceWorker_ABLinkApproach refuses this at placement.
-                // Reachable via paths that bypass PlaceWorkers (dev spawn, quest spawn).
-                Messages.Message("AB_StairsNoBands".Translate(),
-                    MessageTypeDefOf.RejectInput, false);
-                return;
+                Messages.Message("AB_StairsNoBands".Translate(), MessageTypeDefOf.RejectInput, historical: false);
+                return false;
             }
-            int myBand = bands.BandOf(Position);
 
-            // The elevator serves the whole column; stairs and ladders serve one direction.
-            List<int> targets = new List<int>();
-            if (LinksAllLevels)
+            // The shared preflight, through fog (ABLinkLanding.Check): the same rules placement, the
+            // construction gate and frame completion enforce, for every destination, before any endpoint
+            // is created. A refusal connects nothing - never part of a shaft.
+            LandingReport report = ABLinkLanding.Check(map, def, Position, Rotation, seeThroughFog: true, this, Faction);
+            if (!report.Ok)
             {
-                for (int b = 0; b < bands.bandCount; b++)
+                lastBlock = report.Message(map);
+                ABLog.Dev("V2: " + def.defName + " at " + Position + " not connected: " + lastBlock);
+                Messages.Message("AB_LinkNotConnected".Translate(LabelCap, lastBlock),
+                    new LookTargets(new TargetInfo[] { this, report.Blocker ?? (Thing)this }),
+                    MessageTypeDefOf.RejectInput, historical: false);
+                return false;
+            }
+            List<int> targets = report.Bands;
+
+            // The far end must land in the rotation its landing was validated for. That is pinned inside
+            // GenSpawn.Spawn (Patch_GenSpawn_ABLinkCancelsPlans); if another mod's patch kept the pin from
+            // applying, a far-end def that rolls its rotation on spawn could land on a footprint nobody checked
+            // and wipe what is there. Only a new end is spawned (an adopted one is not), so this applies only if
+            // some band needs one, and refuses the whole connection - every elevator stop - before anything is
+            // cleared, carved or spawned.
+            if (!Patch_GenSpawn_ABLinkCancelsPlans.RotationPinned && FarEndMayRollOffFootprint()
+                && targets.Any(band => !report.Adopt.TryGetValue(band, out Building_ABStairs2 a) || a == null))
+            {
+                lastBlock = "AB_LinkRotationUnpinned".Translate();
+                ABLog.Dev("V2: " + def.defName + " at " + Position + " not connected: " + lastBlock);
+                Messages.Message("AB_LinkNotConnectedPatch".Translate(LabelCap, lastBlock), this,
+                    MessageTypeDefOf.RejectInput, historical: false);
+                return false;
+            }
+            lastBlock = null;
+
+            List<Building_ABStairs2> list2 = new List<Building_ABStairs2>();
+            for (int j = 0; j < targets.Count; j++)
+            {
+                int num2 = targets[j];
+                report.Adopt.TryGetValue(num2, out Building_ABStairs2 adopt);
+                Building_ABStairs2 building_ABStairs = EstablishEnd(map, aBBandMap, num2, adopt);
+                if (building_ABStairs != null)
                 {
-                    if (b != myBand)
-                    {
-                        targets.Add(b);
-                    }
+                    AddCounterpart(building_ABStairs);
+                    building_ABStairs.AddCounterpart(this);
+                    ABWormhole.Link(this, building_ABStairs);
+                    aBBandMap.Open(num2);
+                    list2.Add(building_ABStairs);
+                }
+            }
+
+            for (int k = 0; k < list2.Count; k++)
+            {
+                for (int l = k + 1; l < list2.Count; l++)
+                {
+                    list2[k].AddCounterpart(list2[l]);
+                    list2[l].AddCounterpart(list2[k]);
+                    ABWormhole.Link(list2[k], list2[l]);
+                }
+            }
+            return list2.Count > 0;
+        }
+
+        /// <summary>Whether the far end's def rolls a random rotation on spawn and some rotation would give it a
+        /// different footprint from the validated one. A 1x1 or odd square end covers the same cells in every
+        /// rotation; an even square (GenAdj shifts it by rotation) or a rectangle does not.</summary>
+        private bool FarEndMayRollOffFootprint()
+        {
+            ThingDef cp = CounterpartDef();
+            if (cp == null || !cp.randomizeRotationOnSpawn)
+            {
+                return false;
+            }
+            CellRect validated = GenAdj.OccupiedRect(Position, Rotation, cp.Size);
+            for (int r = 0; r < 4; r++)
+            {
+                if (GenAdj.OccupiedRect(Position, new Rot4(r), cp.Size) != validated)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Why the last connection attempt was refused (runtime only, not saved).</summary>
+        private string lastBlock;
+
+        /// <summary>Spawn or adopt the far end on a validated footprint. Only terrestrial
+        /// landings clear ruins and excavate rock.</summary>
+        private Building_ABStairs2 EstablishEnd(Map map, ABBandMap bands, int targetBand, Building_ABStairs2 adopt)
+        {
+            IntVec3 intVec = bands.Translate(Position, targetBand);
+            if (!intVec.InBounds(map))
+            {
+                return null;
+            }
+
+            ThingDef thingDef = CounterpartDef();
+            if (thingDef == null)
+            {
+                Log.Error("[As above, So below] V2: no counterpart stairs def for " + def.defName + ".");
+                return null;
+            }
+
+            Building_ABStairs2 building_ABStairs = adopt;
+            CellRect footprint = building_ABStairs?.OccupiedRect() ?? GenAdj.OccupiedRect(intVec, Rotation, thingDef.Size);
+            bool orbital = ABOrbitRules.OrbitalLanding(map);
+            if (orbital)
+            {
+                // Only the endpoint itself spans space. Leave existing ground and roofs alone.
+                foreach (IntVec3 c in footprint)
+                {
+                    if (c.GetTerrain(map) == TerrainDefOf.Space)
+                        map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
+                    map.fogGrid.Unfog(c);
                 }
             }
             else
             {
-                targets.Add(myBand + LevelDelta);
+                if (building_ABStairs == null)
+                    ABLinkLanding.ClearFootprint(map, bands, footprint, targetBand, thingDef, Faction);
+                CarveLanding(map, bands, footprint, targetBand, building_ABStairs?.def ?? thingDef, this.OccupiedRect());
             }
-
-            List<Building_ABStairs2> established = new List<Building_ABStairs2>();
-            for (int i = 0; i < targets.Count; i++)
+            if (building_ABStairs == null)
             {
-                int targetBand = targets[i];
-                if (!bands.BandExists(targetBand))
-                {
-                    if (!LinksAllLevels)
-                    {
-                        // Backstop only: PlaceWorker_ABLinkApproach refuses this at
-                        // placement (§29e). Reachable via dev/quest spawns.
-                        Messages.Message("AB_StairsNoLevel".Translate(),
-                            MessageTypeDefOf.RejectInput, false);
-                    }
-                    continue;
-                }
-                if (targetBand > myBand && !ABOrbitRules.LinkMayRise(map, this.OccupiedRect()))
-                {
-                    // Backstop for the orbit rule (ABOrbitRules rule 2): the PlaceWorker
-                    // refuses this at placement; dev and quest spawns bypass it.
-                    Messages.Message("AB_OrbitLinkNeedsPlatform".Translate(),
-                        MessageTypeDefOf.RejectInput, false);
-                    continue;
-                }
-                Building_ABStairs2 cp = EstablishEnd(map, bands, targetBand);
-                if (cp == null)
-                {
-                    continue;
-                }
-                AddCounterpart(cp);
-                cp.AddCounterpart(this);
-                ABWormhole.Link(this, cp);
-                bands.Open(targetBand);
-                established.Add(cp);
-            }
-
-            // Full mesh for the elevator: the sky and basement cars link DIRECTLY too, so a
-            // sky-to-basement trip is one transit instead of a hop through the surface.
-            for (int i = 0; i < established.Count; i++)
-            {
-                for (int j = i + 1; j < established.Count; j++)
-                {
-                    established[i].AddCounterpart(established[j]);
-                    established[j].AddCounterpart(established[i]);
-                    ABWormhole.Link(established[i], established[j]);
-                }
-            }
-        }
-
-        /// <summary>Find-or-spawn the far end on one band: carve the landing (sized from the
-        /// real footprint), spawn with matching rotation, unfog. Returns null on failure.</summary>
-        private Building_ABStairs2 EstablishEnd(Map map, ABBandMap bands, int targetBand)
-        {
-            IntVec3 farCell = bands.Translate(Position, targetBand);
-            if (!farCell.InBounds(map))
-            {
-                return null;
-            }
-
-            // Resolve the counterpart BEFORE carving: the pocket has to be sized from the
-            // far building's actual FOOTPRINT, and until we know its def we do not know how
-            // big that is. (Carving first, with a fixed rect around the centre cell, is what
-            // walled pawns in - see CarveLanding.)
-            ThingDef cpDef = CounterpartDef();
-            if (cpDef == null)
-            {
-                Log.Error(ABLog.Tag + " V2: no counterpart stairs def for " + def.defName + ".");
-                return null;
-            }
-            Building_ABStairs2 cp = farCell.GetFirstThing<Building_ABStairs2>(map);
-            CellRect farFootprint = cp != null
-                ? cp.OccupiedRect()
-                : GenAdj.OccupiedRect(farCell, Rotation, cpDef.Size);
-            CarveLanding(map, bands, farFootprint, targetBand);
-
-            if (cp == null)
-            {
-                spawningCounterpart = true;
+                Thing outer = counterpartInSpawn;
                 try
                 {
-                    Thing t = ThingMaker.MakeThing(cpDef, Stuff ?? GenStuff.DefaultStuffFor(cpDef));
-                    // Owned BEFORE it spawns, as vanilla's own god-mode placement does. Every
-                    // spawn-time consumer (lister registration, ABAirSpawnGuard's decoration
-                    // window, other mods' GenSpawn prefixes) then sees the far end as the
-                    // player's building rather than as unowned scenery. Setting it after the
-                    // spawn is what let the tick-0 decoration rule move a god-mode ladder's far
-                    // end onto the placed ladder and wipe it (see ABAirSpawnGuard
-                    // .IsDerivedLevelSpawn, which also exempts link ends outright).
+                    Thing thing = ThingMaker.MakeThing(thingDef, ABLinkLanding.CounterpartStuff(thingDef, Stuff));
                     if (Faction != null)
                     {
-                        t.SetFactionDirect(Faction);
+                        thing.SetFactionDirect(Faction);
                     }
-                    // ROTATION MUST MATCH THIS END. GenAdj.AdjustForRotation shifts a
-                    // building's OccupiedRect by a cell for any EVEN dimension:
-                    //     if (size.x % 2 == 0) center.x += num;
-                    //     if (size.z % 2 == 0) center.z += num2;
-                    // The 1x1 ladder and the 3x3 grand stairs are odd on both axes and so are
-                    // rotation-independent - but the 2x2 stairs are even on both. Spawning the
-                    // counterpart with the default Rot4.North while the player places this end
-                    // facing South (defaultPlacingRot) put the two footprints a cell out of
-                    // alignment, even though Position translated 1:1 between bands.
-                    //
-                    // ABWormhole.TryCellPairs then paired cell i to cell i and armed every
-                    // link, so nothing looked broken - but the linked cells were spatially
-                    // offset from the visible stairwell. Which cell a pawn happened to step
-                    // into decided whether the crossing behaved, which is the classic
-                    // "stairs work sometimes" symptom. TryCellPairs documents the matching
-                    // rotation as an invariant; this is the line that makes it true.
-                    cp = (Building_ABStairs2)GenSpawn.Spawn(t, farCell, map, Rotation,
-                        WipeMode.Vanish);
+                    counterpartInSpawn = thing;
+
+                    // FullRefund, explicitly: the default overload is WipeMode.Vanish, which is how
+                    // #28 deleted walls and benches. After validation only plants and filth are
+                    // left to wipe; anything unexpected is refunded rather than deleted.
+                    // The far end takes the rotation its landing was validated for, even if its def rolls a random
+                    // rotation on spawn (Patch_GenSpawn_ABLinkCancelsPlans pins it for this instance).
+                    building_ABStairs = (Building_ABStairs2)GenSpawn.Spawn(thing, intVec, map, Rotation, WipeMode.FullRefund);
                 }
                 finally
                 {
-                    spawningCounterpart = false;
+                    counterpartInSpawn = outer;
                 }
             }
-            map.fogGrid.Unfog(farCell);
 
-            // FLOOD the fog away, don't just poke holes in it. CarveLanding unfogs its
-            // apron cell-by-cell, and a per-cell Unfog never propagates - so when a new
-            // link's landing broke into a pre-existing open space (a Biomes! Caverns
-            // cavern above all), the connected area stayed black even though the pawn
-            // standing on the landing could see straight into it.
-            //
-            // ⚠ THE FIRST ATTEMPT AT THIS WAS INERT AND SILENT. It called
-            // FloodFillerFog.FloodUnfog on an apron cell - i.e. on a cell CarveLanding had
-            // ALREADY UNFOGGED four lines earlier - and FloodFill returns immediately when
-            // passCheck(root) fails, which for the fog flood means "root is not fogged".
-            // No error, no log line, nothing revealed, ever. Seed from the fogged frontier
-            // AROUND the pocket instead, and clamp the walk to the band so the flood cannot
-            // wander down the gutter (open air, no edifice, fogged = wide open to a fog
-            // flood) into the neighbouring levels. See ABFogReveal for both traps.
+            map.fogGrid.Unfog(intVec);
             try
             {
-                CellRect pocket = (cp != null ? cp.OccupiedRect()
-                    : GenAdj.OccupiedRect(farCell, Rotation, cpDef.Size))
-                    .ExpandedBy(ABWormholePather.LandingRadius).ClipInsideMap(map);
+                CellRect pocket = orbital ? footprint : footprint.ExpandedBy(2).ClipInsideMap(map);
                 ABFogReveal.RevealBreach(map, bands, targetBand, pocket);
             }
-            catch (System.Exception e)
+            catch (Exception ex)
             {
-                ABLog.Dev("V2: landing flood-unfog failed (ignored): " + e.Message);
+                ABLog.Dev("V2: landing flood-unfog failed (ignored): " + ex.Message);
             }
-            return cp;
+
+            return building_ABStairs;
         }
 
-        private ThingDef CounterpartDef()
-        {
-            string name = Ext?.counterpartDef;
-            if (string.IsNullOrEmpty(name))
-            {
-                // The far end travels the opposite way.
-                name = LevelDelta < 0 ? "AB2_StairsUp" : "AB2_StairsDown";
-            }
-            return DefDatabase<ThingDef>.GetNamedSilentFail(name);
-        }
+        private ThingDef CounterpartDef() => ABLinkLanding.CounterpartDefFor(def);
+
+        /// <summary>What a far end carves and checks: its own footprint, for every link type (#37) - vehicle ramps
+        /// included. The player digs, roofs or floors the surroundings; a pawn arriving with no exit lands on the
+        /// footprint mouth and works from there. A vehicle needs the player to dig its exit lane
+        /// (VehicleRamps' RampClearance) before it can use a ramp into rock.</summary>
+        internal static CellRect LandingApron(Map map, CellRect footprint, ThingDef connector) =>
+            footprint.ClipInsideMap(map);
 
         /// <summary>Makes the far END (and an apron around it) usable: clears rock below,
         /// lays a platform above, unfogs, and leaves the roof alone below so the basement
@@ -455,15 +377,14 @@ namespace AsAboveSoBelow
         ///     Zero approach cells were carved and the arriving pawn was sealed in solid
         ///     rock on every side. Observed as a colonist stranded on the stairs.
         ///
-        /// The margin is ABWormholePather.LandingRadius, and the two MUST agree: LandingCell
-        /// sets a transiting pawn down anywhere within LandingRadius of the anchor, so a
-        /// pocket smaller than that can drop a pawn straight into unmined rock. Carving one
-        /// cell more than strictly needed also gives arrivals room to step aside instead of
-        /// stacking on the anchor, which is the congestion that caused earlier stair jams.</summary>
-        private static void CarveLanding(Map map, ABBandMap bands, CellRect footprint, int targetBand)
+        /// #37: every link carves only its own footprint (LandingApron). Transit searches for a usable landing independently and lands on the footprint
+        /// when there is no exit. <paramref name="nearFootprint"/> is where a chunk goes when the far
+        /// floor has no free cell off the footprint (see ABLinkLanding.Excavate).</summary>
+        private static void CarveLanding(Map map, ABBandMap bands, CellRect footprint, int targetBand,
+            ThingDef connector, CellRect nearFootprint)
         {
             bool sky = targetBand > bands.surfaceBand;
-            CellRect apron = footprint.ExpandedBy(ABWormholePather.LandingRadius).ClipInsideMap(map);
+            CellRect apron = LandingApron(map, footprint, connector);
             CellRect bandRect = bands.RectOfBand(targetBand);
             foreach (IntVec3 c in apron)
             {
@@ -472,9 +393,11 @@ namespace AsAboveSoBelow
                     continue;
                 }
                 Building edifice = c.GetEdifice(map);
-                if (edifice != null && edifice.def.building != null && edifice.def.building.isNaturalRock)
+                if (edifice != null && ABLinkLanding.IsDiggable(edifice))
                 {
-                    edifice.Destroy(DestroyMode.Vanish);
+                    // Dug out as vanilla mining would: ore drops its yield and plain rock its
+                    // chunks (maintainer decision on #28), all kept on this band.
+                    ABLinkLanding.Excavate(edifice, map, bands, bandRect, footprint, nearFootprint);
                 }
                 if (sky)
                 {
@@ -487,7 +410,7 @@ namespace AsAboveSoBelow
                     // the origin apron below, not terrain magic - so the player's vanilla
                     // remove-roof area below trims it, ABSkySync derives it, and it obeys
                     // the same rules as every other rooftop. The stair def holdsRoof (via
-                    // DoorBase), and LandingRadius (2) is well inside the 6.9 support
+                    // DoorBase), and the apron is well inside the 6.9 support
                     // range, so the apron roof can never collapse while the link stands.
                     // Existing roofs (a natural roof above all) are never overwritten.
                     IntVec3 below = bands.Translate(c, targetBand - 1);
@@ -513,14 +436,21 @@ namespace AsAboveSoBelow
             Map map = Map;
             ABWormhole.Unlink(this, map);
             List<Building_ABStairs2> cps = new List<Building_ABStairs2>(counterparts);
-            counterparts.Clear();
-            for (int i = 0; i < cps.Count; i++)
+            // Odyssey calls PreSwapMap on every packed thing before despawning the first.
+            // Keep references between packed ends and detach only those left behind.
+            if (BeingTransportedOnGravship)
+                cps.RemoveAll(end => end?.BeingTransportedOnGravship == true);
+            foreach (var end in cps)
             {
-                cps[i]?.counterparts.Remove(this);
+                counterparts.Remove(end);
+                end?.counterparts.Remove(this);
             }
+            CellRect footprint = this.OccupiedRect();
             base.DeSpawn(mode);
-            // A shaft is one structure: destroying any member collapses all of it. The
-            // latch stops each cascading DeSpawn from re-entering the collapse.
+            var landings = ABPlannedLandings.Of(map);
+            foreach (IntVec3 c in footprint)
+                landings.ReleaseLanding(c);
+            // Collapse the detached ends once, even for a shaft with several stops.
             if (collapsingShaft)
             {
                 return;
@@ -546,20 +476,11 @@ namespace AsAboveSoBelow
         {
             base.ExposeData();
             Scribe_Collections.Look(ref counterparts, "AB2_counterparts", LookMode.Reference);
-            // Legacy single-counterpart saves (pre-elevator). Read the old key and merge.
-            Scribe_References.Look(ref legacyCounterpart, "AB2_counterpart");
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
-                if (counterparts == null)
-                {
-                    counterparts = new List<Building_ABStairs2>();
-                }
+                // A link saved before the list existed has no node, and the loader leaves the list null.
+                counterparts ??= new List<Building_ABStairs2>();
                 counterparts.RemoveAll(c => c == null);
-                if (legacyCounterpart != null)
-                {
-                    AddCounterpart(legacyCounterpart);
-                    legacyCounterpart = null;
-                }
             }
         }
 
@@ -582,6 +503,15 @@ namespace AsAboveSoBelow
                     mine = "Connects to level" + (levels.Count > 1 ? "s " : " ")
                         + string.Join(", ", levels);
                 }
+                if (levels.Count > 0
+                    && !counterparts.Any(c => c != null && c.Spawned && ABNativePortals.Crossable(this, c)))
+                {
+                    mine = "Not connected: " + "AB_LinkNotCrossable".Translate();
+                }
+            }
+            if (lastBlock != null && !AnyLiveCounterpart)
+            {
+                mine += ": " + lastBlock;
             }
             return string.IsNullOrEmpty(s) ? mine : s + "\n" + mine;
         }
@@ -591,6 +521,22 @@ namespace AsAboveSoBelow
             foreach (Gizmo g in base.GetGizmos())
             {
                 yield return g;
+            }
+            if (!AnyLiveCounterpart && Faction == Faction.OfPlayer)
+            {
+                yield return new Command_Action
+                {
+                    defaultLabel = "AB_RetryConnection".Translate(),
+                    defaultDesc = "AB_RetryConnectionDesc".Translate(),
+                    icon = LevelDelta > 0 ? ABTex.ViewLevelUp : ABTex.ViewLevelDown,
+                    action = delegate
+                    {
+                        if (TryEstablish(Map))
+                        {
+                            Messages.Message("AB_LinkConnected".Translate(LabelCap), this, MessageTypeDefOf.PositiveEvent, historical: false);
+                        }
+                    }
+                };
             }
             int myLevel = ABBands.LevelOf(Map, Position);
             for (int i = 0; i < counterparts.Count; i++)

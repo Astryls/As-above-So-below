@@ -337,64 +337,39 @@ namespace AsAboveSoBelow
             return SetBand(map, CurrentBand(map) + delta);
         }
 
-        /// <summary>
-        /// The band a FRAME should be COMPOSED of, which is the viewed band except while a
-        /// Progress Renderer capture is in flight.
-        ///
-        /// ⚠ ONLY THE CONSUMERS THAT DECIDE WHAT A FRAME CONTAINS MAY ASK THIS: the
-        /// view-rect clip, the band curtain, and the below-pawn draw that is part of the
-        /// same picture. Everything ELSE keeps asking <see cref="CurrentBand"/>.
-        ///
-        /// THE DISTINCTION IS NOT PEDANTRY - COLLAPSING IT MOVED THE PLAYER'S CAMERA. The
-        /// capture pin first lived inside CurrentBand itself, on the reasoning that every
-        /// consumer of "which band is in view" should agree with the capture. But the band
-        /// CLAMP (Patch_CameraDriver_ABClampToBand) is one of those consumers: handed the
-        /// captured band's z-range as the bounds the view must stay inside, it dragged
-        /// rootPos.z into that band and called ApplyToGameObject, so the camera really did
-        /// jump to the photographed level and snap back when the pin released. Reported as
-        /// "camera jump during renders", and the schematic's claim that the camera never
-        /// moves was simply false.
-        ///
-        /// The same collapse also reached input, click-through, the minimap, senses and the
-        /// Perspective Shift peek, any of which would have misread the player's level for
-        /// the frames a capture spans.
-        /// </summary>
-        public static int RenderBand(Map map)
-        {
-            return ProgressRendererCompat.TryPinnedBand(map, out int pinned)
-                ? pinned
-                : CurrentBand(map);
-        }
-
-        /// <summary>World-space z bounds of the band the PLAYER is on. The camera must keep
-        /// its whole VIEW inside these, not just its centre - see the clamp below. Never
-        /// follows a capture pin; see <see cref="RenderBand"/>.</summary>
+        /// <summary>World-space z bounds of the current band. The camera must keep its
+        /// whole VIEW inside these, not just its centre - see the clamp below.</summary>
         public static bool TryBandBounds(Map map, out float minZ, out float maxZ)
         {
             return TryBoundsOf(map, CurrentBand(map), out minZ, out maxZ);
         }
+        private static bool TryBoundsOf(Map map, int band, out float minZ, out float maxZ)
+        {
+            minZ = 0f;
+            maxZ = 0f;
+            ABBandMap aBBandMap = ABBands.CompOf(map);
+            if (map == null || aBBandMap == null || !aBBandMap.Banded)
+            {
+                return false;
+            }
 
-        /// <summary>As above, for the band a frame is being composed of - so the view clip
-        /// frames the level a capture is photographing.</summary>
+            CellRect cellRect = aBBandMap.RectOfBand(band);
+            minZ = cellRect.minZ;
+            maxZ = cellRect.maxZ + 1;
+            return true;
+        }
+
         public static bool TryRenderBandBounds(Map map, out float minZ, out float maxZ)
         {
             return TryBoundsOf(map, RenderBand(map), out minZ, out maxZ);
         }
 
-        private static bool TryBoundsOf(Map map, int band, out float minZ, out float maxZ)
+        public static int RenderBand(Map map)
         {
-            minZ = 0f;
-            maxZ = 0f;
-            ABBandMap bands = ABBands.CompOf(map);
-            if (map == null || bands == null || !bands.Banded)
-            {
-                return false;
-            }
-            CellRect r = bands.RectOfBand(band);
-            minZ = r.minZ;
-            maxZ = r.maxZ + 1;
-            return true;
+            int band;
+            return ProgressRendererCompat.TryPinnedBand(map, out band) ? band : CurrentBand(map);
         }
+
     }
 
     /// <summary>
@@ -449,68 +424,68 @@ namespace AsAboveSoBelow
             cachedFrame = -1;
         }
 
+        internal static void PinExport(CellRect band)
+        {
+            cachedFrame = Time.frameCount;
+            cachedActive = true;
+            cachedLo = band.minZ;
+            cachedHi = band.maxZ;
+        }
+
         private static void Postfix(ref CellRect __result)
         {
+            if (ABStacked.InBandPass)
+            {
+                // Stacked rendering: a lower floor's draw calls see that floor's area.
+                __result = ABStacked.PassRect;
+                return;
+            }
             try
             {
                 if (cachedFrame != Time.frameCount)
                 {
                     cachedFrame = Time.frameCount;
                     cachedActive = false;
-                    Map map = Find.CurrentMap;
-                    if (map != null
-                        // Gravship rendering encapsulates its own bounds into the view
-                        // downstream of this; leave that path alone rather than clipping a
-                        // rect it is about to extend for a different purpose.
-                        && !WorldComponent_GravshipController.GravshipRenderInProgess
-                        && ABBandView.TryRenderBandBounds(map, out float minZ, out float maxZ))
+                    Map currentMap = Find.CurrentMap;
+                    if (currentMap != null && !WorldComponent_GravshipController.GravshipRenderInProgess && ABBandView.TryRenderBandBounds(currentMap, out var minZ, out var maxZ))
                     {
                         cachedActive = true;
                         cachedLo = Mathf.RoundToInt(minZ);
                         cachedHi = Mathf.RoundToInt(maxZ) - 1;
                     }
                 }
+
                 if (!cachedActive)
                 {
                     return;
                 }
-                int lo2 = cachedLo;
-                int hi2 = cachedHi;
-                if (__result.minZ >= lo2 && __result.maxZ <= hi2)
+
+                int num = cachedLo;
+                int num2 = cachedHi;
+                if (__result.minZ < num || __result.maxZ > num2)
                 {
-                    return; // already inside the band - the common case, and free
+                    CellRect cellRect = __result;
+                    if (cellRect.maxZ < num)
+                    {
+                        cellRect.minZ = num;
+                        cellRect.maxZ = num;
+                    }
+                    else if (cellRect.minZ > num2)
+                    {
+                        cellRect.minZ = num2;
+                        cellRect.maxZ = num2;
+                    }
+                    else
+                    {
+                        cellRect.minZ = Mathf.Max(cellRect.minZ, num);
+                        cellRect.maxZ = Mathf.Min(cellRect.maxZ, num2);
+                    }
+
+                    __result = cellRect;
                 }
-                // NEVER hand back an empty or inverted rect.
-                //
-                // The first version collapsed a fully off-band view to `maxZ = minZ - 1`,
-                // i.e. Height 0. That rect does not stay contained: MapDrawer feeds it
-                // through ExpandedBy(1), and SectionLayer_SunShadows.GetSunShadowsViewRect
-                // shifts its edges by the light vector and re-clips - so a degenerate rect
-                // propagates into vanilla geometry and the Burst cull job rather than
-                // simply drawing nothing. Clamping to a single valid row at the band edge
-                // draws just as little and stays a well-formed rect everywhere downstream.
-                CellRect r = __result;
-                if (r.maxZ < lo2)
-                {
-                    r.minZ = lo2;
-                    r.maxZ = lo2;
-                }
-                else if (r.minZ > hi2)
-                {
-                    r.minZ = hi2;
-                    r.maxZ = hi2;
-                }
-                else
-                {
-                    r.minZ = Mathf.Max(r.minZ, lo2);
-                    r.maxZ = Mathf.Min(r.maxZ, hi2);
-                }
-                __result = r;
             }
             catch
             {
-                // Never let a view-rect tweak break rendering; worst case the neighbouring
-                // band shows for a frame.
             }
         }
     }
@@ -547,12 +522,8 @@ namespace AsAboveSoBelow
         {
             try
             {
-                // Not while loading. The camera updates every frame throughout a load, and
-                // Map.ExposeData runs ConstructComponents() FIRST - so this per-frame path
-                // can reach a half-built ABBandMap whose bandCount already passes the Banded
-                // check while the state RectOfBand reads is not wired yet (observed: NRE in
-                // RectOfBand during load-in). Same rule CompOf uses for its cache, one layer
-                // out.
+                // The camera updates every frame, also while a save is read or written,
+                // when the band component may be only partly loaded.
                 if (Current.ProgramState != ProgramState.Playing
                     || Scribe.mode != LoadSaveMode.Inactive
                     || !ABGuard.On(ABGuard.Camera))
@@ -560,7 +531,11 @@ namespace AsAboveSoBelow
                     return;
                 }
                 Map map = Find.CurrentMap;
-                if (map == null || !ABBandView.TryBandBounds(map, out float minZ, out float maxZ))
+                // Loading a save from a running game disposes the old maps at once, then
+                // MemoryUtility.ClearAllMapsAndWorld nulls their fields (map.info among them,
+                // which Map.Size reads) on the loading thread before it drops them from the
+                // list. Until then the old map is still the current one.
+                if (map == null || map.Disposed || !ABBandView.TryBandBounds(map, out float minZ, out float maxZ))
                 {
                     return;
                 }

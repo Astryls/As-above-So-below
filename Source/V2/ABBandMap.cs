@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using RimWorld;
 using UnityEngine;
 using Verse;
+using Verse.Profile;
 
 namespace AsAboveSoBelow
 {
@@ -14,9 +16,9 @@ namespace AsAboveSoBelow
     /// z * sizeX + x) - that is why +z was chosen over +x, and it makes BandOf a single
     /// integer divide on the hot path.
     ///
-    /// Between bands sits a Gutter of impassable open-air rows. The gutter guarantees
-    /// no region, room, temperature zone, or section mesh ever spans two bands by
-    /// accident: bands can only ever be joined by an explicit wormhole (see ABWormhole).
+    /// Impassable open-air rows separate the playable bands. The gutter region filter
+    /// excludes those rows from rooms and room links. Wormholes provide explicit routes
+    /// between bands (see ABWormhole).
     ///
     /// Band index vs level: level 0 is the surface, +1 sky, -1 basement.
     /// band = surfaceBand + level. Higher band = higher z = higher level, so the map
@@ -24,27 +26,11 @@ namespace AsAboveSoBelow
     /// </summary>
     public class ABBandMap : MapComponent
     {
-        /// <summary>Minimum impassable rows between adjacent bands. Two is enough to stop
-        /// any 1-cell adjacency or region span crossing the seam; the real gutter is
-        /// usually wider because Slot is rounded up (see SlotAlignment).</summary>
+        /// <summary>Impassable rows at the end of each band on newly generated maps.</summary>
         public const int MinGutter = 2;
 
-        /// <summary>Slot is rounded UP to a multiple of this.
-        ///
-        /// Not arbitrary: RimWorld's terrain shaders sample their texture from WORLD
-        /// POSITION, so drawing the surface's terrain one Slot higher samples a different
-        /// phase of the tiling texture and the ground appears to "randomise" between the
-        /// level and its see-below view. Terrain textures tile over a power-of-two number
-        /// of cells, so making the vertical offset a multiple of 64 lands the sampling on
-        /// exactly the same phase and the two views match.</summary>
-        public const int SlotAlignment = 64;
-
-        /// <summary>Rows consumed per band including its gutter, for a given band height.</summary>
-        public static int SlotFor(int bandHeight)
-        {
-            int min = bandHeight + MinGutter;
-            return Mathf.CeilToInt(min / (float)SlotAlignment) * SlotAlignment;
-        }
+        /// <summary>Rows consumed per new band including its gutter.</summary>
+        public static int SlotFor(int bandHeight) => bandHeight + MinGutter;
 
         /// <summary>1 means "not banded" - an ordinary vanilla map.</summary>
         public int bandCount = 1;
@@ -55,58 +41,21 @@ namespace AsAboveSoBelow
         /// <summary>Which band index is the surface (level 0).</summary>
         public int surfaceBand;
 
-        /// <summary>
-        /// THE COLONY'S OWN CLIMATE, copied from the settings at generation and scribed.
-        ///
-        /// Same reasoning as bandCount/bandHeight sitting here rather than being read live:
-        /// a generated world does not change shape because a slider moved. Reading the live
-        /// settings for temperature would silently re-climate every existing save - a player
-        /// tuning the alpine numbers for a NEW colony would melt the snow line and kill the
-        /// crops in the one they have been running for three years. Null on a map generated
-        /// before this existed, which the resolver in ABBandEnv treats as "fall back to
-        /// settings, then defaults".
-        /// </summary>
-        public List<float> climateSky;
-
-        public List<float> climateDeep;
+        /// <summary>ABRockTops.DefaultRock's cache. Not saved: it is worked out again from the
+        /// world tile.</summary>
+        internal ThingDef defaultTopRock;
 
         public List<float> climateWind;
 
-        /// <summary>Freeze the current settings onto this map. Called once, beside Setup.
-        ///
-        /// ⚠ ALL-ZERO TEMPERATURE TABLES ARE NOT SNAPSHOTTED. Altitude temperature now
-        /// ships OFF (all offsets 0), and a zero snapshot would WIN over live settings
-        /// forever - a player who generates a colony at the defaults and later enables
-        /// offsets would see nothing happen and no reason why. Leaving the snapshot null
-        /// makes such a colony follow live settings (so enabling works), while a colony
-        /// generated WITH a climate keeps the no-retro-climate protection the snapshot
-        /// exists for. Wind always snapshots; its defaults are nonzero and unchanged.</summary>
-        public void SnapshotClimate(ABSettings s)
+        /// <summary>Store the colony's wind factors at map generation.</summary>
+        public void SnapshotWind(ABSettings settings)
         {
-            if (s == null)
+            if (settings == null)
             {
                 return;
             }
-            s.EnsureClimateLists();
-            climateSky = AnyNonZero(s.skyTempOffsets) ? new List<float>(s.skyTempOffsets) : null;
-            climateDeep = AnyNonZero(s.deepTempOffsets) ? new List<float>(s.deepTempOffsets) : null;
-            climateWind = new List<float>(s.skyWindFactors);
-        }
-
-        private static bool AnyNonZero(List<float> list)
-        {
-            if (list == null)
-            {
-                return false;
-            }
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (list[i] != 0f)
-                {
-                    return true;
-                }
-            }
-            return false;
+            settings.EnsureWindFactors();
+            climateWind = new List<float>(settings.skyWindFactors);
         }
 
         // ---- see-below resolve cache (session-only, never scribed) ----------------
@@ -139,7 +88,7 @@ namespace AsAboveSoBelow
         // ---- below-view fog gate (session-only, never scribed) --------------------
         //
         // Per-band verdict: does this band contain ANY unfogged cell? Every per-frame
-        // below pass (pawns, realtime things, thing overlays, forbidden markers)
+        // below pass (pawns, realtime things, thing overlays)
         // rejects fogged cells per thing, so when every band below the view is fully
         // fogged those whole-map walks provably produce nothing - the gate skips them
         // outright. Maintained EVENT-DRIVEN, zero Harmony: 1.6 raises
@@ -325,6 +274,10 @@ namespace AsAboveSoBelow
         /// linear scan beats hashing, and Scribe_Collections handles it without ceremony.</summary>
         private List<int> openedBands = new List<int>();
 
+        // Keep the load-side list across Scribe phases. Saving uses a short-lived
+        // snapshot so the map does not retain completed jobs or despawned pawns.
+        private List<ABWormholePather.TransitRecord> transitSave;
+
         public ABBandMap(Map map) : base(map)
         {
         }
@@ -335,11 +288,6 @@ namespace AsAboveSoBelow
         public override void FinalizeInit()
         {
             base.FinalizeInit();
-            // A banded map just became live (fresh generation or load) - give the patch
-            // lifecycle a chance to apply the band temperature postfix before gameplay
-            // reads temperatures. Self-defers to the main thread when this runs on the
-            // loader thread.
-            ABPatchLifecycle.Recheck("map-finalize");
             // Subscribe the below-view fog gate to vanilla's fog events. Verdicts stay
             // lazy, so anything that happened before this line is simply scanned fresh
             // on first use.
@@ -348,40 +296,25 @@ namespace AsAboveSoBelow
             // repair any cache that latched a mid-load placeholder (see RebindAfterLoad).
             ABBands.RebindAfterLoad(map, this);
             Patch_MixedBiome_ABBandBiomeAt.Forget();
-
-            // SETTLE UTILITY CARRIERS BEFORE ANY NETWORK LOOKS AT THE MAP (§184).
-            //
-            // Same reasoning as the sky-band repair below: this is the first point at which
-            // Map.FinalizeLoading has finished spawning every saved thing, so it is the
-            // first point at which "is there already a carrier in this cell" can be answered
-            // truthfully. Building_ABColumn.SpawnSetup deliberately no longer answers it
-            // during load, because it was answering it wrong and spawning a duplicate.
-            //
-            // ⚠ AHEAD OF THE `Banded` EARLY-OUT ON PURPOSE. A column on an ordinary,
-            // unbanded map still owns the carrier in its own cell, and nothing else places
-            // it on load any more.
             try
             {
-                Building_ABColumn.ReconcileAfterLoad(map);
+                Building_ABColumn.ReconcileCarriers(map);
             }
-            catch (System.Exception e)
+            catch (Exception error)
             {
-                Log.Error(ABLog.Tag + " V2: carrier reconcile threw (carriers left as-is): " + e);
+                Log.Error(ABLog.Tag + " V2: carrier reconcile threw: " + error);
             }
 
-            // In-flight transits saved with this map, and the post-load repair for pawns
-            // saved mid-crossing. Queued here - the cross-refs are resolved by now - and
-            // applied on the first sweep, which runs after ResetForNewGame (Game.FinalizeInit
-            // comes after every Map.FinalizeInit) has cleared the previous session's statics.
+            // Defer transit restoration until the tick after all map components are live.
             if (Scribe.mode == LoadSaveMode.Inactive)
             {
                 try
                 {
                     ABWormholePather.QueueRestore(map, transitSave);
                 }
-                catch (System.Exception e)
+                catch (Exception error)
                 {
-                    Log.Error(ABLog.Tag + " V2: transit restore threw (records dropped): " + e);
+                    Log.Error(ABLog.Tag + " V2: transit restore failed: " + error);
                 }
                 transitSave = null;
             }
@@ -395,36 +328,7 @@ namespace AsAboveSoBelow
             // that regions moved. See the banner in ABBandComponents.
             ABBandComponents.Register(map);
 
-            // REPAIR THE SKY BAND BEFORE ANYTHING LOOKS AT IT.
-            //
-            // Placed here rather than in a load hook because this is the first point at
-            // which the damage for THIS load has already happened: Map.FinalizeLoading
-            // respawns every building first, and every one of those re-registers with the
-            // edifice grid and re-fires ABSkySync (see the load note in that file). Running
-            // earlier would repair a map that is about to be broken again.
-            //
-            // Map.FinalizeInit calls components LAST, after RebuildAllRegionsAndRooms, so
-            // the AB_WallTop -> AB_MountainTop rows change passability after the region
-            // build - TerrainGrid.SetTerrain's own change effects handle that incrementally,
-            // and the queued RegenerateEverythingNow still runs after this.
-            try
-            {
-                ABSkySync.RepairAfterLoad(map, this);
-            }
-            catch (System.Exception e)
-            {
-                Log.Error(ABLog.Tag + " V2: sky-sync repair threw (map left as-is): " + e);
-            }
-            // Cells polluted while open air still counted as pollutable (saves from before
-            // build 0093, and sky rows polluted by GenStep_Pollution before the carve
-            // cleared them) would otherwise stay in the numerator only. After the sky
-            // repair, which can turn ground back into open air.
-            ABPollutionCount.ClearAirPollution(map);
-
-            // Geological Landforms scribes its per-cell biome grid, so a save written before
-            // §56s carries the out-of-range rows in it; reconcile every level's rows here,
-            // where the grid has been loaded and our band layout is known. Idempotent, so a
-            // freshly generated map (already reconciled at the carve) pays one read per cell.
+            ABPollutionCount.ClearPollutionFromInvalidTerrain(map);
             ABGLBiomeGridSync.Sync(map, this, "finalize-init");
 
             // Always open on the ground floor. Runs for a new colony AND for a loaded save,
@@ -510,10 +414,11 @@ namespace AsAboveSoBelow
 
         public bool Banded => bandCount > 1 && bandHeight > 0;
 
-        /// <summary>Rows consumed per band including its gutter.</summary>
-        public int Slot => SlotFor(bandHeight);
+        /// <summary>The physical slot of this map. Older saves keep their wider gutters
+        /// because the stacked map size and band count are both stored in the save.</summary>
+        public int Slot => Banded ? map.Size.z / bandCount : SlotFor(bandHeight);
 
-        /// <summary>Actual gutter height after slot alignment.</summary>
+        /// <summary>Actual gutter height of this map.</summary>
         public int GutterRows => Slot - bandHeight;
 
         public int BandOf(IntVec3 c)
@@ -586,45 +491,54 @@ namespace AsAboveSoBelow
             this.bandCount = bandCount;
             this.bandHeight = bandHeight;
             this.surfaceBand = surfaceBand;
+            ABNativePortals.Invalidate(map);
         }
 
-        /// <summary>Drop the per-band biome memo so an abandoned map is not pinned alive by
-        /// it (and can never be answered from a stale component).</summary>
         public override void MapRemoved()
         {
             base.MapRemoved();
-            Patch_MixedBiome_ABBandBiomeAt.Forget();
-            ABBands.ForgetMemo();
-            // The see-below dressing proxies hold one Unity mesh per material per section;
-            // nothing else will ever destroy them.
-            ABBelowForeignLayers.ReleaseAll(map);
+            ForgetMap(map);
         }
 
-        /// <summary>Pending cross-level trips for pawns on this map, carried across a
-        /// save. Filled just before saving, consumed by FinalizeInit after a load.</summary>
-        private List<ABWormholePather.TransitRecord> transitSave;
+        // A null map means the whole game is being discarded.
+        internal static void ForgetMap(Map map)
+        {
+            ABBands.ForgetMap(map);
+            Patch_MixedBiome_ABBandBiomeAt.ForgetMap(map);
+            ABAirSpawnGuard.ForgetWindow(map);
+            ABBandedGeneration.ForgetDiagnostic(map);
+            ABDesignatorClamp.ForgetMap(map);
+            ProgressRendererCompat.ForgetMap(map);
+            Patch_SunShadows_ABStackedRect.Forget(map);
+            ABStackedReach.Forget(map);
+            ABStackedCull.ForgetExtentOwner(map);
+            ABRangeOverlay.ForgetMap(map);
+            ABWormholePather.ForgetMap(map);
+        }
 
         public override void ExposeData()
         {
             base.ExposeData();
             if (Scribe.mode == LoadSaveMode.Saving)
             {
+                List<ABWormholePather.TransitRecord> snapshot = null;
                 try
                 {
-                    transitSave = ABWormholePather.CollectForSave(map);
+                    snapshot = ABWormholePather.CollectForSave(map);
                 }
-                catch (System.Exception e)
+                catch (Exception error)
                 {
-                    Log.Error(ABLog.Tag + " V2: transit collect threw (records not saved): " + e);
-                    transitSave = null;
+                    Log.Error(ABLog.Tag + " V2: transit collect threw (records not saved): " + error);
                 }
+                Scribe_Collections.Look(ref snapshot, "AB2_transits", LookMode.Deep);
             }
-            Scribe_Collections.Look(ref transitSave, "AB2_transits", LookMode.Deep);
+            else
+            {
+                Scribe_Collections.Look(ref transitSave, "AB2_transits", LookMode.Deep);
+            }
             Scribe_Values.Look(ref bandCount, "AB2_bandCount", 1);
             Scribe_Values.Look(ref bandHeight, "AB2_bandHeight", 0);
             Scribe_Values.Look(ref surfaceBand, "AB2_surfaceBand", 0);
-            Scribe_Collections.Look(ref climateSky, "AB2_climateSky", LookMode.Value);
-            Scribe_Collections.Look(ref climateDeep, "AB2_climateDeep", LookMode.Value);
             Scribe_Collections.Look(ref climateWind, "AB2_climateWind", LookMode.Value);
             Scribe_Defs.Look(ref basementBiome, "AB2_basementBiome");
             Scribe_Collections.Look(ref openedBands, "AB2_openedBands", LookMode.Value);
@@ -633,5 +547,12 @@ namespace AsAboveSoBelow
                 openedBands = new List<int>();
             }
         }
+    }
+
+    // Menu and load clear all maps without calling MapRemoved.
+    [HarmonyPatch(typeof(MemoryUtility), nameof(MemoryUtility.ClearAllMapsAndWorld))]
+    internal static class Patch_MemoryUtility_ABForgetMaps
+    {
+        private static void Prefix() => ABBandMap.ForgetMap(null);
     }
 }

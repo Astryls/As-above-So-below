@@ -4,41 +4,12 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using HarmonyLib;
+using RimWorld;
 using Verse;
 
 namespace AsAboveSoBelow
 {
-    /// <summary>
-    /// THE DUBWISE PIPE FAMILY, MADE CROSS-LEVEL: Bad Hygiene, Rimefeller and Rimatomics.
-    ///
-    /// All three ship the SAME code in three assemblies - `RebuildPipeGrid(int P)` clears
-    /// the grid, collects every `CompPipe` of that PipeType into a cell dictionary, and
-    /// flood-fills one net per connected component. Only the TYPES differ
-    /// (`PlumbingNet` / `PipelineNet` / Rimatomics' `BasePipeNet` subclasses), so this is
-    /// one patch driven entirely by reflection with `object` in every signature.
-    ///
-    /// ⚠ THE FLOOD ITSELF CANNOT BE PATCHED. `PassCheck` is a local-function closure inside
-    /// `RebuildPipeGrid`; there is no method to hook and no way to widen its notion of
-    /// adjacency. So we let the rebuild finish and MERGE the resulting nets afterwards,
-    /// which is exactly what Dubwise themselves do across maps in
-    /// `HygienePipeMapComp.RefreshInternetsOnTile`. Following the author's own recipe beats
-    /// inventing one.
-    ///
-    /// ⚠ MERGE BY REMOVAL, NOT BY SHARING. RefreshInternetsOnTile gives every net in a group
-    /// the same `PipedThings` and then relies on a `slave` flag so only one of them runs its
-    /// tick logic - but `slave` exists only on Bad Hygiene's `PlumbingNet`. Rimefeller and
-    /// Rimatomics have no such flag, so two nets sharing one member list would BOTH tick and
-    /// silently double every pull, push and production rate. Instead the loser is deleted
-    /// from the map component's `PipeNets` array and its pipes are repointed at the winner,
-    /// which leaves exactly one net ticking on every family.
-    ///
-    /// ⚠ TOGGLING NEEDS NOTHING FROM US (rule 27). A column connects or disconnects a
-    /// network by SPAWNING or DESPAWNING its carrier, and every Dubwise `CompPipe` dirties
-    /// and regenerates its grid from PostSpawnSetup and PostDeSpawn unconditionally. The
-    /// riser era's flick plumbing (CompABRiserSwitch + PokeRebuild) existed because
-    /// Rimefeller and Rimatomics gate their flick handling on `Building_Valve`; spawn and
-    /// despawn have no such gate, so that whole seam is deleted.
-    /// </summary>
+    /// <summary>Joins the native Dubwise pipe networks after they rebuild their local grids.</summary>
     [HarmonyPatch]
     public static class Patch_DubsPipes_ABRiserLink
     {
@@ -47,6 +18,10 @@ namespace AsAboveSoBelow
         /// for two of the three.</summary>
         private sealed class Family
         {
+            public readonly Dictionary<int, string> gridLayers = new Dictionary<int, string>();
+            public FieldInfo pipeGrid, cachedPipes, netId, netType, cells;
+            public PropertyInfo pipeMode, gridId, closed;
+            public MethodInfo rebuild, tickAir;
             public FieldInfo pipeNets;      // Net[] on the map component
             public Type compPipe;           // <Mod>.CompPipe
             public FieldInfo pipeNetRef;    // Net on CompPipe
@@ -55,22 +30,17 @@ namespace AsAboveSoBelow
             public MethodInfo addThing;     // PipedThings.Add(T), resolved on first use
             public MethodInfo dirtyAll;     // <MapComp>.DirtyAllPipeGrids()
             public MethodInfo regen;        // <MapComp>.RegenPipeGrids()
+            public MethodInfo dirty;        // <MapComp>.DirtyPipeGrid(<mode>)
             public string prefix;           // our network-id prefix, e.g. "DBH."
             public string name;             // for the report
             public int rebuilds, joins, drops;
             public string skip = "(none)";
         }
 
+        internal const string DchHeatingNetworkId = DchNamespace + ".Heating";
+        private const string DchNamespace = "DubsCentralHeating";
         private static readonly Dictionary<Type, Family> families = new Dictionary<Type, Family>();
 
-        /// <summary>
-        /// Instrumentation, PER HOST rather than global.
-        ///
-        /// ⚠ ONE SHARED COUNTER HIDES A BROKEN FAMILY. A working Bad Hygiene merge makes the
-        /// totals look healthy while a Rimefeller one that never fires is invisible - which
-        /// is exactly the state that produced "water works, oil does not". Three hosts,
-        /// three rows.
-        /// </summary>
         public static string CounterReport()
         {
             if (families.Count == 0)
@@ -123,6 +93,7 @@ namespace AsAboveSoBelow
         /// </summary>
         private static readonly (string comp, string net)[] Hosts =
         {
+            (DchNamespace + ".HygienePipeMapComp", DchNamespace + ".PlumbingNet"),
             ("DubsBadHygiene.HygienePipeMapComp", "DubsBadHygiene.PlumbingNet"),
             ("Rimefeller.MapComponent_Rimefeller", "Rimefeller.PipelineNet"),
             ("Rimatomics.MapComponent_Rimatomics", "Rimatomics.BasePipeNet")
@@ -138,10 +109,6 @@ namespace AsAboveSoBelow
             return TargetsInternal();
         }
 
-        /// <summary>One target per installed host. `RebuildPipeGrid` is declared on the
-        /// shared `UniversalPipeMapComp` base for Rimefeller and Rimatomics and directly on
-        /// `HygienePipeMapComp` for Bad Hygiene, so it is resolved by walking up rather than
-        /// with DeclaredMethod.</summary>
         private static List<MethodBase> TargetsInternal()
         {
             List<MethodBase> found = new List<MethodBase>();
@@ -153,6 +120,11 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
+                bool isDch = mapComp.Namespace == DchNamespace;
+                // The standalone fix and its bundled copy both ship this patch class.
+                if (isDch && AccessTools.TypeByName("Zades.AASBDchHeatingFix.HeatingNetworks") != null)
+                    continue;
+
                 MethodInfo rebuild = AccessTools.Method(mapComp, "RebuildPipeGrid", new[] { typeof(int) });
                 Type comp = AccessTools.TypeByName(compName.Split('.')[0] + ".CompPipe");
                 FieldInfo nets = AccessTools.Field(mapComp, "PipeNets");
@@ -165,7 +137,7 @@ namespace AsAboveSoBelow
                         + "resolve; cross-level pipes are disabled for it.");
                     continue;
                 }
-                families[mapComp] = new Family
+                Family family = new Family
                 {
                     pipeNets = nets, compPipe = comp, pipeNetRef = netRef,
                     pipedThings = things, initNet = init,
@@ -174,38 +146,129 @@ namespace AsAboveSoBelow
                     dirtyAll = AccessTools.Method(mapComp, "DirtyAllPipeGrids"),
                     regen = AccessTools.Method(mapComp, "RegenPipeGrids")
                 };
+                ConfigureGridLayers(mapComp, net, family);
+                MethodInfo changed = family.gridLayers.Count > 0
+                    ? AccessTools.Method(mapComp, "RebuildChangedNets", new[] { typeof(int) })
+                    : null;
+                Type pipeType = family.pipeMode?.PropertyType;
+                family.dirty = pipeType == null ? null
+                    : AccessTools.Method(mapComp, "DirtyPipeGrid", new[] { pipeType });
+                if (isDch && (changed == null || family.dirty == null
+                    || family.cells?.FieldType != typeof(HashSet<IntVec3>)))
+                {
+                    Log.Warning(ABLog.Tag + " Could not bind Dubs Central Heating riser rebuilds.");
+                    continue;
+                }
+
+                family.rebuild = rebuild;
+                families[mapComp] = family;
                 found.Add(rebuild);
+                if (changed != null)
+                    found.Add(changed);
             }
             return found;
         }
 
-        /// <summary>⚠ The parameter MUST be named `P` - Harmony binds by name, and
-        /// `RebuildPipeGrid(int P)` is what Dubwise called it.</summary>
-        private static void Postfix(object __instance, int P)
+        private static void ConfigureGridLayers(Type mapComp, Type net, Family family)
         {
-            if (__instance == null || !ABGuard.On(ABGuard.Utilities))
+            string[] layerNames = family.name switch
             {
+                DchNamespace => new[] { "Heating" },
+                "DubsBadHygiene" => new[] { "Air", "Sewage", "Heating", "Water" },
+                "Rimefeller" => new[] { "Oil" },
+                "Rimatomics" => new[] { "ColdWater", "Cooling", "Steam", "HighVoltage", "Loom" },
+                _ => Array.Empty<string>()
+            };
+            if (layerNames.Length == 0)
+                return;
+
+            family.pipeMode = AccessTools.Property(family.compPipe, "mode");
+            family.closed = AccessTools.Property(family.compPipe, "closed");
+            family.gridId = AccessTools.Property(family.compPipe, "GridID");
+            family.pipeGrid = AccessTools.Field(mapComp, "PipeGrid");
+            family.cachedPipes = AccessTools.Field(mapComp, "cachedPipes");
+            family.netId = AccessTools.Field(net, "NetID");
+            family.netType = AccessTools.Field(net, "NetType");
+            family.cells = AccessTools.Field(net, "cells");
+            if (family.pipeMode?.PropertyType.IsEnum != true || family.closed?.PropertyType != typeof(bool)
+                || family.gridId?.PropertyType != typeof(int) || family.gridId.GetSetMethod(true) == null
+                || family.pipeGrid?.FieldType != typeof(int[,]) || family.cachedPipes == null
+                || family.netId?.FieldType != typeof(int) || family.netType?.FieldType != typeof(int))
+            {
+                Log.Warning(ABLog.Tag + " Cannot resolve grid ownership for " + family.name);
                 return;
             }
+
+            foreach (string layer in layerNames)
+                if (Enum.IsDefined(family.pipeMode.PropertyType, layer))
+                    family.gridLayers.Add(Convert.ToInt32(Enum.Parse(family.pipeMode.PropertyType, layer)),
+                        family.prefix + layer);
+            if (family.name == "DubsBadHygiene")
+                family.tickAir = AccessTools.Method(net, "TickAircon", Type.EmptyTypes);
+        }
+
+        private static Family FamilyFor(object holder)
+        {
+            Family family = null;
+            for (Type type = holder?.GetType(); type != null && family == null; type = type.BaseType)
+                families.TryGetValue(type, out family);
+            return family;
+        }
+
+        private static bool Prefix(object __instance, MethodBase __originalMethod, int P)
+        {
+            if (__originalMethod.Name != "RebuildChangedNets" || !ABGuard.On(ABGuard.Utilities)
+                || !(__instance is MapComponent host) || !ABBands.Banded(host.map))
+                return true;
+
+            Family family = FamilyFor(__instance);
+            if (family == null || !family.gridLayers.ContainsKey(P))
+                return true;
+
+            // An incremental rebuild can leave the former cross-floor component
+            // partly registered. Rebuild the edited layer before reconnecting it.
+            family.rebuild.Invoke(__instance, new object[] { P });
+            return false;
+        }
+
+        private static void Postfix(object __instance, MethodBase __originalMethod, int P)
+        {
+            if (__originalMethod.Name != "RebuildPipeGrid" || !ABGuard.On(ABGuard.Utilities))
+                return;
             try
             {
-                Family fam = null;
-                for (Type t = __instance.GetType(); t != null && fam == null; t = t.BaseType)
-                {
-                    families.TryGetValue(t, out fam);
-                }
-                Map map = (__instance as MapComponent)?.map;
-                if (fam == null)
-                {
+                Family family = FamilyFor(__instance);
+                if (family == null)
                     return;
-                }
-                fam.rebuilds++;
+
+                family.rebuilds++;
+                Map map = (__instance as MapComponent)?.map;
                 if (map == null || !ABBands.Banded(map))
                 {
-                    fam.skip = "map null or unbanded";
+                    family.skip = "map null or unbanded";
                     return;
                 }
-                MergeFor(map, fam, __instance);
+
+                family.gridLayers.TryGetValue(P, out string layer);
+                if (family.name == DchNamespace && layer == null)
+                    return;
+                // Rimatomics dereferences a valve's last network during native despawn.
+                // Its closed valves are excluded from joins but keep that reference.
+                if (layer != null && family.name != "Rimatomics")
+                {
+                    foreach (object pipe in (IEnumerable)family.cachedPipes.GetValue(__instance))
+                        if (PipeMode(family, pipe) == P && (bool)family.closed.GetValue(pipe))
+                            family.pipeNetRef.SetValue(pipe, null);
+                }
+
+                if (layer == DchHeatingNetworkId)
+                    MergeHeating(map, family, __instance, P);
+                else
+                    MergeFor(map, family, __instance, P);
+                if (layer == "DubsBadHygiene.Air" && family.tickAir != null)
+                    foreach (object network in (Array)family.pipeNets.GetValue(__instance))
+                        if ((int)family.netType.GetValue(network) == P)
+                            family.tickAir.Invoke(network, null);
             }
             catch (Exception e)
             {
@@ -213,13 +276,64 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static readonly List<Thing> partners = new List<Thing>();
+        private static int PipeMode(Family family, object pipe) =>
+            Convert.ToInt32(family.pipeMode.GetValue(pipe));
 
-        private static void MergeFor(Map map, Family fam, object holder)
+        /// <summary>Queue a full rebuild of each carrier's pipe layer. A carrier that stays
+        /// spawned while a column edge changes gives the host nothing to rebuild from.</summary>
+        internal static void NotifyCarriersChanged(Map map, List<Thing> carriers)
         {
-            // Both ends of a link are the SAME carrier def now, so this walks every pair
-            // twice - once from each end. Harmless: the second visit lands in Join's
-            // "already the same net" early-out.
+            foreach (KeyValuePair<Type, Family> entry in families)
+            {
+                Family family = entry.Value;
+                if (!(map.GetComponent(entry.Key) is MapComponent host))
+                    continue;
+
+                foreach (Thing carrier in carriers)
+                {
+                    if (!(carrier is ThingWithComps twc))
+                        continue;
+
+                    foreach (ThingComp pipe in twc.AllComps)
+                    {
+                        if (!family.compPipe.IsInstanceOfType(pipe))
+                            continue;
+                        if (family.dirty != null)
+                            family.dirty.Invoke(host, new[] { family.pipeMode.GetValue(pipe) });
+                        else
+                            family.dirtyAll?.Invoke(host, null);
+                    }
+                }
+            }
+        }
+
+        private static void MergeHeating(Map map, Family family, object holder, int layer)
+        {
+            ThingDef carrier = ABColumnNetworks.ById(DchHeatingNetworkId)?.carrier;
+            if (carrier == null)
+                return;
+
+            foreach (Thing lower in map.listerThings.ThingsOfDef(carrier))
+            {
+                if (!lower.Spawned || !ABColumnLink.EdgeEnabled(map, lower.Position, DchHeatingNetworkId)
+                    || !ABColumnLink.TryPartnerCells(map, lower.Position, out IntVec3 up, out _) || !up.IsValid)
+                    continue;
+
+                foreach (Thing upper in up.GetThingList(map))
+                {
+                    if (upper.def == carrier && upper.Spawned)
+                    {
+                        Join(family, holder, lower, upper, layer);
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static void MergeFor(Map map, Family fam, object holder, int rebuiltLayer)
+        {
+            // Keep one list local to this rebuild, including when Join triggers another rebuild.
+            List<Thing> partners = null;
             List<ABNetwork> nets = ABColumnNetworks.All;
             int matched = 0;
             int carriers = 0;
@@ -230,16 +344,20 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
+                bool gridAware = fam.gridLayers.ContainsValue(n.id);
+                if (gridAware && (!fam.gridLayers.TryGetValue(rebuiltLayer, out string id) || id != n.id))
+                    continue;
                 matched++;
                 List<Thing> here = map.listerThings.ThingsOfDef(n.carrier);
                 carriers += here.Count;
                 for (int j = 0; j < here.Count; j++)
                 {
+                    partners ??= new List<Thing>(2);
                     partners.Clear();
                     ABColumnLink.AppendPartners(here[j], partners);
                     for (int k = 0; k < partners.Count; k++)
                     {
-                        Join(fam, holder, here[j], partners[k]);
+                        Join(fam, holder, here[j], partners[k], gridAware ? rebuiltLayer : -1);
                     }
                 }
             }
@@ -266,11 +384,11 @@ namespace AsAboveSoBelow
         /// `UniversalPipeMapComp` base for Rimefeller and Rimatomics, so `GetComponent` on it
         /// could miss and the losing net was never removed from the array. The component that
         /// just rebuilt its own grid is sitting right there in `__instance`; use it.</summary>
-        private static void Join(Family fam, object holder, Thing anchor, Thing partner)
+        private static void Join(Family fam, object holder, Thing anchor, Thing partner, int layer)
         {
             fam.joins++;
-            object keep = NetOf(fam, anchor);
-            object drop = NetOf(fam, partner);
+            object keep = NetOf(fam, anchor, layer);
+            object drop = NetOf(fam, partner, layer);
             if (keep == null || drop == null)
             {
                 fam.skip = "net was null (keep=" + (keep != null) + " drop=" + (drop != null)
@@ -281,6 +399,13 @@ namespace AsAboveSoBelow
             {
                 fam.skip = "already the same net - nothing to merge";
                 return;
+            }
+            if (layer >= 0)
+            {
+                Array registered = (Array)fam.pipeNets.GetValue(holder);
+                if ((int)fam.netType.GetValue(keep) != layer || (int)fam.netType.GetValue(drop) != layer
+                    || Array.IndexOf(registered, keep) < 0 || Array.IndexOf(registered, drop) < 0)
+                    return;
             }
             object keepThings = fam.pipedThings.GetValue(keep);
             // ⚠ DO NOT CAST TO NON-GENERIC ICollection. `PipedThings` is a
@@ -307,10 +432,13 @@ namespace AsAboveSoBelow
             {
                 moving.Add(t);
             }
+            if (layer >= 0 && fam.cells?.GetValue(keep) is HashSet<IntVec3> keepCells
+                && fam.cells.GetValue(drop) is HashSet<IntVec3> dropCells)
+                keepCells.UnionWith(dropCells);
             for (int i = 0; i < moving.Count; i++)
             {
                 add.Invoke(keepThings, new[] { moving[i] });
-                RepointPipes(fam, moving[i], keep);
+                RepointPipes(fam, holder, moving[i], keep, drop, layer);
             }
             RemoveNet(fam, holder, drop);
             fam.initNet.Invoke(keep, null);
@@ -348,7 +476,7 @@ namespace AsAboveSoBelow
             return p != null ? (int)p.GetValue(collection) : -1;
         }
 
-        private static object NetOf(Family fam, Thing t)
+        private static object NetOf(Family fam, Thing t, int layer = -1)
         {
             if (!(t is ThingWithComps twc))
             {
@@ -356,15 +484,15 @@ namespace AsAboveSoBelow
             }
             for (int i = 0; i < twc.AllComps.Count; i++)
             {
-                if (fam.compPipe.IsInstanceOfType(twc.AllComps[i]))
-                {
-                    return fam.pipeNetRef.GetValue(twc.AllComps[i]);
-                }
+                ThingComp pipe = twc.AllComps[i];
+                if (fam.compPipe.IsInstanceOfType(pipe) && (layer < 0
+                    || (PipeMode(fam, pipe) == layer && !(bool)fam.closed.GetValue(pipe))))
+                    return fam.pipeNetRef.GetValue(pipe);
             }
             return null;
         }
 
-        private static void RepointPipes(Family fam, object thing, object net)
+        private static void RepointPipes(Family fam, object holder, object thing, object net, object drop, int layer)
         {
             if (!(thing is ThingWithComps twc))
             {
@@ -372,9 +500,25 @@ namespace AsAboveSoBelow
             }
             for (int i = 0; i < twc.AllComps.Count; i++)
             {
-                if (fam.compPipe.IsInstanceOfType(twc.AllComps[i]))
+                ThingComp pipe = twc.AllComps[i];
+                if (!fam.compPipe.IsInstanceOfType(pipe) || !ReferenceEquals(fam.pipeNetRef.GetValue(pipe), drop)
+                    || (layer >= 0 && PipeMode(fam, pipe) != layer))
+                    continue;
+
+                fam.pipeNetRef.SetValue(pipe, net);
+                if (layer >= 0)
                 {
-                    fam.pipeNetRef.SetValue(twc.AllComps[i], net);
+                    int keepId = (int)fam.netId.GetValue(net);
+                    int dropId = (int)fam.netId.GetValue(drop);
+                    fam.gridId.SetValue(pipe, keepId);
+                    int[,] grid = (int[,])fam.pipeGrid.GetValue(holder);
+                    Map map = ((MapComponent)holder).map;
+                    foreach (IntVec3 cell in twc.OccupiedRect())
+                    {
+                        int index = map.cellIndices.CellToIndex(cell);
+                        if (grid[layer, index] == dropId)
+                            grid[layer, index] = keepId;
+                    }
                 }
             }
         }

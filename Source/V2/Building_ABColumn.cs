@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
+using HarmonyLib;
 using RimWorld;
 using UnityEngine;
 using Verse;
@@ -7,19 +10,14 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// THE TYPED UTILITY COLUMN (§62). One buildable per ABColumnType, replacing the
-    /// thirty riser defs. The column is the ONLY visible piece: it stands on its own
-    /// level, holds a roof like vanilla's Column, and the cell one Slot up receives
-    /// NOTHING visible, nothing selectable and nothing blocking - only the invisible
-    /// carrier that makes the level above connectable at that spot.
+    /// Utility columns and wall risers connect networks through invisible carriers
+    /// at their own cell and one floor above. Column defs support roofs like the
+    /// vanilla column, and wall risers rely on nearby roof supports.
     ///
-    /// ⚠ TOGGLING A NETWORK IS SPAWN/DESPAWN, NEVER FLICK (rule 27). A spawned carrier is
-    /// a native member of its host's network: vanilla power registers transmitters in
-    /// SpawnSetup, PipeSystem registers connectors, and every Dubwise CompPipe dirties its
-    /// grid from PostSpawnSetup and PostDeSpawn alike. Spawning and despawning are the two
-    /// operations every host is already forced to handle correctly, so the riser era's
-    /// per-host flick plumbing (Building_ABPowerBreaker, CompABRiserSwitch, PokeRebuild)
-    /// is deleted rather than ported.
+    /// Each carrier registers with its native network on spawn. Carriers only join across
+    /// floors where an enabled column stands in the lower cell (see ABColumnLink), so every
+    /// enable, disable, build and removal also notifies the host networks: a shared carrier
+    /// can stay spawned while its edge changes.
     ///
     /// ⚠ CARRIERS ARE SHARED WHERE COLUMNS STACK. Column A on band 0 owns carriers in its
     /// cell c0 and above in c1; a column B stacked on band 1 stands IN c1 and wants the
@@ -35,12 +33,10 @@ namespace AsAboveSoBelow
         /// deliberately disconnected everything does not get re-connected on load (rule 8).</summary>
         private bool autoEnabled;
 
-        /// <summary>THIS column laid the roof on its own cell. Scribed, and the only thing
-        /// that authorizes removing it again (rule 8).</summary>
-        private bool roofPlaced;
-
         public ABColumnType ColumnType =>
             def.GetModExtension<ABColumnTypeExt>()?.columnType ?? ABColumnType.Pipe;
+
+        internal bool IsNetworkEnabled(string network) => enabled.Contains(network);
 
         public override void SpawnSetup(Map map, bool respawningAfterLoad)
         {
@@ -70,37 +66,120 @@ namespace AsAboveSoBelow
                     }
                 }
             }
-            EnsureRoof();
-            // ⚠⚠ NEVER SPAWN CARRIERS WHILE THE MAP IS STILL LOADING (§184). Carriers are
-            // ordinary saved Things, so on a load the map already contains this column's
-            // carriers - but not necessarily YET. `Map.FinalizeLoading` spawns buildings
-            // `orderby t.def.size.Magnitude`, a STABLE sort, and a column (no <size>, so
-            // 1x1) ties with a carrier (forced to 1x1 in BuildCarrier). The tie is broken by
-            // save-file order, so for roughly half the columns in a save this ran BEFORE the
-            // saved carrier had spawned. EnsureCarrierAt's dedupe asks the cell what is
-            // standing in it, saw nothing, and spawned a second carrier - which then could
-            // not be wiped by the real one landing on top, because `destroyable=false` makes
-            // GenSpawn.SpawningWipes early-out. One extra carrier per column cell PER LOAD,
-            // accumulating forever, undeconstructable even in god mode, and two identical
-            // conduits in a cell is what produced vanilla's "Two power nets on the same
-            // cell" flood.
-            //
-            // The load path is handled once, map-wide, by ReconcileAfterLoad below, called
-            // from ABBandMap.FinalizeInit - the first moment at which every saved thing is
-            // guaranteed spawned and the question "is there already a carrier here" has a
-            // truthful answer.
             if (!respawningAfterLoad)
             {
                 EnsureCarriers();
+                NotifyEdges(map, Position, enabled, false);
             }
+        }
+
+        /// <summary>Tell hosts that this cell's upward edge changed for each network.</summary>
+        private static void NotifyEdges(Map map, IntVec3 cell, List<string> networks, bool afterLoad,
+            bool skipPipeSystem = false)
+        {
+            for (int i = 0; i < networks.Count; i++)
+            {
+                ABNetwork n = ABColumnNetworks.ById(networks[i]);
+                if (n?.carrier != null)
+                {
+                    ABColumnLink.NotifyEdgeChanged(map, cell, n, afterLoad, skipPipeSystem);
+                }
+            }
+        }
+
+        // Maps already reconciled. Map init calls this twice (the FinalizeInit prefix and
+        // ABBandMap.FinalizeInit); the second pass would only repeat the rebuilds.
+        private static readonly ConditionalWeakTable<Map, object> reconciled =
+            new ConditionalWeakTable<Map, object>();
+
+        internal static void ReconcileCarriers(Map map)
+        {
+            if (reconciled.TryGetValue(map, out _))
+            {
+                return;
+            }
+            var seen = new HashSet<IntVec3>();
+            var duplicates = new List<Thing>();
+            foreach (ABNetwork network in ABColumnNetworks.All)
+            {
+                if (network.carrier == null)
+                {
+                    continue;
+                }
+
+                seen.Clear();
+                foreach (Thing carrier in map.listerThings.ThingsOfDef(network.carrier))
+                {
+                    if (carrier.Spawned && !seen.Add(carrier.Position))
+                    {
+                        duplicates.Add(carrier);
+                    }
+                }
+            }
+
+            foreach (Thing duplicate in duplicates)
+            {
+                duplicate.DeSpawn();
+            }
+
+            // Snapshot the columns because spawning a carrier can change building lists.
+            var columns = new List<Building_ABColumn>();
+            foreach (Thing thing in map.listerThings.AllThings)
+            {
+                if (thing is Building_ABColumn column)
+                {
+                    columns.Add(column);
+                }
+            }
+            var restored = new HashSet<Building_ABColumn>();
+            foreach (Building_ABColumn column in columns)
+            {
+                if (column.EnsureCarriers())
+                {
+                    restored.Add(column);
+                }
+            }
+            // A carrier that loaded before its column found no edge when it registered. A
+            // carrier spawned here registers alone, so every host hears about those edges.
+            // VE pipes are rebuilt once for the whole map after the loop instead.
+            var networks = new HashSet<ABNetwork>();
+            foreach (Building_ABColumn column in columns)
+            {
+                if (column.Spawned)
+                {
+                    bool spawnedHere = restored.Contains(column);
+                    NotifyEdges(map, column.Position, column.enabled, !spawnedHere, true);
+                    // Its own-cell carrier is also the top of the edge from the floor below.
+                    if (spawnedHere && ABColumnLink.TryPartnerCells(map, column.Position, out _, out IntVec3 below)
+                        && below.IsValid)
+                    {
+                        NotifyEdges(map, below, column.enabled, false, true);
+                    }
+                    foreach (string id in column.enabled)
+                    {
+                        ABNetwork n = ABColumnNetworks.ById(id);
+                        if (n?.carrier != null)
+                        {
+                            networks.Add(n);
+                        }
+                    }
+                }
+            }
+            if (networks.Count > 0 && ABGuard.On(ABGuard.Utilities))
+            {
+                ABColumnLink.Notify(map, "PipeSystem", () => Patch_PipeSystem_ABRiserLink.RebuildAll(map, networks));
+            }
+            reconciled.Add(map, null);
         }
 
         public override void DeSpawn(DestroyMode mode = DestroyMode.Vanish)
         {
             Map map = Map;
+            IntVec3 cell = Position;
             RemoveCarriers(map);
-            RemoveRoof(map);
             base.DeSpawn(mode);
+            // After base.DeSpawn so this column no longer counts as the edge's owner.
+            NotifyEdges(map, cell, enabled, false);
         }
 
         public override void ExposeData()
@@ -108,7 +187,6 @@ namespace AsAboveSoBelow
             base.ExposeData();
             Scribe_Collections.Look(ref enabled, "AB_enabledNetworks", LookMode.Value);
             Scribe_Values.Look(ref autoEnabled, "AB_autoEnabled");
-            Scribe_Values.Look(ref roofPlaced, "AB_roofPlaced");
             if (Scribe.mode == LoadSaveMode.PostLoadInit && enabled == null)
             {
                 enabled = new List<string>();
@@ -199,6 +277,7 @@ namespace AsAboveSoBelow
                     EnsureCarrierAt(Map, up, n);
                 }
             }
+            ABColumnLink.NotifyEdgeChanged(Map, Position, n);
         }
 
         // ------------------------------------------------------------------- report
@@ -219,7 +298,7 @@ namespace AsAboveSoBelow
             }
             StringBuilder sb = new StringBuilder();
             ABBandMap bands = ABBands.CompOf(map);
-            List<Building> all = map.listerBuildings.allBuildingsColonist;
+            List<Thing> all = map.listerThings.AllThings;
             int found = 0;
             for (int i = 0; i < all.Count; i++)
             {
@@ -232,8 +311,6 @@ namespace AsAboveSoBelow
                 sb.AppendLine("    " + col.def.defName + " at " + col.Position
                     + "  band=" + (bands != null && bands.Banded ? bands.BandOf(col.Position).ToString() : "UNBANDED MAP")
                     + "  type=" + col.ColumnType);
-                sb.AppendLine("        roof:    placedByUs=" + col.roofPlaced
-                    + "  now=" + (map.roofGrid.RoofAt(col.Position)?.defName ?? "none"));
                 sb.AppendLine("        upCell:  " + (hasUp
                     ? up.ToString() + "  terrain=" + (map.terrainGrid.TerrainAt(up)?.defName ?? "?")
                     : "NONE - top band, gutter, or off map. Nothing can be carried up."));
@@ -261,173 +338,12 @@ namespace AsAboveSoBelow
             return found == 0 ? "    (no columns built on this map)" : sb.ToString().TrimEnd();
         }
 
-        // ---------------------------------------------------------------------- roof
-
-        /// <summary>
-        /// Give the level above a floor tile to stand on, THE §45 WAY: a real constructed
-        /// roof on the column's own cell, never terrain magic.
-        ///
-        /// ⚠ `holdsRoof` MEANS "CAN SUPPORT A ROOF", NOT "MAKES ONE". Vanilla only ever
-        /// auto-roofs enclosed rooms, so a column standing in the open has no roof over it
-        /// - and `ABSkySync.Resolve` then walks past its roof branches to the edifice one
-        /// and answers `AB_WallTop`: buildable, but IMPASSABLE. That is an invisible ledge
-        /// where the design calls for a walkable connector tile.
-        ///
-        /// Writing the roof is the whole fix. `Patch_RoofGrid_ABSyncAbove` watches every
-        /// roof write and re-derives the cell above, which now takes the constructed-roof
-        /// branch and becomes `AB_RoofSurface`. Doing it with a REAL roof rather than a
-        /// terrain override is what keeps the player's vanilla remove-roof area able to
-        /// trim it, and keeps us clear of rule 28 - no permanent fiction for anyone else
-        /// to read as fact.
-        ///
-        /// ⚠ AN EXISTING ROOF IS NEVER OVERWRITTEN. A column inside a real room, or under
-        /// natural rock, changes nothing at all.
-        /// </summary>
-        private void EnsureRoof()
-        {
-            if (Map == null || roofPlaced || Map.roofGrid.RoofAt(Position) != null)
-            {
-                return;
-            }
-            Map.roofGrid.SetRoof(Position, RoofDefOf.RoofConstructed);
-            roofPlaced = true;
-        }
-
-        /// <summary>Take back only what this column laid. A player who deleted the roof
-        /// himself leaves `roofPlaced` true and an absent roof, and both paths no-op -
-        /// removal never re-creates and never deletes someone else's ceiling (rule 8).
-        /// Clearing it on the way out also spares vanilla a collapse check on a lone
-        /// one-cell roof whose only support just vanished.</summary>
-        private void RemoveRoof(Map map)
-        {
-            if (map == null || !roofPlaced)
-            {
-                return;
-            }
-            if (map.roofGrid.RoofAt(Position) == RoofDefOf.RoofConstructed)
-            {
-                map.roofGrid.SetRoof(Position, null);
-            }
-            roofPlaced = false;
-        }
-
         // ------------------------------------------------------------------ carriers
 
-        /// <summary>Cached because it is a DefDatabase walk and the answer cannot change
-        /// after startup. Derived from thingClass rather than an enumerated defName list so
-        /// a column def added later - or by an add-on - is covered without editing this.</summary>
-        private static List<ThingDef> columnDefsCache;
-
-        private static List<ThingDef> ColumnDefs()
+        /// <summary>Spawn any missing carriers; true when one was spawned.</summary>
+        private bool EnsureCarriers()
         {
-            if (columnDefsCache != null)
-            {
-                return columnDefsCache;
-            }
-            columnDefsCache = new List<ThingDef>();
-            List<ThingDef> all = DefDatabase<ThingDef>.AllDefsListForReading;
-            for (int i = 0; i < all.Count; i++)
-            {
-                if (all[i].thingClass != null
-                    && typeof(Building_ABColumn).IsAssignableFrom(all[i].thingClass))
-                {
-                    columnDefsCache.Add(all[i]);
-                }
-            }
-            return columnDefsCache;
-        }
-
-        /// <summary>
-        /// THE ONE PLACE CARRIERS ARE SETTLED ON A LOADED MAP (§184). Called from
-        /// ABBandMap.FinalizeInit, which vanilla runs after Map.FinalizeLoading has spawned
-        /// every saved thing - so unlike SpawnSetup, "is there already a carrier in this
-        /// cell" is answerable here.
-        ///
-        /// ⚠ IT IS A RECONCILE, NOT AN ENSURE, AND THAT IS THE POINT. Deferring the spawn
-        /// stops NEW duplicates, but every player who has loaded an affected save is already
-        /// carrying a stack that grew by one per load. Pass 2 repairs them. Without it the
-        /// fix would only help colonies that had not started yet.
-        ///
-        /// ⚠ PASS 2 ALWAYS KEEPS ONE. It despawns only the second and subsequent carrier of
-        /// the SAME def in the SAME cell, which is by construction redundant - a network
-        /// needs exactly one carrier per cell to be connected there. It can therefore never
-        /// disconnect a column, however wrong the rest of our bookkeeping is.
-        ///
-        /// ⚠ DeSpawn, NEVER Destroy. Carriers are `destroyable=false` (that is what makes
-        /// them wipe-proof); Destroy() on one logs an error by design.
-        ///
-        /// ⚠ RUNS ON NON-BANDED MAPS TOO. A column on an ordinary map still owns the
-        /// carrier in its own cell, and SpawnSetup no longer places it on load, so the call
-        /// site sits ahead of ABBandMap's `Banded` early-out.
-        /// </summary>
-        public static void ReconcileAfterLoad(Map map)
-        {
-            if (map == null)
-            {
-                return;
-            }
-
-            // PASS 1 - fill genuine gaps. Idempotent now that everything saved is spawned:
-            // on a healthy save every carrier is already present and this places nothing.
-            List<ThingDef> colDefs = ColumnDefs();
-            for (int i = 0; i < colDefs.Count; i++)
-            {
-                List<Thing> cols = map.listerThings.ThingsOfDef(colDefs[i]);
-                for (int j = 0; j < cols.Count; j++)
-                {
-                    Building_ABColumn col = cols[j] as Building_ABColumn;
-                    if (col != null && col.Spawned)
-                    {
-                        col.EnsureCarriers();
-                    }
-                }
-            }
-
-            // PASS 2 - repair. One carrier per def per cell; despawn the rest.
-            int removed = 0;
-            HashSet<IntVec3> seen = new HashSet<IntVec3>();
-            List<Thing> scratch = new List<Thing>();
-            foreach (ThingDef cd in ABColumnNetworks.AllCarrierDefs)
-            {
-                List<Thing> live = map.listerThings.ThingsOfDef(cd);
-                if (live == null || live.Count < 2)
-                {
-                    continue;
-                }
-                // ⚠ COPY FIRST. `live` is the lister's own list and DeSpawn mutates it.
-                scratch.Clear();
-                scratch.AddRange(live);
-                seen.Clear();
-                for (int i = 0; i < scratch.Count; i++)
-                {
-                    Thing t = scratch[i];
-                    if (t == null || !t.Spawned)
-                    {
-                        continue;
-                    }
-                    if (!seen.Add(t.Position))
-                    {
-                        t.DeSpawn();
-                        removed++;
-                    }
-                }
-            }
-
-            // ⚠ UNCONDITIONAL, AND CORRECTLY SO (§57i: assert always, narrate on request).
-            // This is not per-event narration - it is bounded by map loads and only speaks
-            // when a save was genuinely damaged. It is also the line that will tell us from
-            // a player's log whether the repair reached them.
-            if (removed > 0)
-            {
-                Log.Warning(ABLog.Tag + " repaired " + removed + " duplicate utility carrier(s)"
-                    + " left in this save by the pre-1.4.3 load-order bug. This is a one-time"
-                    + " cleanup per affected save; power/pipe networks on columns should stop"
-                    + " reporting overlapping grids.");
-            }
-        }
-
-        private void EnsureCarriers()
-        {
+            bool spawned = false;
             bool hasUp = TryUpCell(out IntVec3 up);
             for (int i = 0; i < enabled.Count; i++)
             {
@@ -436,12 +352,13 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                EnsureCarrierAt(Map, Position, n);
+                spawned |= EnsureCarrierAt(Map, Position, n);
                 if (hasUp)
                 {
-                    EnsureCarrierAt(Map, up, n);
+                    spawned |= EnsureCarrierAt(Map, up, n);
                 }
             }
+            return spawned;
         }
 
         private void RemoveCarriers(Map map)
@@ -466,13 +383,14 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void EnsureCarrierAt(Map map, IntVec3 cell, ABNetwork n)
+        private static bool EnsureCarrierAt(Map map, IntVec3 cell, ABNetwork n)
         {
             if (map == null || !cell.InBounds(map) || CarrierAt(map, cell, n) != null)
             {
-                return;
+                return false;
             }
             GenSpawn.Spawn(n.carrier, cell, map);
+            return true;
         }
 
         /// <summary>⚠ Carriers are destroyable=false, so Destroy() LOGS AN ERROR by design
@@ -626,4 +544,44 @@ namespace AsAboveSoBelow
             return sb.ToString();
         }
     }
+
+    [HarmonyPatch(typeof(GenSpawn), nameof(GenSpawn.SpawnBuildingAsPossible))]
+    internal static class Patch_GenSpawn_ABSkipDuplicateCarrier
+    {
+        private static bool Prefix(Building building, Map map, bool respawningAfterLoad)
+        {
+            if (!respawningAfterLoad || !ABColumnNetworks.IsCarrier(building.def)
+                || !building.Position.InBounds(map))
+                return true;
+
+            foreach (Thing occupant in building.Position.GetThingList(map))
+                if (occupant.def == building.def && occupant.Spawned)
+                    return false;
+
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(MapComponentUtility), nameof(MapComponentUtility.FinalizeInit))]
+    internal static class Patch_MapComponentUtility_ABRestoreCarriers
+    {
+        private static void Prefix(Map map)
+        {
+            ABBandMap bands = map.GetComponent<ABBandMap>();
+            if (bands == null)
+                return;
+
+            // Loaded things have spawned, but pipe hosts have yet to rebuild.
+            ABBands.RebindAfterLoad(map, bands);
+            try
+            {
+                Building_ABColumn.ReconcileCarriers(map);
+            }
+            catch (Exception exception)
+            {
+                Log.Error(ABLog.Tag + " Could not restore utility column carriers: " + exception);
+            }
+        }
+    }
+
 }

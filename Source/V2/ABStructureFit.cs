@@ -91,9 +91,9 @@ namespace AsAboveSoBelow
         /// <summary>
         /// "The middle of the map" means the middle of the LEVEL, while generating.
         ///
-        /// Same ANCHOR move as Patch_CellFinder_ABRandomCell: a cell chosen from the whole
-        /// map is remapped into the surface band, at the finder, so the caller never sees a
-        /// stacked answer at all.
+        /// While generating, `Map.Center` answers the centre of the surface band, so a
+        /// generator that asks for the middle of the map never gets a cell in another band
+        /// or a gap.
         ///
         /// ⚠ SCOPED TO GENERATION, DELIBERATELY, and this is the one thing not to relax.
         /// Most runtime readers of Map.Center would actually be IMPROVED by the redirect
@@ -104,35 +104,32 @@ namespace AsAboveSoBelow
         /// instant generation is over.
         ///
         /// The gate is <c>mapBeingGenerated</c> rather than ProgramState because a colony
-        /// settled mid-game generates while ProgramState is still Playing. Map Preview,
-        /// which runs gensteps without ever entering MapGenerator.GenerateMap, therefore
-        /// falls through to vanilla - correct, because the preview renders terrain and
-        /// terrain gensteps do not consult Map.Center.
+        /// settled mid-game generates while ProgramState is still Playing. Map Preview
+        /// also sets that field, so the inferred layout supplies the centre of a stacked preview.
         /// </summary>
-        [HarmonyPatch(typeof(Map), nameof(Map.Center), MethodType.Getter)]
+        [HarmonyPatch(typeof(Map), "Center", MethodType.Getter)]
         public static class Patch_Map_ABSurfaceCenter
         {
             private static bool Prefix(Map __instance, ref IntVec3 __result)
             {
                 try
                 {
-                    // The one RUNTIME exception to the generation-only scope: the orbital
-                    // debris layer, which asks for the centre only to scatter and to
-                    // parallax, and gets a band centre while it is mid-call. See
-                    // ABOrbitalDebrisBands for why that layer and no other.
-                    if (ABOrbitalDebrisBands.TryOverride(__instance, out IntVec3 debrisCentre))
+                    if (ABOrbitalDebrisBands.TryOverride(__instance, out var centre))
                     {
-                        __result = debrisCentre;
+                        __result = centre;
                         return false;
                     }
+
                     if (MapGenerator.mapBeingGenerated != __instance)
                     {
                         return true;
                     }
-                    if (!ABBandedGeneration.TryPendingSurfaceRect(__instance, out CellRect surface, out _))
+
+                    if (!ABBandedGeneration.TryPendingSurfaceRect(__instance, out var surface, out var _))
                     {
-                        return true; // not a banded generation
+                        return true;
                     }
+
                     __result = surface.CenterCell;
                     return false;
                 }
@@ -205,8 +202,8 @@ namespace AsAboveSoBelow
             }
             GroupContiguous(candidates);
 
-            // Per-op sky sync is waste here for the same reason it is during the carve:
-            // ABSkyBandGen rebuilds every sky band from final state immediately after.
+            // The sky passes will read the relocated structures during the carve.
+            bool wasSuspended = ABSkySync.Suspended;
             ABSkySync.Suspended = true;
             try
             {
@@ -214,7 +211,7 @@ namespace AsAboveSoBelow
             }
             finally
             {
-                ABSkySync.Suspended = false;
+                ABSkySync.Suspended = wasSuspended;
             }
         }
 

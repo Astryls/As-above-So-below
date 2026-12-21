@@ -23,34 +23,22 @@ namespace AsAboveSoBelow
     ///              stays KindLedge so the rock face below still renders
     ///     rock  -> KindLedge within a wandering terrace width, KindWall behind it
     ///
-    /// THE LEDGE BAND IS >= 1 CELL BY CONSTRUCTION (option A's requirement, and it holds
-    /// without a special case): a plateau cell requires edgeDist >= 2, and TerraceWidth()
-    /// never returns less than 1, so no plateau or wall cell can ever touch a non-mass
-    /// cell - there is always at least one ledge cell between the mass interior and the
-    /// drop. The renderer leans on this: the rim is what carries the silhouette lip and
-    /// the cliff face.
+    /// THE LEDGE RING. A plateau cell needs edgeDist >= 2 and a wall cell needs edgeDist
+    /// greater than TerraceWidth(), which is at least 1. So when Classify returns, at least
+    /// one ledge cell lies between every plateau or wall cell and any non-mass cell inside
+    /// the band rect. Ledge cells are AB_MountainTop, and the cap renderer draws the rim lip
+    /// and cliff face on them.
     ///
-    /// Terrain then follows V1 exactly: ledge = mountain-top lip, wall = mineable rock
-    /// under thick roof (deep interior fogged like an unexplored vanilla mountain),
-    /// plateau = stone/gravel/soil by noise. Outside the mass: constructed roof below ->
-    /// rooftop, natural roof below -> mountain cap, nothing below -> open air (which is
-    /// what SectionLayer_ABBelowV2 renders the level below through).
+    /// Only Classify guarantees this; nothing later enforces it:
+    ///   - edgeDist is measured inside the band rect, so a plateau or wall cell can sit on
+    ///     the rect's first or last row, next to the gutter;
+    ///   - band dressing painted biome patch terrain over ledge cells until
+    ///     ABBandScope.AllowTerrainWrite and ABBandBiomeTerrain.PaintBand began refusing
+    ///     writes over AB_MountainTop and rooftops (#88);
+    ///   - in play, mining, laid floors and ABSkySync can still change rim cells.
     ///
-    /// A PRE-GENERATED STRUCTURE IS NEVER MASS, AND THE MASS STANDS ONE CELL BACK FROM IT.
-    /// An ancient danger dug into a mountain keeps the mountain's thick roof over its
-    /// floors and walls (Sketch.Spawn only roofs cells that are not already roofed), so
-    /// every one of its columns passed the rockish test and the vault came up as ledge,
-    /// rock and fog, with the rim's atlas edge running along the roof tiles of whatever
-    /// part had a constructed roof (run #3 on build 0084, two screenshots). The rule the
-    /// operator set: a vault reads as ROOF TILES from above, all of it, and the rock rim is
-    /// pulled back one cell so its edge tile and outline never sit against them; that
-    /// pulled-back ring is roof too, not a moat. PregenRoofOver is the predicate, shared
-    /// with ABSkySync.Resolve so the load-time sweep reproduces exactly what was generated.
-    /// Generation only: a player's own base dug into the mountain keeps the summit over
-    /// it, because the summit is never derived terrain and the sync never rewrites it.
-    ///
-    /// NOT PORTED from V1: outcrop mounts and hidden-valley breaching. Both are additive
-    /// polish on top of this classification and can be layered in later.
+    /// Outside the mass, the roof below takes precedence. Unroofed cells use
+    /// the same edifice and projection rules as live sky sync.
     /// </summary>
     internal static class ABSkyBandGen
     {
@@ -61,326 +49,246 @@ namespace AsAboveSoBelow
 
         private const float MeadowCutoffDefault = 0.62f;
 
-        internal static void Generate(Map map, ABBandMap bands, int band,
-            List<ThingDef> rocks, List<Perlin> noises)
+        internal static void Generate(Map map, ABBandMap bands, int band, List<ThingDef> rocks, List<Perlin> noises)
         {
-            CellRect rect = bands.RectOfBand(band);
-            int w = rect.Width;
-            int h = rect.Height;
-            int count = w * h;
+            CellRect cellRect = bands.RectOfBand(band);
+            int width = cellRect.Width;
+            int height = cellRect.Height;
+            int num = width * height;
             int slot = bands.Slot;
-            TerrainGrid grid = map.terrainGrid;
-            RoofGrid roofs = map.roofGrid;
-            TerrainDef air = ABDefOf.AB_OpenAir;
+            TerrainGrid terrainGrid = map.terrainGrid;
+            RoofGrid roofGrid = map.roofGrid;
+            TerrainDef aB_OpenAir = ABDefOf.AB_OpenAir;
+            bool[] array = new bool[num];
+            bool[] array2 = new bool[num];
+            bool[] array3 = new bool[num];
+            bool flag = false;
+            Queue<int> queue = new Queue<int>();
+            for (int i = 0; i < height; i++)
+            {
+                for (int j = 0; j < width; j++)
+                {
+                    IntVec3 intVec = new IntVec3(cellRect.minX + j, 0, cellRect.minZ + i - slot);
+                    if (intVec.InBounds(map))
+                    {
+                        Building building = map.edificeGrid[intVec];
+                        RoofDef roofDef = roofGrid.RoofAt(intVec);
+                        bool flag2 = roofDef != null && roofDef.isNatural && roofDef.isThickRoof;
+                        int num2 = i * width + j;
+                        array[num2] = flag2 || (building?.def.mineable ?? false);
+                        if (BuiltBelow(map, intVec, building, roofDef))
+                        {
+                            array3[num2] = true;
+                            flag = true;
+                        }
 
-            // ---- pass 1: the solid mass, projected from the band below -----
-            //
-            // "Rockish" is the raw per-cell test V1 shipped: a mineable edifice below, or
-            // thick natural roof below. ⚠ THAT TEST ALONE IS NOT THE MASS. ReGrowth and
-            // Medieval Overhaul scatter decorative boulders and surface ore lumps in OPEN
-            // terrain (thingClass Mineable, so def.mineable is true), and vanilla itself
-            // drops mineable lumps on flat maps - every one of them passed the rockish
-            // test and projected a floating rock nub onto the level above (field report:
-            // "mountains generate above boulders").
-            //
-            // The invariant that separates furniture-rock from mountain is the ROOF: every
-            // real rock mass has a RoofRockThick core (vanilla's RocksFromGrid lays it,
-            // and our own KindWall cells re-create it on each generated band, so the
-            // projection chain up through +2/+3 is unaffected), while a boulder in a field
-            // never has one. So: SEED at thick natural roof, FLOOD outward through
-            // rockish cells 8-way, and only what the flood reaches is mass. A mountain's
-            // thin-roofed mineable fringe is connected to its core and stays included; an
-            // isolated boulder, however large, has no seed in its component and projects
-            // nothing - the level above it is open air and the see-below view draws the
-            // boulder itself, which is exactly what a boulder under the sky should be.
-            //
-            // Def-agnostic on purpose (rule 23: audit the weighting, not the symbol): no
-            // packageId gate, no def whitelist, covers mods we have never heard of. A
-            // side effect is that an all-thin-roof rock sliver (a rib one wall high) no
-            // longer projects either, which is the correct physical reading.
-            bool[] rockish = new bool[count];
-            bool[] solid = new bool[count];
-            // Cells whose column below holds something BUILT (see BuiltBelow). No meadow
-            // may open above one, whatever the noise says: run #6 put a plateau, grass and
-            // all, over an ancient danger dug into a mountain, and over its walls.
-            bool[] built = new bool[count];
-            bool anyBuilt = false;
-            Queue<int> flood = new Queue<int>();
-            for (int z = 0; z < h; z++)
-            {
-                for (int x = 0; x < w; x++)
-                {
-                    IntVec3 below = new IntVec3(rect.minX + x, 0, rect.minZ + z - slot);
-                    if (!below.InBounds(map))
-                    {
-                        continue;
-                    }
-                    Building edifice = map.edificeGrid[below];
-                    RoofDef roof = roofs.RoofAt(below);
-                    bool thickNatural = roof != null && roof.isNatural && roof.isThickRoof;
-                    int idx = z * w + x;
-                    rockish[idx] = thickNatural || (edifice != null && edifice.def.mineable);
-                    if (BuiltBelow(map, below, edifice, roof))
-                    {
-                        built[idx] = true;
-                        anyBuilt = true;
-                    }
-                    if (thickNatural)
-                    {
-                        solid[idx] = true;
-                        flood.Enqueue(idx);
-                    }
-                }
-            }
-            // 8-way, matching Classify's own adjacency metric, so the mass the flood
-            // accepts is connected under the same notion of "touching" the classifier
-            // then uses to walk it.
-            while (flood.Count > 0)
-            {
-                int idx = flood.Dequeue();
-                int cx = idx % w;
-                int cz = idx / w;
-                for (int dz = -1; dz <= 1; dz++)
-                {
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dz == 0)
+                        if (flag2)
                         {
-                            continue;
-                        }
-                        int nx = cx + dx;
-                        int nz = cz + dz;
-                        if (nx < 0 || nx >= w || nz < 0 || nz >= h)
-                        {
-                            continue;
-                        }
-                        int nidx = nz * w + nx;
-                        if (rockish[nidx] && !solid[nidx])
-                        {
-                            solid[nidx] = true;
-                            flood.Enqueue(nidx);
+                            array2[num2] = true;
+                            queue.Enqueue(num2);
                         }
                     }
                 }
             }
 
-            // ---- pass 1b: pre-generated structures leave the mass ------------
-            //
-            // The vault's own columns and the one-cell ring around them come out of
-            // `solid` BEFORE the classifier runs, so the edge-distance BFS forms the ledge
-            // rim against the ring and not against the roof tiles. Only cells within one
-            // step of a built column can qualify, so the per-cell predicate (nine grid
-            // reads) is paid for a few hundred cells and not the band.
-            //
-            // Not in vacuum. ABSkySync.Resolve answers a natural roof there with the
-            // asteroid rule (mountain top, nothing projects), and a vault left in the mass
-            // is exactly that; taking it out would write open air the first reload turned
-            // back into mountain top (review 85).
-            bool[] pregenRoof = null;
-            if (anyBuilt && !ABOrbitRules.InVacuum(map))
+            while (queue.Count > 0)
             {
-                bool[] nearBuilt = Dilate(built, w, h, 1);
-                for (int z = 0; z < h; z++)
+                int num3 = queue.Dequeue();
+                int num4 = num3 % width;
+                int num5 = num3 / width;
+                for (int k = -1; k <= 1; k++)
                 {
-                    for (int x = 0; x < w; x++)
+                    for (int l = -1; l <= 1; l++)
                     {
-                        int idx = z * w + x;
-                        if (!nearBuilt[idx])
+                        if (l == 0 && k == 0)
                         {
                             continue;
                         }
-                        IntVec3 below = new IntVec3(rect.minX + x, 0, rect.minZ + z - slot);
-                        if (!below.InBounds(map) || roofs.RoofAt(below) == null
-                            || !PregenRoofOver(map, below))
+
+                        int num6 = num4 + l;
+                        int num7 = num5 + k;
+                        if (num6 >= 0 && num6 < width && num7 >= 0 && num7 < height)
                         {
-                            continue;
+                            int num8 = num7 * width + num6;
+                            if (array[num8] && !array2[num8])
+                            {
+                                array2[num8] = true;
+                                queue.Enqueue(num8);
+                            }
                         }
-                        if (pregenRoof == null)
-                        {
-                            pregenRoof = new bool[count];
-                        }
-                        pregenRoof[idx] = true;
-                        solid[idx] = false;
                     }
                 }
             }
 
-            bool[] noMeadow = anyBuilt ? Dilate(built, w, h, NoMeadowRadius) : null;
-            byte[] kind = Classify(solid, noMeadow, w, h, out int[] edgeDist);
-            // ONE central fog hole, decided up front over the whole band rather than
-            // per cell, so the mass shows a single soft fog border instead of a rash of
-            // little ones.
-            bool[] fogMask = ComputeFogMask(kind, w, h);
+            bool[] array4 = null;
+            if (flag && !ABOrbitRules.InVacuum(map))
+            {
+                bool[] array5 = Dilate(array3, width, height, 1);
+                for (int m = 0; m < height; m++)
+                {
+                    for (int n = 0; n < width; n++)
+                    {
+                        int num9 = m * width + n;
+                        if (!array5[num9])
+                        {
+                            continue;
+                        }
 
-            // ---- pass 2: terrain, walls, roofs ------------------------------
+                        IntVec3 intVec2 = new IntVec3(cellRect.minX + n, 0, cellRect.minZ + m - slot);
+                        if (intVec2.InBounds(map) && roofGrid.RoofAt(intVec2) != null && PregenRoofOver(map, intVec2))
+                        {
+                            if (array4 == null)
+                            {
+                                array4 = new bool[num];
+                            }
+
+                            array4[num9] = true;
+                            array2[num9] = false;
+                        }
+                    }
+                }
+            }
+
+            bool[] noMeadow = (flag ? Dilate(array3, width, height, 2) : null);
+            byte[] array6 = Classify(array2, noMeadow, width, height, out var edgeDistOut);
             ABSettings settings = ABMod.Settings;
-            float soilFrac = Mathf.Clamp(settings != null ? settings.peakSoilFraction : 0.15f, 0f, 0.5f);
-            Perlin soilNoise = new Perlin(0.05, 2.0, 0.5, 5, Rand.Range(0, int.MaxValue), QualityMode.Medium);
-            // An INDEPENDENT moisture field, so damp ground is not just "more fertile":
-            // crossing it with the fertility ramp gives rich-soil pockets and boggy
-            // hollows in different places, which is what makes a plateau read as terrain
-            // rather than as a noise gradient.
-            Perlin moistNoise = new Perlin(0.06, 2.0, 0.5, 4, Rand.Range(0, int.MaxValue), QualityMode.Medium);
-            // §99.A/A2: the BAND's biome, not the map's. `map.Biome` is the surface tile's
-            // answer and it was wrong here for the same reason it was wrong for rock - a
-            // band can run its own biome, and its ground should be that biome's ground.
-            BiomeDef bandBiome = ABBandRocks.BiomeOfBand(map, bands, band);
-            TerrainDef arable = ArableTerrainFor(bandBiome ?? map.Biome);
-            TerrainDef skyGravel = ABBandRocks.GravelFor(map, bandBiome);
-            List<IntVec3> oreCells = new List<IntVec3>();
-            List<IntVec3> fogCells = new List<IntVec3>();
-            List<IntVec3> plateauCells = new List<IntVec3>();
-
-            for (int z = 0; z < h; z++)
+            float num10 = Mathf.Clamp((settings != null) ? settings.peakSoilFraction : 0.15f, 0f, 0.5f);
+            Perlin noise = new Perlin(0.05, 2.0, 0.5, 5, Rand.Range(0, int.MaxValue), QualityMode.Medium);
+            Perlin noise2 = new Perlin(0.06, 2.0, 0.5, 4, Rand.Range(0, int.MaxValue), QualityMode.Medium);
+            BiomeDef biomeDef = ABBandRocks.BiomeOfBand(map, bands, band);
+            TerrainDef terrainDef = ArableTerrainFor(biomeDef ?? map.Biome);
+            TerrainDef terrainDef2 = ABBandRocks.GravelFor(map, biomeDef);
+            List<IntVec3> walls = new List<IntVec3>();
+            List<IntVec3> list3 = new List<IntVec3>();
+            for (int num11 = 0; num11 < height; num11++)
             {
-                for (int x = 0; x < w; x++)
+                for (int num12 = 0; num12 < width; num12++)
                 {
-                    int idx = z * w + x;
-                    IntVec3 c = new IntVec3(rect.minX + x, 0, rect.minZ + z);
-                    if (!c.InBounds(map))
+                    int num13 = num11 * width + num12;
+                    IntVec3 intVec3 = new IntVec3(cellRect.minX + num12, 0, cellRect.minZ + num11);
+                    if (!intVec3.InBounds(map))
                     {
                         continue;
                     }
-                    roofs.SetRoof(c, null);
 
-                    switch (kind[idx])
+                    roofGrid.SetRoof(intVec3, null);
+                    switch (array6[num13])
                     {
-                        case KindLedge:
-                            grid.SetTerrain(c, ABDefOf.AB_MountainTop);
+                        case 1:
+                            terrainGrid.SetTerrain(intVec3, ABRockTops.MountainTopOf(TopRock(map, intVec3, slot, rocks, noises)));
                             continue;
-
-                        case KindWall:
+                        case 2:
                         {
-                            ThingDef rock = rocks[ABRockGen.PickIndex(noises, c)];
-                            grid.SetTerrain(c, ABDefOf.AB_MountainTop);
-                            GenSpawn.Spawn(rock, c, map);
-                            roofs.SetRoof(c, RoofDefOf.RoofRockThick);
-                            oreCells.Add(c);
-                            // Only the DEEP interior fogs. The outer wall rows stay
-                            // visible so the mountain reads as a mountain from above -
-                            // fogging the faces lets the fog's soft edge swallow the
-                            // ledge entirely (V1 playtest regression).
-                            if (fogMask[idx])
-                            {
-                                fogCells.Add(c);
-                            }
+                            // A wall cell's top is the wall's own rock.
+                            ThingDef def = rocks[ABRockGen.PickIndex(noises, intVec3)];
+                            terrainGrid.SetTerrain(intVec3, ABRockTops.MountainTopOf(def));
+                            GenSpawn.Spawn(def, intVec3, map);
+                            roofGrid.SetRoof(intVec3, RoofDefOf.RoofRockThick);
+                            walls.Add(intVec3);
                             continue;
                         }
 
-                        case KindPlateau:
+                        case 3:
                         {
-                            // Plateau ground palette (option A). Every terrain here is
-                            // natural + FadeRough, so vanilla's own terrain layer blends
-                            // all the ground-to-ground boundaries for free; our cap layer
-                            // only has to hand-fade ground against the rock field.
-                            float n = Noise01(soilNoise, c);
-                            float wet = Noise01(moistNoise, c);
-                            TerrainDef t;
-                            if (n < 0.22f)
+                            float num14 = Noise01(noise, intVec3);
+                            float num15 = Noise01(noise2, intVec3);
+                            TerrainDef terrainDef3;
+                            if (!(num14 < 0.22f))
                             {
-                                // Bare stone shoulders, in the plateau's own rock type.
-                                ThingDef rock = rocks[ABRockGen.PickIndex(noises, c)];
-                                t = rock.building?.naturalTerrain ?? skyGravel;
-                            }
-                            else if (n < 0.40f)
-                            {
-                                t = skyGravel;
-                            }
-                            else if (n > 1f - soilFrac)
-                            {
-                                // The fertile heart. §99.o: ask the BAND BIOME what its own
-                                // high-fertility ground is instead of assuming vanilla's
-                                // SoilRich - on Gallatross Graveyard that is
-                                // AB_RichCrackedMud, on a lava field it is volcanic soil.
-                                t = wet > 0.80f
-                                    ? (BiomeGroundAt(bandBiome, 0.95f) ?? TerrainDefOf.SoilRich ?? arable)
-                                    : arable;
+                                if (num14 < 0.4f)
+                                {
+                                    terrainDef3 = terrainDef2;
+                                }
+                                else if (num14 > 1f - num10)
+                                {
+                                    terrainDef3 = ((num15 > 0.8f) ? (BiomeGroundAt(biomeDef, 0.95f) ?? TerrainDefOf.SoilRich ?? terrainDef) : terrainDef);
+                                }
+                                else
+                                {
+                                    terrainDef3 = ((num15 > 0.9f) ? (TerrainDefOf.Mud ?? TerrainDefOf.Soil) : (BiomeGroundAt(biomeDef, 0.6f) ?? TerrainDefOf.Soil));
+                                }
                             }
                             else
                             {
-                                // Ordinary ground, with MUD in the wettest hollows only
-                                // (deliberately rare - mud everywhere reads as damage).
-                                // The dry case is the biome's own mid-fertility terrain.
-                                t = wet > 0.90f
-                                    ? (TerrainDefOf.Mud ?? TerrainDefOf.Soil)
-                                    : (BiomeGroundAt(bandBiome, 0.6f) ?? TerrainDefOf.Soil);
+                                ThingDef thingDef = rocks[ABRockGen.PickIndex(noises, intVec3)];
+                                terrainDef3 = thingDef.building?.naturalTerrain ?? terrainDef2;
                             }
-                            grid.SetTerrain(c, t ?? skyGravel);
-                            plateauCells.Add(c);
+
+                            terrainGrid.SetTerrain(intVec3, terrainDef3 ?? terrainDef2);
+                            list3.Add(intVec3);
                             continue;
                         }
                     }
 
-                    // Outside the mass: what is directly below decides. In vacuum a
-                    // constructed roof projects only over platform ground (ABOrbitRules
-                    // rule 2) - the same test ABSkySync.Resolve applies at play time, and
-                    // the two must agree or the load-time sweep rewrites this band.
-                    IntVec3 below = new IntVec3(c.x, 0, c.z - slot);
-                    RoofDef roofBelow = below.InBounds(map) ? roofs.RoofAt(below) : null;
-                    if (pregenRoof != null && pregenRoof[idx])
+                    IntVec3 intVec4 = new IntVec3(intVec3.x, 0, intVec3.z - slot);
+                    RoofDef roofDef2 = (intVec4.InBounds(map) ? roofGrid.RoofAt(intVec4) : null);
+                    if (array4 != null && array4[num13])
                     {
-                        // A vault under the mountain's own roof, and its ring: roof tiles,
-                        // whichever kind of roof is below (pass 1b required one, and it
-                        // never marks a cell in vacuum, so ProjectsUpperLevel holds).
-                        grid.SetTerrain(c, ABDefOf.AB_RoofSurface);
+                        // Same kind as live sync: thin rock keeps its own rooftop next to a structure.
+                        terrainGrid.SetTerrain(intVec3, ABBands.RooftopFor(roofDef2, TopRockIfThin(map, intVec3, slot, roofDef2, rocks, noises)));
                     }
-                    else if (roofBelow != null && !roofBelow.isNatural)
+                    else if (ABSkySync.IsRooftopRoof(roofDef2))
                     {
-                        grid.SetTerrain(c, ABOrbitRules.ProjectsUpperLevel(map, below)
-                            ? ABDefOf.AB_RoofSurface
-                            : air);
+                        terrainGrid.SetTerrain(intVec3, ABSkySync.ProjectsUpperLevel(map, intVec4)
+                            ? ABBands.RooftopFor(roofDef2, TopRockIfThin(map, intVec3, slot, roofDef2, rocks, noises)) : aB_OpenAir);
                     }
-                    else if (roofBelow != null && roofBelow.isNatural)
+                    else if (roofDef2 != null)
                     {
-                        grid.SetTerrain(c, ABDefOf.AB_MountainTop);
+                        terrainGrid.SetTerrain(intVec3, ABRockTops.MountainTopOf(TopRock(map, intVec3, slot, rocks, noises)));
                     }
                     else
                     {
-                        grid.SetTerrain(c, air);
+                        terrainGrid.SetTerrain(intVec3, ABSkySync.UnroofedTerrain(map, intVec4));
                     }
                 }
             }
 
-            for (int i = 0; i < fogCells.Count; i++)
+            if (walls.Count > 0)
             {
-                IntVec3 c = fogCells[i];
-                map.fogGrid.Refog(new CellRect(c.x, c.z, 1, 1));
+                ABOreGen.ScatterOres(map, walls, Mathf.Clamp(settings?.basementOreDensity ?? 6f, 0f, 12f) * 0.5f);
             }
-            if (oreCells.Count > 0)
+
+            // Vanilla reveals the first wall beside open space, including diagonals.
+            // Neighbours outside this floor cannot expose its rock.
+            foreach (IntVec3 wall in walls)
             {
-                ABOreGen.ScatterOres(map, oreCells,
-                    Mathf.Clamp(settings?.basementOreDensity ?? 6f, 0f, 12f) * 0.5f);
+                if (IsEnclosed(map, cellRect, wall))
+                {
+                    map.fogGrid.Refog(CellRect.SingleCell(wall));
+                }
             }
-            // ---- pass 3: the alpine plateau (option D) ----------------------
-            // Order is deliberate: tarns first so a shoreline exists before anything is
-            // scattered near it, then rim scree, then flora last so it plants against
-            // the finished terrain (and never into open water, which has no fertility).
-            CarveTarns(map, rect, w, h, kind, edgeDist, settings);
-            ScatterRimScree(map, rect, w, h, kind, edgeDist, rocks, noises);
+
+            CarveTarns(map, cellRect, width, height, array6, edgeDistOut, settings);
+            ScatterRimScree(map, cellRect, width, height, array6, edgeDistOut, rocks, noises);
             if (ABBandDressing.WillDressFlora(map))
             {
-                // §99: vanilla's own plant pass dresses this band a moment later, at the
-                // band biome's true density. That is the user's explicit choice over raising
-                // the constants below, and it also DROPS THE ALPINE RIM CURVE - a summit
-                // meadow should read like the ground it sits above, which is what "parity"
-                // means and which the exposure lerp deliberately prevented.
-                //
-                // Registered as a fallback rather than deleted: if the biome offers nothing
-                // that can legally stand on plateau soil and gravel, vanilla's pass places
-                // zero and this seeder - which weights by fertility and relaxes the
-                // temperature gate - is called after all. Rule 33: a filter that can reject
-                // everything must say so, and something must answer for it.
-                List<IntVec3> fallbackCells = plateauCells;
-                int[] fallbackEdge = edgeDist;
-                CellRect fallbackRect = rect;
-                int fallbackWidth = w;
-                ABBandDressing.RegisterFloraFallback(band, () => SeedFlora(map, fallbackCells,
-                    settings, fallbackEdge, fallbackRect, fallbackWidth));
+                List<IntVec3> fallbackCells = list3;
+                int[] fallbackEdge = edgeDistOut;
+                CellRect fallbackRect = cellRect;
+                int fallbackWidth = width;
+                ABBandDressing.RegisterFloraFallback(band, () =>
+                {
+                    SeedFlora(map, fallbackCells, settings, fallbackEdge, fallbackRect, fallbackWidth);
+                });
             }
             else
             {
-                SeedFlora(map, plateauCells, settings, edgeDist, rect, w);
+                SeedFlora(map, list3, settings, edgeDistOut, cellRect, width);
             }
+        }
+
+        /// <summary>The rock of a top written at generation: the rock in the column below,
+        /// else the band's own rock pick for the cell (the rock its walls there would be).</summary>
+        private static ThingDef TopRock(Map map, IntVec3 cell, int slot, List<ThingDef> rocks, List<Perlin> noises)
+        {
+            return ABRockTops.RockBelow(map, new IntVec3(cell.x, 0, cell.z - slot))
+                ?? rocks[ABRockGen.PickIndex(noises, cell)];
+        }
+
+        private static ThingDef TopRockIfThin(Map map, IntVec3 cell, int slot, RoofDef roofBelow,
+            List<ThingDef> rocks, List<Perlin> noises)
+        {
+            return roofBelow == RoofDefOf.RoofRockThin ? TopRock(map, cell, slot, rocks, noises) : null;
         }
 
         /// <summary>No tarn water within this many cells of a drop. The user's rule -
@@ -659,230 +567,6 @@ namespace AsAboveSoBelow
                 + (picker.TemperatureGateRelaxed ? ", temperature gate relaxed" : "") + ").");
         }
 
-        /// <summary>Edge-distance BFS then meadow/terrace classification. Band-local
-        /// indices throughout: the band is a contiguous rect, so a local w*h grid keeps
-        /// this independent of map size.</summary>
-        /// <summary>How far (Chebyshev, in cells) the no-meadow zone reaches past a built
-        /// cell. Two keeps the plateau's own ledge ring and its fade off the structure's
-        /// outline too, so the rock over a vault reads as rock and not as a meadow's
-        /// shoulder.</summary>
-        private const int NoMeadowRadius = 2;
-
-        /// <summary>
-        /// True when the cell below carries something a person built: an edifice that is
-        /// neither mineable nor natural rock (walls, doors, an ancient danger's caskets), a
-        /// constructed roof, or a laid floor.
-        ///
-        /// ⚠ THE MASS FLOOD CANNOT SEE STRUCTURE. It seeds on thick natural roof, and a
-        /// vault dug into a mountain (vanilla's ancient shrine, VFE ruins, any modded
-        /// dungeon) keeps the mountain's roof over its floors and its walls, so the whole
-        /// vault is solid mass and the meadow noise is free to open a plateau straight over
-        /// it. That is the run #6 report: grass over an ancient danger and over its walls.
-        /// The mass itself is right (the vault IS inside the mountain); only the open
-        /// meadow on top of it is wrong, so this vetoes the meadow and nothing else.
-        ///
-        /// Def-agnostic for the same reason as the mass test: a floor's `natural` flag and
-        /// an edifice's rock flags cover every mod's structures without a list.
-        /// </summary>
-        private static bool BuiltBelow(Map map, IntVec3 below, Building edifice, RoofDef roof)
-        {
-            if (roof != null && !roof.isNatural)
-            {
-                return true;
-            }
-            if (edifice != null && edifice.def != null && !edifice.def.mineable
-                && !(edifice.def.building != null && edifice.def.building.isNaturalRock)
-                // Vanilla's own "a person made this" flag: false on BuildingNaturalBase, so
-                // cave hives and other natural buildings do not veto a meadow.
-                && (edifice.def.building == null || edifice.def.building.artificialForMeditationPurposes))
-            {
-                return true;
-            }
-            // Our own terrains (mountain top, rooftop, wall top, open air) do not set
-            // `natural`, and every sky band above +1 stands on them: without this exclusion
-            // no plateau could ever open above +1.
-            TerrainDef t = map.terrainGrid.TerrainAt(below);
-            return t != null && !t.natural
-                && (ABMod.ModContent == null || t.modContentPack != ABMod.ModContent);
-        }
-
-        /// <summary>BuiltBelow with its own grid reads, for callers that hold only a cell.</summary>
-        internal static bool BuiltBelow(Map map, IntVec3 below)
-        {
-            return below.InBounds(map)
-                && BuiltBelow(map, below, map.edificeGrid[below], map.roofGrid.RoofAt(below));
-        }
-
-        /// <summary>
-        /// Does the sky cell over <paramref name="below"/> wear a pre-generated structure's
-        /// roof tiles? True for a built column, and for any column whose 8-neighbour is a
-        /// built column under a roof: that second clause is the one-cell ring the rock rim
-        /// stands back from. The caller has already established that <paramref name="below"/>
-        /// itself is roofed; a built column with no roof at all (an ancient ruin's wall
-        /// stub) is left to the wall-top rule, exactly as a player's unroofed wall is.
-        ///
-        /// ⚠ ONE PREDICATE, TWO CALLERS, BY DESIGN. ABSkyBandGen writes AB_RoofSurface where
-        /// this is true and ABSkySync.Resolve answers AB_RoofSurface where this is true, so
-        /// the load-time full sweep (Map.FinalizeLoading re-registers every edifice and
-        /// re-derives the whole band) reproduces generation instead of turning the ring
-        /// back into mountain top. Derived terrain is the only kind the sync rewrites, and
-        /// the generated summit is never derived, so at play time this can only ever move a
-        /// vault's own tiles: deconstruct the vault, walls and floor both, and the mountain
-        /// takes the column back.
-        ///
-        /// Neighbours are read on the LEVEL BELOW, where a band-edge cell's neighbour is a
-        /// gutter row (never roofed, never built), so nothing leaks across a seam.
-        /// </summary>
-        internal static bool PregenRoofOver(Map map, IntVec3 below)
-        {
-            if (!below.InBounds(map))
-            {
-                return false;
-            }
-            if (BuiltBelow(map, below))
-            {
-                return true;
-            }
-            RoofGrid roofs = map.roofGrid;
-            for (int i = 0; i < 8; i++)
-            {
-                IntVec3 n = below + GenAdj.AdjacentCells[i];
-                if (n.InBounds(map) && roofs.RoofAt(n) != null && BuiltBelow(map, n))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>Chebyshev dilation of a band-local mask.</summary>
-        private static bool[] Dilate(bool[] src, int w, int h, int radius)
-        {
-            bool[] dst = new bool[src.Length];
-            for (int z = 0; z < h; z++)
-            {
-                for (int x = 0; x < w; x++)
-                {
-                    if (!src[z * w + x])
-                    {
-                        continue;
-                    }
-                    int x0 = Math.Max(0, x - radius);
-                    int x1 = Math.Min(w - 1, x + radius);
-                    int z0 = Math.Max(0, z - radius);
-                    int z1 = Math.Min(h - 1, z + radius);
-                    for (int zz = z0; zz <= z1; zz++)
-                    {
-                        for (int xx = x0; xx <= x1; xx++)
-                        {
-                            dst[zz * w + xx] = true;
-                        }
-                    }
-                }
-            }
-            return dst;
-        }
-
-        private static byte[] Classify(bool[] solid, bool[] noMeadow, int w, int h,
-            out int[] edgeDistOut)
-        {
-            int count = w * h;
-            byte[] kind = new byte[count];
-            int[] edgeDist = new int[count];
-            Queue<int> queue = new Queue<int>();
-            for (int i = 0; i < count; i++)
-            {
-                if (solid[i])
-                {
-                    edgeDist[i] = int.MaxValue;
-                }
-                else
-                {
-                    edgeDist[i] = 0;
-                    queue.Enqueue(i);
-                }
-            }
-            while (queue.Count > 0)
-            {
-                int cur = queue.Dequeue();
-                int cx = cur % w;
-                int cz = cur / w;
-                int d = edgeDist[cur] + 1;
-                for (int dz = -1; dz <= 1; dz++)
-                {
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dz == 0)
-                        {
-                            continue;
-                        }
-                        int nx = cx + dx;
-                        int nz = cz + dz;
-                        if (nx < 0 || nz < 0 || nx >= w || nz >= h)
-                        {
-                            continue;
-                        }
-                        int nIdx = nz * w + nx;
-                        if (edgeDist[nIdx] > d)
-                        {
-                            edgeDist[nIdx] = d;
-                            queue.Enqueue(nIdx);
-                        }
-                    }
-                }
-            }
-
-            // Handed back for the alpine pass: tarn placement and flora exposure both
-            // need "how far is this cell from a drop", and recomputing the BFS would be
-            // both wasteful and a chance to disagree with the classifier.
-            edgeDistOut = edgeDist;
-
-            ABSettings gs = ABMod.Settings;
-            bool naturalistic = gs == null || gs.naturalPeaks;
-            if (!naturalistic)
-            {
-                for (int i = 0; i < count; i++)
-                {
-                    if (solid[i])
-                    {
-                        kind[i] = edgeDist[i] <= 1 ? KindLedge : KindWall;
-                    }
-                }
-                return kind;
-            }
-
-            float cutoff = Mathf.Clamp(gs?.peakMeadowCutoff ?? MeadowCutoffDefault, 0.45f, 0.75f);
-            float meadowScale = Mathf.Clamp(gs?.peakMeadowScale ?? 0.024f, 0.012f, 0.048f);
-            int terraceMax = Mathf.Clamp(gs?.peakTerraceMax ?? 4, 1, 6);
-            Perlin meadowNoise = new Perlin(meadowScale, 2.0, 0.5, 5, Rand.Range(0, int.MaxValue), QualityMode.Medium);
-            Perlin terraceNoise = new Perlin(0.035, 2.0, 0.5, 4, Rand.Range(0, int.MaxValue), QualityMode.Medium);
-
-            for (int i = 0; i < count; i++)
-            {
-                if (!solid[i])
-                {
-                    continue;
-                }
-                int x = i % w;
-                int z = i / w;
-                IntVec3 c = new IntVec3(x, 0, z);
-                int ed = edgeDist[i];
-                if ((noMeadow == null || !noMeadow[i]) && Noise01(meadowNoise, c) > cutoff)
-                {
-                    // Open zone, but ALWAYS one cell back from the mass edge: the
-                    // outermost ring stays a lip, or the rock face below stops
-                    // rendering (V1 run #43 regression).
-                    kind[i] = ed <= 1 ? KindLedge : KindPlateau;
-                }
-                else
-                {
-                    kind[i] = ed <= TerraceWidth(terraceNoise, c, terraceMax) ? KindLedge : KindWall;
-                }
-            }
-            Despeckle(kind, solid, w, h, 2);
-            return kind;
-        }
-
         /// <summary>
         /// THE REAL CAUSE OF "TEXTURE OUTLINE ERRORS", fixed at its source.
         ///
@@ -1004,124 +688,17 @@ namespace AsAboveSoBelow
             return Mathf.Clamp(w, 1, max);
         }
 
-        /// <summary>Wall depth at which the interior fogs.</summary>
-        private const int FogDepth = 3;
-
-        /// <summary>Fog regions smaller than this are dropped outright: a handful of
-        /// fogged cells buys nothing and costs another soft border.</summary>
-        private const int MinFogComponent = 24;
-
-        /// <summary>
-        /// The fog mask: wall cells at least FogDepth into the rock, keeping only
-        /// components big enough to be worth a border - "one centre hole" rather than a
-        /// scatter of small ones, which is what multiplied the border lines before.
-        ///
-        /// Distance is measured out of everything that is NOT wall (open mass cells and
-        /// off-mass cells alike), so a tunnel or a plateau bay pushes the fog line back
-        /// exactly as a player would expect.
-        /// </summary>
-        private static bool[] ComputeFogMask(byte[] kind, int w, int h)
+        private static bool IsEnclosed(Map map, CellRect floor, IntVec3 wall)
         {
-            int count = w * h;
-            int[] depth = new int[count];
-            Queue<int> queue = new Queue<int>();
-            for (int i = 0; i < count; i++)
+            foreach (IntVec3 offset in GenAdj.AdjacentCells)
             {
-                if (kind[i] == KindWall)
+                IntVec3 neighbour = wall + offset;
+                if (floor.Contains(neighbour) && map.edificeGrid[neighbour]?.def.MakeFog != true)
                 {
-                    depth[i] = int.MaxValue;
-                }
-                else
-                {
-                    depth[i] = 0;
-                    queue.Enqueue(i);
+                    return false;
                 }
             }
-            while (queue.Count > 0)
-            {
-                int cur = queue.Dequeue();
-                int cx = cur % w;
-                int cz = cur / w;
-                int d = depth[cur] + 1;
-                for (int dz = -1; dz <= 1; dz++)
-                {
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dz == 0)
-                        {
-                            continue;
-                        }
-                        int nx = cx + dx;
-                        int nz = cz + dz;
-                        if (nx < 0 || nz < 0 || nx >= w || nz >= h)
-                        {
-                            continue;
-                        }
-                        int n = nz * w + nx;
-                        if (depth[n] > d)
-                        {
-                            depth[n] = d;
-                            queue.Enqueue(n);
-                        }
-                    }
-                }
-            }
-            bool[] mask = new bool[count];
-            for (int i = 0; i < count; i++)
-            {
-                mask[i] = kind[i] == KindWall && depth[i] >= FogDepth;
-            }
-            // Prune fog islands below the size threshold.
-            bool[] seen = new bool[count];
-            List<int> comp = new List<int>();
-            for (int i = 0; i < count; i++)
-            {
-                if (!mask[i] || seen[i])
-                {
-                    continue;
-                }
-                comp.Clear();
-                queue.Clear();
-                queue.Enqueue(i);
-                seen[i] = true;
-                while (queue.Count > 0)
-                {
-                    int cur = queue.Dequeue();
-                    comp.Add(cur);
-                    int cx = cur % w;
-                    int cz = cur / w;
-                    for (int dz = -1; dz <= 1; dz++)
-                    {
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            if (dx == 0 && dz == 0)
-                            {
-                                continue;
-                            }
-                            int nx = cx + dx;
-                            int nz = cz + dz;
-                            if (nx < 0 || nz < 0 || nx >= w || nz >= h)
-                            {
-                                continue;
-                            }
-                            int n = nz * w + nx;
-                            if (mask[n] && !seen[n])
-                            {
-                                seen[n] = true;
-                                queue.Enqueue(n);
-                            }
-                        }
-                    }
-                }
-                if (comp.Count < MinFogComponent)
-                {
-                    for (int k = 0; k < comp.Count; k++)
-                    {
-                        mask[comp[k]] = false;
-                    }
-                }
-            }
-            return mask;
+            return true;
         }
 
         private static float Noise01(Perlin noise, IntVec3 c)
@@ -1184,5 +761,173 @@ namespace AsAboveSoBelow
             }
             return TerrainDefOf.Soil;
         }
+        private static byte[] Classify(bool[] solid, bool[] noMeadow, int w, int h, out int[] edgeDistOut)
+        {
+            int num = w * h;
+            byte[] array = new byte[num];
+            int[] array2 = new int[num];
+            Queue<int> queue = new Queue<int>();
+            for (int i = 0; i < num; i++)
+            {
+                if (solid[i])
+                {
+                    array2[i] = int.MaxValue;
+                    continue;
+                }
+
+                array2[i] = 0;
+                queue.Enqueue(i);
+            }
+
+            while (queue.Count > 0)
+            {
+                int num2 = queue.Dequeue();
+                int num3 = num2 % w;
+                int num4 = num2 / w;
+                int num5 = array2[num2] + 1;
+                for (int j = -1; j <= 1; j++)
+                {
+                    for (int k = -1; k <= 1; k++)
+                    {
+                        if (k == 0 && j == 0)
+                        {
+                            continue;
+                        }
+
+                        int num6 = num3 + k;
+                        int num7 = num4 + j;
+                        if (num6 >= 0 && num7 >= 0 && num6 < w && num7 < h)
+                        {
+                            int num8 = num7 * w + num6;
+                            if (array2[num8] > num5)
+                            {
+                                array2[num8] = num5;
+                                queue.Enqueue(num8);
+                            }
+                        }
+                    }
+                }
+            }
+
+            edgeDistOut = array2;
+            ABSettings settings = ABMod.Settings;
+            if (settings != null && !settings.naturalPeaks)
+            {
+                for (int l = 0; l < num; l++)
+                {
+                    if (solid[l])
+                    {
+                        array[l] = (byte)((array2[l] <= 1) ? 1 : 2);
+                    }
+                }
+
+                return array;
+            }
+
+            float num9 = Mathf.Clamp(settings?.peakMeadowCutoff ?? 0.62f, 0.45f, 0.75f);
+            float num10 = Mathf.Clamp(settings?.peakMeadowScale ?? 0.024f, 0.012f, 0.048f);
+            int max = Mathf.Clamp(settings?.peakTerraceMax ?? 4, 1, 6);
+            Perlin noise = new Perlin(num10, 2.0, 0.5, 5, Rand.Range(0, int.MaxValue), QualityMode.Medium);
+            Perlin noise2 = new Perlin(0.035, 2.0, 0.5, 4, Rand.Range(0, int.MaxValue), QualityMode.Medium);
+            for (int m = 0; m < num; m++)
+            {
+                if (solid[m])
+                {
+                    int newX = m % w;
+                    int newZ = m / w;
+                    IntVec3 c = new IntVec3(newX, 0, newZ);
+                    int num11 = array2[m];
+                    if ((noMeadow == null || !noMeadow[m]) && Noise01(noise, c) > num9)
+                    {
+                        array[m] = (byte)((num11 <= 1) ? 1 : 3);
+                    }
+                    else
+                    {
+                        array[m] = (byte)((num11 <= TerraceWidth(noise2, c, max)) ? 1 : 2);
+                    }
+                }
+            }
+
+            Despeckle(array, solid, w, h, 2);
+            return array;
+        }
+
+        private static bool[] Dilate(bool[] src, int w, int h, int radius)
+        {
+            bool[] array = new bool[src.Length];
+            for (int i = 0; i < h; i++)
+            {
+                for (int j = 0; j < w; j++)
+                {
+                    if (!src[i * w + j])
+                    {
+                        continue;
+                    }
+
+                    int num = Math.Max(0, j - radius);
+                    int num2 = Math.Min(w - 1, j + radius);
+                    int num3 = Math.Max(0, i - radius);
+                    int num4 = Math.Min(h - 1, i + radius);
+                    for (int k = num3; k <= num4; k++)
+                    {
+                        for (int l = num; l <= num2; l++)
+                        {
+                            array[k * w + l] = true;
+                        }
+                    }
+                }
+            }
+
+            return array;
+        }
+
+        internal static bool PregenRoofOver(Map map, IntVec3 below)
+        {
+            if (!below.InBounds(map))
+            {
+                return false;
+            }
+
+            if (BuiltBelow(map, below))
+            {
+                return true;
+            }
+
+            RoofGrid roofGrid = map.roofGrid;
+            for (int i = 0; i < 8; i++)
+            {
+                IntVec3 intVec = below + GenAdj.AdjacentCells[i];
+                if (intVec.InBounds(map) && roofGrid.RoofAt(intVec) != null && BuiltBelow(map, intVec))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool BuiltBelow(Map map, IntVec3 below)
+        {
+            return below.InBounds(map) && BuiltBelow(map, below, map.edificeGrid[below], map.roofGrid.RoofAt(below));
+        }
+
+        private static bool BuiltBelow(Map map, IntVec3 below, Building edifice, RoofDef roof)
+        {
+            if (roof != null && !roof.isNatural)
+            {
+                return true;
+            }
+
+            if (edifice != null && edifice.def != null && !edifice.def.mineable && (edifice.def.building == null || !edifice.def.building.isNaturalRock) && (edifice.def.building == null || edifice.def.building.artificialForMeditationPurposes))
+            {
+                return true;
+            }
+
+            TerrainDef terrainDef = map.terrainGrid.TerrainAt(below);
+            return terrainDef != null && !terrainDef.natural && (ABMod.ModContent == null || terrainDef.modContentPack != ABMod.ModContent);
+        }
+
+        private const int NoMeadowRadius = 2;
+
     }
 }
