@@ -40,9 +40,12 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
+                // Linked exactly when the rim links back, so a side is never open on both.
                 if (ABRoofEdge.TryEdge(map, bands, c, out Building wall, out _))
                 {
-                    __result = (wall.def.graphicData.linkFlags & parent.def.graphicData.linkFlags) != 0;
+                    IntVec3 d = parent.Position - c;
+                    int bit = d == IntVec3.North ? 1 : d == IntVec3.East ? 2 : d == IntVec3.South ? 4 : d == IntVec3.West ? 8 : 0;
+                    __result = bit != 0 && (ABRoofEdge.LinkMask(map, bands, c, wall) & bit) != 0;
                 }
             }
             catch (Exception e)

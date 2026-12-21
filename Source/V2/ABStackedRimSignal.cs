@@ -120,10 +120,11 @@ namespace AsAboveSoBelow
             try
             {
                 // A rooftop laid or lifted beside a wall on this floor changes that wall's links
-                // to the rim (Patch_Graphic_Linked_ABRoofEdgeLink).
+                // to the rim (Patch_Graphic_Linked_ABRoofEdgeLink). Whether a cell is a rim reads
+                // the drops all round it, so the reach is the rim's.
                 if ((dirtyFlags & (ulong)MapMeshFlagDefOf.Terrain) != 0 && fromBand > 0)
                 {
-                    map.mapDrawer.MapMeshDirty(loc, (ulong)MapMeshFlagDefOf.Buildings, regenAdjacentCells: true, regenAdjacentSections: false);
+                    DirtyAround(map, bands, loc, fromBand, (ulong)MapMeshFlagDefOf.Buildings);
                 }
                 if (fromBand > bands.surfaceBand)
                 {
