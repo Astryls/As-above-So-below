@@ -1,5 +1,6 @@
 {
   "assemblies": [
+    "1.6/Assemblies/AsAboveSoBelow.dll",
     "1.7/Assemblies/AsAboveSoBelow.dll",
     "1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll"
   ],
@@ -16,11 +17,18 @@
     [
       "python3",
       "Tools/build_vehicle_ramps.py"
+    ],
+    [
+      "git",
+      "checkout",
+      "--",
+      "1.6/Assemblies/AsAboveSoBelow.dll"
     ]
   ],
   "defaultBranch": "main",
   "include": [
     "About",
+    "1.6",
     "1.7",
     "Defs",
     "Languages",
@@ -32,6 +40,7 @@
   "schemaVersion": 1,
   "slug": "AsAboveSoBelow",
   "supportedVersions": [
+    "1.6",
     "1.7"
   ],
   "versionScheme": "semver"
