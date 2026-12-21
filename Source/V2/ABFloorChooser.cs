@@ -93,9 +93,9 @@ internal static class ABFloorChooser
     }
 
     internal static void DrawControls(float y, float width, ref int above, ref int below,
-        ref bool allowMore, bool configureLimit)
+        ref bool allowMore, bool configureLimit, int minAbove = 0, int? maxFloors = null)
     {
-        int limit = ABFloorPlan.Limit(allowMore);
+        int limit = maxFloors ?? ABFloorPlan.Limit(allowMore);
         GameFont font = Text.Font;
         Text.Font = GameFont.Medium;
         DrawLabel(0f, y + 6f, FloorWidth, "AB_FloorsHeading".Translate());
@@ -105,7 +105,7 @@ internal static class ABFloorChooser
         TextAnchor anchor = Text.Anchor;
         Text.Anchor = TextAnchor.MiddleLeft;
         float row = FloorRowHeight();
-        above = DrawCount(y, FloorWidth, row, "AB_LevelsAbove".Translate(), above, limit - 1 - below);
+        above = DrawCount(y, FloorWidth, row, "AB_LevelsAbove".Translate(), above, limit - 1 - below, minAbove);
         y += row;
         below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, limit - 1 - above);
 
@@ -125,7 +125,7 @@ internal static class ABFloorChooser
             (total == 1 ? "AB_FloorsSurfaceOnly" : "AB_FloorsTotal").Translate());
         Text.Anchor = TextAnchor.MiddleCenter;
         Widgets.Label(new Rect(FloorWidth - ControlsWidth, y, ControlsWidth, row),
-            total == 1 ? "1" : $"{total} / {ABFloorPlan.Limit(allowMore)}");
+            total == 1 ? "1" : $"{total} / {maxFloors ?? ABFloorPlan.Limit(allowMore)}");
         Text.Anchor = anchor;
         if (allowMore)
         {
@@ -176,12 +176,12 @@ internal static class ABFloorChooser
         return pressed;
     }
 
-    private static int DrawCount(float y, float width, float height, string label, int count, int max)
+    private static int DrawCount(float y, float width, float height, string label, int count, int max, int min = 0)
     {
         float x = width - ControlsWidth;
         Widgets.Label(new Rect(0f, y, x, height), label);
         y += (height - ButtonSize) / 2f;
-        if (StepButton(x, y, "−", count > 0))
+        if (StepButton(x, y, "−", count > min))
             count--;
         if (StepButton(x + ControlsWidth - ButtonSize, y, "+", count < max))
             count++;

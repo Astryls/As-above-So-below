@@ -405,6 +405,7 @@ namespace AsAboveSoBelow
                         }
 
                         Carve(map, component);
+                        ABGravshipReservation.ClearAfterCarve(map, component);
                         ABGLBiomeGridSync.Sync(map, component, "carve");
                         ABLog.Dev("V2: §100 field centring this session: " + Patch_Translate_ABSurfaceCentre.redirected + " half-stack translate(s) moved to the surface centre, " + Patch_TileMutatorWorker_River_ABBandEdgeNodes.rebased + " river edge-node pair(s) rebased onto the band.");
                         if (GeologicalLandformsCompat.DiagEnabled)

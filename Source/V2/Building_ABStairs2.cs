@@ -159,11 +159,9 @@ namespace AsAboveSoBelow
             openInt = true;
             ticksSinceOpen = AlreadyFullyOpen;
 
-            if (respawningAfterLoad)
+            if (respawningAfterLoad || (GravshipPlacementUtility.placingGravship && counterparts.Count > 0))
             {
-                // Links are runtime state; rebuild them from the saved counterpart refs.
-                // Each pair links when its SECOND end spawns (the first end sees the other
-                // still unspawned and skips); ABWormhole.Link dedupes, so both trying is fine.
+                // The second end to spawn restores the runtime link for a saved or packed pair.
                 for (int i = 0; i < counterparts.Count; i++)
                 {
                     if (counterparts[i] != null && counterparts[i].Spawned)
@@ -438,18 +436,21 @@ namespace AsAboveSoBelow
             Map map = Map;
             ABWormhole.Unlink(this, map);
             List<Building_ABStairs2> cps = new List<Building_ABStairs2>(counterparts);
-            counterparts.Clear();
-            for (int i = 0; i < cps.Count; i++)
+            // Odyssey calls PreSwapMap on every packed thing before despawning the first.
+            // Keep references between packed ends and detach only those left behind.
+            if (BeingTransportedOnGravship)
+                cps.RemoveAll(end => end?.BeingTransportedOnGravship == true);
+            foreach (var end in cps)
             {
-                cps[i]?.counterparts.Remove(this);
+                counterparts.Remove(end);
+                end?.counterparts.Remove(this);
             }
             CellRect footprint = this.OccupiedRect();
             base.DeSpawn(mode);
             var landings = ABPlannedLandings.Of(map);
             foreach (IntVec3 c in footprint)
                 landings.ReleaseLanding(c);
-            // A link is one structure: destroying any end takes its counterparts with it (every
-            // member of a shaft). The latch stops each cascading DeSpawn from re-entering.
+            // Collapse the detached ends once, even for a shaft with several stops.
             if (collapsingShaft)
             {
                 return;

@@ -353,7 +353,11 @@ namespace AsAboveSoBelow
                     return true;
                 }
 
-                if (ABAirSpawnGuard.DecorationWindowOpenFor(map) && ABAirSpawnGuard.IsLooseDecoration(newThing) && aBBandMap2.BandOf(loc) != aBBandMap2.surfaceBand)
+                // The first placement on a new map can share its generation tick.
+                // Unfactioned cargo is still part of the ship.
+                if (ABAirSpawnGuard.DecorationWindowOpenFor(map) && ABAirSpawnGuard.IsLooseDecoration(newThing)
+                    && aBBandMap2.BandOf(loc) != aBBandMap2.surfaceBand
+                    && !(GravshipPlacementUtility.placingGravship && Find.CurrentGravship?.ContainsThing(newThing) == true))
                 {
                     if (ABBandSafety.TryFindSurfaceCell(map, aBBandMap2, loc, needStandable: true, out var result))
                     {
@@ -378,6 +382,14 @@ namespace AsAboveSoBelow
                         loc = result;
                     }
 
+                    return true;
+                }
+
+                // Odyssey packs attachments with their supporting wall. Their own
+                // cell can be outside the hull, and moving them breaks that link.
+                if (GravshipPlacementUtility.placingGravship && newThing.def.building?.isAttachment == true
+                    && Find.CurrentGravship?.ContainsThing(newThing) == true)
+                {
                     return true;
                 }
 

@@ -30,26 +30,13 @@ namespace AsAboveSoBelow
                     || t == ABDefOf.AB_WallTop);
         }
 
-        /// <summary>
-        /// The layer THIS SYSTEM owns at a sky cell, seen THROUGH anything the player laid
-        /// on top of it.
-        ///
-        /// ⚠ THIS ONE LINE IS THE WHOLE OF THE "ROOFTOP FLOOR CANNOT BE REMOVED" BUG. A
-        /// RimWorld cell has three terrain layers (foundation / under / top);
-        /// `TerrainGrid.TerrainAt` returns the TOP one. Lay a wooden floor on a rooftop and
-        /// the top layer becomes the wooden floor while AB_RoofSurface slides down into the
-        /// under grid. The old code tested the top layer against IsDerived, decided the cell
-        /// was "a player-laid floor, not ours to rewrite", and returned - PERMANENTLY. From
-        /// that moment the column was frozen: removing every roof tile on the level below
-        /// changed nothing up here, and the floor could not be removed either, because Remove
-        /// Floor only ever reverts to the under layer (AB_RoofSurface), which is a natural
-        /// terrain with no top layer to strip. The player was left with a rooftop floating
-        /// over a room with no roof and no way to delete it.
-        ///
-        /// The underlying support remains derived when the player lays a floor on it.
-        /// </summary>
+        // A gravship foundation supports its own finish. Recompute what lies
+        // beneath it when the foundation is removed.
         internal static TerrainDef DerivedLayerAt(TerrainGrid grid, IntVec3 c)
         {
+            var foundation = grid.FoundationAt(c);
+            if (foundation?.IsSubstructure == true)
+                return foundation;
             return grid.UnderTerrainAt(c) ?? grid.TerrainAt(c);
         }
 
