@@ -114,12 +114,6 @@ namespace AsAboveSoBelow
             {
                 try
                 {
-                    if (ABOrbitalDebrisBands.TryOverride(__instance, out var centre))
-                    {
-                        __result = centre;
-                        return false;
-                    }
-
                     if (MapGenerator.mapBeingGenerated != __instance)
                     {
                         return true;
