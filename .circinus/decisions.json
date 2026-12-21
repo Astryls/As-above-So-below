@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 14,
+  "next": 16,
   "items": [
     {
       "n": 1,
@@ -387,6 +387,76 @@
       },
       "earlier": [],
       "n": 13
+    },
+    {
+      "header": "Stairs let anyone through",
+      "question": "In 2.0.3, stairs and ladders count as doors that are always open (FreePassage true), so prisoners, penned animals and wild predators can walk through them just as they would through a door held open. Elevators still check who may pass. 1.5.x let through only colonists, colony animals, humanlike raiders and harmless wild grazers. What should 2.0.3.x do?",
+      "options": [
+        {
+          "label": "Restore the 1.5.x permission rule (Recommended)",
+          "description": "Stairs and ladders stay open for traffic but refuse prisoners, pen animals and predators. One override in Building_ABStairs2. Needs a test with a prison and a pen."
+        },
+        {
+          "label": "Keep the fork's behaviour",
+          "description": "Stairs act like doors held open. Players build a real door in front of a staircase to keep prisoners or animals in."
+        },
+        {
+          "label": "Test it in game first",
+          "description": "Launch, put a prisoner and a pen beside a staircase, and see what actually happens before deciding."
+        }
+      ],
+      "multi": false,
+      "why": "The fork changed it on purpose for traffic speed, so it is a design call rather than a plain bug.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797826098215,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Keep the fork's behaviour"
+        ],
+        "text": "",
+        "at": 1797826431076,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 14
+    },
+    {
+      "header": "Hooks run while waiting",
+      "question": "While a pawn waits at a stairs opening or rides an elevator, the game keeps calling the step hook (TryEnterNextPathCell) on every tick, and other mods' postfixes on it run each time: Fortified trample, Dubs Apparel Tweaks' apparel check, Agility's terrain XP, Lights Out's room check. Do you want this fixed in a point release?",
+      "options": [
+        {
+          "label": "Fix it: no step hook while held (Recommended)",
+          "description": "Make the pather wait without calling the step hook, so other mods see one step on arrival. Small change in the fork's portal code; needs a crossing test."
+        },
+        {
+          "label": "Leave it until someone reports it",
+          "description": "Effects are small in most mods (a cheap check per tick); Fortified trample is the one that could visibly misbehave."
+        }
+      ],
+      "multi": false,
+      "why": "Found in review only; no player has reported it yet.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797826098215,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Leave it until someone reports it"
+        ],
+        "text": "",
+        "at": 1797826448587,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 15
     }
   ]
 }
