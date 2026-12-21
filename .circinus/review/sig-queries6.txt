@@ -1,6 +1,0 @@
-RimWorld.TileMutatorWorker_River::GenerateRiverGraph
-RimWorld.GenStep_Scatterer::Generate
-RimWorld.GenStep_RockChunks::Generate
-Verse.FleckSystem::CreateFleck
-Verse.FleckManager::CreateFleck
-RimWorld.CompPowerPlantWind::RecalculateBlockages
