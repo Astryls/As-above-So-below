@@ -61,6 +61,8 @@ public class GravshipFloors : Rwtf.Scenario
     private int stairId, oldEndId, newEndId;
 
     private string target;
+    private bool renderOrbit;
+    private int orbitRenderFrame, orbitReachRebuilds, orbitTerrainUpdates;
     private bool Layers => !SaveInFlight && !SurfaceOnly && !LandDecks && target is ("asteroid" or "basic");
     private int InitialAbove => ShipStairs || transport || construction ? 2 : Layers ? 3 : 1;
     private int InitialBelow => !construction && Layers && target == "asteroid" ? 2 : 1;
@@ -183,6 +185,7 @@ public class GravshipFloors : Rwtf.Scenario
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
         construction = c.Parameter("LINK", "") != "";
         target = c.Parameter("TO", "ground");
+        renderOrbit = LandDecks && target == "open" && c.Parameter("renderOrbit", "false") == "true";
         occupied = construction && target == "station" && c.Parameter("OCCUPIED", "") == "true";
         environment = construction && !occupied && target == "station" && c.Parameter("ENV", "") == "true";
         if (environment)
@@ -773,6 +776,8 @@ public class GravshipFloors : Rwtf.Scenario
             return false;
         }
         if (Current.Game.Gravship != null || !engine.Spawned)
+            return false;
+        if (renderOrbit && CheckOrbitalRendering(c, map))
             return false;
         if ((propulsion || manifest != null) && passengers == null && pictureFrames < 10)
         {
@@ -2012,6 +2017,101 @@ public class GravshipFloors : Rwtf.Scenario
             tank.parent.DeSpawn();
             c.Check("removed upper tank disconnects", motor.TotalFuel == 0 && motor.MaxFuel == 0
                 && !motor.GravshipComponents.Any(x => x.parent == tank.parent));
+        }
+    }
+
+    private bool CheckOrbitalRendering(Context c, Map map)
+    {
+        const int framesPerView = 18;
+        int step = orbitRenderFrame / framesPerView;
+        if (step == 5)
+            return false;
+
+        Current.Game.CurrentMap = map;
+        var bands = ABBands.CompOf(map);
+        int band = bands.surfaceBand + (step == 0 ? 0 : 1);
+        var center = bands.Translate(engine.Position, band);
+        var tank = engine.Position + IntVec3.West * 4;
+        var upper = bands.Translate(tank, bands.surfaceBand + 1);
+        var cover = CellRect.CenteredOn(upper, 2);
+        var fog = CellRect.CenteredOn(tank, 2);
+        int phase = orbitRenderFrame++ % framesPerView;
+        if (phase == 0)
+        {
+            ABBandView.SetBand(map, band, false);
+            switch (step)
+            {
+                case 0:
+                    c.Check("orbital render fixture", map.generatorDef.renderWorld
+                        && tank.GetTerrain(map) == TerrainDefOf.MetalTile
+                        && cover.Cells.All(p => p.GetTerrain(map) == TerrainDefOf.Space && !p.Fogged(map))
+                        && fog.Cells.All(p => !p.Fogged(map)));
+                    break;
+                case 1:
+                    orbitReachRebuilds = ABStackedReach.Rebuilds;
+                    ABStackedReach.Forget(map);
+                    break;
+                case 2:
+                case 3:
+                    orbitReachRebuilds = ABStackedReach.Rebuilds;
+                    orbitTerrainUpdates = ABStackedReach.CellUpdates;
+                    foreach (var cell in cover)
+                        map.terrainGrid.SetTerrain(cell, step == 2 ? TerrainDefOf.MetalTile : TerrainDefOf.Space);
+                    break;
+                case 4:
+                    map.fogGrid.Refog(fog);
+                    break;
+            }
+        }
+        Find.CameraDriver.SetRootPosAndSize(center.ToVector3Shifted(), 13f);
+        string path = System.IO.Path.Combine(c.Output, $"orbital-render-{step}.png");
+        if (phase == 12)
+            ScreenCapture.CaptureScreenshot(path);
+        if (phase != framesPerView - 1)
+            return true;
+
+        bool reached = ABStackedReach.AnyReached(bands.surfaceBand, CellRect.SingleCell(tank));
+        c.Check("orbital view and reach " + step, ABBandView.CurrentBand(map) == band
+            && (step == 0 || (ABStacked.LastFloors > 0 && reached == (step != 2))),
+            new { reached, ABStacked.LastFloors });
+        if (step == 1)
+            c.Check("orbital reach rebuilt", ABStackedReach.Rebuilds > orbitReachRebuilds);
+        if (step == 2 || step == 3)
+            c.Check("orbital incremental reach " + step, ABStackedReach.Rebuilds == orbitReachRebuilds
+                && ABStackedReach.CellUpdates >= orbitTerrainUpdates + cover.Area);
+
+        // The red tank is visible directly and through space, and disappears under decking or fog.
+        bool red = OrbitalTankVisible(path, bands.Translate(tank, band));
+        c.Check("orbital rendered tank " + step, red == (step == 0 || step == 1 || step == 3));
+        if (step == 4)
+            foreach (var cell in fog)
+                map.fogGrid.Unfog(cell);
+        return true;
+    }
+
+    private static bool OrbitalTankVisible(string path, IntVec3 tank)
+    {
+        var image = new Texture2D(2, 2);
+        try
+        {
+            if (!image.LoadImage(System.IO.File.ReadAllBytes(path)))
+                throw new InvalidOperationException("Could not read " + path);
+
+            var center = Find.Camera.WorldToScreenPoint(tank.ToVector3Shifted());
+            int red = 0;
+            for (int dz = -3; dz <= 3; dz++)
+                for (int dx = -3; dx <= 3; dx++)
+                {
+                    Color32 pixel = image.GetPixel(Mathf.RoundToInt(center.x) + dx, Mathf.RoundToInt(center.y) + dz);
+                    // The tank's red paint keeps this channel order in bright and dim light.
+                    if (pixel.b < pixel.r * 0.9f && pixel.g < pixel.b)
+                        red++;
+                }
+            return red >= 25;
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(image);
         }
     }
 

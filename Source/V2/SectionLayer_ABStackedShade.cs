@@ -65,7 +65,8 @@ namespace AsAboveSoBelow
 
         private static bool Casts(Map map, ABBandMap bands, TerrainGrid grid, IntVec3 c, int band)
         {
-            return c.InBounds(map) && bands.BandOf(c) == band && ABBands.IsSolid(bands, grid, c);
+            return c.InBounds(map) && bands.BandOf(c) == band && !bands.InGutter(c)
+                && !ABStacked.ShowsLowerFloor(grid.TerrainAt(c));
         }
 
         public override void Regenerate()
