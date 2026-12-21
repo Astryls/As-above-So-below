@@ -2,9 +2,10 @@
   "version": 1,
   "frame": "none",
   "mark": {
-    "mark": "v1-7",
+    "mark": "updated",
     "corner": "top-right",
-    "pair": "iris"
+    "pair": "signal",
+    "scale": 0.5
   },
   "template": "classic"
 }

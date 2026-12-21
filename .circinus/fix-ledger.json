@@ -1,16 +1,24 @@
 {
   "entries": [
     {
+      "symptom": "2.0.3 release: triage the open bugs against the merged fork, then merge zades-merge into main, tag v2.0.3 and push.",
+      "cause": "2.0.3 tagged and pushed to origin main. Triage: 23 cards to Testing as likely fixed by the fork, 3 confirmed still open, 10 new reports filed, summary on #1250. Not yet published to Steam.",
+      "version": "3.0.0"
+    },
+    {
       "symptom": "New elevator built on the fork's native portal routing (replacing the disabled one), then the Workshop page rewrite with credit to Zades.",
-      "cause": "Elevator rebuilt on native portals (lane per car cell, direct ride, 75+25/level); old-save elevators reconnect; verified run #10. Workshop page rewritten with credit to ZadesSC."
+      "cause": "Elevator rebuilt on native portals (lane per car cell, direct ride, 75+25/level); old-save elevators reconnect; verified run #10. Workshop page rewritten with credit to ZadesSC.",
+      "version": "3.0.0"
     },
     {
       "symptom": "Old save test: load a 1.5.x As above, So below II save on the merged 2.0.3 build (zades-merge) and check what survives.",
-      "cause": "1.5.7 save loads clean on 2.0.3: links, column net, zones, rooftops, hauling across levels all kept. Old elevators stop connecting (fork disables them), and a mid-crossing pawn stops at the stairs."
+      "cause": "1.5.7 save loads clean on 2.0.3: links, column net, zones, rooftops, hauling across levels all kept. Old elevators stop connecting (fork disables them), and a mid-crossing pawn stops at the stairs.",
+      "version": "3.0.0"
     },
     {
       "symptom": "Reviewing the ZadesSC/As-above-So-below fork (main) for a merge into the mod, with a rollback copy and a play test.",
-      "cause": "ZadesSC fork merged whole on branch zades-merge (build 0114, 2.0.3), 1.6 kept frozen. Run #5 clean: stairs crossing, level +1 view, cross-level fire OK. Rollback: tag pre-zades-merge + zip."
+      "cause": "ZadesSC fork merged whole on branch zades-merge (build 0114, 2.0.3), 1.6 kept frozen. Run #5 clean: stairs crossing, level +1 view, cross-level fire OK. Rollback: tag pre-zades-merge + zip.",
+      "version": "3.0.0"
     },
     {
       "symptom": "Showcase recording kit for the Workshop page: staged, captioned scenes of levels, stairs crossings, see-below and cross-level combat.",
@@ -50,11 +58,6 @@
     {
       "symptom": "Investigating a reported CE bug: pawns stuck in a hunt job loop (report handed over from another agent's session).",
       "cause": "CE hunt crash fixed in build 0080, not run in game: CE's hunt range check now measures on the hunter's level, the fallback cast search honours range, and a loop guard stops any driver re-asking forever.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "CE cross-level targeting: turrets firing down launch on their own band (#702/#121), and bring the CE shoot-line and cover seams up to the vanilla parity pass (#849).",
-      "cause": "CE cross-level pass built (0071): bursting shells remapped, rounds exit the opening, instant weapons, target-level cover, leaning. Fixes #702/#121 downward fire. Not run in game.",
       "version": "1.5.6"
     }
   ]
