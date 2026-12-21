@@ -12,13 +12,14 @@ public abstract class SkipTechPortalRecovery : Rwtf.Scenario
 {
     private static readonly IntVec3 Entry = new IntVec3(55, 0, 24);
     private static readonly IntVec3 Home = Entry - IntVec3.North * 2;
-    protected enum Exercise { Detour, Wait, OccupiedGoal, Seal, SealOnlyRoute, Opposed }
+    private static readonly IntVec3 AlternateExit = new IntVec3(71, 0, 104);
+    protected enum Exercise { Detour, Wait, Alternate, OccupiedGoal, Seal, SealOnlyRoute, Opposed }
     protected abstract Exercise Case { get; }
-    private IntVec3 Exit => new IntVec3(71, 0, Case is Exercise.Wait or Exercise.SealOnlyRoute or Exercise.Opposed ? 101 : 37);
+    private IntVec3 Exit => new IntVec3(71, 0, Case is Exercise.Wait or Exercise.Alternate or Exercise.SealOnlyRoute or Exercise.Opposed ? 101 : 37);
     private IntVec3 Goal => Case == Exercise.OccupiedGoal ? Exit : Exit + IntVec3.East * 2;
     private static IntVec3 ReturnGoal => Entry + IntVec3.East;
     private bool SealsExit => Case is Exercise.Seal or Exercise.SealOnlyRoute;
-    private bool WaitsForBlocker => Case is Exercise.Wait or Exercise.OccupiedGoal;
+    private bool WaitsForBlocker => Case is Exercise.Wait or Exercise.Alternate or Exercise.OccupiedGoal;
     private static readonly Type DoorComp = AccessTools.TypeByName("MigCorp.Skiptech.SkipNet.Comps.CompSkipdoor");
     private static readonly MethodInfo IsCrossing = AccessTools.Method(
         AccessTools.TypeByName("AsAboveSoBelow.ABWormholePather"), "IsCrossing");
@@ -30,9 +31,9 @@ public abstract class SkipTechPortalRecovery : Rwtf.Scenario
     private readonly Harmony observer = new Harmony("rwtf.aasb.skiptech.recovery");
     private readonly Dictionary<FieldInfo, object> savedSettings = new();
     private Pawn traveler, other;
-    private ThingWithComps entryDoor, exitDoor;
+    private ThingWithComps entryDoor, exitDoor, alternateDoor;
     private object settings;
-    private int requests, detours, landings, returnLandings, arrivals, flashes, shocks;
+    private int requests, detours, landings, returnLandings, alternateLandings, arrivals, flashes, shocks;
 
     public override string Intent => "Complete or safely replan native orders around blocked or disconnected SkipTech exits.";
     public override string EvidenceLevel => "assigned-job";
@@ -45,6 +46,11 @@ public abstract class SkipTechPortalRecovery : Rwtf.Scenario
     {
         entryDoor = SpawnDoor(c, Entry);
         exitDoor = SpawnDoor(c, Exit);
+        if (Case == Exercise.Alternate)
+        {
+            alternateDoor = SpawnDoor(c, AlternateExit);
+            alternateDoor.SetForbidden(true, false);
+        }
         traveler = c.SpawnPawn("skip-traveler", "Colonist", Case == Exercise.Opposed ? Entry : Home, Faction.OfPlayer);
         traveler.drafter.Drafted = true;
         if (!SealsExit)
@@ -55,7 +61,8 @@ public abstract class SkipTechPortalRecovery : Rwtf.Scenario
 
         settings = AccessTools.Field(AccessTools.TypeByName("MigCorp.Skiptech.MigcorpSkiptechMod"), "Settings").GetValue(null);
         Set("disableUnpoweredSkipdoors", false);
-        Set("disableSkipShock", false);
+        // Keep random skip shock from interrupting the alternate-route order after landing.
+        Set("disableSkipShock", Case == Exercise.Alternate);
         Set("worthItFactor", 1f);
         Set("skipCost", 1f);
         active = this;
@@ -108,10 +115,14 @@ public abstract class SkipTechPortalRecovery : Rwtf.Scenario
             active.arrivals++;
     }
 
-    private static void RecordLanding(Pawn pawn)
+    private static void RecordLanding(ThingComp __instance, Pawn pawn)
     {
         if (pawn == active?.traveler)
+        {
             active.landings++;
+            if (__instance.parent == active.alternateDoor && pawn.Position == AlternateExit)
+                active.alternateLandings++;
+        }
         if (pawn == active?.other)
             active.returnLandings++;
     }
@@ -142,10 +153,22 @@ public abstract class SkipTechPortalRecovery : Rwtf.Scenario
             .Any(i => path.Peek(i) == Entry && path.Peek(i + 1) == Exit);
     }
 
+    private bool CanUseAlternateExit()
+    {
+        var accessType = AccessTools.TypeByName("MigCorp.Skiptech.SkipNet.SkipNetAccessContext");
+        var access = Activator.CreateInstance(accessType, traveler, false);
+        return (bool)AccessTools.Method(DoorComp, "IsExitableBy")
+            .Invoke(alternateDoor.AllComps.Single(DoorComp.IsInstanceOfType), new[] { access });
+    }
+
     public override void Assert(Context c)
     {
         c.Check("real unpowered SkipTech doors at both mouths",
             new[] { entryDoor, exitDoor }.All(door => door.Spawned && door.GetComp<CompPowerTrader>().Off));
+        if (Case == Exercise.Alternate)
+            c.Check("the third door is inaccessible and the goal has no walking route",
+                alternateDoor.Spawned && !CanUseAlternateExit()
+                && !c.Map.reachability.CanReach(Home, Goal, PathEndMode.OnCell, TraverseMode.PassDoors));
         Go(traveler, Goal);
         using var job = new JobObservation(traveler, c);
         if (Case == Exercise.Opposed)
@@ -203,24 +226,39 @@ public abstract class SkipTechPortalRecovery : Rwtf.Scenario
                 c.Wait(() => c.Tick >= releaseAt || !Holding(traveler), 181, 20, "hold while the only route is occupied");
                 c.Check("order waits at entry when every route needs the occupied cell",
                     c.Tick >= releaseAt && traveler.Position == Entry && Holding(traveler)
-                    && requests - requestsAtHold <= (Case == Exercise.OccupiedGoal ? 1 : 0) && landings == 0);
-                other.Position = Exit - IntVec3.North * 2;
+                    && requests - requestsAtHold <= (Case == Exercise.OccupiedGoal ? 1 : 0) && landings == 0
+                    && (Case != Exercise.Alternate || detours == 0),
+                    new { requests, requestsAtHold, detours, landings });
+                if (Case == Exercise.Alternate)
+                {
+                    alternateDoor.SetForbidden(false, false);
+                    c.Check("the new exit is eligible while the original blocker stays in place",
+                        CanUseAlternateExit() && other.Position == Exit
+                        && PawnUtility.PawnBlockingPathAt(Exit, traveler) == other
+                        && c.Map.reachability.CanReach(AlternateExit, Goal, PathEndMode.OnCell, TraverseMode.PassDoors));
+                }
+                else
+                    other.Position = Exit - IntVec3.North * 2;
             }
         }
 
-        c.Wait(() => job.Outcome != JobOutcome.Started, 1100, 30, "complete the original Goto");
+        int finishBy = c.Tick + 1100;
+        c.Wait(() => job.Outcome != JobOutcome.Started || c.Tick >= finishBy, 1101, 30, "complete the original Goto");
         var outcome = Case == Exercise.SealOnlyRoute ? JobOutcome.Failed : JobOutcome.Succeeded;
         var finalCell = Case == Exercise.SealOnlyRoute ? Entry : Goal;
         c.Check("original order resolves with the expected route and no request loop",
             job.Outcome == outcome && traveler.Position == finalCell && !Holding(traveler)
             && requests - requestsAtHold <= (Case == Exercise.Wait ? 0 : 1)
-            && detours == (Case is Exercise.Detour or Exercise.OccupiedGoal ? 1 : 0)
+            && detours == (Case is Exercise.Detour or Exercise.Alternate or Exercise.OccupiedGoal ? 1 : 0)
             && landings == (WaitsForBlocker ? 2 : 0),
-            new { requests, requestsAtHold, detours, landings, arrivals, flashes, shocks, outcome = job.Outcome.ToString() });
+            new { requests, requestsAtHold, detours, landings, arrivals, flashes, shocks, holding = Holding(traveler), outcome = job.Outcome.ToString() });
         if (SealsExit)
             c.Check("sealed exit applies no landing effects or shock", arrivals == 2 && flashes == 0 && shocks == 0);
-        if (Case == Exercise.Detour)
-            c.Check("the blocker stays on the skip exit", other.Position == Exit);
+        if (Case is Exercise.Detour or Exercise.Alternate)
+            c.Check("the blocker stays on the skip exit", other.Position == Exit && !other.pather.Moving);
+        if (Case == Exercise.Alternate)
+            c.Check("the traveler lands at the newly eligible exit exactly once", alternateLandings == 1,
+                new { alternateLandings });
     }
 
     public override void AfterReload(Context c)
@@ -250,6 +288,12 @@ public sealed class SkipTechBlockedWait : SkipTechPortalRecovery
 {
     public override string Id => "aasb.skiptech-blocked-wait";
     protected override Exercise Case => Exercise.Wait;
+}
+
+public sealed class SkipTechBlockedWaitAlternate : SkipTechPortalRecovery
+{
+    public override string Id => "aasb.skiptech-blocked-wait-alternate";
+    protected override Exercise Case => Exercise.Alternate;
 }
 
 public sealed class SkipTechOccupiedGoal : SkipTechPortalRecovery

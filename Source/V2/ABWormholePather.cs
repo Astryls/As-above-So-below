@@ -47,6 +47,7 @@ namespace AsAboveSoBelow
             public bool notifiedArrival;
             public Stance_Cooldown chargeStance;
             public Pawn detourBlocker;
+            public bool detourPathRejected;
             public PathRequest detourRequest;
 
             // Job instances are pooled. A held edge belongs to one order.
@@ -279,6 +280,7 @@ namespace AsAboveSoBelow
             crossing.detourRequest?.Dispose();
             crossing.detourRequest = null;
             crossing.detourBlocker = null;
+            crossing.detourPathRejected = false;
         }
 
         private static void TryDetour(Crossing crossing)
@@ -307,13 +309,14 @@ namespace AsAboveSoBelow
                     return;
                 }
                 request.Dispose();
+                crossing.detourPathRejected = true;
             }
 
-            // Use the same collision gate as PatherTick and its periodic path lookahead.
-            // Keep the original edge if this blocker leaves no detour.
+            // Recheck reachability on vanilla's periodic lookahead after a probe finds no route.
+            // A rejected path stays rejected for this blocker.
             int nodesFromExit = crossing.nodesLeft - 1;
-            if (crossing.detourBlocker == blocker || pather.BestPathHadPawnsInTheWayRecently()
-                || (nodesFromExit >= 15 && !pawn.IsHashIntervalTick(30)))
+            if (crossing.detourPathRejected || pather.BestPathHadPawnsInTheWayRecently()
+                || ((crossing.detourBlocker == blocker || nodesFromExit >= 15) && !pawn.IsHashIntervalTick(30)))
                 return;
 
             crossing.detourBlocker = blocker;
