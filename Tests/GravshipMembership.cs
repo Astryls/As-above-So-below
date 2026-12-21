@@ -529,5 +529,28 @@ public sealed class GravshipFacilities : Rwtf.Scenario
     }
 
     public override void Assert(Context c) => Verify(c, "end");
-    public override void AfterReload(Context c) => Verify(c, "reload");
+    public override void AfterReload(Context c)
+    {
+        Verify(c, "reload");
+        var engine = c.Subject<Building_GravEngine>("engine");
+        var console = c.Subject<Thing>("console").TryGetComp<CompPilotConsole>();
+        var bands = ABBands.CompOf(c.Map);
+        var surface = engine.Position;
+        engine.cooldownCompleteTick = GenTicks.TicksGame; // Expire the earlier fuel test's cooldown.
+        c.Check("surface engine with upper controls ready", console.CanUseNow().Accepted);
+        var packed = engine.MakeMinified();
+        packed.InnerThing = null;
+        packed.Destroy();
+        GenSpawn.Spawn(engine, bands.Translate(surface, bands.BandForLevel(2)), c.Map);
+        var result = engine.CanLaunch(console);
+        c.Check("reinstalled upper engine still linked", console.engine == engine && console.CanBeActive
+            && engine.TotalFuel == remainingFuel && engine.MaxLaunchDistance > 0
+            && engine.GravshipComponents.Any(x => x.parent.def == ThingDefOf.GravFieldExtender && x.CanBeActive));
+        c.Check("upper engine cannot launch", !result.Accepted && !console.CanUseNow().Accepted
+            && result.Reason == "AB_GravshipEngineLevel".Translate().Resolve(),
+            new { result.Accepted, result.Reason, engine.TotalFuel, engine.MaxLaunchDistance });
+        var anchor = GenSpawn.Spawn(ThingDefOf.GravAnchor, surface + IntVec3.East * 14, c.Map);
+        c.Check("anchor does not enable an upper engine", !console.CanUseNow().Accepted);
+        anchor.Destroy();
+    }
 }

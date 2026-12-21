@@ -27,3 +27,5 @@ Check the extender designator on +2, the active field on +4 and the cutoff at +5
 The adapter records native link endpoints while switching from +4 to ground with the console selected, then to +2 with the engine selected. Inspect `equipment-link-0.png` and `equipment-link-2.png` for those views.
 
 Inspect `equipment-console.png` for the selected upper console, `equipment-engine.png` for the overlapping field on +2 and `equipment-extended.png`, `equipment-blocked.png` and `equipment-restored.png` for the +4 overlay. This case covers placement checks, activation and fuel consumption. It excludes construction jobs, piloting, launch direction in flight, shield interception and third-party equipment.
+
+After reload the equipment fixture expires the earlier fuel check’s cooldown. It verifies the surface engine can launch from an upper console, then minifies the engine and places that same engine on +2 using the spawn API. Its extender, fuel and thrust must still work, but launch must be refused with and without a grav anchor. This exercises the reinstall result without running a hauling job.

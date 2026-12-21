@@ -99,9 +99,22 @@ internal sealed class ABGravshipDeparture
         }
     }
 
+    private static bool OnSurface(Building_GravEngine engine) =>
+        ABBands.LevelOf(engine.Map, engine.Position) == 0;
+
+    [HarmonyPatch(typeof(Building_GravEngine), nameof(Building_GravEngine.CanLaunch))]
+    private static class LaunchLevel
+    {
+        private static void Postfix(Building_GravEngine __instance, ref AcceptanceReport __result)
+        {
+            if (__result.Accepted && !OnSurface(__instance))
+                __result = "AB_GravshipEngineLevel".Translate();
+        }
+    }
+
     private bool Viable()
     {
-        if (obstacles.Count == 0) return true;
+        if (obstacles.Count == 0 && OnSurface(engine)) return true;
         AcceptanceReport report = engine.OnValidSubstructure(engine) ? console.CanUseNow()
             : new AcceptanceReport("CannotLaunchNoEngine".Translate());
         if (report.Accepted) return true;
