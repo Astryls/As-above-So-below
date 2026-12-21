@@ -537,6 +537,9 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check("ritual launches both decks", engine.launchInfo.pilot == pilot
             && people.All(p => engine.ValidSubstructureAt(p.Position) && !warning.text.ToString().Contains(p.Name.ToStringShort)),
             new { crew, engine.launchInfo.quality, engine.launchInfo.doNegativeOutcome });
+        // Keep the ritual roll in the evidence, then isolate the equipment checks
+        // from Odyssey's random landing damage to the only thruster.
+        engine.launchInfo.doNegativeOutcome = false;
         foreach (var person in people) person.drafter.Drafted = true;
         boarding = people.Select(p => p.Position - engine.Position).ToArray();
         warning.buttonAAction();
