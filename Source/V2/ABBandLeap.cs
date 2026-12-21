@@ -82,8 +82,8 @@ namespace AsAboveSoBelow
                 // over a ceiling the way a shell arcs over a wall. Minimum range is zero for
                 // every jump verb in the game, and passing it explicitly keeps that assumption
                 // visible rather than inherited.
-                __result = ABShaft.TrySolve(pawn.Map, root, targ.Cell, range, 0f,
-                    overheadFire: false, out ABShotSolution sol);
+                __result = ABShaft.TrySolveArc(pawn.Map, root, targ.Cell, range, 0f,
+                    out ABShotSolution sol);
                 if (__result)
                 {
                     ABV2Debug.Combat("jump solution " + pawn.LabelShortCap + " " + root + " -> "
@@ -252,10 +252,7 @@ namespace AsAboveSoBelow
     /// column shows. Reported as "the leaping pawn is not visible across layers like drop pods
     /// and everything else should be", and it was §82.6's parked residue coming due.
     ///
-    /// ⚠ THE BELOW-THINGS PASS ALREADY TRIED AND COULD NOT WIN, WHICH IS THE WHOLE LESSON.
-    /// ABBelowDynamicDraw hands every below-band thing a LIFTED position via
-    /// `t.DynamicDrawPhaseAt(phase, loc)` - and <c>PawnFlyer</c> is the one thing in the game
-    /// that ignores the position it is given:
+    /// <c>PawnFlyer</c> ignores the position its draw is given:
     ///
     ///     public override void DynamicDrawPhaseAt(DrawPhase phase, Vector3 drawLoc, ...)
     ///     {
@@ -264,12 +261,7 @@ namespace AsAboveSoBelow
     ///         base.DynamicDrawPhaseAt(phase, drawLoc, flip);
     ///     }
     ///
-    /// So the carrier was lifted and the passenger was not, and the pawn drew a whole Slot
-    /// below the screen. **Rule 38 from the other side: when a thing insists on drawing itself
-    /// at a position of its own, the offset has to be applied to THAT position, not to the one
-    /// you pass it.**
-    ///
-    /// Hence a postfix on the private recompute, moving `effectivePos` (the pawn and its
+    /// so an offset has to be applied to the position it computes. Hence a postfix on the private recompute, moving `effectivePos` (the pawn and its
     /// carried thing) and `groundPos` (the shadow) into the viewed band.
     ///
     /// ⚠⚠ AND IT MUST ONLY FIRE WHEN THE BODY ACTUALLY RECOMPUTED. `RecomputePosition` opens

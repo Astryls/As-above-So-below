@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using RimWorld;
 using UnityEngine;
 using Verse;
@@ -14,9 +15,19 @@ namespace AsAboveSoBelow
     {
         public bool valid;
 
+        // Horizontal ray endpoints in their respective bands.
+        internal Vector2 muzzle;
+        internal Vector2 aim;
+        internal Vector2 entryPoint;
+        internal bool forwardLean;
+        internal bool exposedTarget;
+
         /// <summary>The cell in the UPPER band the shot passes through. Invalid for
         /// <see cref="overhead"/> solutions, which do not use an opening at all.</summary>
         public IntVec3 opening;
+
+        /// <summary>The crossing cell where the ray reaches the target's band.</summary>
+        public IntVec3 entry;
 
         /// <summary>Distance the rest of the game should believe. Feeds range checks AND
         /// accuracy, so the two can never disagree.</summary>
@@ -26,11 +37,7 @@ namespace AsAboveSoBelow
         /// Consumers that only care how far apart the two are use <see cref="Levels"/>.</summary>
         public int bandDelta;
 
-        /// <summary>The two bands this solution was computed for. Carried so a consumer can
-        /// CHECK a parked solution belongs to the shot in front of it - see
-        /// ABCombatRelay.TryTakeSolution, where the band pair is the discriminator that lets
-        /// the caster identity be dropped (a manned turret launches with the MANNING PAWN as
-        /// launcher, not the turret that owns the verb).</summary>
+        /// <summary>The two bands this solution was computed for.</summary>
         public int rootBand;
 
         public int targetBand;
@@ -39,60 +46,37 @@ namespace AsAboveSoBelow
         /// and anything else whose projectile flies overhead. See ABShaft's banner.</summary>
         public bool overhead;
 
+        /// <summary>
+        /// Across two or more levels, the cell where the line crosses each floor, nearest the
+        /// upper participant first: floors[k] is the open cell in band (upper band - k), the
+        /// floor of that band. floors[0] is <see cref="opening"/>. Null for one level, where
+        /// <see cref="opening"/> is the only floor (use <see cref="FloorCell"/>).
+        /// </summary>
+        public IntVec3[] floors;
+
         public int Levels => Mathf.Abs(bandDelta);
 
         public bool FiringUp => bandDelta > 0;
+
+        /// <summary>The open cell of floor k (0 = the floor nearest the upper participant),
+        /// in the band whose floor it is. Invalid when unknown.</summary>
+        public IntVec3 FloorCell(int k)
+        {
+            if (floors != null && k >= 0 && k < floors.Length)
+            {
+                return floors[k];
+            }
+            return k == 0 ? opening : IntVec3.Invalid;
+        }
     }
 
     /// <summary>
-    /// THE CROSS-BAND FIRING GEOMETRY, and the only place it is computed.
-    ///
-    /// Everything else in the mod comes free from the banded design because hauling, needs,
-    /// work and storage are GRAPH problems and the wormhole RegionLink makes the graph
-    /// correct. Combat is the one GEOMETRY problem: GenSight and weapon range are flat 2D
-    /// cell maths, and a pawn one level up is literally one Slot (128 to 256 cells) north
-    /// behind an impassable gutter. Out of range, no line of sight, no target.
-    ///
-    /// ⚠ THIS FILE REPLACES THE "SHAFT" RULE WITH A "BALCONY" RULE, and the difference is
-    /// the whole point of the rewrite. The old rule was: you may hit only what is DIRECTLY
-    /// BENEATH an opening. That is one cell of tolerance plus a 12-cell fudge, so it played
-    /// as "stand on exactly the right tile or nothing happens". The new rule is the one the
-    /// renderer already implies:
-    ///
-    ///     YOU MAY SHOOT WHAT YOU CAN SEE. Your field of fire onto another level is the
-    ///     UNION OF THE CONES under every opening you have line of sight to.
-    ///
-    /// So a colonist standing well back from the lip of a gap can cover the floor below,
-    /// and a wide shaft gives a wide field of fire while an arrow slit gives a narrow one.
-    /// Geometry does the balancing instead of a magic number.
-    ///
-    /// THREE TESTS MAKE UP A SOLUTION, and each is checked in the band it belongs to:
-    ///   1. the opening's COLUMN is open air all the way from the upper band to the lower
-    ///      one (this is what makes multi-level shafts work, and what stops a shot passing
-    ///      through an intervening floor),
-    ///   2. line of sight WITHIN THE UPPER BAND from the upper participant to the opening,
-    ///   3. line of sight WITHIN THE LOWER BAND from the opening's mouth to the lower
-    ///      participant, capped by <see cref="MaxDriftPerLevel"/> so a small hole cannot be
-    ///      used as a sideways window through the floor above.
-    ///
-    /// ⚠⚠ IT IS SYMMETRIC, AND THAT IS DELIBERATE. The mod is downward-only in its
-    /// RENDERING (TryResolveVisibleBelow, the see-through click rule, the below view), but
-    /// there is no reason for its PHYSICS to be. The same solution serves a colonist firing
-    /// down a stairwell and a raider firing back up it, so "upward combat" is not a second
-    /// code path that can rot - it is the same call with the arguments the other way round.
-    ///
-    /// ⚠ MORTARS DO NOT USE ANY OF THIS. By the user's call, anything whose projectile flies
-    /// overhead hits MAP COORDINATES: levels are ignored entirely, no opening is needed, and
-    /// range is measured on the band-local horizontal only - so minimum range still applies
-    /// horizontally and a mortar still cannot hit something directly beneath itself. That is
-    /// the `overhead` branch of TrySolve, and it also CLOSES A SHIPPED BUG: vanilla's
-    /// TryFindShootLineFromTo returns a shot line for any no-line-of-sight verb purely on
-    /// raw distance, and one Slot is well inside mortar range, so until now a mortar could
-    /// shell your basement through solid rock at 256 cells with no opening whatsoever.
+    /// Direct fire uses floor-plane intersections and line of sight in each visited band.
+    /// Overhead fire uses band-local range. Jumps and destination abilities use the arc solver.
     /// </summary>
     public static class ABShaft
     {
-        /// <summary>How far sideways a shot may drift from the opening, per level dropped.
+        /// <summary>ARC RULE ONLY. How far sideways a leap may drift from the opening, per level dropped.
         /// This is the CONE half-width under a hole, measured from the opening's mouth to
         /// the lower participant - NOT from the shooter to the target. That distinction is
         /// the balcony rule: the shooter may stand as far back from the lip as its weapon
@@ -100,10 +84,19 @@ namespace AsAboveSoBelow
         /// there.</summary>
         public const float MaxDriftPerLevel = 12f;
 
-        /// <summary>Range charged for each level crossed, so a vertical shot is not free.
-        /// Roughly the fiction's height of one storey; small enough that a pistol can still
-        /// fire through a floor, large enough that stacked levels add up.</summary>
+        /// <summary>ARC RULE ONLY. Range charged for each level crossed, so a vertical leap
+        /// is not free. Projectiles use the 3D distance over <see cref="StoreyHeight"/>.</summary>
         public const float VerticalCostPerLevel = 3f;
+
+        /// <summary>Height of one level, floor to floor, in cells. 2.0 is Combat Extended's
+        /// wall height and constructed-roof plane, so a CE round that enters a band at the
+        /// ceiling and one that flies between walls agree about where the ceiling is.</summary>
+        public const float StoreyHeight = 2f;
+
+        /// <summary>Height above its own floor at which a participant fires and is aimed
+        /// at. One number for both ends keeps the crossing fraction a pure function of the
+        /// level count: one level down, the line crosses the floor halfway along.</summary>
+        public const float BodyHeight = 1f;
 
         // Counters for `AB2: combat report`. Observe-only, by §36's rule: none of these may
         // ever be read by a decision.
@@ -119,8 +112,11 @@ namespace AsAboveSoBelow
 
         public static int overheadSolves;
 
+        public static int crossings;
+
         public static void ResetCounters()
         {
+            crossings = 0;
             solves = 0;
             cacheHits = 0;
             fastHits = 0;
@@ -131,29 +127,21 @@ namespace AsAboveSoBelow
 
         public static string CounterReport()
         {
-            return "solves=" + solves + " (fastPath=" + fastHits + " lineWalk=" + walks
-                + " overhead=" + overheadSolves + " miss=" + misses + ") cacheHits=" + cacheHits;
+            return "solves=" + solves + " (ballistic=" + crossings + " arcFastPath=" + fastHits
+                + " arcLineWalk=" + walks + " overhead=" + overheadSolves + " miss=" + misses
+                + ") cacheHits=" + cacheHits;
         }
 
-        /// <summary>
-        /// Same-tick memo, because one shot is solved many times over: the AI scans
-        /// candidates, the verb re-validates on cast, the stance re-checks every tick and the
-        /// targeter re-asks every FRAME. Keyed on the two cells plus the range asked for.
-        ///
-        /// ⚠ SAME-TICK IS THE CORRECT LIFETIME, not "until something changes". The only
-        /// inputs are terrain and buildings, neither of which can change without a tick
-        /// passing - and a tick-stamped memo needs no invalidation hooks at all, which is one
-        /// less thing to be wrong. Frames while PAUSED reuse it happily, which is exactly the
-        /// case where the targeter asks hardest.
-        ///
-        /// ⚠ [ThreadStatic] rather than a lock: GetDrawParms already proved that this mod's
-        /// helpers get reached from worker threads, and a torn Dictionary is an unfindable
-        /// bug. A per-thread array costs 512 structs on the one or two threads that ask.
-        /// </summary>
+        // Cell-center solves are reused for the same map, tick, heights, and range.
         private const int CacheSize = 512;
+
+        // A slot can retain its identity token after a map unloads. The token has no Map reference.
+        private static readonly ConditionalWeakTable<Map, object> MapIdentities = new();
 
         private struct CacheEntry
         {
+            public object mapIdentity;
+
             public long key;
 
             public int tick;
@@ -161,6 +149,10 @@ namespace AsAboveSoBelow
             public float range;
 
             public float minRange;
+
+            public float rootHeight;
+
+            public float targetHeight;
 
             public ABShotSolution sol;
         }
@@ -180,11 +172,6 @@ namespace AsAboveSoBelow
         [System.ThreadStatic]
         private static System.Text.StringBuilder trace;
 
-        /// <summary>⚠ Every call site is written <c>if (trace != null) Trace(...)</c> so the
-        /// argument string is never BUILT outside an Explain. The null test in here is too
-        /// late for that: the concatenation and the float ToStrings run before the call. Since
-        /// the lean search, the no-shot path solves up to ~81 pairs per query (review 68).
-        /// </summary>
         private static void Trace(string line)
         {
             trace?.AppendLine("    " + line);
@@ -193,7 +180,8 @@ namespace AsAboveSoBelow
         /// <summary>Runs the REAL solve with tracing on, bypassing the memo (a cache hit would
         /// return no trace at all). Used by `AB2: why can't this pawn shoot that`.</summary>
         public static string Explain(Map map, IntVec3 root, IntVec3 target, float range,
-            float minRange, bool overheadFire)
+            float minRange, bool overheadFire, bool arc = false, float rootHeight = BodyHeight,
+            float targetHeight = BodyHeight)
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
             ABBandMap bands = ABBands.CompOf(map);
@@ -209,7 +197,8 @@ namespace AsAboveSoBelow
             int bandTarg = bands.BandOf(target);
             sb.AppendLine("    root " + root + " band " + bandRoot + ", target " + target
                 + " band " + bandTarg + ", range " + range.ToString("0.0") + ", minRange "
-                + minRange.ToString("0.0") + ", overhead=" + overheadFire);
+                + minRange.ToString("0.0") + ", overhead=" + overheadFire + ", arc=" + arc
+                + ", heights " + rootHeight.ToString("0.00") + " -> " + targetHeight.ToString("0.00"));
             if (bandRoot == bandTarg)
             {
                 sb.AppendLine("    same band - vanilla handles this, we never look");
@@ -224,7 +213,7 @@ namespace AsAboveSoBelow
             try
             {
                 Solve(map, bands, root, target, bandRoot, bandTarg, range, minRange,
-                    overheadFire, out ABShotSolution sol);
+                    overheadFire, arc, rootHeight, targetHeight, out ABShotSolution sol);
                 sb.AppendLine("    => " + (sol.valid
                     ? "SOLVED via " + (sol.overhead ? "overhead fire" : "opening " + sol.opening)
                         + ", effective distance " + sol.distance.ToString("0.0")
@@ -238,11 +227,45 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// The one entry point. <paramref name="overheadFire"/> selects the map-coordinate
-        /// rule (mortars); everything else goes through the balcony solve.
+        /// The projectile entry point. <paramref name="overheadFire"/> selects the
+        /// map-coordinate rule (mortars); everything else goes through the ballistic solve.
         /// </summary>
         public static bool TrySolve(Map map, IntVec3 root, IntVec3 target, float range,
             float minRange, bool overheadFire, out ABShotSolution sol)
+        {
+            return TrySolveCore(map, root, target, range, minRange, overheadFire, false,
+                BodyHeight, BodyHeight, out sol);
+        }
+
+        /// <summary>
+        /// The projectile entry point with the participants' real heights above their own
+        /// floors: where the shot leaves (<paramref name="rootHeight"/>) and where it is aimed
+        /// on the target (<paramref name="targetHeight"/>). Combat Extended rounds fly the real
+        /// line between those two points, so legality has to put the crossing where that line
+        /// does (ABCombatV2.ShotHeights); vanilla keeps <see cref="BodyHeight"/> for both.
+        /// </summary>
+        public static bool TrySolve(Map map, IntVec3 root, IntVec3 target, float range,
+            float minRange, bool overheadFire, float rootHeight, float targetHeight,
+            out ABShotSolution sol)
+        {
+            return TrySolveCore(map, root, target, range, minRange, overheadFire, false,
+                rootHeight, targetHeight, out sol);
+        }
+
+        /// <summary>
+        /// The legacy balcony rule, for things that ARC through a hole instead of flying a
+        /// straight line: jumps and destination abilities. See the banner.
+        /// </summary>
+        public static bool TrySolveArc(Map map, IntVec3 root, IntVec3 target, float range,
+            float minRange, out ABShotSolution sol)
+        {
+            return TrySolveCore(map, root, target, range, minRange, false, true,
+                BodyHeight, BodyHeight, out sol);
+        }
+
+        private static bool TrySolveCore(Map map, IntVec3 root, IntVec3 target, float range,
+            float minRange, bool overheadFire, bool arc, float rootHeight, float targetHeight,
+            out ABShotSolution sol)
         {
             sol = default(ABShotSolution);
             if (map == null)
@@ -271,15 +294,20 @@ namespace AsAboveSoBelow
                 return false;
             }
 
-            long key = Key(map, root, target, overheadFire);
+            object mapIdentity = MapIdentities.GetValue(map, static _ => new object());
+            long key = Key(map, root, target, overheadFire, arc);
             int now = Find.TickManager != null ? Find.TickManager.TicksGame : 0;
             if (cache == null)
             {
                 cache = new CacheEntry[CacheSize];
             }
-            int slotIdx = (int)((key ^ (key >> 21)) & (CacheSize - 1));
-            if (cache[slotIdx].key == key && cache[slotIdx].tick == now
-                && cache[slotIdx].range == range && cache[slotIdx].minRange == minRange)
+            // The root occupies bits 34 and up; fold them in too, or every query for one target
+            // shares a slot and a launch's first attempt evicts the cast's own answer.
+            int slotIdx = (int)((key ^ (key >> 21) ^ (key >> 34) ^ (key >> 47)) & (CacheSize - 1));
+            if (ReferenceEquals(cache[slotIdx].mapIdentity, mapIdentity) && cache[slotIdx].key == key && cache[slotIdx].tick == now
+                && cache[slotIdx].range == range && cache[slotIdx].minRange == minRange
+                && cache[slotIdx].rootHeight == rootHeight
+                && cache[slotIdx].targetHeight == targetHeight)
             {
                 cacheHits++;
                 sol = cache[slotIdx].sol;
@@ -288,35 +316,36 @@ namespace AsAboveSoBelow
 
             solves++;
             Solve(map, bands, root, target, bandRoot, bandTarg, range, minRange, overheadFire,
-                out sol);
+                arc, rootHeight, targetHeight, out sol);
             if (!sol.valid)
             {
                 misses++;
             }
+            cache[slotIdx].mapIdentity = mapIdentity;
             cache[slotIdx].key = key;
             cache[slotIdx].tick = now;
             cache[slotIdx].range = range;
             cache[slotIdx].minRange = minRange;
+            cache[slotIdx].rootHeight = rootHeight;
+            cache[slotIdx].targetHeight = targetHeight;
             cache[slotIdx].sol = sol;
             return sol.valid;
         }
 
-        /// <summary>
-        /// The distance a cross-band shot is charged for RANGE: the band-local horizontal plus
-        /// <see cref="VerticalCostPerLevel"/> per level crossed. One formula, used by the
-        /// solver below and by the verb bridge's once-from-the-root range test
-        /// (ABCombatV2.SolveWithLeaning), so a lean-out shot and a straight one can never be
-        /// charged differently for the same pair of positions.
-        ///
-        /// ⚠ RANGE ONLY. Accuracy is deliberately measured on the band-local horizontal
-        /// alone (Patch_ShotReport_ABBandLocalDistance), i.e. exactly as if both stood on one
-        /// level - the parity the operator asked for.
-        /// </summary>
+        /// <summary>The real 3D distance a projectile covers between two cells on different
+        /// levels: band-local horizontal against <see cref="StoreyHeight"/> per level.</summary>
         public static float CrossBandDistance(ABBandMap bands, IntVec3 root, IntVec3 target)
         {
-            int bandRoot = bands.BandOf(root);
-            float horizontal = (bands.Translate(target, bandRoot) - root).LengthHorizontal;
-            return LevelCharged(horizontal, Mathf.Abs(bands.BandOf(target) - bandRoot));
+            int sourceBand = bands.BandOf(root);
+            float horizontal = (bands.Translate(target, sourceBand) - root).LengthHorizontal;
+            int levels = Mathf.Abs(bands.BandOf(target) - sourceBand);
+            return Ballistic(horizontal, levels);
+        }
+
+        private static float Ballistic(float horizontal, int levels)
+        {
+            float vertical = StoreyHeight * levels;
+            return Mathf.Sqrt(horizontal * horizontal + vertical * vertical);
         }
 
         private static float LevelCharged(float horizontal, int levels)
@@ -324,16 +353,16 @@ namespace AsAboveSoBelow
             return horizontal + VerticalCostPerLevel * levels;
         }
 
-        private static long Key(Map map, IntVec3 a, IntVec3 b, bool overhead)
+        private static long Key(Map map, IntVec3 a, IntVec3 b, bool overhead, bool arc)
         {
             long ia = map.cellIndices.CellToIndex(a);
             long ib = map.cellIndices.CellToIndex(b);
-            return (ia << 33) | (ib << 1) | (overhead ? 1L : 0L);
+            return (ia << 34) | (ib << 2) | (arc ? 2L : 0L) | (overhead ? 1L : 0L);
         }
 
         private static void Solve(Map map, ABBandMap bands, IntVec3 root, IntVec3 target,
             int bandRoot, int bandTarg, float range, float minRange, bool overheadFire,
-            out ABShotSolution sol)
+            bool arc, float rootHeight, float targetHeight, out ABShotSolution sol)
         {
             sol = default(ABShotSolution);
             sol.bandDelta = bandTarg - bandRoot;
@@ -353,33 +382,53 @@ namespace AsAboveSoBelow
                 // down wherever it was aimed. Minimum range therefore still bites, measured
                 // horizontally, which is why a mortar cannot drop one on the level directly
                 // below its own feet.
-                if (trace != null) Trace("overhead: band-local horizontal " + horizontal.ToString("0.0")
-                    + " vs range " + range.ToString("0.0") + " / minRange "
-                    + minRange.ToString("0.0"));
+                if (trace != null)
+                {
+                    Trace("overhead: band-local horizontal " + horizontal.ToString("0.0")
+                        + " vs range " + range.ToString("0.0") + " / minRange "
+                        + minRange.ToString("0.0"));
+                }
                 if (horizontal > range || horizontal < minRange)
                 {
-                    if (trace != null) Trace(horizontal > range ? "REJECT: beyond maximum range"
-                        : "REJECT: inside minimum range (a mortar cannot hit its own feet)");
+                    if (trace != null)
+                    {
+                        Trace(horizontal > range ? "REJECT: beyond maximum range"
+                            : "REJECT: inside minimum range (a mortar cannot hit its own feet)");
+                    }
                     return;
                 }
                 overheadSolves++;
                 sol.valid = true;
                 sol.overhead = true;
                 sol.opening = IntVec3.Invalid;
+                sol.entry = IntVec3.Invalid;
                 sol.distance = horizontal;
+                return;
+            }
+
+            if (!arc)
+            {
+                SolveBallistic(map, bands, root, target, horizontal, range, minRange,
+                    rootHeight, targetHeight, ref sol);
                 return;
             }
 
             int drop = Mathf.Abs(sol.bandDelta);
             float dist = LevelCharged(horizontal, drop);
-            if (trace != null) Trace("levels apart " + drop + ", band-local horizontal "
-                + horizontal.ToString("0.0") + " + vertical cost "
-                + (VerticalCostPerLevel * drop).ToString("0.0") + " = " + dist.ToString("0.0")
-                + " vs range " + range.ToString("0.0"));
+            if (trace != null)
+            {
+                Trace("levels apart " + drop + ", band-local horizontal "
+                    + horizontal.ToString("0.0") + " + vertical cost "
+                    + (VerticalCostPerLevel * drop).ToString("0.0") + " = " + dist.ToString("0.0")
+                    + " vs range " + range.ToString("0.0"));
+            }
             if (dist > range || dist < minRange)
             {
-                if (trace != null) Trace(dist > range ? "REJECT: beyond maximum range"
-                    : "REJECT: inside minimum range");
+                if (trace != null)
+                {
+                    Trace(dist > range ? "REJECT: beyond maximum range"
+                        : "REJECT: inside minimum range");
+                }
                 return;
             }
             sol.distance = dist;
@@ -394,15 +443,22 @@ namespace AsAboveSoBelow
             // FAST PATH: straight down (or up) the shaft. The opening directly over the lower
             // participant, which is the old rule and still the overwhelmingly common case -
             // someone standing in a stairwell mouth. One terrain read and one line of sight.
-            if (trace != null) Trace("upper participant " + upper + " (band " + upperBand + "), lower " + lower
-                + " (band " + lowerBand + "), drift cap " + driftCap.ToString("0.0"));
+            if (trace != null)
+            {
+                Trace("upper participant " + upper + " (band " + upperBand + "), lower " + lower
+                    + " (band " + lowerBand + "), drift cap " + driftCap.ToString("0.0"));
+            }
             IntVec3 direct = bands.Translate(lower, upperBand);
-            if (trace != null) Trace("fast path: opening directly over the lower participant at " + direct);
+            if (trace != null)
+            {
+                Trace("fast path: opening directly over the lower participant at " + direct);
+            }
             if (Accepts(map, bands, direct, upper, lower, upperBand, lowerBand, driftCap))
             {
                 fastHits++;
                 sol.valid = true;
                 sol.opening = direct;
+                sol.entry = bands.Translate(direct, bandTarg);
                 return;
             }
 
@@ -413,14 +469,20 @@ namespace AsAboveSoBelow
             // back from the lip would actually use, and the drift cap terminates the walk
             // early instead of being tested as an afterthought.
             walks++;
-            if (trace != null) Trace("balcony path: walking the line from " + direct + " toward " + upper);
+            if (trace != null)
+            {
+                Trace("balcony path: walking the line from " + direct + " toward " + upper);
+            }
             IntVec3 from = direct;
             int dx = upper.x - from.x;
             int dz = upper.z - from.z;
             int steps = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz));
             if (steps <= 0)
             {
-                if (trace != null) Trace("REJECT: the two participants share a column and the fast path failed");
+                if (trace != null)
+                {
+                    Trace("REJECT: the two participants share a column and the fast path failed");
+                }
                 return;
             }
             int maxSteps = Mathf.Min(steps, Mathf.CeilToInt(driftCap));
@@ -437,11 +499,157 @@ namespace AsAboveSoBelow
                 {
                     sol.valid = true;
                     sol.opening = candidate;
+                    sol.entry = bands.Translate(candidate, bandTarg);
                     return;
                 }
             }
-            if (trace != null) Trace("REJECT: no cell on the line from the target's column to the shooter is an "
-                + "open column with sight at both ends (tried " + maxSteps + ")");
+            if (trace != null)
+            {
+                Trace("REJECT: no cell on the line from the target's column to the shooter is an "
+                    + "open column with sight at both ends (tried " + maxSteps + ")");
+            }
+        }
+
+        private static void SolveBallistic(Map map, ABBandMap bands, IntVec3 root,
+            IntVec3 target, float horizontal, float range, float minRange,
+            float rootHeight, float targetHeight, ref ABShotSolution sol)
+        {
+            float distance = Ballistic(horizontal, sol.Levels);
+            if (distance > range || distance < minRange)
+            {
+                if (trace != null)
+                {
+                    Trace("REJECT: 3D distance " + distance + " outside range " + minRange + ".." + range);
+                }
+                return;
+            }
+            sol.distance = distance;
+            SolveRay(map, bands, root, target, Center(root), Center(target), rootHeight,
+                targetHeight, ref sol);
+        }
+
+        internal static bool TrySolveRay(Map map, ABBandMap bands, IntVec3 source, IntVec3 target,
+            Vector2 muzzle, Vector2 aim, float sourceHeight, float targetHeight, out ABShotSolution sol)
+        {
+            sol = default;
+            sol.rootBand = bands.BandOf(source);
+            sol.targetBand = bands.BandOf(target);
+            sol.bandDelta = sol.targetBand - sol.rootBand;
+            SolveRay(map, bands, source, target, muzzle, aim, sourceHeight, targetHeight, ref sol);
+            return sol.valid;
+        }
+
+        private static void SolveRay(Map map, ABBandMap bands, IntVec3 source, IntVec3 target,
+            Vector2 muzzle, Vector2 aim, float sourceHeight, float targetHeight, ref ABShotSolution sol)
+        {
+            bool up = sol.FiringUp;
+            int upperBand = up ? sol.targetBand : sol.rootBand;
+            int lowerBand = up ? sol.rootBand : sol.targetBand;
+            Vector2 upper = up ? aim : muzzle;
+            Vector2 lowerHere = up ? muzzle : aim;
+            lowerHere.y += (upperBand - lowerBand) * bands.Slot;
+            double upperHeight = Mathf.Clamp(up ? targetHeight : sourceHeight, 0f, StoreyHeight);
+            double lowerHeight = Mathf.Clamp(up ? sourceHeight : targetHeight, 0f, StoreyHeight);
+            int levels = sol.Levels;
+            double span = upperHeight + levels * StoreyHeight - lowerHeight;
+            if (levels == 0 || span <= 0d)
+            {
+                return;
+            }
+
+            IntVec3 prev = up ? target : source;
+            IntVec3 first = IntVec3.Invalid;
+            IntVec3[] floors = null;
+            for (int k = 0; k < levels; k++)
+            {
+                int band = upperBand - k;
+                Vector2 meet = AlongRay(upper, lowerHere, (upperHeight + k * StoreyHeight) / span);
+                meet.y -= k * bands.Slot;
+                IntVec3 cell = FloorCellAt(meet);
+                if (!FloorOpen(map, bands, cell, band) || !ClearSegment(map, prev, cell))
+                {
+                    return;
+                }
+                if ((up && k == 0) || (!up && k == levels - 1))
+                {
+                    sol.entryPoint = new Vector2(meet.x, up ? meet.y : meet.y - bands.Slot);
+                }
+                if (k == 0)
+                {
+                    first = cell;
+                    if (levels > 1)
+                    {
+                        floors = new IntVec3[levels];
+                    }
+                }
+                if (floors != null)
+                {
+                    floors[k] = cell;
+                }
+                prev = bands.Translate(cell, band - 1);
+            }
+            if (!ClearSegment(map, prev, up ? source : target))
+            {
+                return;
+            }
+
+            crossings++;
+            sol.valid = true;
+            sol.opening = first;
+            sol.entry = up ? first : prev;
+            sol.floors = floors;
+            sol.muzzle = muzzle;
+            sol.aim = aim;
+        }
+
+        internal static bool ClearSegment(Map map, IntVec3 from, IntVec3 to)
+        {
+            if (from == to || GenSight.LineOfSight(from, to, map, skipFirstCell: true))
+            {
+                return true;
+            }
+            if (trace != null)
+            {
+                Trace("REJECT: no line of sight from " + from + " to " + to);
+            }
+            return false;
+        }
+
+        internal static Vector2 Center(IntVec3 cell) => new Vector2(cell.x + 0.5f, cell.z + 0.5f);
+
+        internal static Vector2 AlongRay(Vector2 upper, Vector2 lower, double fraction)
+        {
+            return new Vector2((float)(upper.x + ((double)lower.x - upper.x) * fraction),
+                (float)(upper.y + ((double)lower.y - upper.y) * fraction));
+        }
+
+        // Half-open cells: an exact edge belongs to the positive coordinate, on both axes.
+        // Evaluate aimed intersections upper-to-lower so reversing the shot gives the same point.
+        internal static IntVec3 FloorCellAt(Vector2 point)
+        {
+            return new IntVec3(Mathf.FloorToInt(point.x), 0, Mathf.FloorToInt(point.y));
+        }
+
+        internal static bool FloorOpen(Map map, ABBandMap bands, IntVec3 cell, int band)
+        {
+            if (!cell.InBounds(map) || bands.BandOf(cell) != band || bands.InGutter(cell))
+            {
+                if (trace != null)
+                {
+                    Trace(cell + ": outside floor band " + band);
+                }
+                return false;
+            }
+            TerrainDef terrain = map.terrainGrid.TerrainAt(cell);
+            if (terrain != ABDefOf.AB_OpenAir)
+            {
+                if (trace != null)
+                {
+                    Trace(cell + ": the line meets " + terrain.defName);
+                }
+                return false;
+            }
+            return true;
         }
 
         /// <summary>The three tests, in the cheap-first order that matters: a terrain read,
@@ -452,7 +660,10 @@ namespace AsAboveSoBelow
             if (!opening.InBounds(map) || bands.BandOf(opening) != upperBand
                 || bands.InGutter(opening))
             {
-                if (trace != null) Trace(opening + ": off map, wrong band, or in the gutter");
+                if (trace != null)
+                {
+                    Trace(opening + ": off map, wrong band, or in the gutter");
+                }
                 return false;
             }
             // The cone under the hole. Measured from the OPENING to the LOWER participant,
@@ -461,8 +672,11 @@ namespace AsAboveSoBelow
             float drift = (openingInLower - lower).LengthHorizontal;
             if (drift > driftCap)
             {
-                if (trace != null) Trace(opening + ": drift " + drift.ToString("0.0") + " exceeds cap "
-                    + driftCap.ToString("0.0") + " (outside the cone under the hole)");
+                if (trace != null)
+                {
+                    Trace(opening + ": drift " + drift.ToString("0.0") + " exceeds cap "
+                        + driftCap.ToString("0.0") + " (outside the cone under the hole)");
+                }
                 return false;
             }
             if (!ColumnOpen(map, bands, opening, upperBand, lowerBand))
@@ -472,19 +686,28 @@ namespace AsAboveSoBelow
             if (opening != upper
                 && !GenSight.LineOfSight(upper, opening, map, skipFirstCell: true))
             {
-                if (trace != null) Trace(opening + ": no line of sight from " + upper
-                    + " to the opening within band " + upperBand);
+                if (trace != null)
+                {
+                    Trace(opening + ": no line of sight from " + upper
+                        + " to the opening within band " + upperBand);
+                }
                 return false;
             }
             if (openingInLower != lower
                 && !GenSight.LineOfSight(openingInLower, lower, map, skipFirstCell: true))
             {
-                if (trace != null) Trace(opening + ": open column and sight from above, but no line of sight from "
-                    + "the opening's mouth " + openingInLower + " to " + lower
-                    + " within band " + lowerBand);
+                if (trace != null)
+                {
+                    Trace(opening + ": open column and sight from above, but no line of sight from "
+                        + "the opening's mouth " + openingInLower + " to " + lower
+                        + " within band " + lowerBand);
+                }
                 return false;
             }
-            if (trace != null) Trace(opening + ": ACCEPTED (drift " + drift.ToString("0.0") + ")");
+            if (trace != null)
+            {
+                Trace(opening + ": ACCEPTED (drift " + drift.ToString("0.0") + ")");
+            }
             return true;
         }
 
@@ -516,9 +739,12 @@ namespace AsAboveSoBelow
         {
             if (map.terrainGrid.TerrainAt(opening) != ABDefOf.AB_OpenAir)
             {
-                if (trace != null) Trace(opening + ": terrain is "
-                    + map.terrainGrid.TerrainAt(opening).defName
-                    + ", not AB_OpenAir - nothing to shoot through");
+                if (trace != null)
+                {
+                    Trace(opening + ": terrain is "
+                        + map.terrainGrid.TerrainAt(opening).defName
+                        + ", not AB_OpenAir - nothing to shoot through");
+                }
                 return false;
             }
             // Every band STRICTLY between the two must be open air at this column too. For
@@ -530,9 +756,12 @@ namespace AsAboveSoBelow
                 if (!c.InBounds(map) || bands.InGutter(c)
                     || map.terrainGrid.TerrainAt(c) != ABDefOf.AB_OpenAir)
                 {
-                    if (trace != null) Trace(opening + ": column blocked at " + c + " (band " + b + ", terrain "
-                        + (c.InBounds(map) ? map.terrainGrid.TerrainAt(c).defName : "off map")
-                        + ") - the shot would have to pass through an intervening floor");
+                    if (trace != null)
+                    {
+                        Trace(opening + ": column blocked at " + c + " (band " + b + ", terrain "
+                            + (c.InBounds(map) ? map.terrainGrid.TerrainAt(c).defName : "off map")
+                            + ") - the shot would have to pass through an intervening floor");
+                    }
                     return false;
                 }
             }

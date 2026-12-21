@@ -20,9 +20,7 @@ namespace AsAboveSoBelow
     ///   - The visible <c>Map/TerrainWater</c> material then samples that texture
     ///     (<c>_WaterOutputTex</c>) at its own SCREEN position to get depth and shoreline.
     /// So water is not self-contained geometry: printing the water material somewhere the
-    /// depth pass never wrote produces nothing at all. That is why water VANISHED when
-    /// looked at from an upper level - <see cref="SectionLayer_ABBelowWatergen"/> is the
-    /// missing half.
+    /// depth pass never wrote produces nothing at all.
     ///
     /// ⚠ REJECTED - DO NOT RETRY: republishing <c>_MapSize</c> as one band.
     /// <c>WaterInfo.SetTextures</c> publishes <c>_MapSize</c> as the map's REAL size, which
@@ -110,7 +108,6 @@ namespace AsAboveSoBelow
                     ? " (bands=" + bands.bandCount + " slot=" + bands.Slot
                         + " surfaceBand=" + bands.surfaceBand + ")"
                     : ""));
-            sb.AppendLine("below water depth pass: " + ABV2Debug.DrawBelowWater);
             WaterInfo wi = map.waterInfo;
             if (wi == null)
             {
@@ -182,12 +179,10 @@ namespace AsAboveSoBelow
     /// for why the vanilla pick lands in a sky band.
     ///
     /// Patched on <c>GetRiverCenter</c> rather than on <c>Init</c>, because Init consumes
-    /// the centre IMMEDIATELY to build the bend noise - a postfix on Init would move the
-    /// field after everything derived from it had already been computed. (The edge nodes are
-    /// computed later, in <c>GenerateRiverGraph</c>, which is why
-    /// <see cref="Patch_TileMutatorWorker_River_ABBandEdgeNodes"/> can sit on
-    /// <c>GetMapEdgeNodes</c> at all.) The river variants (delta, confluence, headwater,
-    /// island) all inherit this method, so one patch covers the family.
+    /// the centre IMMEDIATELY to build the bend noise and the edge nodes - a postfix on Init
+    /// would move the field after everything derived from it had already been computed. The
+    /// river variants (delta, confluence, headwater, island) all inherit this method, so one
+    /// patch covers the family.
     /// </summary>
     [HarmonyPatch(typeof(TileMutatorWorker_River), "GetRiverCenter")]
     public static class Patch_TileMutatorWorker_River_ABSurfaceBand
@@ -210,87 +205,6 @@ namespace AsAboveSoBelow
             catch (Exception e)
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: river anchor patch threw: " + e, 762195881);
-            }
-        }
-    }
-
-    /// <summary>
-    /// THE RIVER'S ENDS BELONG ON THE BAND'S EDGES, NOT THE STACK'S.
-    ///
-    /// <c>GetMapEdgeNodes</c> shoots a line through <c>riverCenter</c> at the river's heading
-    /// and intersects it with a rect 25 cells larger than <c>map.Size</c> on every side. With
-    /// the centre pinned to the surface band (above) the river does cross the level - a
-    /// straight line through the band's interior leaves through its top and bottom rows - so
-    /// the plain river looked right and this went unnoticed. Everything that positions itself
-    /// ALONG that segment is wrong by the stack's height:
-    ///
-    ///   - <c>RiverIsland</c> puts its island at the parameter t = 0.5 of the segment, i.e.
-    ///     the STACK's midpoint, and fades it by <c>riverIslandCentrality</c> from there;
-    ///   - <c>RiverDelta</c> runs its trunk for <c>InitialLengthRange</c> of the segment
-    ///     before it splits, so the fan lands a fraction of the stack downstream;
-    ///   - <c>RiverConfluence</c> joins its tributary at a t-value along the trunk;
-    ///   - the base river's bend envelope, <c>-4t² + 4t</c>, peaks at the stack midpoint and
-    ///     is stretched flat across the band.
-    ///
-    /// With the default plan the stack midpoint is close to the band's and only the stretch
-    /// shows; with two sky levels or no basement the island and the delta fan are generated
-    /// into a band the carve erases and the surface gets a featureless river.
-    ///
-    /// The postfix recomputes the two intersections against the SURFACE band's rect with the
-    /// same 25-cell overhang, so the segment is exactly the one an ordinary band-tall map
-    /// would have produced and every consumer above is right without knowing levels exist.
-    /// The heading and the slope arithmetic are vanilla's own (the <c>angle</c> argument is
-    /// re-derived identically); only the rect changes. If the line somehow misses the band
-    /// rect twice - it cannot, the centre is inside it - vanilla's answer stands.
-    /// </summary>
-    [HarmonyPatch(typeof(TileMutatorWorker_River), "GetMapEdgeNodes")]
-    public static class Patch_TileMutatorWorker_River_ABBandEdgeNodes
-    {
-        private static readonly AccessTools.FieldRef<TileMutatorWorker_River, IntVec3> RiverCentre =
-            AccessTools.FieldRefAccess<TileMutatorWorker_River, IntVec3>("riverCenter");
-
-        /// <summary>Vanilla's own overhang, so the nodes sit off-map exactly as far as they do
-        /// on an ordinary map and the depth maps (sized +50) still cover them.</summary>
-        private const float Overhang = 25f;
-
-        internal static int rebased;
-
-        private static void Postfix(TileMutatorWorker_River __instance, Map map, float angle,
-            ref ValueTuple<Vector3, Vector3> __result)
-        {
-            try
-            {
-                if (!ABGuard.On(ABGuard.LevelGen) || map == null)
-                {
-                    return;
-                }
-                // One definition of "banded generation" (ABBandLocal); the rect itself comes
-                // from the same pending layout the geometry helper read.
-                if (!ABBandLocal.TryBandGeometry(map, out _, out _, out _)
-                    || !ABBandedGeneration.TryPendingSurfaceRect(map, out CellRect surface, out _))
-                {
-                    return; // ordinary map: the stack IS the band
-                }
-                IntVec3 centre = RiverCentre(__instance);
-                float slope = Mathf.Tan((450f - angle) % 360f * (Mathf.PI / 180f));
-                var hits = new List<Vector2>();
-                GenGeo.LineRectIntersection(new Vector2(centre.x, centre.z), slope,
-                    new Vector2(-Overhang, surface.minZ - Overhang),
-                    new Vector2(map.Size.x + Overhang, surface.maxZ + 1 + Overhang), ref hits);
-                if (hits.Count < 2)
-                {
-                    return;
-                }
-                __result = new ValueTuple<Vector3, Vector3>(
-                    new Vector3(hits[0].x, 0f, hits[0].y),
-                    new Vector3(hits[1].x, 0f, hits[1].y));
-                rebased++;
-                ABLog.Dev("V2: river edge nodes rebased onto the surface band: "
-                    + __result.Item1 + " -> " + __result.Item2 + ".");
-            }
-            catch (Exception e)
-            {
-                Log.ErrorOnce(ABLog.Tag + " V2: river edge-node patch threw: " + e, 762195909);
             }
         }
     }
@@ -345,21 +259,11 @@ namespace AsAboveSoBelow
     /// ~190 wide is fully saturated: all ocean, or all land.
     ///
     /// The correction is a coordinate rewrite, not a rebuild:
-    ///     <c>z' = (z % Slot) + surfaceBand * Slot</c>
+    ///     <c>z' = (z % Slot) + (map.Size.z - bandHeight) / 2</c>
     /// The modulo puts EVERY band on the same rows, so the ocean lands in the same place on
-    /// every level - which is what a stacked coastal colony wants. The offset is the surface
-    /// band's first row, so the surface reads the field at its own coordinates and every
-    /// other band reads it where the surface does.
-    ///
-    /// ⚠ REVISED BY §100 (ABBandFieldCentre). The offset used to be a window centred on the
-    /// STACK, <c>(Size.z - bandHeight) / 2</c>, because the coast field was stack-centred and
-    /// the remap moved the sample to meet it. That could never serve Bay, Cove, Fjord or
-    /// Peninsula, whose SHAPE is built on <c>map.Center</c> (surface-centred since
-    /// ABStructureFit) and SmoothMin'd into the same <c>coastNoise</c> as the stack-centred
-    /// falloff: one sample coordinate cannot meet two centres, and on any plan where the
-    /// surface is not the middle band the shape and its sea came out a band apart. The field
-    /// is now surface-centred at construction (the <c>Translate</c> constructor rewrites the
-    /// half-stack-height idiom), so both halves agree and this remap is a plain fold.
+    /// every level - which is what a stacked coastal colony wants. The offset re-centres the
+    /// band on the field's centre, giving exactly the window an ordinary bandHeight-tall map
+    /// would see.
     ///
     /// NO SCALING, deliberately. Stretching band-local z to span the full map height is the
     /// obvious way to "fit" the gradient and it would have skewed every coastline that is not
@@ -377,11 +281,8 @@ namespace AsAboveSoBelow
     /// handed one; that also makes this work during a MAP PREVIEW, which sets the same field
     /// and whose band layout TryPendingSurfaceRect infers from the size.
     ///
-    /// Basin, Cavern, Chasm, Cliffs, Hollow and Valley fold a FalloffAtAngle into fields of
-    /// their own and do not share this sampling hook; they used to be listed here as STILL
-    /// OPEN. They are closed by §100 at the field rather than at a sampler: FalloffAtAngle's
-    /// final translate is the half-stack-height idiom and is rewritten to the surface centre,
-    /// where their <c>map.Center</c>-anchored shapes already sit.
+    /// STILL OPEN: Basin, Cavern, Chasm, Cliffs, Hollow and Valley use FalloffAtAngle too and
+    /// carry the same mis-centring, but they do not share this sampling hook.
     /// </summary>
     [HarmonyPatch(typeof(TileMutatorWorker_Coast), "GetNoiseValue")]
     public static class Patch_TileMutatorWorker_Coast_ABBandLocal
@@ -494,229 +395,6 @@ namespace AsAboveSoBelow
             catch (Exception e)
             {
                 Log.ErrorOnce(ABLog.Tag + " V2: river width clamp threw: " + e, 762195884);
-            }
-        }
-    }
-
-    /// <summary>
-    /// V2 see-below: the WATER DEPTH pass for the band underneath - the missing half of
-    /// water seen from above.
-    ///
-    /// <c>SectionLayer_ABBelowV2</c> already prints below water's visible material, and that
-    /// was never enough, because 1.6 water is screen-space: the visible
-    /// <c>Map/TerrainWater</c> shader samples the WaterDepth subcamera's render texture at
-    /// its own screen position to decide colour, shoreline and transparency. Vanilla's
-    /// <c>SectionLayer_Watergen</c> only ever writes that texture at the water's REAL cells,
-    /// which are one or more bands below where the camera is looking - so from an upper level
-    /// the shader sampled empty depth and the water rendered as nothing at all. Not a
-    /// masking bug, not a translation bug: half of a two-pass effect was missing.
-    ///
-    /// <c>SectionLayer_Watergen</c> is <c>internal</c> and cannot be subclassed, so its two
-    /// distinguishing behaviours are reproduced: the material is
-    /// <c>TerrainDef.waterDepthMaterial</c> (null for anything that is not water, which is
-    /// what confines this layer to water cells for free), and DrawLayer targets the
-    /// WaterDepth subcamera's Unity LAYER instead of the default one.
-    /// </summary>
-    public class SectionLayer_ABBelowWatergen : SectionLayer
-    {
-        private static readonly Color32 White = new Color32(255, 255, 255, 255);
-
-        private static readonly Color32 Clear = new Color32(255, 255, 255, 0);
-
-        private readonly TerrainDef[] adj = new TerrainDef[8];
-
-        private readonly bool[] reach = new bool[8];
-
-        private readonly HashSet<TerrainDef> edgeSet = new HashSet<TerrainDef>();
-
-        public SectionLayer_ABBelowWatergen(Section section) : base(section)
-        {
-            // Terrain for OWN-band cells, matching vanilla's Watergen: depth geometry is a
-            // pure function of which cell holds which water terrain. AB_BelowThings is the
-            // mirrored below-change signal (§36c-B1) - the water this layer draws lives on
-            // the band BELOW, so its terrain changes arrive only through the mirror.
-            relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain
-                | (ulong)ABDefOf.AB_BelowThings;
-        }
-
-        public override bool Visible
-        {
-            get
-            {
-                if (!ABGuard.On(ABGuard.Rendering) || !ABV2Debug.DrawBelowWater)
-                {
-                    return false;
-                }
-                return DebugViewSettings.drawTerrain && DebugViewSettings.drawTerrainWater;
-            }
-        }
-
-        public override void Regenerate()
-        {
-            ClearSubMeshes(MeshParts.All);
-            if (!ABGuard.On(ABGuard.Rendering))
-            {
-                return;
-            }
-            Map map = section.map;
-            ABBandMap bands = ABBands.CompOf(map);
-            if (bands == null || !bands.Banded)
-            {
-                return;
-            }
-            try
-            {
-                TerrainGrid grid = map.terrainGrid;
-                float y = AltitudeLayer.Terrain.AltitudeFor();
-                bool printed = false;
-
-                foreach (IntVec3 c in section.CellRect)
-                {
-                    // THE shared see-below gate. requireUnfogged is true because unexplored
-                    // ground is veiled by the fog fan in the below layer, so its water must
-                    // not contribute depth either - otherwise the veil sits on top of a
-                    // shoreline nobody has discovered.
-                    if (!ABBands.TryResolveVisibleFrom(map, bands, c, requireUnfogged: true,
-                            out IntVec3 below, out _))
-                    {
-                        continue;
-                    }
-                    TerrainDef def = grid.TerrainAt(below);
-                    LayerSubMesh sub = def != null ? GetSubMesh(def.waterDepthMaterial) : null;
-                    if (sub == null)
-                    {
-                        continue; // not water: waterDepthMaterial is null
-                    }
-                    int n = sub.verts.Count;
-                    sub.verts.Add(new Vector3(c.x, y, c.z));
-                    sub.verts.Add(new Vector3(c.x, y, c.z + 1));
-                    sub.verts.Add(new Vector3(c.x + 1, y, c.z + 1));
-                    sub.verts.Add(new Vector3(c.x + 1, y, c.z));
-                    for (int i = 0; i < 4; i++)
-                    {
-                        sub.colors.Add(White);
-                    }
-                    sub.tris.Add(n);
-                    sub.tris.Add(n + 1);
-                    sub.tris.Add(n + 2);
-                    sub.tris.Add(n);
-                    sub.tris.Add(n + 2);
-                    sub.tris.Add(n + 3);
-                    printed = true;
-
-                    // Vanilla's Watergen inherits SectionLayer_Terrain's edge-fade pass, and
-                    // it matters here: those fans are how a deep-water body blends into the
-                    // shallow water around it. Non-water neighbours drop out on their own
-                    // (null depth material), so this reproduces only the water-to-water
-                    // gradient without an extra terrain test.
-                    EmitDepthEdges(map, grid, below, c);
-                }
-                if (printed)
-                {
-                    FinalizeMesh(MeshParts.All);
-                }
-            }
-            catch (Exception e)
-            {
-                ABGuard.Disable(ABGuard.Rendering, e, "V2 below watergen");
-            }
-        }
-
-        /// <summary>Vanilla's nine-vertex terrain edge fan, sampled one or more bands DOWN
-        /// and emitted at the viewing cell.</summary>
-        private void EmitDepthEdges(Map map, TerrainGrid grid, IntVec3 below, IntVec3 above)
-        {
-            TerrainDef self = grid.TerrainAt(below);
-            edgeSet.Clear();
-            IntVec3[] around = GenAdj.AdjacentCellsAroundBottom;
-            for (int i = 0; i < 8; i++)
-            {
-                IntVec3 nb = below + around[i];
-                TerrainDef t = nb.InBounds(map) ? grid.TerrainAt(nb) : self;
-                adj[i] = t;
-                if (t != self && t != null && t.waterDepthMaterial != null
-                    && t.edgeType != TerrainDef.TerrainEdgeType.Hard
-                    && t.renderPrecedence >= self.renderPrecedence)
-                {
-                    edgeSet.Add(t);
-                }
-            }
-            if (edgeSet.Count == 0)
-            {
-                return;
-            }
-            float x = above.x;
-            float z = above.z;
-            foreach (TerrainDef other in edgeSet)
-            {
-                LayerSubMesh sub = GetSubMesh(other.waterDepthMaterial);
-                if (sub == null)
-                {
-                    continue;
-                }
-                int n = sub.verts.Count;
-                sub.verts.Add(new Vector3(x + 0.5f, 0f, z));
-                sub.verts.Add(new Vector3(x, 0f, z));
-                sub.verts.Add(new Vector3(x, 0f, z + 0.5f));
-                sub.verts.Add(new Vector3(x, 0f, z + 1f));
-                sub.verts.Add(new Vector3(x + 0.5f, 0f, z + 1f));
-                sub.verts.Add(new Vector3(x + 1f, 0f, z + 1f));
-                sub.verts.Add(new Vector3(x + 1f, 0f, z + 0.5f));
-                sub.verts.Add(new Vector3(x + 1f, 0f, z));
-                sub.verts.Add(new Vector3(x + 0.5f, 0f, z + 0.5f));
-                for (int i = 0; i < 8; i++)
-                {
-                    reach[i] = false;
-                }
-                for (int i = 0; i < 8; i++)
-                {
-                    if (adj[i] != other)
-                    {
-                        continue;
-                    }
-                    if (i % 2 == 0)
-                    {
-                        reach[(i - 1 + 8) % 8] = true;
-                        reach[i] = true;
-                        reach[(i + 1) % 8] = true;
-                    }
-                    else
-                    {
-                        reach[i] = true;
-                    }
-                }
-                for (int i = 0; i < 8; i++)
-                {
-                    sub.colors.Add(reach[i] ? White : Clear);
-                }
-                sub.colors.Add(Clear);
-                for (int i = 0; i < 8; i++)
-                {
-                    sub.tris.Add(n + i);
-                    sub.tris.Add(n + (i + 1) % 8);
-                    sub.tris.Add(n + 8);
-                }
-            }
-            edgeSet.Clear();
-        }
-
-        /// <summary>The other half of what makes vanilla's Watergen special: the mesh goes to
-        /// the WaterDepth SUBCAMERA's Unity layer, not the default one, because it is input
-        /// to a screen-space pass rather than something the player sees directly.</summary>
-        public override void DrawLayer()
-        {
-            if (!Visible)
-            {
-                return;
-            }
-            int layerId = SubcameraDefOf.WaterDepth.LayerId;
-            for (int i = 0; i < subMeshes.Count; i++)
-            {
-                LayerSubMesh sub = subMeshes[i];
-                if (sub.finalized && !sub.disabled)
-                {
-                    Graphics.DrawMesh(sub.mesh, Matrix4x4.identity, sub.material, layerId);
-                }
             }
         }
     }

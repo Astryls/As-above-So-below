@@ -8,7 +8,10 @@
     <texturePath>Terrain/AB_OpenAir</texturePath>
     <dontRender>true</dontRender>
     <edgeType>Hard</edgeType>
-    <renderPrecedence>15</renderPrecedence>
+    <!-- 400, the top of vanilla's range: vanilla's terrain layer fades a neighbour onto a cell
+         only when the neighbour's precedence is at least the cell's, so no natural terrain fades
+         out past an upper floor's edge onto open air. -->
+    <renderPrecedence>400</renderPrecedence>
     <layerable>false</layerable>
     <passability>Impassable</passability>
     <avoidWander>true</avoidWander>
@@ -20,6 +23,20 @@
          the gutter rows did it too. Water terrains are the vanilla precedent for turning
          it off. -->
     <holdSnowOrSand>false</holdSnowOrSand>
+  </TerrainDef>
+
+  <TerrainDef>
+    <defName>AB_OrbitalLanding</defName>
+    <label>orbital landing</label>
+    <description>The walking surface of a vertical link over open space. When the link is removed, occupied tiles remain until the last pawn leaves.</description>
+    <texturePath>Terrain/Surfaces/GenericFloorTile</texturePath>
+    <color>(0.32, 0.32, 0.32)</color>
+    <edgeType>Hard</edgeType>
+    <renderPrecedence>230</renderPrecedence>
+    <layerable>false</layerable>
+    <changeable>false</changeable>
+    <passability>Standable</passability>
+    <fertility>0</fertility>
   </TerrainDef>
 
   <TerrainDef>
@@ -41,29 +58,54 @@
     </affordances>
   </TerrainDef>
 
-  <!-- The top of a wall on the level below: you may BUILD on it (so walls stack into a
-       tower) but you may not WALK on it. Impassable + full affordances is exactly how
-       vanilla treats deep water under a bridge - construction only needs the builder to
-       reach an ADJACENT cell, not to stand on the target - so the two properties are not
-       in conflict.
+  <!-- Above a thin rock roof (#68). Same walkability, buildability and affordances as
+       AB_RoofSurface.
+       Generic: ABRockTops generates a per-rock copy (AB_ThinRockRooftop_<rock>) from this
+       def for every natural rock, with that rock's rough stone look. This def's own look is
+       plain grey rough stone. -->
+  <TerrainDef Class="AsAboveSoBelow.ABRockTopTerrainDef">
+    <defName>AB_ThinRockRooftop</defName>
+    <topKind>ThinRockRooftop</topKind>
+    <label>thin rock rooftop</label>
+    <description>The bare stone top of a thin rock roof on the level below. Sturdy enough to walk on and build on.</description>
+    <texturePath>Terrain/Surfaces/RoughStone</texturePath>
+    <color>(0.5, 0.5, 0.5)</color>
+    <edgeType>FadeRough</edgeType>
+    <renderPrecedence>229</renderPrecedence>
+    <scatterType>Rocky</scatterType>
+    <pollutedTexturePath>Terrain/Surfaces/RoughStonePolluted</pollutedTexturePath>
+    <pollutionOverlayTexturePath>Terrain/Surfaces/RoughStonePollutionOverlay</pollutionOverlayTexturePath>
+    <pollutionShaderType>TerrainFadeRoughLinearAdd</pollutionShaderType>
+    <layerable>false</layerable>
+    <passability>Standable</passability>
+    <pathCost>1</pathCost>
+    <fertility>0</fertility>
+    <affordances>
+      <li>Light</li>
+      <li>Medium</li>
+      <li>Heavy</li>
+    </affordances>
+  </TerrainDef>
+
+  <!-- The exposed top of a wall, door, column or rock on the level below, with no roof
+       over it. It is not walkable, and new construction orders on it are refused by
+       Patch_GenConstruct_ABWallTopPlacement: build a roof on the level below first, which
+       turns the cell into AB_RoofSurface. To stack walls into a tower, roof the wall line.
        Kept distinct from AB_RoofSurface on purpose: a roof is a floor you can walk out
-       onto, a wall top is a ledge you can only build on. -->
+       onto and build on, a bare wall top is neither. -->
   <TerrainDef>
     <defName>AB_WallTop</defName>
     <label>wall top</label>
-    <description>The narrow top of a wall on the level below. Too narrow to walk along, but solid enough to build on - stack another wall here to raise the structure.</description>
+    <description>The exposed top of a wall or support on the level below. Build a roof on the lower level to walk or build here.</description>
     <!-- dontRender, exactly like AB_OpenAir, and for the same reason: the top of a wall
          seen from the level above IS the wall, so this cell must show the building below
-         rather than paint over it. Two earlier attempts both painted something here and
-         both looked broken - Terrain/AB_MountainTop (near-black, because the mountain-cap
-         layer shades it) gave an opaque black slab, and a tinted floor tile gave a flat
-         grey square where a wooden wall should be. The terrain exists purely to carry
-         passability and affordance; ABBands.ShowsBelow lets the see-below renderer draw
-         straight through it. -->
+         rather than paint over it. The terrain carries passability and affordance;
+         ABBands.ShowsBelow marks it see-through, so the floor below shows through it. -->
     <texturePath>Terrain/AB_OpenAir</texturePath>
     <dontRender>true</dontRender>
     <edgeType>Hard</edgeType>
-    <renderPrecedence>232</renderPrecedence>
+    <!-- Same as AB_OpenAir: at 400 no ground beside it (soil, sand, gravel) fades onto the wall. -->
+    <renderPrecedence>400</renderPrecedence>
     <layerable>false</layerable>
     <passability>Impassable</passability>
     <fertility>0</fertility>
@@ -72,6 +114,9 @@
          wall seen from above, so it must not either - otherwise every wall on the level
          below grows a white cap that the wall itself does not have. -->
     <holdSnowOrSand>false</holdSnowOrSand>
+    <!-- Kept so that existing blueprints, frames and finishes keep their support when a
+         roof below is removed; vanilla cancels orders whose terrain stops affording them.
+         New orders are refused by placement (Patch_GenConstruct_ABWallTopPlacement). -->
     <affordances>
       <li>Light</li>
       <li>Medium</li>
@@ -79,13 +124,22 @@
     </affordances>
   </TerrainDef>
 
-  <TerrainDef>
+  <!-- Generic: ABRockTops generates a per-rock copy (AB_MountainTop_<rock>) from this def
+       for every natural rock, with that rock's rough stone look. This def's own look is
+       plain grey rough stone. -->
+  <TerrainDef Class="AsAboveSoBelow.ABRockTopTerrainDef">
     <defName>AB_MountainTop</defName>
+    <topKind>MountainTop</topKind>
     <label>mountain top</label>
     <description>The unbroken top of the mountain mass below. Bare, dark stone; nothing grows up here, but floors can be laid over it.</description>
-    <texturePath>Terrain/AB_MountainTop</texturePath>
-    <edgeType>Hard</edgeType>
+    <texturePath>Terrain/Surfaces/RoughStone</texturePath>
+    <color>(0.5, 0.5, 0.5)</color>
+    <edgeType>FadeRough</edgeType>
     <renderPrecedence>231</renderPrecedence>
+    <scatterType>Rocky</scatterType>
+    <pollutedTexturePath>Terrain/Surfaces/RoughStonePolluted</pollutedTexturePath>
+    <pollutionOverlayTexturePath>Terrain/Surfaces/RoughStonePollutionOverlay</pollutionOverlayTexturePath>
+    <pollutionShaderType>TerrainFadeRoughLinearAdd</pollutionShaderType>
     <layerable>false</layerable>
     <passability>Standable</passability>
     <pathCost>2</pathCost>

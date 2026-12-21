@@ -171,13 +171,6 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            // ⚠ Touch WHEN THE CELL CANNOT BE STOOD ON. A right-click on another level's
-            // stove, workbench or any impassable building lands on a cell no pawn can
-            // occupy, so an OnCell test says "unreachable" even with stairs built - the
-            // exemption then failed, the click was translated onto the pawns' own level,
-            // and the thing under the cursor was no longer part of the FloatMenu context:
-            // no bill, no tend, no "go here" that means anything. Vanilla's own work
-            // providers ask Touch for exactly these targets.
             PathEndMode mode = target.Walkable(map) ? PathEndMode.OnCell : PathEndMode.Touch;
             for (int i = 0; i < pawns.Count; i++)
             {
@@ -216,7 +209,7 @@ namespace AsAboveSoBelow
             return false;
         }
 
-        /// <summary>Translate a click position down one band when the player is looking
+        /// <summary>Translate a click position to the visible band when the player is looking
         /// through open air. Returns false when the click should be left alone.</summary>
         public static bool TryTranslate(Map map, Vector3 clickPos, out Vector3 translated)
         {
@@ -231,6 +224,10 @@ namespace AsAboveSoBelow
                 return false;
             }
             IntVec3 cell = IntVec3.FromVector3(clickPos);
+            if (ABBands.CoveredAt(map, cell))
+            {
+                return false; // a wall stacked here is the thing being clicked (#21)
+            }
             // THE shared see-below gate - the same one the renderer uses, which is what makes
             // "you can click what you can see" true by construction rather than by two
             // predicates being kept in step by hand. Descends as far as the view does, not
@@ -702,34 +699,8 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Left-click selection, band-aware in BOTH directions.
-    ///
-    /// ADD what you can see below: a pawn or building visible through open air is appended
-    /// by translating the click down, mirroring the right-click rule exactly.
-    ///
-    /// REMOVE what you cannot see at all: the camera may overhang the band edge (panMargin,
-    /// wide-zoom camera mods with clampZoomToLevel off), and the curtain past the edge is
-    /// REAL MAP - the neighbouring band and the gutter, undrawn but fully populated. Vanilla
-    /// happily selects there, which in play is "you can select things in the void" (window-7
-    /// field report): an invisible stockpile, a colonist on the level below the seam. The
-    /// rule that fixes it is the one the renderer already enforces: SELECTABLE IS DRAWABLE.
-    /// A click whose cell is outside the viewed band's rows selects nothing, exactly as the
-    /// clip draws nothing there; the bounds are taken from the same TryBandBounds the clip
-    /// uses, so the two cannot drift apart.
-    ///
-    /// Two deliberate exemptions:
-    ///   - The colonist bar. Vanilla yields its hit from a SCREEN-SPACE test and skips the
-    ///     map path entirely; the pawn may legitimately be on any band. Touching that would
-    ///     break portrait clicks for anyone not on the viewed level.
-    ///   - Things ADDED by the see-below translation: their real cells are a band down BY
-    ///     DESIGN. The in-band filter runs on vanilla's list, before the append.
-    ///
-    /// The in-band THING filter (not just the void wholesale-empty) exists for maps whose
-    /// band height is an exact slot multiple: there the gutter is zero rows, the seam is one
-    /// cell wide, and GenUI.ThingsUnderMouse's ~1-cell hit radius can straddle it - clicking
-    /// the top row of your level could grab a pawn standing on the bottom row of the level
-    /// above. With a non-zero gutter the radius cannot reach across; the filter is then a
-    /// no-op that costs one BandOf per candidate, per click.
+    /// Keep map clicks inside the viewed band. Append visible lower-floor things,
+    /// zones and plans after the viewed floor's candidates.
     /// </summary>
     [HarmonyPatch(typeof(Selector), "SelectableObjectsUnderMouse")]
     public static class Patch_Selector_ABSelectThrough
@@ -824,6 +795,20 @@ namespace AsAboveSoBelow
                                 extra.Add(th);
                                 changed = true;
                             }
+                        }
+
+                        // Match vanilla's click cycle after things on the same cell.
+                        Zone zone = map.zoneManager.ZoneAt(belowCell);
+                        if (zone != null && !extra.Contains(zone))
+                        {
+                            extra.Add(zone);
+                            changed = true;
+                        }
+                        Plan plan = map.planManager.PlanAt(belowCell);
+                        if (plan != null && !extra.Contains(plan))
+                        {
+                            extra.Add(plan);
+                            changed = true;
                         }
                     }
                 }

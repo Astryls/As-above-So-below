@@ -30,14 +30,11 @@ namespace AsAboveSoBelow
     /// §ABBandLeap prefixes - and the verb ring calls <c>ABCombatV2.TrySolve</c>, which is
     /// the body of the shoot-line patch.
     ///
-    /// ⚠⚠ BUT IT MUST NOT ASK A QUESTION THAT HAS SIDE EFFECTS, AND ONE OF THEM DOES.
-    /// <c>Verb.CanHitTargetFrom</c> looks like the obvious predicate for the verb ring and is
-    /// the WRONG call: it funnels into <c>Patch_Verb_ABCrossBandShootLine</c>, which ends with
-    /// <c>ABCombatRelay.RecordSolution(...)</c> - it PARKS a solution for the next
-    /// <c>Projectile.Launch</c> to consume. Painting a ring evaluates thousands of cells, so
-    /// it would park thousands of solutions and the next real shot could pick up whichever one
-    /// happened to land in the slot. The ring therefore calls the pure solver underneath the
-    /// patch instead. **An overlay is an observer; observers do not write.**
+    /// ⚠ IT CALLS THE PURE SOLVER, NOT <c>Verb.CanHitTargetFrom</c>. The shoot-line patch
+    /// used to park a solution for the next launch as a side effect, so painting a ring
+    /// could hand a real shot someone else's opening. That slot is gone (each launch now
+    /// solves its own crossing), but the ring still evaluates thousands of cells and has no
+    /// business running the whole verb path for each. **An overlay is an observer.**
     /// </summary>
     public static class ABRangeOverlay
     {
@@ -120,9 +117,19 @@ namespace AsAboveSoBelow
                 + cellsTested + " belowCells=" + belowCells + " truncated=" + truncated;
         }
 
+        internal static void ForgetMap(Map map)
+        {
+            if (map == null || cachedMap == map)
+            {
+                Invalidate();
+            }
+        }
+
         public static void Invalidate()
         {
             cachedMap = null;
+            cachedVerb = null;
+            cachedJumper = null;
             cachedTick = int.MinValue;
             cachedFrame = int.MinValue;
         }
@@ -292,7 +299,9 @@ namespace AsAboveSoBelow
             {
                 // The body of the shoot-line patch WITHOUT the patch's side effect. See the
                 // banner: CanHitTargetFrom would park a solution per cell.
-                return ABCombatV2.TrySolve(verb, root, cell, out ABShotSolution _);
+                // ⚠ A nominal standing pawn in the cell, not the bare ground: under CE the aim
+                // height moves the crossing, and the ring must agree with clicking a pawn there.
+                return ABCombatV2.TrySolveForStandingTarget(verb, root, cell);
             }
             return ABShaft.TrySolve(map, root, cell, range, minRange, overheadFire: false,
                 out ABShotSolution _);
@@ -541,89 +550,6 @@ namespace AsAboveSoBelow
             {
                 ABGuard.Disable(ABGuard.Rendering, e, "V2 target highlight lift");
             }
-        }
-    }
-
-    /// <summary>
-    /// PIECE 3c - THE TARGET BOX ON A THING, which is the half PIECE 3 could not reach.
-    ///
-    /// ⚠ THE PUBLIC ENTRY POINT WAS THE WRONG PLACE TO LOOK, AND THAT IS WHY THIS SHIPPED
-    /// BROKEN. <c>GenDraw.DrawTargetHighlight</c> forks two ways and only one of them was
-    /// ever wrong:
-    ///   * a bare CELL -> DrawTargetingHighlight_Cell -> DrawTargetHighlightWithLayer,
-    ///     which PIECE 3 already lifts. Targeting an empty cell one level down has always
-    ///     drawn correctly, which is exactly why the gap was invisible from the patch list.
-    ///   * a THING    -> DrawTargetingHighlight_Thing, which calls Graphics.DrawMesh
-    ///     DIRECTLY at t.TrueCenter() and touches no method this mod patches.
-    /// Every target a player actually hovers is a Thing, so the feature looked entirely
-    /// dead (#157, "I don't see the target circle"). Psycasts were the confusing
-    /// counter-example that made it look faction- or verb-specific: Verb_CastAbility
-    /// .DrawHighlight calls DrawTargetHighlightWithLayer itself, so abilities drew their
-    /// box while ordinary attack targeting did not. GREP THE CALLEES, NOT THE ENTRY POINT.
-    ///
-    /// ⚠ IT RE-EMITS RATHER THAN MUTATES, because the position is derived from the Thing
-    /// and there is no argument to lift. What is reproduced is three public calls -
-    /// MeshPool.plane10, GenDraw.CurTargetingMat and TargetHighlighter.Highlight - the same
-    /// trade the jump ring took, and small enough that a vanilla change becomes a compile
-    /// error rather than a silent divergence. Rotation and altitude layer are kept verbatim:
-    /// a target box that squares up or changes depth when it crosses a level is a new bug.
-    ///
-    /// ⚠ TargetHighlighter.Highlight IS STILL CALLED, with vanilla's own arrow:false. On
-    /// this path it is not positional (the arrow is off, circleOverlay defaults off), so it
-    /// needs no lift - all it does here is flash the colonist bar entry, which is band
-    /// agnostic and would go silently missing if the prefix simply skipped the original.
-    /// </summary>
-    [HarmonyPatch(typeof(GenDraw), "DrawTargetingHighlight_Thing")]
-    public static class Patch_GenDraw_ABLiftTargetHighlightThing
-    {
-        private static bool Prepare()
-        {
-            return AccessTools.Method(typeof(GenDraw), "DrawTargetingHighlight_Thing") != null;
-        }
-
-        private static bool Prefix(Thing t)
-        {
-            try
-            {
-                if (t == null || !t.Spawned || !ABGuard.On(ABGuard.Rendering))
-                {
-                    return true;
-                }
-                Map map = t.Map;
-                if (map == null || map != Find.CurrentMap)
-                {
-                    return true;
-                }
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded)
-                {
-                    return true;
-                }
-                if (!ABRangeOverlay.TryLiftCell(map, bands, ABBandView.CurrentBand(map),
-                        t.Position, out IntVec3 lifted))
-                {
-                    // Same band as the view, or this column does not show it. Either way
-                    // vanilla's own draw is already in the right place.
-                    return true;
-                }
-                Vector3 c = t.TrueCenter();
-                // Keep the sub-cell fraction, exactly as the Vector3 lift above does: the
-                // box sits on the thing's true centre, not snapped to the cell corner.
-                Vector3 at = new Vector3(c.x, AltitudeLayer.MapDataOverlay.AltitudeFor(),
-                    c.z + (lifted.z - t.Position.z));
-                Graphics.DrawMesh(MeshPool.plane10, at, t.Rotation.AsQuat,
-                    GenDraw.CurTargetingMat, 0);
-                if (t is Pawn || t is Corpse)
-                {
-                    TargetHighlighter.Highlight(t, arrow: false);
-                }
-                return false;
-            }
-            catch (Exception e)
-            {
-                ABGuard.Disable(ABGuard.Rendering, e, "V2 target highlight lift (thing)");
-            }
-            return true;
         }
     }
 

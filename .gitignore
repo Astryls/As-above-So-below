@@ -1,13 +1,14 @@
-# Build artifacts (Assemblies/*.dll IS committed deliberately: it is the shipped artifact)
+# Build artifacts
+/1.7/Assemblies/AsAboveSoBelow.dll
+/1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll
 Source/obj/
 Source/bin/
+Source/VehicleRamps/obj/
+Source/VehicleRamps/bin/
 *.pdb
 
-# Circinus transient/local state (schematic.json, cs-assets.json, stubs.json ARE backed up)
-.circinus/publish-stash/
-.circinus/prefs.json
-.circinus/pr1-backup/
-
-# Modmixer transient/local state (.modmixer/schematic.json, art-src/, mockups/ ARE backed up)
-.modmixer/publish-stash/
-.modmixer/prefs.json
+# Shared RimWorld CI output
+/dist/
+/.rimworld-ci/
+/release-notes.txt
+__pycache__/

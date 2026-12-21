@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using HarmonyLib;
 using RimWorld;
 using UnityEngine;
 using Verse;
@@ -7,65 +8,27 @@ using Verse.Noise;
 
 namespace AsAboveSoBelow
 {
-    /// <summary>
-    /// Turns a freshly filled solid-rock basement band into a Biomes! Caverns cave system:
-    /// one connected worm-carved tunnel network with chambers, floored with the cavern
-    /// biome's own terrain resolution (patch makers + fertility bands, so mycelial soil,
-    /// magma ash and crystal floors come out authentic), seeded with the biome's cave flora
-    /// and a small starting fauna population, plus Biomes! Caverns' own stalagmite and
-    /// crystal scatterers.
-    ///
-    /// Ported from V1's GenStep_ABCavernCarve. Three things had to change for V2, and they
-    /// are the whole reason this was not a copy-paste:
-    ///
-    ///  1. BAND SCOPING. V1's basement WAS the map, so it carved
-    ///     CellRect.WholeMap(map).ContractedBy(Margin). Here that rect spans all three
-    ///     bands - it would carve tunnels through the player's surface colony and the open
-    ///     sky. Every rect in this file is the basement band's own rect.
-    ///  2. THE BIOME. V1 assigned map.pocketTileInfo.PrimaryBiome, which vanilla
-    ///     deep-scribes. There is no per-band equivalent, so the choice is recorded on
-    ///     ABBandMap and served through ABBandEnv.BiomeOf via the BiomeAt patch
-    ///     (see ABBandBiome for why that is the honest choke point).
-    ///  3. FOREIGN GENSTEPS. Biomes! Caverns' scatterers pick cells map-wide; they are run
-    ///     through BiomesCavernsCompat.RunForeignGenStep, which confines their output to
-    ///     the band.
-    ///
-    /// Fog is not touched here: ABBandedGeneration re-fogs every sub-surface band after
-    /// carving, so the caves stay sealed and dark until someone mines into them, exactly
-    /// like a vanilla mountain interior.
-    /// </summary>
+    /// <summary>Carves and dresses a filled basement using the map's resolved cavern biome.</summary>
     public static class ABCavernGen
     {
         /// <summary>Solid border kept inside the band so the network never touches the band
         /// edge (no walk-ins from the gutter, and it mirrors the sealed-box feel).</summary>
         private const int Margin = 8;
 
-        public static void Generate(Map map, ABBandMap bands, int band)
+        internal static void Generate(Map map, ABBandMap bands, int band, BiomeDef biome,
+            List<ThingDef> rocks, List<Perlin> rockNoises, TerrainDef gravel)
         {
             if (map == null || bands == null || !ABGuard.On(ABGuard.LevelGen))
             {
                 return;
             }
-            ABSettings settings = ABMod.Settings;
-            string choice = settings?.basementBiomeChoice ?? BiomesCavernsCompat.RandomChoice;
-            if (choice == BiomesCavernsCompat.NoneChoice)
-            {
-                return; // the player explicitly asked for plain solid rock
-            }
-            // A null biome from here on means VANILLA CAVES, not "do nothing". That
-            // distinction is the whole of the "basements have no caves" report: the old code
-            // treated "no cavern biome available" as "carve nothing", so every player without
-            // Biomes! Caverns got a solid block of rock and no way to ask for anything else.
-            BiomeDef biome = choice == BiomesCavernsCompat.VanillaChoice
-                ? null
-                : BiomesCavernsCompat.Resolve(choice);
             // More cave the deeper you go. depth 1 = immediately below the surface, and the
             // player's setting is that level's baseline rather than a ceiling - so a third
             // basement reads as an open cave system instead of a slightly bigger warren.
             int depth = Mathf.Max(1, bands.surfaceBand - band);
-            float openness = Mathf.Clamp(settings?.cavernOpenness ?? 0.3f, 0.1f, 0.6f)
+            float openness = Mathf.Clamp(ABMod.Settings?.cavernOpenness ?? 0.3f, 0.1f, 0.6f)
                 * (1f + 0.35f * (depth - 1));
-            Carve(map, bands, band, biome, Mathf.Min(openness, 0.8f));
+            Carve(map, bands, band, biome, rocks, rockNoises, gravel, Mathf.Min(openness, 0.8f));
         }
 
         /// <param name="biome">The cavern biome to dress the caves with, or NULL for vanilla
@@ -73,22 +36,15 @@ namespace AsAboveSoBelow
         /// tunnel network but leave the tile's own rock terrain, flora and fauna exactly as
         /// vanilla would - which is what a player who does not run Biomes! Caverns expects a
         /// cave under a mountain to look like.</param>
-        private static void Carve(Map map, ABBandMap bands, int band, BiomeDef biome, float openness)
+        private static void Carve(Map map, ABBandMap bands, int band, BiomeDef biome,
+            List<ThingDef> rocks, List<Perlin> rockNoises, TerrainDef gravel, float openness)
         {
             bool vanillaCaves = biome == null;
-
-            // 1. Record the biome. Scribed on the band component, read back through
-            // ABBandEnv.BiomeOf - so plant regrowth, wildlife and ambience follow it for
-            // the life of the save without any of it leaking onto the surface band.
-            // Left null for vanilla caves, which is the same state the field has always had
-            // when no cavern biome was chosen, so every reader already handles it.
-            bands.basementBiome = biome;
 
             float chamberFreq = Mathf.Clamp(ABMod.Settings?.cavernChamberFreq ?? 0.02f, 0.01f, 0.05f);
             ABLog.Dev("Cave basement (band " + band + "): "
                 + (vanillaCaves ? "vanilla caves" : biome.defName)
-                + ", openness " + openness.ToString("0.00")
-                + ", chambers " + chamberFreq.ToString("0.000") + ".");
+                + ", openness " + openness.ToString("0.00") + ".");
 
             // 2. Worm-carve one connected network inside the BAND. Every worm after the
             // first starts on an already carved cell, so the whole system links up.
@@ -101,6 +57,18 @@ namespace AsAboveSoBelow
             CellIndices indices = map.cellIndices;
             bool[] carved = new bool[indices.NumGridCells];
             List<IntVec3> carvedList = new List<IntVec3>();
+
+            // Stock basements use vanilla's underground cave digger, which gives one connected
+            // network. The worm carver below remains for cavern biomes and for any floor where
+            // the native result is too small.
+            if (vanillaCaves && TryNativeTunnels(map, inner, openness, out List<IntVec3> native))
+            {
+                OpenNative(map, native);
+                carvedList = native;
+                AddSupports(map, carvedList, rocks, rockNoises, gravel);
+                return;
+            }
+            ABLog.Dev("Cave carver (band " + band + "): chambers " + chamberFreq.ToString("0.000") + ".");
 
             void CarveDisc(IntVec3 center, float radius)
             {
@@ -198,61 +166,15 @@ namespace AsAboveSoBelow
                 // else: keep the rough stone the solid-rock fill already laid.
             }
 
-            // 4. Thick rock roofs stay everywhere underground, so any carved cell out of
-            // roof-holder range gets a natural pillar planted at it, exactly where support
-            // is missing. Scan order means later checks already see earlier pillars.
-            // §99.A: this band's stone, from this band's biome - a cavern biome's pillars
-            // must be that biome's rock, not the surface tile's.
-            ABBandRocks.ForBand(map, bands, band, out List<ThingDef> rocks,
-                out List<Perlin> rockNoises);
-            TerrainDef cavernGravel = ABBandRocks.GravelFor(map,
-                ABBandRocks.BiomeOfBand(map, bands, band));
-            int pillars = 0;
-            for (int i = 0; i < carvedList.Count; i++)
-            {
-                IntVec3 c = carvedList[i];
-                if (RoofCollapseUtility.WithinRangeOfRoofHolder(c, map))
-                {
-                    continue;
-                }
-                ThingDef rock = rocks[ABRockGen.PickIndex(rockNoises, c)];
-                GenSpawn.Spawn(rock, c, map, WipeMode.Vanish);
-                grid.SetTerrain(c, rock.building?.naturalTerrain ?? cavernGravel);
-                pillars++;
-            }
-            if (pillars > 0)
-            {
-                ABLog.Dev("Cavern carve: " + pillars + " support pillars added.");
-            }
+            AddSupports(map, carvedList, rocks, rockNoises, gravel);
 
-            // 5. Biomes! Caverns dressing: stalagmites everywhere, crystals in the crystal
-            // biome. Both are self-contained scatterers with their own placement
-            // validators, and both are confined to this band by the compat wrapper.
             if (vanillaCaves)
             {
-                // Nothing below this line is vanilla: stalagmites and crystals are Biomes!
-                // Caverns scatterers, and the flora/fauna seeding reads a cavern biome's own
-                // lists. A vanilla cave is bare rock, and vanilla's own ambient spawners take
-                // it from here once the player mines in.
                 ABLog.Dev("Vanilla cave carve complete: " + carvedList.Count + " cells opened.");
                 return;
             }
 
-            CellRect bandRect = bands.RectOfBand(band);
-            float formations = Mathf.Clamp(ABMod.Settings?.cavernFormations ?? 1f, 0f, 2f);
-            int formationRuns = Mathf.FloorToInt(formations);
-            if (Rand.Chance(formations - formationRuns))
-            {
-                formationRuns++;
-            }
-            for (int fi = 0; fi < formationRuns; fi++)
-            {
-                BiomesCavernsCompat.RunForeignGenStep("BMT_ScatterStalagmiteGenerator", map, bandRect);
-            }
-            if (biome.defName == "BMT_CrystalCaverns")
-            {
-                BiomesCavernsCompat.RunForeignGenStep("BMT_CrystalsGenerator", map, bandRect);
-            }
+            ABCavernFormations.Scatter(map, bands.RectOfBand(band), ABBasementBiomes.ProfileFor(biome));
 
             // 6. Starting flora from the biome's own cave plant list, weighted by
             // commonality and gated by ABFloraPicker - which is to say by vanilla's own
@@ -329,6 +251,208 @@ namespace AsAboveSoBelow
             }
 
             ABLog.Dev("Cavern carve complete: " + carvedList.Count + " cells opened.");
+        }
+
+        /// <summary>Thick rock roofs stay everywhere underground, so a carved cell out of
+        /// roof-holder range gets a pillar of this floor's stone. Later checks see earlier pillars.</summary>
+        private static void AddSupports(Map map, List<IntVec3> carvedList, List<ThingDef> rocks,
+            List<Perlin> rockNoises, TerrainDef gravel)
+        {
+            int pillars = 0;
+            for (int i = 0; i < carvedList.Count; i++)
+            {
+                IntVec3 c = carvedList[i];
+                if (RoofCollapseUtility.WithinRangeOfRoofHolder(c, map))
+                {
+                    continue;
+                }
+                ThingDef rock = rocks[ABRockGen.PickIndex(rockNoises, c)];
+                GenSpawn.Spawn(rock, c, map, WipeMode.Vanish);
+                map.terrainGrid.SetTerrain(c, rock.building?.naturalTerrain ?? gravel);
+                pillars++;
+            }
+            if (pillars > 0)
+            {
+                ABLog.Dev("Cavern carve: " + pillars + " support pillars added.");
+            }
+        }
+
+        // ---- native underground tunnels -------------------------------------------------
+
+        // Vanilla's underground cave worker (TileMutatorWorker_UndergroundCave): closed tunnels
+        // from a random start until one network reaches 2,000 cells, at most 100 tries.
+        internal const int NativeMinCells = 2000;
+        internal const int NativeMaxTries = 100;
+        private const float NativeBranchChance = 0.5f;
+        private const float NativeWidthOffsetPerCell = 0.01f;
+        private const float NativeMinTunnelWidth = 1.6f;
+        private const int NativeBranchAfterCells = 10;
+        private const float DefaultOpenness = 0.3f;
+
+        // The native target is capped at this fraction of the floor's interior. A dig that
+        // reaches the target can still open more than this.
+        private const float MaxOpenFraction = 0.35f;
+
+        /// <summary>Cells the native network must reach on this floor. The default openness
+        /// on the first basement asks for vanilla's 2,000; the setting and depth scale it.</summary>
+        internal static int NativeTarget(int interiorArea, float openness)
+        {
+            int target = Mathf.RoundToInt(NativeMinCells * openness / DefaultOpenness);
+            return Mathf.Max(1, Mathf.Min(target, Mathf.FloorToInt(interiorArea * MaxOpenFraction)));
+        }
+
+        /// <summary>Digs vanilla's closed underground tunnels inside <paramref name="inner"/>.
+        /// Keeps the largest four-way connected part of the biggest attempt, and returns false
+        /// when it stays short of the target. Restores the original cave grid either way.</summary>
+        internal static bool TryNativeTunnels(Map map, CellRect inner, float openness, out List<IntVec3> cells)
+        {
+            cells = null;
+            int target = NativeTarget(inner.Area, openness);
+            List<IntVec3> interior = inner.Cells.ToList();
+            var best = new List<IntVec3>();
+            int tries = 0;
+            bool hadCaves = MapGenerator.TryGetVar(MapGenerator.CavesName, out MapGenFloatGrid oldCaves);
+            try
+            {
+                using (var caves = new MapGenFloatGrid(map))
+                {
+                    MapGenerator.SetVar(MapGenerator.CavesName, caves);
+                    var parms = MapGenCavesUtility.CaveGenParms.Default;
+                    parms.branchChance = NativeBranchChance;
+                    parms.widthOffsetPerCell = NativeWidthOffsetPerCell;
+                    parms.minTunnelWidth = NativeMinTunnelWidth;
+                    parms.allowBranchingAfterThisManyCells = NativeBranchAfterCells;
+                    var noise = new Perlin(TileMutatorWorker_Caves.DirectionNoiseFrequency, 2.0, 0.5, 4,
+                        Rand.Int, QualityMode.Medium);
+                    var visited = new HashSet<IntVec3>();
+                    while (best.Count < target && tries < NativeMaxTries)
+                    {
+                        tries++;
+                        visited.Clear();
+                        caves.Clear();
+                        IntVec3 start = interior.RandomElement();
+                        MapGenCavesUtility.Dig(start, Rand.Range(0f, 360f), Rand.Range(3.2f, 4f), interior, map,
+                            closed: true, noise, parms, inner.Contains, visited);
+                        if (visited.Count > best.Count)
+                        {
+                            List<IntVec3> part = LargestConnected(visited);
+                            if (part.Count > best.Count)
+                            {
+                                best = part;
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                RestoreVar(MapGenerator.CavesName, hadCaves, oldCaves);
+                ClearCaveScratch();
+            }
+            ABLog.Dev("Native cave dig: largest network " + best.Count + " cells, target " + target + ", "
+                + tries + " tries" + (best.Count < target ? "; using the cave carver instead." : "; opened."));
+            if (best.Count < target)
+            {
+                return false;
+            }
+            cells = best;
+            return true;
+        }
+
+        /// <summary>Opens the native network and lays vanilla's cave floor on it: shallow water
+        /// and gravel from the cave worker's own noise, rock floor elsewhere.</summary>
+        private static void OpenNative(Map map, List<IntVec3> cells)
+        {
+            for (int i = 0; i < cells.Count; i++)
+            {
+                Building edifice = cells[i].GetEdifice(map);
+                BuildingProperties bp = edifice?.def.building;
+                if (bp != null && (bp.isNaturalRock || bp.isResourceRock))
+                {
+                    edifice.Destroy(DestroyMode.Vanish);
+                }
+            }
+            bool hadCaves = MapGenerator.TryGetVar(MapGenerator.CavesName, out MapGenFloatGrid oldCaves);
+            bool hadElevation = MapGenerator.TryGetVar(MapGenerator.ElevationName, out MapGenFloatGrid oldElevation);
+            try
+            {
+                using (var caves = new MapGenFloatGrid(map))
+                using (var elevation = new MapGenFloatGrid(map))
+                {
+                    for (int i = 0; i < cells.Count; i++)
+                    {
+                        caves[cells[i]] = 1f;
+                        elevation[cells[i]] = 1f;
+                    }
+                    MapGenerator.SetVar(MapGenerator.CavesName, caves);
+                    MapGenerator.SetVar(MapGenerator.ElevationName, elevation);
+                    TileMutatorDef def = DefDatabase<TileMutatorDef>.GetNamedSilentFail("UndergroundCave");
+                    new TileMutatorWorker_UndergroundCave(def).GeneratePostTerrain(map);
+                }
+            }
+            finally
+            {
+                RestoreVar(MapGenerator.CavesName, hadCaves, oldCaves);
+                RestoreVar(MapGenerator.ElevationName, hadElevation, oldElevation);
+            }
+        }
+
+        internal static List<IntVec3> LargestConnected(HashSet<IntVec3> cells)
+        {
+            var left = new HashSet<IntVec3>(cells);
+            var best = new List<IntVec3>();
+            var part = new List<IntVec3>();
+            var queue = new Queue<IntVec3>();
+            while (left.Count > 0)
+            {
+                part.Clear();
+                IntVec3 first = left.First();
+                left.Remove(first);
+                queue.Enqueue(first);
+                while (queue.Count > 0)
+                {
+                    IntVec3 c = queue.Dequeue();
+                    part.Add(c);
+                    for (int d = 0; d < 4; d++)
+                    {
+                        IntVec3 n = c + GenAdj.CardinalDirections[d];
+                        if (left.Remove(n))
+                        {
+                            queue.Enqueue(n);
+                        }
+                    }
+                }
+                if (part.Count > best.Count)
+                {
+                    best = new List<IntVec3>(part);
+                }
+            }
+            return best;
+        }
+
+        private static readonly AccessTools.FieldRef<Dictionary<string, object>> GeneratorData =
+            AccessTools.StaticFieldRefAccess<Dictionary<string, object>>(AccessTools.Field(typeof(MapGenerator), "data"));
+
+        private static void RestoreVar(string name, bool had, MapGenFloatGrid value)
+        {
+            if (had)
+            {
+                MapGenerator.SetVar(name, value);
+            }
+            else
+            {
+                GeneratorData().Remove(name);
+            }
+        }
+
+        // The cave utility keeps its last group in static sets; vanilla clears them before use.
+        private static void ClearCaveScratch()
+        {
+            foreach (string name in new[] { "tmpGroupSet", "groupSet", "groupVisited", "tmpCells", "subGroup" })
+            {
+                (AccessTools.Field(typeof(MapGenCavesUtility), name)?.GetValue(null) as System.Collections.IList)?.Clear();
+                (AccessTools.Field(typeof(MapGenCavesUtility), name)?.GetValue(null) as HashSet<IntVec3>)?.Clear();
+            }
         }
     }
 }

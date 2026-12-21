@@ -19,32 +19,12 @@ namespace AsAboveSoBelow
     ///        → PlaceAnchorOnSurface re-homes it to a standable surface-band cell.
     ///    (b) Beams scatter over 1.5x the WHOLE map (their coverageMode 1), i.e. across
     ///        every band; only thick roof is rejected, so thin-roofed underground carves
-    ///        get god-rays. → RescaleToBand + RemapBeam. See THE RATE LIMITER below -
-    ///        this clause is why sunbeams stacked into an unplayable glare.
-    ///
-    /// ⚠ THE RATE LIMITER IS THE SCATTER, NOT A BEAM BUDGET. Sun &amp; Moon Beams never
-    /// counts its beams. FindValidSpawnPosition throws each one at basePosition ± 0.75x
-    /// the map in BOTH axes, and CreateSingleBeam then discards whatever fails
-    /// GenView.ShouldSpawnMotesAt. SunLightshaft does not set drawOffscreen, so that test
-    /// is THE CAMERA VIEW RECT. "Scatter wide, keep what landed on screen" IS the density
-    /// control, and its calibration is (camera rect) / (scatter window).
-    ///
-    /// Folding every scatter position into the viewed band destroyed that ratio: their
-    /// window is sized off map.Size.z (the whole seven-band stack, ~1440 rows), so ~0.37%
-    /// of beams should reach the camera - but a fold into the band the camera is ON let
-    /// ~3.2% through. Nine times the beams, each a drawSize-20 additive Lightshaft at
-    /// beamScaleMultiplier 3, each looping 4-12 times at 139-tick intervals against a
-    /// 294-tick lifetime so ~2 copies overlap by design. They stacked into white-out.
-    ///
-    /// So: TREAT THE BAND AS THE MAP, in two places that MUST move together.
-    ///   RescaleToBand sizes coverageHeight off bandHeight instead of the stack, and
-    ///   RemapBeam translates bands WITHOUT a modulo wrap, so scatter that misses the map
-    ///   is rejected exactly as vanilla rejects it. Fixing either alone is worse than
-    ///   fixing neither: band-local rejection against a stack-tall window starves the
-    ///   effect (~4x too few), and a band-tall window that still wraps keeps the glare.
+    ///        get god-rays. → RemapBeam folds every scatter position into the VIEWED
+    ///        band's rect (the exact dz idiom the fleck mirror uses) and re-runs the
+    ///        thick-roof verdict on the folded cell, because the fold happens AFTER their
+    ///        own FindValidSpawnPosition roof test already ran on the raw position.
     ///    (c) Underground there is no sky at all. → GateSubEffectTick skips the whole
-    ///        effecter tick when the view level is below the surface - same verdict, same
-    ///        shape, as Patch_WeatherManager_ABBandOverlays' clause (a).
+    ///        effecter tick when the view level is below the surface.
     ///
     /// 2. [LBY]云 (Araneid.cloud, CloudSkyOverlay.dll). One draw seam,
     ///    CloudSkyRenderer.DrawNow → one underground gate. (The user's ICW suppresses
@@ -64,9 +44,6 @@ namespace AsAboveSoBelow
         private static FieldInfo fInitialized;
         private static FieldInfo fCreationAttempted;
         private static FieldInfo fCreationAttemptCount;
-        private static FieldInfo fCoverageMode;
-        private static FieldInfo fCoverageHeight;
-        private static FieldInfo fDynamicBurstCount;
 
         static SkyFXCompat()
         {
@@ -78,75 +55,57 @@ namespace AsAboveSoBelow
 
         private static void InstallSunAndMoonBeams()
         {
-            Type effecterT = AccessTools.TypeByName("SunAndMoonBeams.SubEffecter_SunLightBeam");
-            if (effecterT == null)
+            Type type = AccessTools.TypeByName("SunAndMoonBeams.SubEffecter_SunLightBeam");
+            if (type == null)
             {
-                return; // mod not installed - the normal case, no noise
+                return;
             }
+
             try
             {
-                MethodInfo tick = AccessTools.Method(effecterT, "SubEffectTick");
-                MethodInfo beam = AccessTools.Method(effecterT, "CreateSingleBeam");
-                if (tick == null || beam == null)
+                MethodInfo methodInfo = AccessTools.Method(type, "SubEffectTick");
+                MethodInfo methodInfo2 = AccessTools.Method(type, "CreateSingleBeam");
+                if (methodInfo == null || methodInfo2 == null)
                 {
-                    Log.WarningOnce(ABLog.Tag + " Sun & Moon Beams is present but its"
-                        + " effecter changed shape; sunbeams will ignore levels this"
-                        + " session.", 0x2B10D0);
+                    Log.WarningOnce("[As above, So below] Sun & Moon Beams is present but its effecter changed shape; sunbeams will ignore levels this session.", 2822352);
                     return;
                 }
-                HarmonyBoot.Harmony.Patch(tick, prefix: new HarmonyMethod(
-                    typeof(SkyFXCompat), nameof(GateSubEffectTick)));
-                HarmonyBoot.Harmony.Patch(beam, prefix: new HarmonyMethod(
-                    typeof(SkyFXCompat), nameof(RemapBeam)));
 
-                // Clause (b), half one: re-size their scatter window to the band. Without
-                // this the remap below starves the effect instead of flooding it.
-                MethodInfo setMap = AccessTools.Method(effecterT, "SetMap");
-                fCoverageMode = AccessTools.Field(effecterT, "coverageMode");
-                fCoverageHeight = AccessTools.Field(effecterT, "coverageHeight");
-                fDynamicBurstCount = AccessTools.Field(effecterT, "dynamicBurstCount");
-                if (setMap != null && fCoverageMode != null && fCoverageHeight != null
-                    && fDynamicBurstCount != null)
+                HarmonyBoot.Harmony.Patch(methodInfo, new HarmonyMethod(typeof(SkyFXCompat), "GateSubEffectTick"));
+                HarmonyBoot.Harmony.Patch(methodInfo2, new HarmonyMethod(typeof(SkyFXCompat), "RemapBeam"));
+                MethodInfo methodInfo3 = AccessTools.Method(type, "SetMap");
+                fCoverageMode = AccessTools.Field(type, "coverageMode");
+                fCoverageHeight = AccessTools.Field(type, "coverageHeight");
+                fDynamicBurstCount = AccessTools.Field(type, "dynamicBurstCount");
+                if (methodInfo3 != null && fCoverageMode != null && fCoverageHeight != null && fDynamicBurstCount != null)
                 {
-                    HarmonyBoot.Harmony.Patch(setMap, postfix: new HarmonyMethod(
-                        typeof(SkyFXCompat), nameof(RescaleToBand)));
+                    HarmonyBoot.Harmony.Patch(methodInfo3, null, new HarmonyMethod(typeof(SkyFXCompat), "RescaleToBand"));
                 }
                 else
                 {
-                    Log.WarningOnce(ABLog.Tag + " Sun & Moon Beams' beam coverage changed"
-                        + " shape; beams keep whole-stack density and may look too dense"
-                        + " on a banded map.", 0x2B10D9);
+                    Log.WarningOnce("[As above, So below] Sun & Moon Beams' beam coverage changed shape; beams keep whole-stack density and may look too dense on a banded map.", 2822361);
                 }
 
-                Type managerT = AccessTools.TypeByName("SunAndMoonBeams.SunLightManager");
-                MethodInfo create = managerT == null
-                    ? null : AccessTools.Method(managerT, "CreateSunLight");
-                fSunLightThing = managerT == null
-                    ? null : AccessTools.Field(managerT, "sunLightThing");
-                fInitialized = managerT == null
-                    ? null : AccessTools.Field(managerT, "initialized");
-                fCreationAttempted = managerT == null
-                    ? null : AccessTools.Field(managerT, "creationAttempted");
-                fCreationAttemptCount = managerT == null
-                    ? null : AccessTools.Field(managerT, "creationAttemptCount");
-                if (create != null && fSunLightThing != null && fInitialized != null
-                    && fCreationAttempted != null && fCreationAttemptCount != null)
+                Type type2 = AccessTools.TypeByName("SunAndMoonBeams.SunLightManager");
+                MethodInfo methodInfo4 = ((type2 == null) ? null : AccessTools.Method(type2, "CreateSunLight"));
+                fSunLightThing = ((type2 == null) ? null : AccessTools.Field(type2, "sunLightThing"));
+                fInitialized = ((type2 == null) ? null : AccessTools.Field(type2, "initialized"));
+                fCreationAttempted = ((type2 == null) ? null : AccessTools.Field(type2, "creationAttempted"));
+                fCreationAttemptCount = ((type2 == null) ? null : AccessTools.Field(type2, "creationAttemptCount"));
+                if (methodInfo4 != null && fSunLightThing != null && fInitialized != null && fCreationAttempted != null && fCreationAttemptCount != null)
                 {
-                    HarmonyBoot.Harmony.Patch(create, prefix: new HarmonyMethod(
-                        typeof(SkyFXCompat), nameof(PlaceAnchorOnSurface)));
+                    HarmonyBoot.Harmony.Patch(methodInfo4, new HarmonyMethod(typeof(SkyFXCompat), "PlaceAnchorOnSurface"));
                 }
                 else
                 {
-                    Log.WarningOnce(ABLog.Tag + " Sun & Moon Beams' manager changed shape;"
-                        + " its sun anchor keeps vanilla placement (may fail to spawn on"
-                        + " banded maps, leaving no beams).", 0x2B10D1);
+                    Log.WarningOnce("[As above, So below] Sun & Moon Beams' manager changed shape; its sun anchor keeps vanilla placement (may fail to spawn on banded maps, leaving no beams).", 2822353);
                 }
+
                 ABLog.Dev("Sun & Moon Beams bridge installed (gate + remap + anchor).");
             }
-            catch (Exception e)
+            catch (Exception ex)
             {
-                Log.WarningOnce(ABLog.Tag + " Sun & Moon Beams bridge failed to install: "
-                    + e.Message, 0x2B10D2);
+                Log.WarningOnce("[As above, So below] Sun & Moon Beams bridge failed to install: " + ex.Message, 2822354);
             }
         }
 
@@ -175,20 +134,11 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Clause (b), half two: translate the scatter position's BAND onto the
-        /// viewed band, and reject anything that missed the map.
-        ///
-        /// ⚠ NO MODULO WRAP HERE. Wrapping is what stacked the beams: it recycled every
-        /// off-map throw into a live on-screen one, turning their ~1-in-70 hit rate into
-        /// ~1-in-8. A throw that lands off the map must DIE here, exactly as it dies in
-        /// GenView.ShouldSpawnMotesAt on a flat map. All we are entitled to do is decide
-        /// which band a surviving throw belongs to.
-        ///
-        /// Their looping beams store the position we hand back, so loops inherit the
-        /// translation; a view-band switch mid-loop is re-translated on the next loop
-        /// spawn, and re-translating an already-correct position is a no-op. When we do
-        /// move a position we re-run the thick-roof verdict ourselves, because their test
-        /// ran on the RAW cell and its answer does not survive the move.</summary>
+        /// <summary>Clause (b): fold the scatter position into the viewed band. Their
+        /// looping beams store the position we hand back, so loops inherit the fold; a
+        /// view-band switch mid-loop is re-folded on the next loop spawn. When we move a
+        /// position we re-run the thick-roof verdict ourselves (their test already ran on
+        /// the RAW position and its answer no longer applies).</summary>
         public static bool RemapBeam(ref Vector3 position, Map map)
         {
             try
@@ -197,103 +147,52 @@ namespace AsAboveSoBelow
                 {
                     return true;
                 }
-                ABBandMap bands = ABBands.CompOf(map);
-                if (map == null || bands == null || !bands.Banded)
+
+                ABBandMap aBBandMap = ABBands.CompOf(map);
+                if (map == null || aBBandMap == null || !aBBandMap.Banded)
                 {
                     return true;
                 }
+
                 if (ABBandView.CurrentLevel(map) < 0)
-                {
-                    return false; // belt + braces under the tick gate
-                }
-                IntVec3 cell = position.ToIntVec3();
-                if (!cell.InBounds(map) || bands.InGutter(cell))
-                {
-                    return false; // their throw missed - let it miss
-                }
-                int viewBand = ABBandView.CurrentBand(map);
-                int srcBand = bands.BandOf(cell);
-                if (srcBand == viewBand)
-                {
-                    return true; // already on the band the camera is watching
-                }
-                int dz = (viewBand - srcBand) * bands.Slot;
-                IntVec3 moved = new IntVec3(cell.x, 0, cell.z + dz);
-                if (!moved.InBounds(map) || bands.InGutter(moved))
                 {
                     return false;
                 }
-                RoofDef roof = map.roofGrid.RoofAt(moved);
-                if (roof != null && roof.isThickRoof)
+
+                IntVec3 c = position.ToIntVec3();
+                if (!c.InBounds(map) || aBBandMap.InGutter(c))
                 {
-                    return false; // mirror their avoidThickRoof default
+                    return false;
                 }
-                position = new Vector3(position.x, position.y, position.z + dz);
+
+                int num = ABBandView.CurrentBand(map);
+                int num2 = aBBandMap.BandOf(c);
+                if (num2 == num)
+                {
+                    return true;
+                }
+
+                int num3 = (num - num2) * aBBandMap.Slot;
+                IntVec3 c2 = new IntVec3(c.x, 0, c.z + num3);
+                if (!c2.InBounds(map) || aBBandMap.InGutter(c2))
+                {
+                    return false;
+                }
+
+                RoofDef roofDef = map.roofGrid.RoofAt(c2);
+                if (roofDef != null && roofDef.isThickRoof)
+                {
+                    return false;
+                }
+
+                position = new Vector3(position.x, position.y, position.z + (float)num3);
                 return true;
             }
-            catch (Exception e)
+            catch (Exception ex)
             {
-                Log.ErrorOnce(ABLog.Tag + " sunbeam remap threw: " + e, 0x2B10D4);
+                Log.ErrorOnce("[As above, So below] sunbeam remap threw: " + ex, 2822356);
                 return true;
             }
-        }
-
-        /// <summary>Clause (b), half one: their SetMap sizes the scatter window and the
-        /// burst count off the whole stack. Re-size both to ONE BAND, which is the map as
-        /// far as the camera is concerned.
-        ///
-        /// Only coverageHeight is wrong - coverageWidth comes from map.Size.x, which is
-        /// already the band's width. dynamicChancePerTick is left alone deliberately: their
-        /// own Clamp floors it at 0.02 and the computed value sits under that floor for
-        /// every realistic map size, banded or flat, so it is ALREADY identical to what a
-        /// flat map gets and "correcting" it would only introduce a difference.</summary>
-        public static void RescaleToBand(object __instance, Map map)
-        {
-            try
-            {
-                if (!ABGuard.On(ABGuard.Weather) || __instance == null || map == null)
-                {
-                    return;
-                }
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || bands.bandHeight <= 0)
-                {
-                    return;
-                }
-                if (!(fCoverageMode.GetValue(__instance) is int mode) || mode != 1)
-                {
-                    return; // they are not sizing to the map; nothing of ours to correct
-                }
-                float bandHeight = bands.bandHeight;
-                fCoverageHeight.SetValue(__instance, bandHeight * 1.5f);
-
-                float stackArea = (float)map.Size.x * map.Size.z;
-                float bandArea = (float)map.Size.x * bandHeight;
-                if (stackArea > 0f && bandArea > 0f
-                    && fDynamicBurstCount.GetValue(__instance) is int burst)
-                {
-                    float scale = AreaFactor(bandArea) / AreaFactor(stackArea);
-                    fDynamicBurstCount.SetValue(__instance,
-                        Mathf.Max(1, Mathf.RoundToInt(burst * scale)));
-                }
-                ABLog.Dev("sunbeam coverage rescaled to band " + map.Size.x + "x"
-                    + (int)bandHeight + " (was stack-tall).");
-            }
-            catch (Exception e)
-            {
-                Log.WarningOnce(ABLog.Tag + " sunbeam band rescale threw; beams keep"
-                    + " whole-stack density. " + e.Message, 0x2B10DA);
-            }
-        }
-
-        /// <summary>The one area-dependent term of their AdjustDensityForMapSize burst
-        /// curve, against their own 300x300 reference. Reproduced so we can take a RATIO
-        /// of it (band vs stack) and leave the base numbers, the loop compensation and the
-        /// clamps theirs. If they change the curve the ratio drifts; it cannot throw.</summary>
-        private static float AreaFactor(float area)
-        {
-            float r = area / 90000f;
-            return r > 1f ? Mathf.Sqrt(r) : r;
         }
 
         /// <summary>Clause (a): home the anchor on the surface band. Full reimplementation
@@ -399,5 +298,48 @@ namespace AsAboveSoBelow
                 return true;
             }
         }
+        private static float AreaFactor(float area)
+        {
+            float num = area / 90000f;
+            return (num > 1f) ? Mathf.Sqrt(num) : num;
+        }
+
+        public static void RescaleToBand(object __instance, Map map)
+        {
+            try
+            {
+                if (!ABGuard.On(ABGuard.Weather) || __instance == null || map == null)
+                {
+                    return;
+                }
+
+                ABBandMap aBBandMap = ABBands.CompOf(map);
+                if (aBBandMap != null && aBBandMap.Banded && aBBandMap.bandHeight > 0 && fCoverageMode.GetValue(__instance)is int num && num == 1)
+                {
+                    float num2 = aBBandMap.bandHeight;
+                    fCoverageHeight.SetValue(__instance, num2 * 1.5f);
+                    float num3 = (float)map.Size.x * (float)map.Size.z;
+                    float num4 = (float)map.Size.x * num2;
+                    if (num3 > 0f && num4 > 0f && fDynamicBurstCount.GetValue(__instance)is int num5)
+                    {
+                        float num6 = AreaFactor(num4) / AreaFactor(num3);
+                        fDynamicBurstCount.SetValue(__instance, Mathf.Max(1, Mathf.RoundToInt((float)num5 * num6)));
+                    }
+
+                    ABLog.Dev("sunbeam coverage rescaled to band " + map.Size.x + "x" + (int)num2 + " (was stack-tall).");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.WarningOnce("[As above, So below] sunbeam band rescale threw; beams keep whole-stack density. " + ex.Message, 2822362);
+            }
+        }
+
+        private static FieldInfo fDynamicBurstCount;
+
+        private static FieldInfo fCoverageHeight;
+
+        private static FieldInfo fCoverageMode;
+
     }
 }

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <!-- Stacked rendering: one lower floor's image, drawn onto the scene image by the mod's
+       own pass (ABStackedView.cs). Premultiplied colour over what is there. -->
+  <ShaderDef>
+    <defName>AB_StackedLayer</defName>
+    <shaderProgram>
+      <fragmentShaderFileName>AB_StackedLayer.frag.glsl</fragmentShaderFileName>
+      <blendMode>Custom</blendMode>
+      <blendSrcFactor>One</blendSrcFactor>
+      <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
+      <depthTest>false</depthTest>
+      <depthWrite>false</depthWrite>
+      <cullMode>None</cullMode>
+      <renderQueue>3000</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+  <!-- Stacked rendering: the viewed floor's image, on top of the lower floors. -->
+  <ShaderDef>
+    <defName>AB_StackedView</defName>
+    <shaderProgram>
+      <fragmentShaderFileName>AB_StackedView.frag.glsl</fragmentShaderFileName>
+      <blendMode>Custom</blendMode>
+      <blendSrcFactor>One</blendSrcFactor>
+      <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
+      <depthTest>false</depthTest>
+      <depthWrite>false</depthWrite>
+      <cullMode>None</cullMode>
+      <renderQueue>3900</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+  <!-- Stacked rendering: the drop shadow at a floor's edges, as alpha-blended black. -->
+  <ShaderDef>
+    <defName>AB_StackedShade</defName>
+    <shaderProgram>
+      <fragmentShaderFileName>AB_StackedShade.frag.glsl</fragmentShaderFileName>
+      <useTexture>false</useTexture>
+      <transparent>true</transparent>
+      <depthWrite>false</depthWrite>
+      <renderQueue>2950</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+  <!-- Stacked rendering: sets the alpha to 1 over a floor's solid cells and keeps the colour,
+       after everything else, so a draw there that wrote a lower alpha cannot let the floor
+       below through. Drawn only into the mod's images; the pipeline patch gives it its blend. -->
+  <ShaderDef>
+    <defName>AB_StackedSolid</defName>
+    <shaderProgram>
+      <fragmentShaderFileName>AB_StackedSolid.frag.glsl</fragmentShaderFileName>
+      <useTexture>false</useTexture>
+      <blendMode>Custom</blendMode>
+      <blendSrcFactor>Zero</blendSrcFactor>
+      <blendDstFactor>One</blendDstFactor>
+      <depthTest>false</depthTest>
+      <depthWrite>false</depthWrite>
+      <cullMode>None</cullMode>
+      <renderQueue>4990</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+  <!-- Stacked rendering: clears a rim cell under its atlas edge tile (SectionLayer_ABMountainCap),
+       so the tile's corners show the floor below. The def's blend keeps what was drawn; inside
+       the mod's images the pipeline patch gives it a blend that writes its colour: black, with
+       the drop shadow's foot as coverage or none. The cap sets its colour and render queue. -->
+  <ShaderDef>
+    <defName>AB_ClearCorner</defName>
+    <shaderProgram>
+      <fragmentShaderFileName>AB_ClearCorner.frag.glsl</fragmentShaderFileName>
+      <useTexture>false</useTexture>
+      <blendMode>Custom</blendMode>
+      <blendSrcFactor>Zero</blendSrcFactor>
+      <blendDstFactor>One</blendDstFactor>
+      <depthTest>false</depthTest>
+      <depthWrite>false</depthWrite>
+      <cullMode>None</cullMode>
+    </shaderProgram>
+  </ShaderDef>
+
+  <!-- Matches the SunShadow pipeline. Each caster carries its playable-floor limits. -->
+  <ShaderDef>
+    <defName>AB_BandSunShadow</defName>
+    <shaderProgram>
+      <vertexShaderFileName>AB_BandSunShadow.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>AB_BandSunShadow.frag.glsl</fragmentShaderFileName>
+      <useTexture>false</useTexture>
+      <blendMode>MultiplyDestination</blendMode>
+      <depthWrite>false</depthWrite>
+      <stencilEnabled>true</stencilEnabled>
+      <stencilCompare>Greater</stencilCompare>
+      <stencilPassOp>Replace</stencilPassOp>
+      <stencilRef>12</stencilRef>
+      <stencilReadMask>4</stencilReadMask>
+      <stencilWriteMask>12</stencilWriteMask>
+      <renderQueue>3170</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+</Defs>

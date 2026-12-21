@@ -14,7 +14,8 @@
   <AB_BasementBiomeNone>Solid rock (no caves)</AB_BasementBiomeNone>
   <AB_BasementBiomeVanilla>Vanilla caves</AB_BasementBiomeVanilla>
   <AB_CavernOpenness>Cavern openness: {0}</AB_CavernOpenness>
-  <AB_CavernChamberFreq>Chamber frequency: {0}</AB_CavernChamberFreq>
+  <AB_CavernChamberFreq>Chamber frequency (cavern biomes and fallback caves): {0}</AB_CavernChamberFreq>
+  <AB_CavernChamberFreqDesc>How often the cave carver opens a wider chamber. It applies to cavern biome basements and to vanilla-cave basements where the game's own tunnel digger falls short and the carver takes over. Vanilla-cave basements dug by the game's tunnel digger don't use it.</AB_CavernChamberFreqDesc>
   <AB_CavernFormations>Rock formations: {0}</AB_CavernFormations>
 
   <AB_SkyVegetationDensity>Summit vegetation: {0}x</AB_SkyVegetationDensity>
@@ -26,9 +27,31 @@
   <AB_BandLandmarksDesc>Re-runs the safe parts of the tile's landmark on every level - hot springs, marshy/sandy/fertile/muddy ground patches, obsidian deposits - so a landmark tile reads as one from top to bottom. Lakes, coasts, rivers, cave shaping and ruins are never copied upward: they need the ground level's geography to make sense.</AB_BandLandmarksDesc>
 
   <AB_GoToLevel>{0} (level {1})</AB_GoToLevel>
+  <AB_LinkLineLevel>Level {0}</AB_LinkLineLevel>
 
   <AB_LinkNeedsApproach>Must have at least one open cell directly beside it (not diagonal) for pawns to step in from.</AB_LinkNeedsApproach>
-  <AB_OrbitLinkNeedsPlatform>In orbit, only orbital platform ground carries a level above. Gravship decks and open space do not.</AB_OrbitLinkNeedsPlatform>
+  <AB_LandingBlocked>The landing on level {0} is blocked by {1}.</AB_LandingBlocked>
+  <AB_LandingPairedLink>A link already lands here on level {0}. Place it one cell over.</AB_LandingPairedLink>
+  <AB_LinkRotationUnpinned>Its far end could land facing the wrong way, because another mod changed how things are spawned. The log has the patch error.</AB_LinkRotationUnpinned>
+  <AB_LinkNotConnectedPatch>{0} is not connected: {1}</AB_LinkNotConnectedPatch>
+  <AB_ElevatorDisabled>Elevator disabled pending rework</AB_ElevatorDisabled>
+  <AB_LinkNotCrossable>this link can't be crossed.</AB_LinkNotCrossable>
+  <AB_LinkMouthOffLevel>The opening would face off the level.</AB_LinkMouthOffLevel>
+  <AB_LinkCancelledPlan>Cancelled the {0} where the {1} was placed.</AB_LinkCancelledPlan>
+  <AB_LandingGeyser>The landing on level {0} would cover a {1}.</AB_LandingGeyser>
+  <AB_LandingOutOfBand>The landing on level {0} would not fit on that level. Move it away from the level's edge.</AB_LandingOutOfBand>
+  <AB_PlannedLandingFor>Planned landing for the {0} from level {1}.</AB_PlannedLandingFor>
+  <AB_NoRoomForYield>No room to drop {0} {1} from the dug landing.</AB_NoRoomForYield>
+  <AB_LinkOverPlan>Something is already planned here: {0}.</AB_LinkOverPlan>
+  <AB_LinkOverGeyser>Can't build a link over a steam geyser.</AB_LinkOverGeyser>
+  <AB_LandingUnexplored>Leads into unexplored ground. Rock and ruins there will be cleared.</AB_LandingUnexplored>
+  <AB_LandingRevealed>The {0} reached level {1}, but {2} is in the way. Construction is paused; the materials stay in the frame.</AB_LandingRevealed>
+  <AB_LinkNotConnected>{0} is not connected: {1} Clear it, then use Retry connection.</AB_LinkNotConnected>
+  <AB_LinkConnected>{0} is connected.</AB_LinkConnected>
+  <AB_RetryConnection>Retry connection</AB_RetryConnection>
+  <AB_RetryConnectionDesc>Try again to connect this link to the other level. Its landing must be clear of buildings, protected structures, other links and steam geysers.</AB_RetryConnectionDesc>
+  <AB_OrbitLinkNeedsPlatform>In orbit, choose terrain that supports this link. Gravship decks and open space cannot support a link.</AB_OrbitLinkNeedsPlatform>
+  <AB_OrbitLandingUnsupported>The landing on level {0} needs open space or terrain that supports the link. Gravship decks cannot support a landing.</AB_OrbitLandingUnsupported>
 
   <AB_GoDown>Go down the stairs</AB_GoDown>
   <AB_GoUp>Go up the stairs</AB_GoUp>
@@ -37,73 +60,43 @@
   <AB_GoDownElevator>Ride the elevator down</AB_GoDownElevator>
   <AB_GoUpElevator>Ride the elevator up</AB_GoUpElevator>
   <AB_LevelNotDug>Nothing has dug into that level yet. Build stairs down to reach it.</AB_LevelNotDug>
-  <AB_MapSizeBanded>{0}x{0} ({1} cells per level, {2} stacked)</AB_MapSizeBanded>
-  <AB_MapSizeBandedTip>As above, So below stacks {0} playable levels into a single map, so this colony costs the stacked cell count shown. That is the figure RimWorld's pathfinder works over, not the per-level size. These sizes are chosen to sit just under a 64-row boundary, where the dead space between levels shrinks to its 2-row minimum. Sizes in between waste up to a fifth of the map on empty seam.</AB_MapSizeBandedTip>
-
-  <AB_MapSizeLocked>{0}  [locked]</AB_MapSizeLocked>
-  <AB_MapSizeLockedTip>Locked by the multiple levels setting: this size across {1} stacked levels would exceed the {0} cell budget. RimWorld's pathfinder works over every cell of the whole stack, so the budget is what keeps a tall colony affordable. Either choose fewer levels, a smaller per-level size, or lift the budget in the As above, So below mod settings.</AB_MapSizeLockedTip>
 
   <!-- Settings tabs -->
   <AB_TabPerformance>Performance</AB_TabPerformance>
-  <AB_TabClimate>Climate</AB_TabClimate>
+  <AB_TabWind>Wind</AB_TabWind>
   <AB_TabSky>Sky levels</AB_TabSky>
   <AB_TabBasement>Basement</AB_TabBasement>
   <AB_TabDiagnostics>Diagnostics</AB_TabDiagnostics>
 
-  <!-- Unlock gate -->
-  <AB_UnclampConfirmTitle>Unsupported map sizes</AB_UnclampConfirmTitle>
-  <AB_UnclampConfirm>You are about to remove the {0}-cell limit on stacked colony maps.
-
-RimWorld rebuilds its pathfinding grid across EVERY cell of the map. A stacked colony is every level plus its gutters tall, so the cost is paid on the whole tower at once, not on the level you are looking at. Going past the limit can mean long freezes when pawns repath, multi-minute map generation, and save files that grow very large.
-
-If you continue, you accept that colonies generated above the limit are UNSUPPORTED. Performance reports from these maps cannot be acted on, and the recommended fix will always be to start a colony within the limit.
-
-You can turn this back off at any time; existing colonies keep the size they were generated at.</AB_UnclampConfirm>
-  <AB_UnclampBannerTitle>Unsupported configuration enabled</AB_UnclampBannerTitle>
-  <AB_BudgetExplain>The {0}-cell budget is fixed. It is chosen so the largest sensible layouts fit and the ones that cause freezes do not. Levels and per-level size are traded against each other on the colony creation screen.</AB_BudgetExplain>
-  <AB_LevelsOverBudget>{0}x over the supported budget. Unsupported.</AB_LevelsOverBudget>
   <AB_PathHeadingLabel>Pathfinding shortcutting</AB_PathHeadingLabel>
   <AB_PathHeuristicAmount>Search greed: {0}</AB_PathHeuristicAmount>
   <AB_PathHeuristicOff>Off (normal accuracy)</AB_PathHeuristicOff>
   <AB_PathHeuristicTip>Raising this makes pawns on a stacked map search fewer cells when working out a route. They find their way just as reliably, but may occasionally take a slightly longer walk instead of the perfect one. Leave it off unless a large colony is stuttering when many pawns pick new jobs at once. Ordinary maps are never affected.</AB_PathHeuristicTip>
 
-  <!-- Climate -->
-  <AB_ClimateNewColonyNote>Climate is fixed when a colony is generated. Changes here affect NEW colonies only. Your existing saves keep the climate they were made with. (Exception: a colony generated with altitude temperature OFF follows these settings if you enable it later.)</AB_ClimateNewColonyNote>
-  <AB_ClimateMaster>Altitude temperature offsets</AB_ClimateMaster>
-  <AB_ClimateMasterTip>Applies the per-level temperature offsets below. When this is off, or every offset is zero, the game code that computes them is removed entirely and costs nothing. Altitude temperature ships OFF; pick a preset or drag the sliders to enable it for new colonies.</AB_ClimateMasterTip>
-  <AB_ClimatePatchActive>Status: active (a colony with altitude climate is loaded).</AB_ClimatePatchActive>
-  <AB_ClimatePatchDormant>Status: dormant (no loaded colony uses altitude temperature; zero cost).</AB_ClimatePatchDormant>
-  <AB_ClimateOffHint>An offset of 0 means that level uses the surface temperature.</AB_ClimateOffHint>
-  <AB_PresetOff>Off</AB_PresetOff>
-  <AB_PresetGentle>Gentle</AB_PresetGentle>
-  <AB_PresetStandard>Standard</AB_PresetStandard>
-  <AB_PresetAlpine>Alpine</AB_PresetAlpine>
-  <AB_ClimateSkyHeading>Temperature above the surface</AB_ClimateSkyHeading>
-  <AB_ClimateDeepHeading>Temperature below the surface</AB_ClimateDeepHeading>
-  <AB_ClimateWindHeading>Wind at altitude</AB_ClimateWindHeading>
-  <AB_ClimateWindNote>Wind turbine output only. There is no wind below the surface.</AB_ClimateWindNote>
-  <AB_ClimateLevelTemp>Level {0}: {1} deg offset (surface now becomes {2} deg here)</AB_ClimateLevelTemp>
-  <AB_ClimateLevelWind>Level {0}: +{1}% turbine output</AB_ClimateLevelWind>
+  <!-- Wind -->
+  <AB_WindNewColonyNote>Wind settings are saved when a colony is generated.</AB_WindNewColonyNote>
+  <AB_WindNote>Wind turbine output only. There is no wind below the surface.</AB_WindNote>
+  <AB_WindLevel>Level {0}: +{1}% turbine output</AB_WindLevel>
 
   <!-- Weather / altitude -->
   <AB_WindAltitudeBonus>Exposed to altitude winds: +{0}% output</AB_WindAltitudeBonus>
   <AB_WindNoneUnderground>Underground: no wind</AB_WindNoneUnderground>
 
-  <!-- Level plan -->
-  <AB_LevelsHeading>Levels</AB_LevelsHeading>
-  <AB_LevelsEnable>Enable multiple levels</AB_LevelsEnable>
-  <AB_LevelsEnableTip>Off generates this colony as an ordinary single-level map, and RimWorld's own map sizes become available again. Your chosen number of levels is remembered, not discarded - switching this back on restores it. This is a per-colony choice; it does not affect colonies you have already started.</AB_LevelsEnableTip>
-  <AB_LevelsDisabledNote>Multiple levels are off for this colony: it generates as an ordinary single-level map, and the map sizes above are RimWorld's own.</AB_LevelsDisabledNote>
-  <AB_LevelsSuspendedNote>Multiple levels are currently switched off on the map size screen, so new colonies generate as ordinary single-level maps until it is switched back on.</AB_LevelsSuspendedNote>
+  <!-- Colony floors -->
+  <AB_FloorsHeading>Floors</AB_FloorsHeading>
+  <AB_GravshipEngineLevel>The gravship engine must be on level 0 to launch.</AB_GravshipEngineLevel>
+  <AB_GravshipObstructed>Overhead obstructions will leave part of this ship behind. Blocked or disconnected cells and their contents will stay here. Affected cells: {0}</AB_GravshipObstructed>
+  <AB_GravshipObstacleLocation>Level +{0} at ({1}, {2})</AB_GravshipObstacleLocation>
+  <AB_GravshipChanged>Launch conditions changed. Start the launch again.</AB_GravshipChanged>
+  <AB_GravshipMissingLevel>This gravship needs level +{0} at the destination.</AB_GravshipMissingLevel>
+  <AB_GravshipObstruction>Level +{0} at {1}: {2}</AB_GravshipObstruction>
+  <AB_SurfaceOnly>Surface only</AB_SurfaceOnly>
+  <AB_FloorsTotal>Total floors (includes surface)</AB_FloorsTotal>
+  <AB_FloorsSurfaceOnly>Total floors (surface only)</AB_FloorsSurfaceOnly>
+  <AB_FloorsAllowMore>Allow more than {0} floors</AB_FloorsAllowMore>
+  <AB_FloorsPerformanceWarning>Extra floors can slow the game and use more memory.</AB_FloorsPerformanceWarning>
   <AB_LevelsAbove>Above surface</AB_LevelsAbove>
   <AB_LevelsBelow>Below surface</AB_LevelsBelow>
-  <AB_LevelsBelowOrbit>none (orbital colonies have no basement)</AB_LevelsBelowOrbit>
-  <AB_LevelsSummary>{0} levels, {1}x{1} each</AB_LevelsSummary>
-  <AB_LevelsCells>{0} cells (budget {1})</AB_LevelsCells>
-  <AB_LevelsHeadroom>This size affords up to {0} levels</AB_LevelsHeadroom>
-  <AB_LevelsPerLevelSize>Size of each level</AB_LevelsPerLevelSize>
-  <AB_LevelsNoneNote>No extra levels: this colony generates as an ordinary single-level map.</AB_LevelsNoneNote>
-  <AB_LevelsDefault>New colonies: {0} above, {1} below ({2} levels). Choose per colony on the map size screen when starting one.</AB_LevelsDefault>
   <AB_NaturalPeaks>Naturalistic mountain peaks on new sky levels</AB_NaturalPeaks>
   <AB_NaturalPeaksTip>Mountain tops on newly generated sky levels come out as walkable highland plateaus: natural terrain with patches of soil and vegetation, rocky outcrops, and a cliff rim of solid rock whose depth wanders naturally. Off restores the classic fully solid peak. Existing sky levels are unchanged either way.</AB_NaturalPeaksTip>
   <AB_PeakMeadowCutoff>Meadow threshold: {0}</AB_PeakMeadowCutoff>
@@ -116,21 +109,17 @@ You can turn this back off at any time; existing colonies keep the size they wer
   <AB_SkyHeading>Sky band</AB_SkyHeading>
   <AB_SubsystemDown>As above, so below: the '{0}' subsystem hit an error and shut itself down to protect your game. Other features keep running. You can re-arm it from the mod settings; details are in the log.</AB_SubsystemDown>
   <AB_SubsystemDownBecause>As above, so below: the '{0}' subsystem hit an error (likely cause: {1}) and shut itself down to protect your game. Other features keep running. You can re-arm it from the mod settings; details are in the log.</AB_SubsystemDownBecause>
-  <AB_UnclampMapSize>Allow colony maps beyond the {0} cell budget</AB_UnclampMapSize>
-  <AB_UnclampMapSizeTip>As above, So below stacks every level of a colony into one map, and RimWorld's pathfinder works over every cell of that whole stack. Layouts are therefore budgeted by total cells rather than by per-level size: more levels means a smaller affordable footprint each. {0} cells covers seven levels at 126x126, four at 190x190, or two at 254x254. Every offered layout costs roughly the same to run, so the choice is about the shape of your colony rather than its speed. Combinations that exceed the budget are locked unless you enable this.</AB_UnclampMapSizeTip>
-  <AB_UnclampMapSizeWarning>WARNING: large maps will hurt performance badly. Unlocking this restores RimWorld's full size list, including sizes that fall badly on the 64-row boundary and spend up to a fifth of the map on empty space between levels. A 325x325 banded colony is roughly 300,000 cells for 317,000 of pathfinding work. Expect slowdowns and long map generation.</AB_UnclampMapSizeWarning>
   <AB_TabVisuals>Visuals</AB_TabVisuals>
   <AB_VisualsNote>How looking down through a level at the ones beneath it is drawn. Purely visual and can be changed at any time; it does not affect generation, pathing or what your colonists can reach.</AB_VisualsNote>
-  <AB_DepthFalloff>Distance shrink on lower levels</AB_DepthFalloff>
-  <AB_DepthFalloffTip>Pawns, plants and loose items on a level below the one you are viewing draw slightly smaller, and smaller again for each further level down, the way anything further away looks smaller. This is the cue that makes a deep column read as depth instead of as flat levels stacked in a list. Buildings never shrink: a solar panel, a wall or a workbench keeps its true size at every depth, so it always matches the floor it is standing on.</AB_DepthFalloffTip>
-  <AB_DepthFalloffAmount>Size per level down: {0}   (three levels down: {1})</AB_DepthFalloffAmount>
-  <AB_BelowPawnCache>Drawing pawns on lower levels</AB_BelowPawnCache>
-  <AB_BelowPawnCacheAuto>Fast, when it costs nothing (recommended)</AB_BelowPawnCacheAuto>
-  <AB_BelowPawnCacheAutoTip>RimWorld can draw a person from a small prerendered image instead of rebuilding them from body, clothes and wounds every single frame. It is much faster, and it looks identical right up until that image has fewer pixels than your screen is showing, at which point the person would start to look soft. This setting works out where that point is for your monitor and your current zoom, and uses the fast version only on the near side of it. People on lower levels are already drawn smaller, so they reach it sooner. On most displays that means every zoom level, with no visible difference at all.</AB_BelowPawnCacheAutoTip>
-  <AB_BelowPawnCacheAggressive>Always fast</AB_BelowPawnCacheAggressive>
-  <AB_BelowPawnCacheAggressiveTip>Use the fast version at every zoom, including zoomed right in, where people on lower levels may look slightly soft compared to the ones on the level you are viewing. Worth it on a large monitor with a deep colony, where you are looking down several levels at once and want the frames more than the last of the detail.</AB_BelowPawnCacheAggressiveTip>
-  <AB_BelowPawnCacheOff>Never (full detail)</AB_BelowPawnCacheOff>
-  <AB_BelowPawnCacheOffTip>Always rebuild people on lower levels from scratch, every frame. This is the slowest option and looks the same as the recommended one in almost every situation. Use it if you suspect this feature of causing a visual problem, so you can rule it out.</AB_BelowPawnCacheOffTip>
+  <AB_StackedCheckFailed>As Above, So Below cannot draw the floors below on this game build.\n\nRimWorld {0} ({1}) reported {2} renderer setup problem(s), including:\n{3}\n\nOpen-air cells will show nothing below them. If installed, Progress Renderer will use ordinary exports. Check the mod installation and game version. The full list is in the log.</AB_StackedCheckFailed>
+  <AB_DepthDim>Darken lower levels</AB_DepthDim>
+  <AB_DepthDimTip>A level below the one you are viewing is drawn slightly darker, and darker again for each further level down, so a deep column reads as depth instead of as flat levels stacked in a list.</AB_DepthDimTip>
+  <AB_DepthDimAmount>Brightness per level down: {0}   (three levels down: {1})</AB_DepthDimAmount>
+  <AB_CacheLowerFloors>Cache lower floors</AB_CacheLowerFloors>
+  <AB_CacheLowerFloorsTip>Lower floors seen through an opening keep their prepared drawing from frame to frame instead of preparing it again every frame, which is faster. Turn this off if a lower floor ever shows something out of date.</AB_CacheLowerFloorsTip>
+  <AB_LowerFloorRefresh>Refresh cached lower floors every {0} s</AB_LowerFloorRefresh>
+  <AB_LowerFloorRefreshNever>Refresh cached lower floors: never</AB_LowerFloorRefreshNever>
+  <AB_LowerFloorRefreshTip>No part of a cached lower floor is shown from a preparation older than this: parts in view are prepared again from scratch in turn, spread over this time, and a part that comes back into view after longer is prepared again as it appears. So a change the cache misses shows within this time (after changing this setting, within the new time). Shorter is more up to date and costs a little more each frame. Slide to the left end for never.</AB_LowerFloorRefreshTip>
   <AB_ClampZoom>Stop zooming out at the edge of the level</AB_ClampZoom>
   <AB_ClampZoomTip>A level is a band of the map, not the whole of it, so once the view is as tall as the level there is nothing further out to see. Leave this on and the camera simply stops there. Turn it off if you use a camera mod that widens the zoom range and you would rather keep zooming out and see empty backdrop above and below the level. Either way the level next door never shows through.</AB_ClampZoomTip>
   <AB_PSFreezePeek>Hold the character still while looking at another level</AB_PSFreezePeek>
@@ -153,21 +142,21 @@ You can turn this back off at any time; existing colonies keep the size they wer
   <AB_VerboseLoggingTip>Write detailed diagnostic messages to the log. Only useful when hunting a bug.</AB_VerboseLoggingTip>
 
 
-  <AB_TabArrivals>Arrivals</AB_TabArrivals>
-  <AB_ArrivalsMaster>Cross-level arrivals and departures</AB_ArrivalsMaster>
-  <AB_ArrivalsMasterTip>Master switch. When enabled, raiders, visitors, traders and animals can walk onto and off the map via levels other than the surface, governed by the toggles below. When disabled, everyone arrives and leaves on the surface, as before. Safe to change mid-game; it applies from the next arrival or departure.</AB_ArrivalsMasterTip>
-  <AB_ArrivalsNote>A level can only host arrivals if it has open ground at the map edge and a connected route to your colony. How often a level is used scales with how much walkable map edge it has, so mountain ridges and dug-out tunnels matter more the bigger they are.</AB_ArrivalsNote>
-  <AB_CatRaiders>Raiders</AB_CatRaiders>
-  <AB_CatFriendlies>Visitors, traders and allies</AB_CatFriendlies>
-  <AB_CatAnimals>Wild animals</AB_CatAnimals>
-  <AB_ArriveUpper>May arrive via upper levels</AB_ArriveUpper>
-  <AB_ArriveUpperTip>Groups can walk in over ridge routes and high ledges, appearing at the map edge of a level above the surface.</AB_ArriveUpperTip>
-  <AB_ArriveLower>May arrive via lower levels</AB_ArriveLower>
-  <AB_ArriveLowerTip>Groups can emerge from tunnel mouths, appearing at the map edge of a level below the surface. Note that raiders arriving underground bypass surface defenses entirely.</AB_ArriveLowerTip>
-  <AB_LeaveUpper>May leave via upper levels</AB_LeaveUpper>
-  <AB_LeaveUpperTip>Departing or fleeing groups may exit off the map edge of a level above the surface if that is their nearest reachable way out.</AB_LeaveUpperTip>
-  <AB_LeaveLower>May leave via lower levels</AB_LeaveLower>
-  <AB_LeaveLowerTip>Departing or fleeing groups may exit off the map edge of a level below the surface if that is their nearest reachable way out.</AB_LeaveLowerTip>
+  <AB_TabArrivals>Map edges</AB_TabArrivals>
+  <AB_EdgeModeHeading>Where groups arrive and leave</AB_EdgeModeHeading>
+  <AB_EdgeModeAll>All floors (default)</AB_EdgeModeAll>
+  <AB_EdgeModeAllTip>Every floor's outer edge is a map edge, including the rows where a floor meets the gap to the next one. Raiders, visitors, traders and animals can walk in on any floor's edge that has open, unroofed ground connected to your colony, and leaving pawns head for the nearest edge they can reach, taking stairs if they must. Underground floors behave like a mountain: rock roof keeps arrivals out unless you dig an open mouth to the edge.</AB_EdgeModeAllTip>
+  <AB_EdgeModeGround>Ground floor only</AB_EdgeModeGround>
+  <AB_EdgeModeGroundTip>Only the ground floor's edges are used for arriving and leaving. Pawns on other floors take the stairs to the ground floor to leave. A pawn on another floor with no stairs down or up to the ground floor has no way out.</AB_EdgeModeGroundTip>
+  <AB_EdgeModeNote>Takes effect immediately, in the current game too. Arrivals still need open ground at the edge and a route to your colony, so a sealed or disconnected floor never hosts one.</AB_EdgeModeNote>
+  <AB_RandomModeHeading>Random events and sky arrivals</AB_RandomModeHeading>
+  <AB_RandomModeAll>All floors (default)</AB_RandomModeAll>
+  <AB_RandomModeAllTip>Events that pick a random spot on the map pick a random floor first, then a spot on it. Visitors may gather, Gauranlen pods, ambrosia and boomshrooms sprout and wild animals fly in on any floor, including the one your colony lives on. Anima, polux and harbinger trees stay on the ground floor. Each event still checks its own needs (open sky, soil, light, a route), so a rock-roofed basement gets no trees and open air gets nothing.</AB_RandomModeAllTip>
+  <AB_RandomModeGround>Ground floor only</AB_RandomModeGround>
+  <AB_RandomModeGroundTip>Random spots are always on the ground floor, as in earlier versions.</AB_RandomModeGroundTip>
+  <AB_RandomModeNote>Takes effect immediately, in the current game too. Map generation always uses the ground floor. Deep scanner finds are never above the ground floor.</AB_RandomModeNote>
+  <AB_ShuttleBlockedAbove>a floor above is in the way</AB_ShuttleBlockedAbove>
+  <AB_ShuttleNoLanding>nothing falling from the sky can land here</AB_ShuttleNoLanding>
 
   <!-- Diagnostics tab: subsystem health readout (the V1 panel's V2 return) -->
   <AB_GuardHealthTitle>Subsystem health</AB_GuardHealthTitle>
@@ -195,4 +184,10 @@ You can turn this back off at any time; existing colonies keep the size they wer
   <!-- Transit clips: stairs / ladder / elevator crossing animations. -->
   <AB_TransitAnim>Transit animations</AB_TransitAnim>
   <AB_TransitAnimTip>Pawns take a moment to cross between levels instead of blinking across. They walk into the stairwell and sink out of sight, then climb out of the matching stairwell on the far level, facing the way they are travelling. Stairs take about 1.3 seconds, a grand staircase 1.5, a ladder 1.9, and an elevator longer the further it rides. Off: the instant hop, with no clip and no delay.</AB_TransitAnimTip>
+
+  <!-- Per-rock mountain tops and thin rock rooftops. {0} is the rock's label. -->
+  <AB_MountainTopRockLabel>{0} mountain top</AB_MountainTopRockLabel>
+  <AB_MountainTopRockDesc>The unbroken {0} top of the mountain mass below. Nothing grows up here, but floors can be laid over it.</AB_MountainTopRockDesc>
+  <AB_ThinRockRooftopRockLabel>thin {0} rooftop</AB_ThinRockRooftopRockLabel>
+  <AB_ThinRockRooftopRockDesc>The bare {0} top of a thin rock roof on the level below. Sturdy enough to walk on and build on.</AB_ThinRockRooftopRockDesc>
 </LanguageData>

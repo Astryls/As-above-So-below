@@ -41,19 +41,13 @@ namespace AsAboveSoBelow
     /// brightness through the night-time lighting overlay - a worse bug than the one being
     /// fixed, and one that only shows up after dark.
     ///
-    /// PASS-THROUGH TIMING. A pod aimed n levels below the viewed one is shown for all but
-    /// the last n * PassThroughTicksPerLevel ticks of its flight, so it visibly sinks out of
-    /// the level instead of appearing to land on our floor and vanish. Outgoing skyfallers
-    /// (reversed) get the mirror rule off ageTicks: they become visible on the levels above
-    /// only once they have had time to rise past them.
+    /// Incoming pods leave a viewed floor when they cross the roof beneath it.
+    /// Other skyfallers use elapsed or remaining flight time per floor.
     /// </summary>
     public static class ABSkyfallerRelay
     {
-        /// <summary>How long a pod appears to spend crossing one level. Purely a feel
-        /// number: large enough that the pod clears the screen edge before it would have
-        /// touched our floor, small enough that a pod one level down is on screen for most
-        /// of its descent.</summary>
-        private const int PassThroughTicksPerLevel = 18;
+        /// <summary>Ticks between upper roof crossings, shared by pod flight and its visual relay.</summary>
+        internal const int PassThroughTicksPerLevel = 18;
 
         /// <summary>One layer above WorldClipper, which is where the band curtain and
         /// vanilla's map-edge clipper both draw. Anything at this altitude is over the
@@ -173,6 +167,12 @@ namespace AsAboveSoBelow
                     // to it separately. Zero on the pod's own level, where vanilla's shadow
                     // is already right.
                     ShadowLiftZ = levelsAbove * slot;
+                    if (levelsAbove > 0 && s.def.skyfaller?.reversed != true)
+                    {
+                        IntVec3 shadowCell = s.Position + new IntVec3(0, 0, levelsAbove * slot);
+                        SuppressShadow = shadowCell.InBounds(map)
+                            && shadowCell.GetTerrain(map) == ABDefOf.AB_OpenAir;
+                    }
                     s.DrawNowAt(pos);
                 }
                 catch (Exception e)
@@ -183,6 +183,7 @@ namespace AsAboveSoBelow
                 {
                     Relaying = false;
                     ShadowLiftZ = 0f;
+                    SuppressShadow = false;
                 }
             }
         }
@@ -248,6 +249,11 @@ namespace AsAboveSoBelow
             {
                 return s.ageTicks >= budget; // leaving: it has to climb to us first
             }
+            if (s is DropPodIncoming && ABPodDescent.BandsWithSky(s.Map) != null)
+            {
+                // The floor we see is the roof of the band immediately below.
+                budget = ABPodDescent.RoofTicks(levelsAbove - 1);
+            }
             return s.ticksToImpact > budget; // arriving: it sinks past us before it lands
         }
     }
@@ -288,7 +294,7 @@ namespace AsAboveSoBelow
                 }
                 if (ABSkyfallerRelay.SuppressShadow)
                 {
-                    return false; // lands above the view: its floor is our ceiling
+                    return false; // The destination floor is above the view or the shadow would sit in open air.
                 }
                 if (ABSkyfallerRelay.ShadowLiftZ == 0f)
                 {

@@ -1,0 +1,414 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using RimWorld;
+using Verse;
+using Verse.Sound;
+
+namespace AsAboveSoBelow
+{
+    /// <summary>Incoming drop pods on a banded map with sky floors: where they land (ABSkyTrace,
+    /// with the caller's roof permission), the upper roofs they break on the way, and the
+    /// permission they carry. "Ground floor only" leaves pods to vanilla on the ground floor.</summary>
+    internal static class ABPodDescent
+    {
+        internal static ABBandMap BandsWithSky(Map map)
+        {
+            if (map == null || Current.ProgramState != ProgramState.Playing || !ABRandomFloors.AnyFloor(map))
+            {
+                return null;
+            }
+            ABBandMap bands = ABBands.CompOf(map);
+            return bands != null && bands.Banded && bands.bandCount > bands.surfaceBand + 1 ? bands : null;
+        }
+
+        internal static bool IsLanding(Map map, ABBandMap bands, IntVec3 c, bool canRoofPunch)
+        {
+            return HasLandingSurface(map, bands, c) && ABSkyLanding.LandsAt(map, bands, c, canRoofPunch);
+        }
+
+        private static bool AllowsLandingBand(Map map, ABBandMap bands, IntVec3 c)
+        {
+            return bands.BandOf(c) == bands.surfaceBand || ABSkyLanding.SkyFloorsLand(map);
+        }
+
+        private static bool HasLandingSurface(Map map, ABBandMap bands, IntVec3 c)
+        {
+            return c.InBounds(map) && !bands.InGutter(c) && bands.BandOf(c) >= bands.surfaceBand
+                && c.GetTerrain(map) != ABDefOf.AB_OpenAir && c.GetTerrain(map) != ABDefOf.AB_WallTop;
+        }
+
+        private static bool LandingFits(Map map, ABBandMap bands, IntVec3 center, Rot4 rot, IntVec2 size,
+            bool canRoofPunch, bool crossedLandingRoof = false)
+        {
+            if (!center.IsValid)
+            {
+                return false;
+            }
+            int band = bands.BandOf(center);
+            foreach (IntVec3 c in GenAdj.OccupiedRect(center, rot, size))
+            {
+                if (bands.BandOf(c) != band || !HasLandingSurface(map, bands, c))
+                {
+                    return false;
+                }
+                bool blocked = crossedLandingRoof ? c.Roofed(map) : !ABSkyTrace.Crosses(map, bands, c, canRoofPunch);
+                // A finished floor can become a bare, punchable roof during flight.
+                if (blocked || (band > bands.surfaceBand
+                    && ABSkyTrace.Crosses(map, bands, c - new IntVec3(0, 0, bands.Slot), canRoofPunch)))
+                {
+                    return false;
+                }
+            }
+            return AllowsLandingBand(map, bands, center);
+        }
+
+        internal static bool CanLandAt(Map map, ABBandMap bands, IntVec3 cell, Rot4 rotation, IntVec2 size, bool canRoofPunch)
+        {
+            if (!LandingFits(map, bands, cell, rotation, size, canRoofPunch)) return false;
+            var trace = ABSkyTrace.Footprint(map, bands, cell, rotation, size, canRoofPunch);
+            return trace.Lands && trace.Cell == cell;
+        }
+
+        // A committed pod still impacts when a wall blocks its column. Use the wall's
+        // own floor, not the impassable top above it. Vanilla places the receiver nearby.
+        private static IntVec3 ImpactCell(Map map, ABBandMap bands, IntVec3 aim, Rot4 rot, IntVec2 size,
+            bool canRoofPunch, int fromBand)
+        {
+            IntVec3 ground = ABSkyTrace.OnBand(bands, aim, bands.surfaceBand);
+            int stop = bands.surfaceBand;
+            foreach (IntVec3 c in GenAdj.OccupiedRect(ground, rot, size))
+            {
+                if (!c.InBounds(map) || bands.InGutter(c) || bands.BandOf(c) != bands.surfaceBand)
+                    return ground;
+                var hit = ABSkyTrace.ColumnFrom(map, bands, c.x, c.z - bands.surfaceBand * bands.Slot,
+                    canRoofPunch, fromBand);
+                stop = Math.Max(stop, hit.Lands ? hit.Band : hit.Band - 1);
+            }
+            return ABSkyTrace.OnBand(bands, ground, stop);
+        }
+
+        // The contents of the pod being created without roof punching. Only the pod that
+        // carries these contents takes the restriction, so a pod another mod creates in
+        // the meantime keeps its own.
+        [ThreadStatic]
+        private static ActiveTransporterInfo noPunchContents;
+
+        private sealed class Flight
+        {
+            internal bool canRoofPunch = true;
+            internal int nextUpperBand = -1;
+        }
+
+        private static readonly ConditionalWeakTable<DropPodIncoming, Flight> flights =
+            new ConditionalWeakTable<DropPodIncoming, Flight>();
+
+        private static void MakeDropPodAt(IntVec3 c, Map map, ActiveTransporterInfo info, Faction faction, bool canRoofPunch)
+        {
+            if (canRoofPunch || info == null)
+            {
+                DropPodUtility.MakeDropPodAt(c, map, info, faction);
+                return;
+            }
+            ActiveTransporterInfo previous = noPunchContents;
+            noPunchContents = info;
+            try
+            {
+                DropPodUtility.MakeDropPodAt(c, map, info, faction);
+            }
+            finally
+            {
+                noPunchContents = previous;
+            }
+        }
+
+        private static bool ForbidsRoofPunch(DropPodIncoming pod) =>
+            noPunchContents != null && pod.innerContainer.Count > 0
+            && pod.innerContainer[0] is ActiveTransporter transporter && transporter.Contents == noPunchContents;
+
+        private static readonly MethodInfo VanillaMakeDropPodAt =
+            AccessTools.Method(typeof(DropPodUtility), nameof(DropPodUtility.MakeDropPodAt));
+
+        private static readonly MethodInfo MakeDropPodWithPermission =
+            AccessTools.Method(typeof(ABPodDescent), nameof(MakeDropPodAt));
+
+        // Trade ships and ransom returns pick their cell with TradeDropSpot, whose usual
+        // branches refuse roofed cells.
+        [HarmonyPatch(typeof(TradeUtility), nameof(TradeUtility.SpawnDropPod))]
+        private static class CarryTradePermission
+        {
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                int spawns = 0;
+                foreach (CodeInstruction instruction in instructions)
+                {
+                    if (instruction.Calls(VanillaMakeDropPodAt))
+                    {
+                        spawns++;
+                        yield return new CodeInstruction(OpCodes.Ldc_I4_0).MoveLabelsFrom(instruction);
+                        instruction.operand = MakeDropPodWithPermission;
+                    }
+                    yield return instruction;
+                }
+                if (spawns != 1)
+                {
+                    throw new InvalidOperationException("Unexpected drop-pod spawn path in TradeUtility.SpawnDropPod");
+                }
+            }
+        }
+
+        // Vanilla searches with the caller's permission, then, for a no-punch caller,
+        // retries with punching, then takes a random walkable cell without a thick roof.
+        // Only a successful first no-punch search keeps its pod from breaking a roof.
+        [HarmonyPatch]
+        private static class CarryGroupPermission
+        {
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(DropPodUtility), nameof(DropPodUtility.DropThingGroupsNear));
+                yield return AccessTools.Method(typeof(PawnsArrivalModeWorker_SpecificLocationDrop), "DropThingGroupsNear");
+            }
+
+            // A direct placement has no flight. For incoming pods the relaxed
+            // predicate must see the endpoint, including when the first search forbade punching.
+            private static IntVec3 Fallback(Predicate<IntVec3> validator, Map map, int maxTries, bool instaDrop) =>
+                instaDrop ? CellFinderLoose.RandomCellWith(validator, map, maxTries)
+                    : Patch_DropCellFinder_ABRandomDropSpot.LandedCellWith(validator, map, maxTries);
+
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions,
+                ILGenerator generator, MethodBase original)
+            {
+                int permissionArgument = Array.FindIndex(original.GetParameters(), parameter => parameter.Name == "canRoofPunch");
+                int instantArgument = Array.FindIndex(original.GetParameters(), parameter => parameter.Name == "instaDrop");
+                var random = AccessTools.Method(typeof(CellFinderLoose), nameof(CellFinderLoose.RandomCellWith),
+                    new[] { typeof(Predicate<IntVec3>), typeof(Map), typeof(int) });
+                int fallbacks = 0;
+                // A specific raid points at a sky column. Its pods scatter around the
+                // physical target. Leave IncidentParms and real beacon origins alone.
+                if (original.DeclaringType == typeof(PawnsArrivalModeWorker_SpecificLocationDrop))
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Ldarg_1);
+                    yield return new CodeInstruction(OpCodes.Ldarg, permissionArgument);
+                    yield return CodeInstruction.Call(typeof(ABSkySearch), nameof(ABSkySearch.Land));
+                    yield return new CodeInstruction(OpCodes.Starg_S, (byte)0);
+                }
+                LocalBuilder firstFound = generator.DeclareLocal(typeof(bool));
+                int searches = 0;
+                int spawns = 0;
+                foreach (CodeInstruction instruction in instructions)
+                {
+                    if (instruction.operand is MethodInfo search && search.DeclaringType == typeof(DropCellFinder)
+                        && search.Name == nameof(DropCellFinder.TryFindDropSpotNear))
+                    {
+                        searches++;
+                        yield return instruction;
+                        if (searches == 1)
+                        {
+                            yield return new CodeInstruction(OpCodes.Dup);
+                            yield return new CodeInstruction(OpCodes.Stloc, firstFound);
+                        }
+                    }
+                    else if (random != null && instruction.Calls(random))
+                    {
+                        fallbacks++;
+                        yield return new CodeInstruction(OpCodes.Ldarg, instantArgument).MoveLabelsFrom(instruction);
+                        yield return CodeInstruction.Call(typeof(CarryGroupPermission), nameof(Fallback));
+                    }
+                    else if (instruction.Calls(VanillaMakeDropPodAt))
+                    {
+                        spawns++;
+                        // canRoofPunch || !firstFound
+                        yield return new CodeInstruction(OpCodes.Ldarg, permissionArgument).MoveLabelsFrom(instruction);
+                        yield return new CodeInstruction(OpCodes.Ldloc, firstFound);
+                        yield return new CodeInstruction(OpCodes.Ldc_I4_0);
+                        yield return new CodeInstruction(OpCodes.Ceq);
+                        yield return new CodeInstruction(OpCodes.Or);
+                        instruction.operand = MakeDropPodWithPermission;
+                        yield return instruction;
+                    }
+                    else
+                    {
+                        yield return instruction;
+                    }
+                }
+                if (permissionArgument < 0 || instantArgument < 0 || searches != 2 || fallbacks != 1 || spawns != 1)
+                {
+                    throw new InvalidOperationException($"Unexpected drop-pod search or spawn path in {original.DeclaringType}.{original.Name}");
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(GenSpawn), nameof(GenSpawn.Spawn), new Type[]
+        {
+            typeof(Thing), typeof(IntVec3), typeof(Map), typeof(Rot4), typeof(WipeMode), typeof(bool), typeof(bool)
+        })]
+        private static class ResolvePodSpawn
+        {
+            private static void Prefix(Thing newThing, ref IntVec3 loc, Map map, Rot4 rot, bool respawningAfterLoad)
+            {
+                if (!(newThing is DropPodIncoming pod) || respawningAfterLoad || pod.def.skyfaller.reversed)
+                {
+                    return;
+                }
+                ABBandMap bands = BandsWithSky(map);
+                if (bands == null || !loc.InBounds(map))
+                {
+                    return;
+                }
+
+                Rot4 landingRotation = ABSkyTrace.EffectiveRotation(pod, rot);
+                Flight flight = flights.GetOrCreateValue(pod);
+                flight.canRoofPunch = pod.def.skyfaller.hitRoof && !ForbidsRoofPunch(pod);
+                flight.nextUpperBand = bands.bandCount - 1;
+                loc = ImpactCell(map, bands, loc, landingRotation, pod.def.size, flight.canRoofPunch, flight.nextUpperBand);
+            }
+        }
+
+        [HarmonyPatch(typeof(Skyfaller), nameof(Skyfaller.ExposeData))]
+        private static class SaveFlight
+        {
+            private static void Postfix(Skyfaller __instance)
+            {
+                if (!(__instance is DropPodIncoming pod))
+                {
+                    return;
+                }
+                if (Scribe.mode == LoadSaveMode.LoadingVars || flights.TryGetValue(pod, out _))
+                {
+                    Flight flight = flights.GetOrCreateValue(pod);
+                    Scribe_Values.Look(ref flight.canRoofPunch, "abCanRoofPunch", true);
+                    Scribe_Values.Look(ref flight.nextUpperBand, "abNextUpperRoofBand", -1);
+                }
+            }
+        }
+
+        // Vanilla checks the roof over the landing cell at 15 ticks. Each floor
+        // above it has one more storey of flight left at the same crossing.
+        private const int LandingRoofTicks = 15;
+        internal static int RoofTicks(int levelsAboveLanding) =>
+            LandingRoofTicks + levelsAboveLanding * ABSkyfallerRelay.PassThroughTicksPerLevel;
+
+        [HarmonyPatch(typeof(Skyfaller), "Tick")]
+        private static class CrossUpperRoofs
+        {
+            private static void Prefix(Skyfaller __instance, ref bool ___hasHitRoof)
+            {
+                if (!(__instance is DropPodIncoming pod) || !pod.Spawned || pod.def.skyfaller.reversed)
+                {
+                    return;
+                }
+                Map map = pod.Map;
+                ABBandMap bands = BandsWithSky(map);
+                if (bands == null)
+                {
+                    return;
+                }
+                Flight flight = flights.GetOrCreateValue(pod);
+                bool canRoofPunch = flight.canRoofPunch && pod.def.skyfaller.hitRoof;
+                int landing = bands.BandOf(pod.Position);
+                int ticks = pod.ticksToImpact - 1;
+                if (flight.nextUpperBand < 0)
+                {
+                    // A pod spawned before play started (the game's starting drop pods) has no cursor yet;
+                    // start it from the time left.
+                    int levelsRemaining = Math.Max(0, ticks - LandingRoofTicks) / ABSkyfallerRelay.PassThroughTicksPerLevel;
+                    flight.nextUpperBand = Math.Min(bands.bandCount - 1, landing + levelsRemaining + 1);
+                }
+
+                // A lost landing can expose more roofs even after vanilla checked
+                // the original one. Cross the remaining layers before this tick's impact.
+                if (ticks <= LandingRoofTicks && (!___hasHitRoof || ticks <= 0)
+                    && !LandingFits(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, ___hasHitRoof))
+                {
+                    var endpoint = ImpactCell(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, landing);
+                    int target = bands.BandOf(endpoint);
+                    if (target < landing && ___hasHitRoof)
+                    {
+                        flight.nextUpperBand = landing - 1;
+                        ___hasHitRoof = false;
+                    }
+                    pod.Position = endpoint;
+                    landing = target;
+                }
+
+                CellRect footprint = pod.OccupiedRect();
+                while (flight.nextUpperBand > landing
+                    && ticks <= RoofTicks(flight.nextUpperBand - landing))
+                {
+                    int roofBand = flight.nextUpperBand;
+                    int offset = (roofBand - landing) * bands.Slot;
+                    foreach (IntVec3 c in footprint)
+                    {
+                        IntVec3 roofCell = c + new IntVec3(0, 0, offset);
+                        if (!roofCell.InBounds(map) || bands.BandOf(roofCell) != roofBand || bands.InGutter(roofCell)
+                            || !ABSkyTrace.Crosses(map, bands, roofCell, canRoofPunch))
+                        {
+                            pod.Position = ImpactCell(map, bands, pod.Position, pod.Rotation, pod.def.size, canRoofPunch, roofBand);
+                            return;
+                        }
+                    }
+                    flight.nextUpperBand--;
+                    foreach (IntVec3 c in footprint)
+                    {
+                        IntVec3 roofCell = c + new IntVec3(0, 0, offset);
+                        // Recheck after mutations, including another pod opening this roof first.
+                        RoofDef roof = roofCell.GetRoof(map);
+                        if (roof != null && canRoofPunch && ABSkyTrace.Crosses(map, bands, roofCell, true))
+                        {
+                            if (!roof.soundPunchThrough.NullOrUndefined())
+                            {
+                                roof.soundPunchThrough.PlayOneShot(new TargetInfo(roofCell, map));
+                            }
+                            RoofCollapserImmediate.DropRoofInCells(roofCell, map);
+                        }
+                    }
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(Skyfaller), "HitRoof")]
+        private static class GuardVanillaRoofPunch
+        {
+            // Vanilla can expand the final hole beyond the pod. Protect any neighboring
+            // thick roof, finished floor or occupied rooftop in that expansion.
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+            {
+                var collapse = AccessTools.Method(typeof(RoofCollapserImmediate), nameof(RoofCollapserImmediate.DropRoofInCells),
+                    new[] { typeof(IEnumerable<IntVec3>), typeof(Map), typeof(List<Thing>) });
+                return new CodeMatcher(instructions)
+                    .MatchStartForward(CodeMatch.Calls(collapse))
+                    .ThrowIfInvalid("Skyfaller.HitRoof roof collapse call not found")
+                    .Insert(new CodeInstruction(OpCodes.Ldarg_0))
+                    .Advance(1)
+                    .SetInstruction(new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(GuardVanillaRoofPunch), nameof(CollapseLandingRoof))))
+                    .InstructionEnumeration();
+            }
+
+            private static void CollapseLandingRoof(IEnumerable<IntVec3> cells, Map map, List<Thing> crushed, Skyfaller skyfaller)
+            {
+                ABBandMap bands = skyfaller is DropPodIncoming ? BandsWithSky(map) : null;
+                if (bands == null)
+                {
+                    RoofCollapserImmediate.DropRoofInCells(cells, map, crushed);
+                    return;
+                }
+                int band = bands.BandOf(skyfaller.Position);
+                List<IntVec3> eligible = new List<IntVec3>();
+                foreach (IntVec3 c in cells)
+                {
+                    if (bands.BandOf(c) == band && !bands.InGutter(c) && c.Roofed(map)
+                        && ABSkyTrace.Crosses(map, bands, c, true))
+                    {
+                        eligible.Add(c);
+                    }
+                }
+                RoofCollapserImmediate.DropRoofInCells(eligible, map, crushed);
+            }
+        }
+    }
+}

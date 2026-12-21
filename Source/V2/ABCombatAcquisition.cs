@@ -1,6 +1,6 @@
+using System.Reflection;
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -62,16 +62,6 @@ namespace AsAboveSoBelow
     /// check below names the vanilla one it stands in for. The line-of-sight flags are the
     /// only ones deliberately dropped: our shaft solve IS the line-of-sight test, and a
     /// vanilla CanSee across a Slot of gutter can only ever answer false.
-    ///
-    /// ⚠ CARD #334 FOUND THAT IT DID NOT MIRROR IT: fog, active threat, EMP-versus-flesh,
-    /// lit explosive wicks, non-combatants, smoke and NeedReachable were all missing, and
-    /// ThreatDisabled was applied unconditionally where vanilla applies it only under the
-    /// threat/auto-target flags. The cover pass (card #849) added all of them, in vanilla's
-    /// order, and replaced "nearest solved target" with vanilla's own weighted-random choice
-    /// over GetShootingTargetScore - distance, who is aiming at me, my last target, COVER,
-    /// non-combatants and downed pawns - so a raider below picks the colonist on the roof who
-    /// is standing in the open over the one behind the parapet, exactly as it would on one
-    /// floor.
     /// </summary>
     public static class ABCombatAcquisition
     {
@@ -81,12 +71,6 @@ namespace AsAboveSoBelow
         public static int found;
 
         public static int rejectedByFlags;
-
-        public static int blindedBySmoke;
-
-        public static int outOfReach;
-
-        public static int smokeOnLine;
 
         public static void ResetCounters()
         {
@@ -100,323 +84,138 @@ namespace AsAboveSoBelow
 
         public static string CounterReport()
         {
-            return "acquisition: scans=" + scans + " found=" + found
-                + " outOfReach=" + outOfReach + " rejectedByFlags=" + rejectedByFlags
-                + " blindedBySmoke=" + blindedBySmoke + " smokeOnLine=" + smokeOnLine;
+            return "acquisition: scans=" + scans + " found=" + found + " outOfReach=" + outOfReach + " rejectedByFlags=" + rejectedByFlags + " blindedBySmoke=" + blindedBySmoke + " smokeOnLine=" + smokeOnLine;
         }
-
-        /// <summary>Vanilla's friendly-fire blast-radius term. It looks only at the target's
-        /// surroundings on the target's own level, so it is band-correct as written and is
-        /// called rather than copied. Null if a future build renames it; the term is then 0.</summary>
-        private static readonly Func<IAttackTarget, IAttackTargetSearcher, Verb, float>
-            BlastRadiusOffset = MakeBlastRadiusOffset();
-
-        private static Func<IAttackTarget, IAttackTargetSearcher, Verb, float>
-            MakeBlastRadiusOffset()
+        private static bool PassesFlags(IAttackTargetSearcher searcher, Thing searcherThing, Lord lord, Pawn searcherPawn, Thing t, IAttackTarget target, TargetScanFlags flags, bool onlyTargetMachines, Verb verb, bool canBashDoors, bool canBashFences)
         {
-            try
+            if ((flags & TargetScanFlags.IgnoreNonCombatants) != 0 && t is Pawn pawn && !pawn.IsCombatant())
             {
-                MethodInfo m = AccessTools.Method(typeof(AttackTargetFinder),
-                    "FriendlyFireBlastRadiusTargetScoreOffset",
-                    new[] { typeof(IAttackTarget), typeof(IAttackTargetSearcher), typeof(Verb) });
-                return m == null ? null
-                    : AccessTools.MethodDelegate<Func<IAttackTarget, IAttackTargetSearcher,
-                        Verb, float>>(m);
+                return false;
             }
-            catch
-            {
-                return null;
-            }
-        }
 
-        private struct Candidate
-        {
-            public IAttackTarget target;
+            if (searcherPawn != null && lord != null && !lord.LordJob.ValidateAttackTarget(searcherPawn, t))
+            {
+                return false;
+            }
 
-            public float score;
-        }
-
-        [ThreadStatic]
-        private static List<Candidate> tmpCandidates;
-
-        [ThreadStatic]
-        private static List<IAttackTarget> tmpPotential;
-
-        public static IAttackTarget FindCrossBandTarget(IAttackTargetSearcher searcher,
-            TargetScanFlags flags, Predicate<Thing> validator, float minDistance,
-            float maxDistance, IntVec3 locus, float maxTravelRadiusFromLocus,
-            bool canTakeTargetsCloserThanEffectiveMinRange, bool onlyRanged, bool canBashDoors,
-            bool canBashFences)
-        {
-            Thing searcherThing = searcher?.Thing;
-            if (searcherThing == null || !searcherThing.Spawned || !ABCombatV2.Enabled)
+            if ((flags & TargetScanFlags.NeedNotUnderThickRoof) != 0)
             {
-                return null;
-            }
-            Map map = searcherThing.Map;
-            ABBandMap bands = ABBands.CompOf(map);
-            if (bands == null || !bands.Banded)
-            {
-                return null;
-            }
-            // Vanilla's onlyRanged forces its ranged branch for a searcher whose verb would
-            // otherwise send it to the melee search. Across levels there is no melee branch
-            // at all (OwnsPair refuses melee verbs), so the verb test below is the whole of
-            // that decision and onlyRanged has nothing left to change.
-            Verb verb = searcher.CurrentEffectiveVerb;
-            if (verb == null || verb.verbProps == null || verb.verbProps.IsMeleeAttack)
-            {
-                return null;
-            }
-            // Vanilla takes the ranged branch only for a ranged searcher not in an aggro
-            // mental state; a berserker goes to the melee search, which never shoots.
-            Pawn searcherPawn = searcher as Pawn;
-            if (searcherPawn != null && searcherPawn.InAggroMentalState)
-            {
-                return null;
-            }
-            IntVec3 root = searcherThing.Position;
-            int rootBand = bands.BandOf(root);
-            // Vanilla's LOSBlockableByGas, searcher half: standing in blind smoke with a scan
-            // that needs line of sight sees nothing on any level. Decided before the loop so
-            // it neither walks the candidates nor reads as N flag rejections.
-            if ((flags & TargetScanFlags.LOSBlockableByGas) != TargetScanFlags.None
-                && (flags & TargetScanFlags.NeedLOSToAll) != TargetScanFlags.None
-                && !IgnoresAccuracyMaluses(verb)
-                && root.AnyGas(map, GasType.BlindSmoke))
-            {
-                blindedBySmoke++;
-                return null;
-            }
-            // ⚠ COPIED, AS VANILLA COPIES IT. GetPotentialTargetsFor clears and refills ONE
-            // shared list per call; the loop below calls out to validators, reachability, the
-            // solver and CoverUtility, and any of those that queried the cache again would
-            // rewrite the list under the loop - skipped or doubled candidates, no exception.
-            // This guards the CACHE refill only. Re-entry into this method from inside the
-            // loop (a validator that itself calls BestAttackTarget) would still clear the
-            // two thread-static lists under it - vanilla's static tmpTargets has the same
-            // exposure, so that is parity rather than a regression.
-            List<IAttackTarget> shared = map.attackTargetsCache.GetPotentialTargetsFor(searcher);
-            if (shared == null || shared.Count == 0)
-            {
-                return null;
-            }
-            if (tmpPotential == null)
-            {
-                tmpPotential = new List<IAttackTarget>();
-            }
-            List<IAttackTarget> candidates = tmpPotential;
-            candidates.Clear();
-            candidates.AddRange(shared);
-
-            scans++;
-            // ⚠ THESE ARRIVE ALREADY CLAMPED now that the hook is on BestAttackTarget: its
-            // caller folded verbProps.minRange and EffectiveRange in. Re-applying the clamp
-            // is harmless (max/min are idempotent) and keeps the method honest for the direct
-            // callers - JobGiver_AIFightEnemy passes 0f and a raw acquire radius.
-            float minRange = Mathf.Max(minDistance, verb.verbProps.minRange);
-            float maxRange = Mathf.Min(maxDistance, verb.EffectiveRange);
-            Lord lord = searcherPawn?.GetLord();
-            bool onlyTargetMachines = verb.IsEMP();
-
-            if (tmpCandidates == null)
-            {
-                tmpCandidates = new List<Candidate>();
-            }
-            List<Candidate> shootable = tmpCandidates;
-            shootable.Clear();
-            float bestScore = float.MinValue;
-            for (int i = 0; i < candidates.Count; i++)
-            {
-                IAttackTarget target = candidates[i];
-                Thing t = target?.Thing;
-                if (t == null || !t.Spawned || t.Map != map || t == searcherThing
-                    || target == searcher)
+                RoofDef roof = t.Position.GetRoof(t.Map);
+                if (roof != null && roof.isThickRoof)
                 {
-                    continue;
+                    return false;
                 }
-                // Same band is vanilla's business; it already had its chance and lost.
-                if (bands.BandOf(t.Position) == rootBand)
+            }
+
+            if ((flags & TargetScanFlags.LOSBlockableByGas) != 0 && (flags & TargetScanFlags.NeedLOSToAll) != 0 && !IgnoresAccuracyMaluses(verb) && t.Position.AnyGas(t.Map, GasType.BlindSmoke))
+            {
+                return false;
+            }
+
+            if (((flags & TargetScanFlags.NeedThreat) != 0 || (flags & TargetScanFlags.NeedAutoTargetable) != 0) && target.ThreatDisabled(searcher))
+            {
+                return false;
+            }
+
+            if ((flags & TargetScanFlags.NeedAutoTargetable) != 0 && !AttackTargetFinder.IsAutoTargetable(target))
+            {
+                return false;
+            }
+
+            if ((flags & TargetScanFlags.NeedActiveThreat) != 0 && !GenHostility.IsActiveThreatTo(target, searcherThing.Faction))
+            {
+                return false;
+            }
+
+            if (onlyTargetMachines && t is Pawn pawn2 && pawn2.RaceProps.IsFlesh)
+            {
+                return false;
+            }
+
+            if ((flags & TargetScanFlags.NeedNonBurning) != 0 && t.IsBurning())
+            {
+                return false;
+            }
+
+            if (searcherThing.def.race != null && (int)searcherThing.def.race.intelligence >= 2)
+            {
+                CompExplosive compExplosive = t.TryGetComp<CompExplosive>();
+                if (compExplosive != null && compExplosive.wickStarted)
                 {
-                    continue;
+                    return false;
                 }
-                if (!searcherThing.HostileTo(t))
+            }
+
+            if ((searcherPawn != null && searcherPawn.IsColonist) || searcherThing.Faction == Faction.OfPlayer)
+            {
+                if (t.def.size.x == 1 && t.def.size.z == 1)
                 {
-                    continue;
-                }
-                // Every cheap geometric rejection comes BEFORE PassesFlags, whose last step is
-                // NeedReachable's CanReach (a region flood when it fails), as in vanilla: it
-                // tests InHorDistOf(maxDist) outside innerValidator and the locus radius at
-                // its top. Hostility first only so the counter below measures enemies.
-                //
-                // Range: the band-local horizontal distance is a lower bound on the solved one
-                // (the solver adds the level charge), padded by the footprint because the
-                // solver measures to the NEAREST cell of the target's rect. Review 66.
-                float reach = maxRange + Mathf.Max(t.def.size.x, t.def.size.z);
-                if ((bands.Translate(t.Position, rootBand) - root).LengthHorizontalSquared
-                    > reach * reach)
-                {
-                    outOfReach++;
-                    continue;
-                }
-                // Siege and defend-point lords cap how far a member may stray from its flag.
-                // Measured band-locally, like every other distance here: the raw version would
-                // put every cross-band target a Slot outside the radius and quietly restore
-                // the bug this file exists to fix.
-                if (maxTravelRadiusFromLocus < 9999f)
-                {
-                    float allowed = maxTravelRadiusFromLocus + verb.EffectiveRange;
-                    IntVec3 targetHere = bands.Translate(t.Position, bands.BandOf(locus));
-                    if ((targetHere - locus).LengthHorizontalSquared > allowed * allowed)
+                    if (t.Position.Fogged(t.Map))
                     {
-                        rejectedByFlags++;
-                        continue;
+                        return false;
                     }
                 }
-                if (validator != null && !validator(t))
+                else
                 {
-                    continue;
-                }
-                if (!PassesFlags(searcher, searcherThing, lord, searcherPawn, t,
-                        target, flags, onlyTargetMachines, verb, canBashDoors, canBashFences))
-                {
-                    rejectedByFlags++;
-                    continue;
-                }
-                // The verb's own minimum range, per target, exactly as vanilla's
-                // canTakeTargetsCloserThanEffectiveMinRange:false branch does it - except
-                // measured on the SOLVED distance rather than the raw one, which is the whole
-                // point. BestShootTargetFromCurrentPosition always passes false.
-                float perTargetMin = canTakeTargetsCloserThanEffectiveMinRange
-                    ? minRange
-                    : Mathf.Max(minRange, verb.verbProps.EffectiveMinRange(t, searcherThing));
-                // The same enumeration the shot itself will use - lean-out cells included -
-                // so "I can shoot that" here and "the shot happens" at cast time agree.
-                if (!ABCombatV2.TrySolveWithin(verb, root, t, maxRange, perTargetMin,
-                        out ABShotSolution sol, out IntVec3 lineSource, out IntVec3 lineDest))
-                {
-                    continue;
-                }
-                // Vanilla's CanSee(thing, losValidator): under LOSBlockableByGas, blind smoke
-                // on ANY cell of the line hides a pawn target (NeedLOSToPawns) or a non-pawn
-                // (NeedLOSToNonPawns). PassesFlags only tests the two end cells; this walks
-                // the line the shot would actually take, through its opening, with the same
-                // walk the hit roll uses. Review 66.
-                if ((flags & TargetScanFlags.LOSBlockableByGas) != TargetScanFlags.None
-                    && ((t is Pawn && (flags & TargetScanFlags.NeedLOSToPawns)
-                            != TargetScanFlags.None)
-                        || (!(t is Pawn) && (flags & TargetScanFlags.NeedLOSToNonPawns)
-                            != TargetScanFlags.None))
-                    && !IgnoresAccuracyMaluses(verb)
-                    && Patch_ShotReport_ABBandLocalDistance.SolvedLineHasSmoke(map, bands, sol, lineSource,
-                        lineDest))
-                {
-                    smokeOnLine++;
-                    continue;
-                }
-                float score = ShootingScore(target, t, searcher, searcherThing, verb, bands,
-                    root);
-                shootable.Add(new Candidate { target = target, score = score });
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                }
-            }
-            IAttackTarget best = PickByScore(shootable, bestScore);
-            shootable.Clear();
-            candidates.Clear();
-            if (best != null)
-            {
-                found++;
-                ABV2Debug.Combat("acquired cross-band " + best.Thing.LabelShortCap + " at "
-                    + best.Thing.Position + " for " + searcherThing.LabelShortCap
-                    + " (best score " + bestScore.ToString("0.0") + ")");
-            }
-            return best;
-        }
-
-        /// <summary>
-        /// Vanilla's GetAvailableShootingTargetsByScore + GetRandomShootingTargetByScore:
-        /// below a best score of 1 take the best outright; otherwise every target within 30
-        /// of the best, weighted by where it sits in that window.
-        /// </summary>
-        private static IAttackTarget PickByScore(List<Candidate> shootable, float bestScore)
-        {
-            if (shootable.Count == 0)
-            {
-                return null;
-            }
-            if (bestScore < 1f)
-            {
-                for (int i = 0; i < shootable.Count; i++)
-                {
-                    if (shootable[i].score == bestScore)
+                    bool flag = false;
+                    foreach (IntVec3 item in t.OccupiedRect())
                     {
-                        return shootable[i].target;
+                        if (!item.Fogged(t.Map))
+                        {
+                            flag = true;
+                            break;
+                        }
+                    }
+
+                    if (!flag)
+                    {
+                        return false;
                     }
                 }
-                return shootable[0].target;
             }
-            float floor = bestScore - 30f;
-            float total = 0f;
-            for (int i = 0; i < shootable.Count; i++)
+
+            if ((flags & TargetScanFlags.NeedReachable) != 0)
             {
-                if (shootable[i].score >= floor)
+                if (searcherPawn != null)
                 {
-                    total += Mathf.InverseLerp(floor, bestScore, shootable[i].score);
+                    if (!searcherPawn.CanReach(t, PathEndMode.Touch, Danger.Some, canBashDoors, canBashFences))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    TraverseMode mode = (canBashDoors ? TraverseMode.PassDoors : TraverseMode.NoPassClosedDoors);
+                    if (!searcherThing.Map.reachability.CanReach(searcherThing.Position, t, PathEndMode.Touch, TraverseParms.For(mode)))
+                    {
+                        return false;
+                    }
                 }
             }
-            if (total <= 0f)
-            {
-                return shootable[0].target;
-            }
-            float roll = Rand.Value * total;
-            IAttackTarget last = null;
-            for (int i = 0; i < shootable.Count; i++)
-            {
-                if (shootable[i].score < floor)
-                {
-                    continue;
-                }
-                float w = Mathf.InverseLerp(floor, bestScore, shootable[i].score);
-                last = shootable[i].target;
-                if (w > 0f && roll < w)
-                {
-                    return last;
-                }
-                roll -= w;
-            }
-            return last;
+
+            return true;
         }
 
-        /// <summary>
-        /// Vanilla's GetShootingTargetScore, band-local. Every term is vanilla's; two inputs
-        /// change. The distance is the band-local horizontal (the raw one is a Slot and would
-        /// clamp every cross-band target to the same 40). The cover term calls CoverUtility
-        /// with the real positions, which ABCombatCover carries onto the target's level.
-        ///
-        /// ⚠ THE FRIENDLY-FIRE CONE TERM IS LEFT OUT, KNOWINGLY. Vanilla builds it from the
-        /// ShotReport's shoot line, which across bands runs through the gutter and every level
-        /// between, so it would count pawns on floors the round never crosses. Omitting it
-        /// means a cross-level shooter does not avoid targets standing behind its own allies.
-        /// The blast-radius term is kept: it looks only around the target, on its own level.
-        /// </summary>
-        private static float ShootingScore(IAttackTarget target, Thing t,
-            IAttackTargetSearcher searcher, Thing searcherThing, Verb verb, ABBandMap bands,
-            IntVec3 root)
+        private static bool IgnoresAccuracyMaluses(Verb verb)
         {
-            float horizontal = (bands.Translate(t.Position, bands.BandOf(root)) - root)
-                .LengthHorizontal;
-            float num = 60f - Mathf.Min(horizontal, 40f);
+            CompUniqueWeapon comp;
+            return verb.EquipmentSource != null && verb.EquipmentSource.TryGetComp<CompUniqueWeapon>(out comp) && comp.IgnoreAccuracyMaluses;
+        }
+
+        private static float ShootingScore(IAttackTarget target, Thing t, IAttackTargetSearcher searcher, Thing searcherThing, Verb verb, ABBandMap bands, IntVec3 root)
+        {
+            float lengthHorizontal = (bands.Translate(t.Position, bands.BandOf(root)) - root).LengthHorizontal;
+            float num = 60f - Mathf.Min(lengthHorizontal, 40f);
             if (target.TargetCurrentlyAimingAt == searcherThing)
             {
                 num += 10f;
             }
-            if (searcher.LastAttackedTarget == t
-                && Find.TickManager.TicksGame - searcher.LastAttackTargetTick <= 300)
+
+            if (searcher.LastAttackedTarget == t && Find.TickManager.TicksGame - searcher.LastAttackTargetTick <= 300)
             {
                 num += 40f;
             }
+
             num -= CoverUtility.CalculateOverallBlockChance(t.Position, root, t.Map) * 10f;
             if (target is Pawn pawn)
             {
@@ -428,164 +227,249 @@ namespace AsAboveSoBelow
                 {
                     num -= 25f;
                 }
-                if (verb.verbProps.ai_TargetHasRangedAttackScoreOffset != 0f
-                    && pawn.CurrentEffectiveVerb != null
-                    && pawn.CurrentEffectiveVerb.verbProps.Ranged)
+
+                if (verb.verbProps.ai_TargetHasRangedAttackScoreOffset != 0f && pawn.CurrentEffectiveVerb != null && pawn.CurrentEffectiveVerb.verbProps.Ranged)
                 {
                     num += verb.verbProps.ai_TargetHasRangedAttackScoreOffset;
                 }
+
                 if (pawn.Downed)
                 {
                     num -= 50f;
                 }
             }
+
             if (BlastRadiusOffset != null)
             {
                 num += BlastRadiusOffset(target, searcher, verb);
             }
+
             return num * target.TargetPriorityFactor;
         }
 
-        private static bool IgnoresAccuracyMaluses(Verb verb)
+        private static IAttackTarget PickByScore(List<Candidate> shootable, float bestScore)
         {
-            return verb.EquipmentSource != null
-                && verb.EquipmentSource.TryGetComp(out CompUniqueWeapon unique)
-                && unique.IgnoreAccuracyMaluses;
+            if (shootable.Count == 0)
+            {
+                return null;
+            }
+
+            if (bestScore < 1f)
+            {
+                for (int i = 0; i < shootable.Count; i++)
+                {
+                    if (shootable[i].score == bestScore)
+                    {
+                        return shootable[i].target;
+                    }
+                }
+
+                return shootable[0].target;
+            }
+
+            float num = bestScore - 30f;
+            float num2 = 0f;
+            for (int j = 0; j < shootable.Count; j++)
+            {
+                if (shootable[j].score >= num)
+                {
+                    num2 += Mathf.InverseLerp(num, bestScore, shootable[j].score);
+                }
+            }
+
+            if (num2 <= 0f)
+            {
+                return shootable[0].target;
+            }
+
+            float num3 = Rand.Value * num2;
+            IAttackTarget result = null;
+            for (int k = 0; k < shootable.Count; k++)
+            {
+                if (!(shootable[k].score < num))
+                {
+                    float num4 = Mathf.InverseLerp(num, bestScore, shootable[k].score);
+                    result = shootable[k].target;
+                    if (num4 > 0f && num3 < num4)
+                    {
+                        return result;
+                    }
+
+                    num3 -= num4;
+                }
+            }
+
+            return result;
         }
 
-        /// <summary>
-        /// Vanilla's innerValidator, minus the parts that are about raw distance (the solver
-        /// owns range) and line of sight (the solver IS the line-of-sight test). Named against
-        /// the original, in its order, so the two can be diffed when Ludeon changes it.
-        /// </summary>
-        private static bool PassesFlags(IAttackTargetSearcher searcher, Thing searcherThing,
-            Lord lord, Pawn searcherPawn, Thing t, IAttackTarget target, TargetScanFlags flags,
-            bool onlyTargetMachines, Verb verb, bool canBashDoors, bool canBashFences)
+        public static IAttackTarget FindCrossBandTarget(IAttackTargetSearcher searcher, TargetScanFlags flags, Predicate<Thing> validator, float minDistance, float maxDistance, IntVec3 locus, float maxTravelRadiusFromLocus, bool canTakeTargetsCloserThanEffectiveMinRange, bool onlyRanged, bool canBashDoors, bool canBashFences)
         {
-            // ShouldIgnoreNoncombatant: vanilla keeps a non-combatant only when the scan does
-            // not ignore them AND it has line of sight. Any target that reaches the solver
-            // below and passes has sight by definition, so only the flag remains to test.
-            if ((flags & TargetScanFlags.IgnoreNonCombatants) != TargetScanFlags.None
-                && t is Pawn nonCombatant && !nonCombatant.IsCombatant())
+            Thing thing = searcher?.Thing;
+            if (thing == null || !thing.Spawned || !ABCombatV2.Enabled)
             {
-                return false;
+                return null;
             }
-            // Lord veto. A raid's lord decides what its members may engage, and ignoring it
-            // is how a besieger abandons the siege to shoot through a floor.
-            if (searcherPawn != null && lord != null
-                && !lord.LordJob.ValidateAttackTarget(searcherPawn, t))
+
+            Map map = thing.Map;
+            ABBandMap aBBandMap = ABBands.CompOf(map);
+            if (aBBandMap == null || !aBBandMap.Banded)
             {
-                return false;
+                return null;
             }
-            if ((flags & TargetScanFlags.NeedNotUnderThickRoof) != TargetScanFlags.None)
+
+            Verb currentEffectiveVerb = searcher.CurrentEffectiveVerb;
+            if (currentEffectiveVerb == null || currentEffectiveVerb.verbProps == null || currentEffectiveVerb.verbProps.IsMeleeAttack)
             {
-                // ⚠ THIS IS THE ONE THAT MATTERS FOR MORTARS, and on a banded map it is not
-                // decoration: every level below the surface is under thick rock roof by
-                // construction, so this single check is what stops an AI mortar crew trying
-                // to shell your basement. Player-forced mortar targets bypass acquisition
-                // entirely, which is the intended asymmetry - vanilla behaves the same way.
-                RoofDef roof = t.Position.GetRoof(t.Map);
-                if (roof != null && roof.isThickRoof)
+                return null;
+            }
+
+            Pawn pawn = searcher as Pawn;
+            if (pawn != null && pawn.InAggroMentalState)
+            {
+                return null;
+            }
+
+            IntVec3 position = thing.Position;
+            int num = aBBandMap.BandOf(position);
+            if ((flags & TargetScanFlags.LOSBlockableByGas) != 0 && (flags & TargetScanFlags.NeedLOSToAll) != 0 && !IgnoresAccuracyMaluses(currentEffectiveVerb) && position.AnyGas(map, GasType.BlindSmoke))
+            {
+                blindedBySmoke++;
+                return null;
+            }
+
+            List<IAttackTarget> potentialTargetsFor = map.attackTargetsCache.GetPotentialTargetsFor(searcher);
+            if (potentialTargetsFor == null || potentialTargetsFor.Count == 0)
+            {
+                return null;
+            }
+
+            using var scan = TargetScan.Rent();
+            scan.Potential.AddRange(potentialTargetsFor);
+            scans++;
+            float num2 = Mathf.Max(minDistance, currentEffectiveVerb.verbProps.minRange);
+            float num3 = Mathf.Min(maxDistance, currentEffectiveVerb.EffectiveRange);
+            Lord lord = ((pawn != null) ? pawn.GetLord() : null);
+            bool onlyTargetMachines = currentEffectiveVerb.IsEMP();
+            float num4 = float.MinValue;
+            for (int i = 0; i < scan.Potential.Count; i++)
+            {
+                IAttackTarget attackTarget = scan.Potential[i];
+                Thing thing2 = attackTarget?.Thing;
+                if (thing2 == null || !thing2.Spawned || thing2.Map != map || thing2 == thing || attackTarget == searcher || aBBandMap.BandOf(thing2.Position) == num || !thing.HostileTo(thing2))
                 {
-                    return false;
+                    continue;
                 }
-            }
-            // LOSBlockableByGas, target half (the searcher half is tested once per scan).
-            if ((flags & TargetScanFlags.LOSBlockableByGas) != TargetScanFlags.None
-                && (flags & TargetScanFlags.NeedLOSToAll) != TargetScanFlags.None
-                && !IgnoresAccuracyMaluses(verb)
-                && t.Position.AnyGas(t.Map, GasType.BlindSmoke))
-            {
-                return false;
-            }
-            if (((flags & TargetScanFlags.NeedThreat) != TargetScanFlags.None
-                    || (flags & TargetScanFlags.NeedAutoTargetable) != TargetScanFlags.None)
-                && target.ThreatDisabled(searcher))
-            {
-                return false;
-            }
-            if ((flags & TargetScanFlags.NeedAutoTargetable) != TargetScanFlags.None
-                && !AttackTargetFinder.IsAutoTargetable(target))
-            {
-                return false;
-            }
-            if ((flags & TargetScanFlags.NeedActiveThreat) != TargetScanFlags.None
-                && !GenHostility.IsActiveThreatTo(target, searcherThing.Faction))
-            {
-                return false;
-            }
-            if (onlyTargetMachines && t is Pawn flesh && flesh.RaceProps.IsFlesh)
-            {
-                return false;
-            }
-            if ((flags & TargetScanFlags.NeedNonBurning) != TargetScanFlags.None && t.IsBurning())
-            {
-                return false;
-            }
-            // A thinking searcher does not shoot a lit charge.
-            if (searcherThing.def.race != null
-                && (int)searcherThing.def.race.intelligence >= 2)
-            {
-                CompExplosive explosive = t.TryGetComp<CompExplosive>();
-                if (explosive != null && explosive.wickStarted)
+
+                float num5 = num3 + (float)Mathf.Max(thing2.def.size.x, thing2.def.size.z);
+                if ((float)(aBBandMap.Translate(thing2.Position, num) - position).LengthHorizontalSquared > num5 * num5)
                 {
-                    return false;
+                    outOfReach++;
+                    continue;
                 }
-            }
-            // FOG. A player shooter never acquires something it has not discovered - the
-            // most visible of #334's gaps: a turret waking on a raider on an unexplored level.
-            if ((searcherPawn != null && searcherPawn.IsColonist)
-                || searcherThing.Faction == Faction.OfPlayer)
-            {
-                if (t.def.size.x == 1 && t.def.size.z == 1)
+
+                if (maxTravelRadiusFromLocus < 9999f)
                 {
-                    if (t.Position.Fogged(t.Map))
+                    float num6 = maxTravelRadiusFromLocus + currentEffectiveVerb.EffectiveRange;
+                    IntVec3 intVec = aBBandMap.Translate(thing2.Position, aBBandMap.BandOf(locus));
+                    if ((float)(intVec - locus).LengthHorizontalSquared > num6 * num6)
                     {
-                        return false;
+                        rejectedByFlags++;
+                        continue;
                     }
                 }
-                else
+
+                if (validator != null && !validator(thing2))
                 {
-                    bool anyClear = false;
-                    foreach (IntVec3 c in t.OccupiedRect())
-                    {
-                        if (!c.Fogged(t.Map))
-                        {
-                            anyClear = true;
-                            break;
-                        }
-                    }
-                    if (!anyClear)
-                    {
-                        return false;
-                    }
+                    continue;
+                }
+
+                if (!PassesFlags(searcher, thing, lord, pawn, thing2, attackTarget, flags, onlyTargetMachines, currentEffectiveVerb, canBashDoors, canBashFences))
+                {
+                    rejectedByFlags++;
+                    continue;
+                }
+
+                float minRange = (canTakeTargetsCloserThanEffectiveMinRange ? num2 : Mathf.Max(num2, currentEffectiveVerb.verbProps.EffectiveMinRange(thing2, thing)));
+                if (!ABCombatV2.TrySolveWithin(currentEffectiveVerb, position, thing2, num3, minRange, out var sol, out var source, out var dest))
+                {
+                    continue;
+                }
+
+                if ((flags & TargetScanFlags.LOSBlockableByGas) != 0 && ((thing2 is Pawn && (flags & TargetScanFlags.NeedLOSToPawns) != 0) || (!(thing2 is Pawn) && (flags & TargetScanFlags.NeedLOSToNonPawns) != 0)) && !IgnoresAccuracyMaluses(currentEffectiveVerb) && Patch_ShotReport_ABBandLocalDistance.SolvedLineHasSmoke(map, aBBandMap, sol, source, dest))
+                {
+                    smokeOnLine++;
+                    continue;
+                }
+
+                float num7 = ShootingScore(attackTarget, thing2, searcher, thing, currentEffectiveVerb, aBBandMap, position);
+                scan.Candidates.Add(new Candidate { target = attackTarget, score = num7 });
+                if (num7 > num4)
+                {
+                    num4 = num7;
                 }
             }
-            // NeedReachable, as vanilla wraps it around innerValidator. Across levels this is
-            // a real question with a real answer: the stairs make CanReach true or false.
-            if ((flags & TargetScanFlags.NeedReachable) != TargetScanFlags.None)
+
+            IAttackTarget attackTarget2 = PickByScore(scan.Candidates, num4);
+            if (attackTarget2 != null)
             {
-                if (searcherPawn != null)
-                {
-                    if (!searcherPawn.CanReach(t, PathEndMode.Touch, Danger.Some, canBashDoors,
-                            canBashFences))
-                    {
-                        return false;
-                    }
-                }
-                else
-                {
-                    TraverseMode mode = canBashDoors ? TraverseMode.PassDoors
-                        : TraverseMode.NoPassClosedDoors;
-                    if (!searcherThing.Map.reachability.CanReach(searcherThing.Position, t,
-                            PathEndMode.Touch, TraverseParms.For(mode)))
-                    {
-                        return false;
-                    }
-                }
+                found++;
+                ABV2Debug.Combat("acquired cross-band " + attackTarget2.Thing.LabelShortCap + " at " + attackTarget2.Thing.Position.ToString() + " for " + thing.LabelShortCap + " (best score " + num4.ToString("0.0") + ")");
             }
-            return true;
+
+            return attackTarget2;
         }
+
+        private static Func<IAttackTarget, IAttackTargetSearcher, Verb, float> MakeBlastRadiusOffset()
+        {
+            try
+            {
+                MethodInfo methodInfo = AccessTools.Method(typeof(AttackTargetFinder), "FriendlyFireBlastRadiusTargetScoreOffset", new Type[3] { typeof(IAttackTarget), typeof(IAttackTargetSearcher), typeof(Verb) });
+                return (methodInfo == null) ? null : AccessTools.MethodDelegate<Func<IAttackTarget, IAttackTargetSearcher, Verb, float>>(methodInfo);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        // A validator can re-enter the search or throw. Reuse one pair of lists per
+        // active scan depth and release their targets before returning to the caller.
+        private sealed class TargetScan : IDisposable
+        {
+            [ThreadStatic]
+            private static Stack<TargetScan> free;
+
+            internal readonly List<IAttackTarget> Potential = new();
+            internal readonly List<Candidate> Candidates = new();
+
+            internal static TargetScan Rent()
+            {
+                free ??= new Stack<TargetScan>();
+                return free.TryPop(out var scan) ? scan : new TargetScan();
+            }
+
+            public void Dispose()
+            {
+                Candidates.Clear();
+                Potential.Clear();
+                free.Push(this);
+            }
+        }
+
+        private static readonly Func<IAttackTarget, IAttackTargetSearcher, Verb, float> BlastRadiusOffset = MakeBlastRadiusOffset();
+
+        public static int smokeOnLine;
+
+        public static int outOfReach;
+
+        public static int blindedBySmoke;
+
+        private struct Candidate
+        {
+            public IAttackTarget target;
+            public float score;
+        }
+
     }
 
     /// <summary>
@@ -596,27 +480,22 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(AttackTargetFinder), nameof(AttackTargetFinder.BestAttackTarget))]
     public static class Patch_AttackTargetFinder_ABCrossBand
     {
-        private static void Postfix(IAttackTargetSearcher searcher, TargetScanFlags flags,
-            Predicate<Thing> validator, float minDist, float maxDist, IntVec3 locus,
-            float maxTravelRadiusFromLocus, bool canBashDoors,
-            bool canTakeTargetsCloserThanEffectiveMinRange, bool canBashFences,
-            bool onlyRanged, ref IAttackTarget __result)
+        private static void Postfix(IAttackTargetSearcher searcher, TargetScanFlags flags, Predicate<Thing> validator, float minDist, float maxDist, IntVec3 locus, float maxTravelRadiusFromLocus, bool canBashDoors, bool canTakeTargetsCloserThanEffectiveMinRange, bool canBashFences, bool onlyRanged, ref IAttackTarget __result)
         {
             if (__result != null)
             {
                 return;
             }
+
             try
             {
-                __result = ABCombatAcquisition.FindCrossBandTarget(searcher, flags, validator,
-                    minDist, maxDist, locus, maxTravelRadiusFromLocus,
-                    canTakeTargetsCloserThanEffectiveMinRange, onlyRanged, canBashDoors,
-                    canBashFences);
+                __result = ABCombatAcquisition.FindCrossBandTarget(searcher, flags, validator, minDist, maxDist, locus, maxTravelRadiusFromLocus, canTakeTargetsCloserThanEffectiveMinRange, onlyRanged, canBashDoors, canBashFences);
             }
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.Combat, e, "V2 cross-band acquisition");
             }
         }
+
     }
 }
