@@ -18,6 +18,8 @@ Changes
 - Colonies keep vanilla map sizes, and the number of levels above and below is set separately.
 - Basements are dug with vanilla's cave tunnels, and the colony shares one steam geyser count across all levels.
 - RimWorld 1.6 keeps the last 1.6 build unchanged. Every change in this version is for RimWorld 1.7.
+- Elevators are switched off until they are reworked. They are gone from the build menu, and elevators already built stay in place but no longer connect levels. Before updating, build stairs or a ladder anywhere an elevator is the only way up or down.
+- Saves from 1.5.x load. A pawn who was halfway through a crossing when the game was saved stops at the near end of the stairs and needs a new order.
 
 Fixes
 - Instant beams and Combat Extended lasers hit and draw on every level they pass through.
