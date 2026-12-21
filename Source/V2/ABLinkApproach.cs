@@ -156,20 +156,6 @@ namespace AsAboveSoBelow
             {
                 return IntVec3.Invalid;
             }
-            if (link is Building_ABStairs2 car && car.LinksAllLevels)
-            {
-                // A car is open on every side: step out onto any free floor beside it, so the rider does not end
-                // the order standing in a lane the next rider needs.
-                foreach (IntVec3 beside in GenAdj.CellsAdjacentCardinal(link))
-                {
-                    if (beside.InBounds(map) && beside.Standable(map) && beside.GetDoor(map) == null
-                        && ABBands.SameBand(map, beside, link.Position))
-                    {
-                        return beside;
-                    }
-                }
-                return IntVec3.Invalid;
-            }
             if (!TryGet(link, out ABApproach a))
             {
                 return IntVec3.Invalid; // nothing rotatable to point at

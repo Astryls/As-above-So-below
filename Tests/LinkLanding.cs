@@ -4851,7 +4851,8 @@ public sealed class RoutingPortalDelay : LandingCase
     private static int PricedDelay(Building_Door link)
     {
         object[] args = { link, 0 };
-        bool ok = (bool)AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABStairAnim"), "TryPortalDelay").Invoke(null, args);
+        bool ok = (bool)AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABStairAnim"), "TryPortalDelay",
+            new[] { typeof(Building_Door), typeof(int).MakeByRefType() }).Invoke(null, args);
         return ok ? (int)args[1] : -1;
     }
 

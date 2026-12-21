@@ -458,6 +458,17 @@ namespace AsAboveSoBelow
         /// </summary>
         private const float FlightCost = 7f;
 
+        // A flight of stairs (a 90 tick hold) is priced FlightCost. An elevator ride is one crossing however many
+        // levels it spans and is held 75 + 25 per level, so it is priced in proportion to its hold.
+        private static float CrossingCost(Building_Door a, Building_Door b)
+        {
+            if (a is Building_ABStairs2 car && car.LinksAllLevels && ABStairAnim.TryPortalDelay(a, b, out int ride))
+            {
+                return FlightCost * ride / 90f;
+            }
+            return FlightCost;
+        }
+
         /// <summary>
         /// Register one anchor building as a planner node, resolving its island ONCE.
         ///
@@ -647,7 +658,7 @@ namespace AsAboveSoBelow
             // The walk-in term is same-band by the compFrom check; the far side's cost is
             // built from same-island walks and constant flights - nothing here measures
             // across a band boundary (rule 75).
-            float total = walkIn[ni] + FlightCost + dist[fi];
+            float total = walkIn[ni] + CrossingCost(candNear, candFar) + dist[fi];
             if (total < bestTotal)
             {
                 bestTotal = total;
@@ -798,7 +809,7 @@ namespace AsAboveSoBelow
 
                         if (crossingNeighbor != null && anchorIndices.TryGetValue(crossingNeighbor, out var value) && value >= 0 && !settled[value])
                         {
-                            float crossingDistance = distance[settledAnchor] + 7f;
+                            float crossingDistance = distance[settledAnchor] + CrossingCost(anchors[settledAnchor], crossingNeighbor);
                             if (crossingDistance < distance[value])
                             {
                                 distance[value] = crossingDistance;

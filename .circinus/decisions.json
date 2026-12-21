@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 12,
+  "next": 13,
   "items": [
     {
       "n": 1,
@@ -321,6 +321,39 @@
       },
       "earlier": [],
       "n": 11
+    },
+    {
+      "header": "Elevator test launch",
+      "question": "Build 0118 has the new elevator (lanes on every car cell, direct ride to any level, 75 + 25 ticks per level). May I launch an isolated test that loads AASB_157_OldSave, checks its two old elevators now connect, builds a fresh one, and sends colonists on one-level and three-level rides at the same time?",
+      "options": [
+        {
+          "label": "Launch the test (Recommended)",
+          "description": "Isolated session, main menu start, I load the old save and drive the test myself."
+        },
+        {
+          "label": "Not now",
+          "description": "Leave the build ready; you launch it later from the top bar."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797823420924,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Launch the test (Recommended)"
+        ],
+        "text": "",
+        "at": 1797823432286,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 12
     }
   ]
 }
