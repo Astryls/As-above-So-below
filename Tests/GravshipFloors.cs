@@ -63,6 +63,7 @@ public class GravshipFloors : Rwtf.Scenario
     private string target;
     private bool renderOrbit;
     private int orbitRenderFrame, orbitReachRebuilds, orbitTerrainUpdates;
+    private float orbitOpenEdgeLight, orbitCoveredEdgeLight;
     private bool Layers => !SaveInFlight && !SurfaceOnly && !LandDecks && target is ("asteroid" or "basic");
     private int InitialAbove => ShipStairs || transport || construction ? 2 : Layers ? 3 : 1;
     private int InitialBelow => !construction && Layers && target == "asteroid" ? 2 : 1;
@@ -2035,6 +2036,8 @@ public class GravshipFloors : Rwtf.Scenario
         var upper = bands.Translate(tank, bands.surfaceBand + 1);
         var cover = CellRect.CenteredOn(upper, 2);
         var fog = CellRect.CenteredOn(tank, 2);
+        Vector3 edgeSample = upper.ToVector3Shifted() + Vector3.forward * 2.8f;
+        Vector3 controlSample = upper.ToVector3Shifted() + Vector3.forward * 5.25f;
         int phase = orbitRenderFrame++ % framesPerView;
         if (phase == 0)
         {
@@ -2046,6 +2049,14 @@ public class GravshipFloors : Rwtf.Scenario
                         && tank.GetTerrain(map) == TerrainDefOf.MetalTile
                         && cover.Cells.All(p => p.GetTerrain(map) == TerrainDefOf.Space && !p.Fogged(map))
                         && fog.Cells.All(p => !p.Fogged(map)));
+                    c.Check("orbital edge-shadow fixture", new[] { edgeSample, controlSample }.All(sample =>
+                    {
+                        var cell = sample.ToIntVec3();
+                        var lower = bands.Translate(cell, bands.surfaceBand);
+                        return !cover.Contains(cell) && cell.GetTerrain(map) == TerrainDefOf.Space
+                            && !cell.Fogged(map) && lower.GetTerrain(map) == TerrainDefOf.MetalTile
+                            && !lower.Fogged(map) && lower.GetEdifice(map) == null;
+                    }));
                     break;
                 case 1:
                     orbitReachRebuilds = ABStackedReach.Rebuilds;
@@ -2080,39 +2091,77 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check("orbital incremental reach " + step, ABStackedReach.Rebuilds == orbitReachRebuilds
                 && ABStackedReach.CellUpdates >= orbitTerrainUpdates + cover.Area);
 
-        // The red tank is visible directly and through space, and disappears under decking or fog.
-        bool red = OrbitalTankVisible(path, bands.Translate(tank, band));
-        c.Check("orbital rendered tank " + step, red == (step == 0 || step == 1 || step == 3));
-        if (step == 4)
-            foreach (var cell in fog)
-                map.fogGrid.Unfog(cell);
-        return true;
-    }
-
-    private static bool OrbitalTankVisible(string path, IntVec3 tank)
-    {
         var image = new Texture2D(2, 2);
         try
         {
             if (!image.LoadImage(System.IO.File.ReadAllBytes(path)))
                 throw new InvalidOperationException("Could not read " + path);
 
-            var center = Find.Camera.WorldToScreenPoint(tank.ToVector3Shifted());
-            int red = 0;
-            for (int dz = -3; dz <= 3; dz++)
-                for (int dx = -3; dx <= 3; dx++)
-                {
-                    Color32 pixel = image.GetPixel(Mathf.RoundToInt(center.x) + dx, Mathf.RoundToInt(center.y) + dz);
-                    // The tank's red paint keeps this channel order in bright and dim light.
-                    if (pixel.b < pixel.r * 0.9f && pixel.g < pixel.b)
-                        red++;
-                }
-            return red >= 25;
+            // The red tank disappears under decking or fog.
+            bool red = OrbitalTankVisible(image, bands.Translate(tank, band));
+            c.Check("orbital rendered tank " + step, red == (step == 0 || step == 1 || step == 3));
+            if (step >= 1 && step <= 3)
+                CheckOrbitalEdgeShadow(c, step, image, edgeSample, controlSample);
         }
         finally
         {
             UnityEngine.Object.Destroy(image);
         }
+        if (step == 4)
+            foreach (var cell in fog)
+                map.fogGrid.Unfog(cell);
+        return true;
+    }
+
+    private void CheckOrbitalEdgeShadow(Context c, int step, Texture2D image, Vector3 edge, Vector3 control)
+    {
+        float edgeLight = OrbitalLightAt(image, edge);
+        float controlLight = OrbitalLightAt(image, control);
+        float relativeLight = edgeLight / controlLight;
+        var sample = new { step, edgeLight, controlLight, relativeLight, orbitOpenEdgeLight, orbitCoveredEdgeLight };
+        if (step == 1)
+        {
+            c.Check("orbital edge and control are visible", edgeLight > 0f && controlLight > 0f, sample);
+            orbitOpenEdgeLight = relativeLight;
+        }
+        else if (step == 2)
+        {
+            orbitCoveredEdgeLight = relativeLight;
+            c.Check("orbital edge darkens after decking placement", relativeLight <= orbitOpenEdgeLight * 0.92f, sample);
+        }
+        else
+        {
+            c.Check("orbital edge clears after decking removal", relativeLight >= orbitCoveredEdgeLight * 1.08f
+                && Mathf.Abs(relativeLight / orbitOpenEdgeLight - 1f) <= 0.04f, sample);
+        }
+    }
+
+    private static float OrbitalLightAt(Texture2D image, Vector3 point)
+    {
+        var center = Find.Camera.WorldToScreenPoint(point);
+        float light = 0f;
+        for (int dz = -3; dz <= 3; dz++)
+            for (int dx = -3; dx <= 3; dx++)
+            {
+                Color32 pixel = image.GetPixel(Mathf.RoundToInt(center.x) + dx, Mathf.RoundToInt(center.y) + dz);
+                light += pixel.r + pixel.g + pixel.b;
+            }
+        return light / (49f * 3f);
+    }
+
+    private static bool OrbitalTankVisible(Texture2D image, IntVec3 tank)
+    {
+        var center = Find.Camera.WorldToScreenPoint(tank.ToVector3Shifted());
+        int red = 0;
+        for (int dz = -3; dz <= 3; dz++)
+            for (int dx = -3; dx <= 3; dx++)
+            {
+                Color32 pixel = image.GetPixel(Mathf.RoundToInt(center.x) + dx, Mathf.RoundToInt(center.y) + dz);
+                // Orbital lighting can bring blue up to red on the tank, while green stays lower.
+                if (pixel.r > pixel.g * 1.12f && pixel.g <= pixel.b + 1)
+                    red++;
+            }
+        return red >= 25;
     }
 
     private void VerifyLanding(Context c, Map map, Building_GravEngine landed, string stage)
