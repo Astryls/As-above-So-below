@@ -193,9 +193,11 @@ internal static class ABRegisteredPortals
             var nodes = path.NodesReversed;
             for (int i = path.NodesLeftCount - 3; i >= 0; i--)
             {
-                if (!steps.Ids.ContainsKey(i))
+                if (!steps.Ids.TryGetValue(i, out int id))
                     continue;
-                if (!reachability.CanReach(from, nodes[i + 1], PathEndMode.OnCell, steps.TraverseParms))
+                if (!For(portal.Map).TryGetValue(id, out var onward)
+                    || onward.DelayFor(steps.TraverseParms.pawn) < 0
+                    || !reachability.CanReach(from, nodes[i + 1], PathEndMode.OnCell, steps.TraverseParms))
                     return false;
                 from = nodes[i];
             }
