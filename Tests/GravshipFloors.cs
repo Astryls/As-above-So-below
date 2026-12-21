@@ -601,6 +601,7 @@ public class GravshipFloors : Rwtf.Scenario
                     && !engine.OnValidSubstructure(other) && other.Counterparts.Single() == stair);
             }
             if (transport) LoadDecks(c);
+            if (LandDecks && c.Parameter("cargo", "false") == "true") manifest = new CargoFixture(c, engine);
             if (LandDecks)
             {
                 existing = c.Parameter("existing", "false") == "true";
@@ -755,7 +756,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
         if (Current.Game.Gravship != null || !engine.Spawned)
             return false;
-        if (propulsion && passengers == null && pictureFrames < 10)
+        if ((propulsion || manifest != null) && passengers == null && pictureFrames < 10)
         {
             Current.Game.CurrentMap = map;
             var band = ABBands.CompOf(map).surfaceBand + 1;
@@ -764,7 +765,8 @@ public class GravshipFloors : Rwtf.Scenario
             Find.CameraDriver.SetRootPosAndSize(center.ToVector3Shifted(), 10f);
             if (++pictureFrames < 10) return false;
             c.Check("upper equipment viewport", ABBandView.CurrentBand(map) == band && Find.CameraDriver.CurrentViewRect.Contains(center));
-            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, secondLeg ? "arrival.png" : "propulsion.png"));
+            var image = manifest != null ? "cargo.png" : secondLeg ? "arrival.png" : "propulsion.png";
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, image));
             return false;
         }
         if (target == "station" && work == null)
@@ -1777,6 +1779,7 @@ public class GravshipFloors : Rwtf.Scenario
                 new { originalRooms, rockPasses, roomsEnabled, roomsRestored });
         var move = Find.GravshipController.MoveDesignator();
         var marker = move.marker;
+        manifest?.Packed(c, marker.gravship);
         if (propulsion)
         {
             var ship = marker.gravship;
@@ -1999,6 +2002,7 @@ public class GravshipFloors : Rwtf.Scenario
         var rotation = new Rot4(int.Parse(c.Parameter("rotation", "0")));
         IntVec3 Rotate(IntVec3 cell) => PrefabUtility.GetAdjustedLocalPosition(cell, rotation);
         Thing FindId(int id) => map.listerThings.AllThings.Single(t => t.thingIDNumber == id);
+        manifest?.Check(c, map, landed.Position, rotation, stage);
         passengers?.Landed(map, landed.Position, rotation, stage);
         var thruster = FindId(upperThruster);
         c.Check(stage + " upper thruster", bands.LevelOf(thruster.Position) == 1 && thruster.Rotation == rotation,
@@ -2020,6 +2024,136 @@ public class GravshipFloors : Rwtf.Scenario
                 && map.terrainGrid.FoundationAt(freight) == TerrainDefOf.Substructure && map.zoneManager.ZoneAt(freight)?.label == "Hold" + i
                 && map.areaManager.GetLabeled("Deck" + i)[freight] && freight.Roofed(map) == (i == 0),
                 new { cargo = cargo[i], crew = crew[i], freight = freight.ToString(), passenger = FindId(crew[i]).Position.ToString() });
+        }
+    }
+
+    private CargoFixture manifest;
+
+    private sealed class CargoFixture
+    {
+        private readonly List<(int id, ThingDef def, int deck, IntVec3 offset)> aboard = new();
+        private readonly Dictionary<int, IntVec3> stayed = new();
+        private int stockId, growId, wallId;
+        private static readonly IntVec3 Crops = Freight + IntVec3.East;
+
+        public CargoFixture(Context c, Building_GravEngine engine)
+        {
+            var map = engine.Map;
+            var upper = ABBands.CompOf(map).Translate(engine.Position, 1);
+            var group = map.storageGroups.NewGroup("Deck shelves");
+            group.GetStoreSettings().Priority = StoragePriority.Important;
+            group.GetStoreSettings().filter.SetDisallowAll();
+            group.GetStoreSettings().filter.SetAllow(ThingDefOf.Gold, true);
+
+            for (int level = 0; level <= 1; level++)
+            {
+                var root = level == 0 ? engine.Position : upper;
+                Thing Load(ThingDef def, int x, int z, Rot4? facing = null)
+                {
+                    var offset = new IntVec3(x, 0, z);
+                    var thing = ThingMaker.MakeThing(def, def.MadeFromStuff ? ThingDefOf.Steel : null);
+                    if (thing is Building) thing.SetFactionDirect(Faction.OfPlayer);
+                    GenSpawn.Spawn(thing, root + offset, map, facing ?? Rot4.North);
+                    aboard.Add((thing.thingIDNumber, def, level, offset));
+                    return thing;
+                }
+
+                Load(ThingDef.Named("PlantPot"), 2, 3);
+                ((Plant)Load(ThingDef.Named("Plant_Rose"), 2, 3)).Growth = .7f;
+                ((Filth)Load(ThingDef.Named("Filth_Blood"), 1, 3)).ThickenFilth();
+                ((Building_Storage)Load(ThingDef.Named("ShelfSmall"), 3, 3)).SetStorageGroup(group);
+                if (level == 0) continue;
+
+                var blueprint = GenConstruct.PlaceBlueprintForBuild(ThingDefOf.Wall, upper + new IntVec3(4, 0, 3),
+                    map, Rot4.North, Faction.OfPlayer, ThingDefOf.Steel);
+                aboard.Add((blueprint.thingIDNumber, blueprint.def, level, blueprint.Position - upper));
+                var frame = (Frame)Load(ThingDefOf.Wall.frameDef, 5, 3);
+                frame.workDone = 1;
+                wallId = Load(ThingDefOf.Wall, 7, 2).thingIDNumber;
+                var edge = upper + new IntVec3(8, 0, 2);
+                map.terrainGrid.SetTerrain(edge, ABDefOf.AB_RoofSurface);
+                var lamp = Load(ThingDef.Named("WallLamp"), 8, 2, Rot4.West);
+                map.terrainGrid.SetTerrain(edge, ABDefOf.AB_OpenAir);
+                c.Check("exterior lamp supported only by wall", !engine.ValidSubstructureAt(edge)
+                    && engine.OnValidSubstructure(lamp) && GenConstruct.GetWallAttachedTo(lamp)?.thingIDNumber == wallId);
+            }
+
+            var stock = (Zone_Stockpile)map.zoneManager.ZoneAt(upper + Freight);
+            stock.Hidden = true;
+            stock.settings.Priority = StoragePriority.Critical;
+            stock.AddCell(upper + Freight + IntVec3.North);
+            stockId = stock.ID;
+            var grow = new Zone_Growing(map.zoneManager) { label = "Deck crops", allowSow = false, allowCut = false };
+            grow.SetPlantDefToGrow(ThingDef.Named("Plant_Corn"));
+            map.zoneManager.RegisterZone(grow);
+            grow.AddCell(upper + Crops);
+            grow.AddCell(upper + Crops + IntVec3.North);
+            growId = grow.ID;
+
+            var end = upper + new IntVec3(7, 0, -5);
+            map.terrainGrid.SetTerrain(end, ABDefOf.AB_RoofSurface);
+            var bed = GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Bed, ThingDefOf.Steel), end + IntVec3.North, map, Rot4.South);
+            map.terrainGrid.SetTerrain(end, ABDefOf.AB_OpenAir);
+            var shuttle = GenSpawn.Spawn(ThingDef.Named("Shuttle"), upper + new IntVec3(1, 0, 1), map);
+            stayed.Add(bed.thingIDNumber, bed.Position);
+            stayed.Add(shuttle.thingIDNumber, shuttle.Position);
+            c.Check("partial bed and excluded shuttle", bed.OccupiedRect().Cells.Count(engine.ValidSubstructureAt) == 1
+                && !engine.OnValidSubstructure(bed) && engine.OnValidSubstructure(shuttle) && !shuttle.def.bringAlongOnGravship);
+            c.Check("zones cross hull", new Zone[] { stock, grow }.All(z => z.Cells.Count == 2
+                && z.Cells.Count(engine.ValidSubstructureAt) == 1));
+            GravshipUtility.PreLaunchConfirmation(engine, () => { });
+            var dialog = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single();
+            var warning = dialog.text.Resolve();
+            dialog.Close();
+            c.Check("warning names partial building only", warning.Contains("BuildingsWillBeLeftBehind".Translate().Resolve())
+                && warning.Contains(bed.LabelShort.CapitalizeFirst()) && !warning.Contains(shuttle.LabelShort.CapitalizeFirst()),
+                new { warning });
+            Check(c, map, engine.Position, Rot4.North, "source");
+        }
+
+        public void Packed(Context c, Gravship ship)
+        {
+            var ids = ship.Things.Select(t => t.thingIDNumber).ToHashSet();
+            c.Check("one ship holds only eligible cargo", aboard.All(t => ids.Contains(t.id))
+                && !stayed.Keys.Any(ids.Contains), new { excluded = stayed.Keys.ToArray() });
+        }
+
+        public void Check(Context c, Map map, IntVec3 origin, Rot4 rot, string stage)
+        {
+            var bands = ABBands.CompOf(map);
+            IntVec3 At(int level, IntVec3 offset) => bands.Translate(origin, bands.BandForLevel(level))
+                + PrefabUtility.GetAdjustedLocalPosition(offset, rot);
+            foreach (var (id, def, level, offset) in aboard)
+            {
+                var item = map.listerThings.AllThings.Single(t => t.thingIDNumber == id);
+                bool intact = item switch
+                {
+                    Plant plant => plant.Growth >= .7f,
+                    Filth filth => filth.thickness == 2,
+                    Frame frame => frame.workDone == 1 && frame.Stuff == ThingDefOf.Steel,
+                    Blueprint bp => bp.EntityToBuildStuff() == ThingDefOf.Steel,
+                    _ => !def.building.isAttachment || GenConstruct.GetWallAttachedTo(item)?.thingIDNumber == wallId
+                };
+                c.Check($"{stage} deck {level} {def.defName} #{id}", intact && item.def == def && item.Position == At(level, offset),
+                    new { actual = item.Position.ToString(), expected = At(level, offset).ToString(), intact });
+            }
+            var group = map.storageGroups.StorageGroupsForReading.Single(g => g.RenamableLabel == "Deck shelves");
+            c.Check(stage + " linked shelves", group.members.All(m => m.Map == map && m.Group == group)
+                && group.members.OfType<Thing>().Select(t => t.thingIDNumber).ToHashSet().SetEquals(
+                    aboard.Where(t => t.def.defName == "ShelfSmall").Select(t => t.id))
+                && group.GetStoreSettings().Priority == StoragePriority.Important
+                && group.GetStoreSettings().filter.AllowedThingDefs.SequenceEqual(new[] { ThingDefOf.Gold }));
+            if (stage == "source") return;
+            c.Check(stage + " clipped stockpile", map.zoneManager.ZoneAt(At(1, Freight)) is Zone_Stockpile stock
+                && stock.ID == stockId && stock.Cells.Count == 1 && stock.Hidden && stock.settings.Priority == StoragePriority.Critical);
+            c.Check(stage + " clipped crops", map.zoneManager.ZoneAt(At(1, Crops)) is Zone_Growing grow
+                && grow.ID == growId && grow.Cells.Count == 1 && grow.label == "Deck crops" && !grow.allowSow && !grow.allowCut
+                && grow.PlantDefToGrow == ThingDef.Named("Plant_Corn"));
+            c.Check(stage + " exclusions absent", !map.listerThings.AllThings.Any(t => stayed.ContainsKey(t.thingIDNumber)));
+            if (c.Map != map)
+                c.Check(stage + " source keeps exclusions and removes transferred zones",
+                    stayed.All(pair => pair.Value.GetThingList(c.Map).Any(t => t.thingIDNumber == pair.Key && t.Position == pair.Value))
+                    && !c.Map.zoneManager.AllZones.Any(z => z.ID == growId || z.ID == stockId));
         }
     }
 

@@ -385,6 +385,14 @@ namespace AsAboveSoBelow
                     return true;
                 }
 
+                // Odyssey packs attachments with their supporting wall. Their own
+                // cell can be outside the hull, and moving them breaks that link.
+                if (GravshipPlacementUtility.placingGravship && newThing.def.building?.isAttachment == true
+                    && Find.CurrentGravship?.ContainsThing(newThing) == true)
+                {
+                    return true;
+                }
+
                 if (!ABAirSpawnGuard.Floating(map, loc, rot, newThing))
                 {
                     return true;
