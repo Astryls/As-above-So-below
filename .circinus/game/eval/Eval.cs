@@ -1,11 +1,13 @@
-using System; using System.Linq; using Verse; using RimWorld; using Verse.AI;
+using System; using System.Linq; using Verse; using RimWorld;
 public static class CircinusEval {
   public static string Run() {
-    var map = Find.CurrentMap; string s = "tick " + Find.TickManager.TicksGame + "\n";
-    s += string.Join(", ", map.listerThings.AllThings.Where(x => x.def.defName.StartsWith("AB")).Select(x => x.def.defName.Replace("AB2_","").Replace("AB_","") + "@" + x.Position.x + "," + x.Position.z)) + "\n";
-    foreach (var z in map.zoneManager.AllZones.OfType<Zone_Stockpile>()) s += z.label + ": " + string.Join(", ", z.AllContainedThings.Where(t => t.def.category == ThingCategory.Item).Select(t => t.stackCount + " " + t.def.defName)) + "\n";
-    var a = map.mapPawns.FreeColonists.First();
-    s += a.LabelShort + " at " + a.Position + " reach (90,425)=" + a.CanReach(new IntVec3(90,0,425), PathEndMode.OnCell, Danger.Deadly) + " reach (78,40)=" + a.CanReach(new IntVec3(78,0,40), PathEndMode.OnCell, Danger.Deadly);
+    var map = Find.CurrentMap; string s = "";
+    foreach (var pos in new[]{ new IntVec3(56,0,596), new IntVec3(56,0,404), new IntVec3(70,0,604) }) {
+      var car = map.listerThings.AllThings.First(t => t.def.defName == "AB2_Elevator" && t.Position == pos);
+      s += pos + ": ";
+      foreach (var c in car.OccupiedRect().ExpandedBy(1)) s += c.GetTerrain(map).defName.Replace("AB_","") + (c.Standable(map) ? "+" : "-") + " ";
+      s += "\n";
+    }
     return s;
   }
 }

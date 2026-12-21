@@ -31,6 +31,8 @@
     <li>sarg.alphabiomes</li>
     <li>XMB.AncientUrbanrUins.MO</li>
     <li>Krkr.rule56</li>
+    <!-- AB2_Research.xml names VFET_Construction under MayRequire; the def has to exist first. -->
+    <li>oskarpotocki.vfe.tribals</li>
     <!-- Bridged by reflection in Source/Compat. We patch their members, so they have
          to be initialised first; both Giddy-Up 2 forks are listed because they ship
          the same code under different packageIds and a player has one or the other. -->

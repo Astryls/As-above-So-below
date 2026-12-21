@@ -25,6 +25,7 @@ Changes
 Fixes
 - Instant beams and Combat Extended lasers hit and draw on every level they pass through.
 - Missed shots and scatter stay inside the level they were fired on.
+- With Vanilla Factions Expanded Tribals, stairs and ladders keep its construction research as their prerequisite, whatever the load order.
 
 ## 1.5.6 - unreleased
 
