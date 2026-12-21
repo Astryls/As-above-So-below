@@ -12,6 +12,12 @@
   "gitBackupCopiedAt": 1797791126740,
   "versionHistory": [
     {
+      "version": "3.0.0",
+      "publishedAt": 1797826927773,
+      "source": "manual",
+      "notes": "3.0.0\n\nMerged with ZadesSC fork."
+    },
+    {
       "version": "1.5.7",
       "publishedAt": 1792331792295,
       "source": "none",
