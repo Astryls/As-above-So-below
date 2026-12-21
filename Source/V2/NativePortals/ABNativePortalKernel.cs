@@ -14,12 +14,17 @@ namespace AsAboveSoBelow;
 // only while the current request has usable portal edges.
 internal static class ABNativePortalKernel
 {
+    private const int ExactEntranceLimit = 8;
+
     public struct Frame
     {
         internal ABNativePortals.SearchContext Context;
         internal int Slot, MinX, MaxX, MinZ, MaxZ, Cardinal, Diagonal;
         internal float Strength;
-        internal bool Projected, SinglePair;
+        internal bool Projected, SinglePair, PortalBound;
+        internal CellRect EntranceBounds;
+        internal IntVec2[] Entrances;
+        internal long PortalTail;
         internal int GoalFloor, EntryFloor, EntryX, EntryZ;
         internal float EntryTail;
         internal Dictionary<int, (int Parent, int Cost, int Code)> PortalParents;
@@ -31,22 +36,29 @@ internal static class ABNativePortalKernel
             return default;
 
         var frame = new Frame { Context = context, Slot = context.Slot };
-        if (frame.Slot <= 0 || job.destRect.minZ / frame.Slot != job.destRect.maxZ / frame.Slot
-            || !ValidMoveCosts(job.moveTicksCardinal, job.moveTicksDiagonal)
-            || !TryValidateSeams(ref job, frame.Slot, out int floors))
+        if (!ValidMoveCosts(job.moveTicksCardinal, job.moveTicksDiagonal))
+            return frame;
+
+        int floors = 1;
+        if (frame.Slot > 0 && (job.destRect.minZ / frame.Slot != job.destRect.maxZ / frame.Slot
+            || !TryValidateSeams(ref job, frame.Slot, out floors)))
             return frame;
 
         frame.MinX = job.destRect.minX;
         frame.MaxX = job.destRect.maxX;
-        frame.MinZ = job.destRect.minZ % frame.Slot;
-        frame.MaxZ = job.destRect.maxZ % frame.Slot;
+        frame.MinZ = LocalZ(job.destRect.minZ, frame.Slot);
+        frame.MaxZ = LocalZ(job.destRect.maxZ, frame.Slot);
         frame.Cardinal = job.moveTicksCardinal;
         frame.Diagonal = job.moveTicksDiagonal;
         frame.Strength = Mathf.Clamp01(job.heuristicStrength);
-        frame.GoalFloor = job.destRect.minZ / frame.Slot;
-        frame.Projected = context.CanProject;
+
         if (floors == 2)
+        {
+            frame.GoalFloor = job.destRect.minZ / frame.Slot;
             PrepareSinglePair(ref job, ref frame);
+        }
+        if (!frame.SinglePair)
+            PrepareHeuristic(ref job, ref frame, floors);
         return frame;
     }
 
@@ -61,6 +73,8 @@ internal static class ABNativePortalKernel
             return false;
 
         floors = job.calcGrid.Length / (width * slot);
+        if (job.start.z / slot < floors - 1 && job.start.z % slot == slot - 1)
+            return false;
         // Modulo projection wraps at a seam. Every ordinary move must stay on
         // one side of that wrap or the projected distance can overestimate.
         for (int floor = 1; floor < floors; floor++)
@@ -88,8 +102,12 @@ internal static class ABNativePortalKernel
             || b.Value[0].Exit != a.Key || a.Value[0].Cost < 0 || b.Value[0].Cost < 0)
             return;
 
-        var ac = job.indices.IndexToCell(a.Key);
-        var bc = job.indices.IndexToCell(b.Key);
+        SetSinglePair(ref frame, job.indices.IndexToCell(a.Key), job.indices.IndexToCell(b.Key),
+            a.Value[0].Cost, b.Value[0].Cost);
+    }
+
+    private static void SetSinglePair(ref Frame frame, IntVec3 ac, IntVec3 bc, int aToB, int bToA)
+    {
         int af = ac.z / frame.Slot;
         int bf = bc.z / frame.Slot;
         if (!((af == 0 && bf == 1) || (af == 1 && bf == 0))
@@ -99,20 +117,166 @@ internal static class ABNativePortalKernel
         bool goalA = frame.GoalFloor == af;
         var entry = goalA ? bc : ac;
         var exit = goalA ? ac : bc;
-        int crossing = goalA ? b.Value[0].Cost : a.Value[0].Cost;
-        int localExit = exit.z % frame.Slot;
+        int crossing = goalA ? bToA : aToB;
         frame.EntryFloor = entry.z / frame.Slot;
         frame.EntryX = entry.x;
         frame.EntryZ = entry.z % frame.Slot;
-        frame.EntryTail = (float)crossing + Octile(exit.x - Mathf.Clamp(exit.x, frame.MinX, frame.MaxX),
-            localExit - Mathf.Clamp(localExit, frame.MinZ, frame.MaxZ), frame.Cardinal, frame.Diagonal);
+        frame.EntryTail = crossing + DistanceToGoal(exit.x, LocalZ(exit.z, frame.Slot), ref frame);
         frame.SinglePair = true;
     }
-    public static int Octile(int x, int z, int cardinal, int diagonal)
+    private static void PrepareHeuristic(ref PathFinderJob job, ref Frame frame, int floors)
     {
-        x = Math.Abs(x); z = Math.Abs(z); int d = Math.Min(x, z);
-        return d * Math.Min(diagonal, cardinal * 2) + (Math.Max(x, z) - d) * cardinal;
+        var context = frame.Context;
+        long tail = long.MaxValue;
+        Span<IntVec2> points = stackalloc IntVec2[ExactEntranceLimit];
+        int count = 0;
+        if (context.Travel is { } travel)
+        {
+            PrepareTravelBound(ref job, ref frame, travel, points, ref count, ref tail);
+            if (count > 0 && floors == 2 && context.Edges.Count == 0)
+            {
+                PrepareTravelPair(ref job, ref frame, travel);
+                if (frame.SinglePair)
+                    return;
+            }
+        }
+
+        bool travelBound = count > 0;
+        if (!travelBound)
+        {
+            if (context.Edges.Count == 0)
+            {
+                frame.Context = null;
+                return;
+            }
+            if (frame.Slot == 0)
+                return;
+        }
+
+        foreach (var pair in context.Edges)
+        {
+            IntVec3 entry = job.indices.IndexToCell(pair.Key);
+            int entryZ = LocalZ(entry.z, frame.Slot);
+            bool shortcut = false;
+            foreach (var edge in pair.Value)
+            {
+                IntVec3 exit = job.indices.IndexToCell(edge.Exit);
+                int exitZ = LocalZ(exit.z, frame.Slot);
+                if (Octile(entry.x - exit.x, entryZ - exitZ, frame.Cardinal, frame.Diagonal) <= edge.Cost)
+                    continue;
+                if (!travelBound || edge.Cost < 0)
+                    return;
+
+                tail = Math.Min(tail, edge.Cost + DistanceToGoal(exit.x, exitZ, ref frame));
+                shortcut = true;
+            }
+            if (shortcut)
+                IncludeEntrance(entry.x, entryZ, ref frame, points, ref count);
+        }
+
+        frame.Projected = true;
+        if (travelBound)
+        {
+            frame.PortalBound = true;
+            frame.PortalTail = tail;
+            if (count <= points.Length)
+                frame.Entrances = points[..count].ToArray();
+        }
     }
+
+    private static void PrepareTravelBound(ref PathFinderJob job, ref Frame frame, ABNativePortals.TravelEdges travel,
+        Span<IntVec2> points, ref int count, ref long tail)
+    {
+        // The topology connects every pair of different cells. A mouth has a
+        // partner unless the opposite set is empty or entirely at its cell.
+        if (travel.Entries.Length == 0)
+            return;
+        int onlyEntry = travel.Entries[0].Cell;
+        foreach (var entry in travel.Entries)
+            if (entry.Cell != onlyEntry)
+            {
+                onlyEntry = -1;
+                break;
+            }
+
+        int firstExit = -1;
+        bool distinctExits = false;
+        foreach (var exit in travel.Exits)
+        {
+            if (exit.Cell == onlyEntry || Cost(ref job, exit.Cell) >= 10000)
+                continue;
+            if (firstExit < 0)
+                firstExit = exit.Cell;
+            else
+                distinctExits |= exit.Cell != firstExit;
+
+            IntVec3 cell = job.indices.IndexToCell(exit.Cell);
+            tail = Math.Min(tail, (long)travel.SkipCost + exit.Wait
+                + DistanceToGoal(cell.x, LocalZ(cell.z, frame.Slot), ref frame));
+        }
+        if (firstExit < 0)
+            return;
+
+        foreach (var entry in travel.Entries)
+        {
+            if (!distinctExits && entry.Cell == firstExit)
+                continue;
+            IntVec3 cell = job.indices.IndexToCell(entry.Cell);
+            IncludeEntrance(cell.x, LocalZ(cell.z, frame.Slot), ref frame, points, ref count);
+        }
+    }
+
+    private static void PrepareTravelPair(ref PathFinderJob job, ref Frame frame, ABNativePortals.TravelEdges travel)
+    {
+        if (travel.Entries.Length != 2 || travel.Exits.Length != 2)
+            return;
+
+        var a = travel.Entries[0];
+        var b = travel.Entries[1];
+        var exitA = travel.Exits[0];
+        var exitB = travel.Exits[1];
+        if (exitA.Cell != a.Cell)
+            (exitA, exitB) = (exitB, exitA);
+        if (a.Cell == b.Cell || exitA.Cell != a.Cell || exitB.Cell != b.Cell
+            || Cost(ref job, a.Cell) >= 10000 || Cost(ref job, b.Cell) >= 10000)
+            return;
+
+        SetSinglePair(ref frame, job.indices.IndexToCell(a.Cell), job.indices.IndexToCell(b.Cell),
+            travel.SkipCost + Math.Max(travel.EntryWait[a.Site], exitB.Wait),
+            travel.SkipCost + Math.Max(travel.EntryWait[b.Site], exitA.Wait));
+    }
+
+    private static void IncludeEntrance(int x, int z, ref Frame frame, Span<IntVec2> points, ref int count)
+    {
+        if (count == 0)
+            frame.EntranceBounds = CellRect.SingleCell(new IntVec3(x, 0, z));
+        else
+        {
+            frame.EntranceBounds.minX = Math.Min(frame.EntranceBounds.minX, x);
+            frame.EntranceBounds.maxX = Math.Max(frame.EntranceBounds.maxX, x);
+            frame.EntranceBounds.minZ = Math.Min(frame.EntranceBounds.minZ, z);
+            frame.EntranceBounds.maxZ = Math.Max(frame.EntranceBounds.maxZ, z);
+        }
+
+        if (count < points.Length)
+            points[count] = new IntVec2(x, z);
+        count++;
+    }
+
+    private static int LocalZ(int z, int slot) => slot > 0 ? z % slot : z;
+
+    private static long DistanceToGoal(int x, int z, ref Frame frame) =>
+        Octile(x - Mathf.Clamp(x, frame.MinX, frame.MaxX), z - Mathf.Clamp(z, frame.MinZ, frame.MaxZ),
+            frame.Cardinal, frame.Diagonal);
+
+    private static long Octile(int x, int z, int cardinal, int diagonal)
+    {
+        x = Math.Abs(x);
+        z = Math.Abs(z);
+        int shared = Math.Min(x, z);
+        return (long)shared * diagonal + (long)(Math.Max(x, z) - shared) * cardinal;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryProjected(IntVec3 cell, ref Frame frame, out float value)
     {
@@ -126,14 +290,34 @@ internal static class ABNativePortalKernel
     {
         if (!frame.Projected && !frame.SinglePair)
             return 0;
-        int localZ = cell.z % frame.Slot;
+        int localZ = LocalZ(cell.z, frame.Slot);
         if (frame.SinglePair && cell.z / frame.Slot == frame.EntryFloor)
             return (Octile(cell.x - frame.EntryX, localZ - frame.EntryZ, frame.Cardinal, frame.Diagonal) + frame.EntryTail) * frame.Strength;
-        if (!frame.Projected && !(frame.SinglePair && cell.z / frame.Slot == frame.GoalFloor))
-            return 0;
-        int x = Mathf.Clamp(cell.x, frame.MinX, frame.MaxX);
-        int z = Mathf.Clamp(localZ, frame.MinZ, frame.MaxZ);
-        return Octile(cell.x - x, localZ - z, frame.Cardinal, frame.Diagonal) * frame.Strength;
+
+        long direct = DistanceToGoal(cell.x, localZ, ref frame);
+        if (!frame.PortalBound)
+            return direct * frame.Strength;
+
+        // From the first shortcut entrance the common tail is no greater than
+        // that crossing plus the exit's direct bound. If the exit uses another
+        // shortcut, it also pays the common tail, so the bound stays consistent.
+        if (direct <= frame.PortalTail)
+            return direct * frame.Strength;
+
+        long approach;
+        if (frame.Entrances is { } points)
+        {
+            approach = direct - frame.PortalTail;
+            foreach (var point in points)
+                approach = Math.Min(approach, Octile(cell.x - point.x, localZ - point.z, frame.Cardinal, frame.Diagonal));
+        }
+        else
+        {
+            var bounds = frame.EntranceBounds;
+            approach = Octile(cell.x - Mathf.Clamp(cell.x, bounds.minX, bounds.maxX),
+                localZ - Mathf.Clamp(localZ, bounds.minZ, bounds.maxZ), frame.Cardinal, frame.Diagonal);
+        }
+        return Math.Min(direct, approach + frame.PortalTail) * frame.Strength;
     }
     delegate int CostReader(ref PathFinderJob job, int index);
     // Bind the native private cost method once; no worker reflection/game reads.

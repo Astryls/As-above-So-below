@@ -93,7 +93,6 @@ internal static class ABNativePortals
     internal sealed class SearchContext
     {
         public int Slot;
-        public bool CanProject;
         public Dictionary<int, Edge[]> Edges;
         public TravelEdges Travel;
         public float SavingsRatio;
@@ -117,6 +116,7 @@ internal static class ABNativePortals
     {
         internal readonly TravelTopology Topology;
         internal readonly int[] EntryWait;
+        internal readonly (int Cell, int Site)[] Entries;
         internal readonly (int Cell, int Site, int Wait)[] Exits;
         internal readonly int SkipCost;
         internal readonly float SavingsRatio;
@@ -127,8 +127,13 @@ internal static class ABNativePortals
             Topology = topology;
             EntryWait = new int[topology.Ids.Length];
             Array.Fill(EntryWait, -1);
-            foreach (var entry in query.Entries)
+            Entries = new (int, int)[query.Entries.Count];
+            for (int i = 0; i < Entries.Length; i++)
+            {
+                var entry = query.Entries[i];
                 EntryWait[entry.Site] = entry.Wait;
+                Entries[i] = (indices.CellToIndex(entry.Cell), entry.Site);
+            }
             Exits = new (int, int, int)[query.Exits.Count];
             for (int i = 0; i < Exits.Length; i++)
             {
@@ -137,25 +142,6 @@ internal static class ABNativePortals
             }
             SkipCost = query.SkipCost;
             SavingsRatio = savingsRatio;
-        }
-
-        internal IEnumerable<(int From, Edge Edge)> Edges()
-        {
-            foreach (var pair in Topology.EntryIndices)
-                foreach (int entry in pair.Value)
-                {
-                    int wait = EntryWait[entry];
-                    if (wait < 0)
-                        continue;
-                    var ids = Topology.Ids[entry];
-                    foreach (var exit in Exits)
-                    {
-                        int id = ids[exit.Site];
-                        int delay = SkipCost + Math.Max(wait, exit.Wait);
-                        if (id != 0)
-                            yield return (pair.Key, new Edge(exit.Cell, delay, id, true));
-                    }
-                }
         }
     }
 
@@ -466,9 +452,6 @@ internal static class ABNativePortals
         // 4 lanes x 42 level pairs, so each end is asked once for the request.
         var passable = new Dictionary<Building_Door, bool>();
         int slot = banded ? ABBands.CompOf(map).Slot : 0;
-        int cardinal = job.moveTicksCardinal, diagonal = job.moveTicksDiagonal;
-        bool canProject = slot > 0 && ABNativePortalKernel.ValidMoveCosts(cardinal, diagonal);
-        float savingsRatio = 0f;
         if (banded)
         {
             foreach (Link link in GraphFor(map).Links)
@@ -488,62 +471,25 @@ internal static class ABNativePortals
             }
 
         var travel = pawn == null ? null : network?.Prepare(pawn, avoided);
-        if (travel != null)
-        {
-            savingsRatio = travel.SavingsRatio;
-            Span<(int From, Edge Edge)> small = stackalloc (int, Edge)[2];
-            int count = 0;
-            foreach (var pair in travel.Edges())
-            {
-                if (count < small.Length)
-                    small[count] = pair;
-                if (count <= small.Length)
-                    count++;
-                if (canProject)
-                    CheckProjection(map.cellIndices.IndexToCell(pair.From), map.cellIndices.IndexToCell(pair.Edge.Exit),
-                        pair.Edge.Cost);
-                if (count > small.Length && !canProject)
-                    break;
-            }
-            // Keep the exact two-floor heuristic for an isolated reciprocal pair.
-            if (count <= small.Length)
-            {
-                for (int i = 0; i < count; i++)
-                    StoreEdge(small[i].From, small[i].Edge);
-                travel = null;
-            }
-        }
-
         if (links.Count == 0 && travel == null)
             return;
 
         pending[PathKey(ref job)] = new SearchContext
         {
             Slot = slot,
-            CanProject = canProject,
             Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray()),
             Travel = travel,
-            SavingsRatio = savingsRatio
+            SavingsRatio = travel?.SavingsRatio ?? 0f
         };
 
         void AddEdge(IntVec3 entry, IntVec3 exit, int delay, int portalId)
-        {
-            StoreEdge(map.cellIndices.CellToIndex(entry), new Edge(map.cellIndices.CellToIndex(exit), delay, portalId));
-            CheckProjection(entry, exit, delay);
-        }
+            => StoreEdge(map.cellIndices.CellToIndex(entry), new Edge(map.cellIndices.CellToIndex(exit), delay, portalId));
 
         void StoreEdge(int from, Edge edge)
         {
             if (!links.TryGetValue(from, out List<Edge> edges))
                 links.Add(from, edges = new());
             edges.Add(edge);
-        }
-
-        void CheckProjection(IntVec3 entry, IntVec3 exit, int delay)
-        {
-            if (canProject && ABNativePortalKernel.Octile(entry.x - exit.x,
-                entry.z % slot - exit.z % slot, cardinal, diagonal) > delay)
-                canProject = false;
         }
     }
 
@@ -568,7 +514,7 @@ internal static class ABNativePortals
             }
         }
         if (edges.Count > 0)
-            pending[PathKey(ref job)] = new SearchContext { Slot = context.Slot, CanProject = context.CanProject, Edges = edges };
+            pending[PathKey(ref job)] = new SearchContext { Slot = context.Slot, Edges = edges };
         job.Execute();
     }
 
