@@ -120,6 +120,7 @@ internal static class ABRegisteredPortals
             harmony.Patch(AccessTools.Method(typeof(PawnPath), nameof(PawnPath.ReleaseToPool)),
                 prefix: Hook(nameof(ForgetSteps)));
             harmony.Patch(ReachabilityMethod, postfix: Hook(nameof(ExtendReachability)));
+            ABRegisteredPortalRegionSearch.Install(harmony);
             harmony.Patch(AccessTools.Method(typeof(Pawn_PathFollower), nameof(Pawn_PathFollower.StartPath)),
                 transpiler: Hook(nameof(UsePawnForStartGate)));
             maps = new();
