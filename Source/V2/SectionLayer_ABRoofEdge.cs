@@ -270,8 +270,11 @@ namespace AsAboveSoBelow
             // sit one line width higher and show as a step.
             if ((mask & 4) != 0 && (cell + IntVec3.South).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.South, wall))
             {
+                // One queue past the wall's, so the line draws after it whatever order the
+                // sections are drawn in. A queue of 0 or less means the shader's own, as the cap reads it.
                 Material upperAtlas = SectionLayer_ABMountainCap.LinkedAtlasFor(map.edificeGrid[cell + IntVec3.South]);
-                AddRect(GetSubMesh(WallLineMatAt(upperAtlas.renderQueue)), cell + IntVec3.South, Rect.MinMaxRect(inner.xMin, 1f - w, inner.xMax, 1f), FootCoverAltitude);
+                int wallQueue = upperAtlas.renderQueue > 0 ? upperAtlas.renderQueue : upperAtlas.shader.renderQueue;
+                AddRect(GetSubMesh(WallLineMatAt(wallQueue + 1)), cell + IntVec3.South, Rect.MinMaxRect(inner.xMin, 1f - w, inner.xMax, 1f), FootCoverAltitude);
             }
             if ((mask & 2) != 0 && (cell + IntVec3.East).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.East, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
             if ((mask & 8) != 0 && (cell + IntVec3.West).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.West, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
