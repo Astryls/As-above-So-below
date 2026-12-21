@@ -31,3 +31,9 @@ Check the rotated equipment after landing and reload. The surface deck beneath t
 For generated stacked destinations the adapter observes the real upper natural-rock pass. Room updates must be enabled when Odyssey evaluates roof removal, and the updater must return to its entry state after deferred clearance. Check the game log for disabled region updater warnings as well as the semantic assertion. Existing colonies skip generation.
 
 Set `abandon=true` for a new ground or open-space landing without an anchor. This isolates destination clearance from the retained source vacuum rebuild in #273. Validate the destination after source removal. This fixture expects the configured 150-cell settlement width on ground and Odyssey’s ship-sized 100-cell width in open space.
+
+## Cargo and exclusions
+
+Use `{"cargo":"true","abandon":"true","rotation":"1"}` for a new ground settlement. Omit `abandon` to retain the anchored source and check the original bed and shuttle there by ID. The fixture directly places a potted rose, blood and linked shelves at matching coordinates on both decks. The upper deck also carries a wall blueprint, a partially worked frame and a wall lamp outside the hull. A bed crosses the hull boundary. A shuttle sits entirely aboard but its Def excludes it from transport. Only the bed should appear in Odyssey’s partial-building warning.
+
+Check packed membership, then check the rotated positions, identities, lamp support, shelf settings and clipped zones after landing and reload. Odyssey deletes the entire original zone when transferring its covered cells. The stockpile and growing zone each keep just one cell. The checkpoint is on the landed map because this version of Odyssey cannot construct `MoveableGrowZone` on an in-flight reload. This case does not exercise bills.
