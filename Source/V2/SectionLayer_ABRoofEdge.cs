@@ -232,7 +232,11 @@ namespace AsAboveSoBelow
                 {
                     AddRect(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), cell, strip, y);
                 }
-                Rect stripUV = side == 4 ? Rect.MinMaxRect(0f, ABRoofEdge.FootTrim, 1f, strip.yMax) : strip;
+                // Over a south drop every strip starts above the tile's foot row: the floor
+                // below's face hangs under it.
+                Rect stripUV = (drops & 4) != 0 && side != 1
+                    ? Rect.MinMaxRect(strip.xMin, ABRoofEdge.FootTrim, strip.xMax, strip.yMax)
+                    : strip;
                 AddRect(tileMesh, cell, strip, stripUV, y);
             }
             // The strips' inner edge, on the rooftop side so it lies in the part the stacked
