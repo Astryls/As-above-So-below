@@ -129,7 +129,8 @@ internal static class ABNativePortals
 
     private static Geometry GraphFor(Map map) => graphs.GetValue(map, BuildGraph);
 
-    /// <summary>Every stair crossing on the map (one per direction). Read only.</summary>
+    /// <summary>Every crossing on the map: one per direction for stairs and ladders, one per car cell per direction
+    /// for each pair of elevator cars. Read only.</summary>
     internal static List<Link> LinksFor(Map map) => GraphFor(map).Links;
 
     private static Geometry BuildGraph(Map map)
@@ -239,7 +240,12 @@ internal static class ABNativePortals
     internal static bool UsesNativeRouting(Map map) =>
         active && map != null && ABBands.Banded(map);
 
-    internal static bool CanUseMouths(Map map, Pawn pawn, Link link)
+    internal static bool CanUseMouths(Map map, Pawn pawn, Link link) => CanUseMouths(map, pawn, link, null);
+
+    // One body for the search and the commit: a check added to only one of them makes the search offer a lane
+    // the commit refuses, and the pawn replans at the mouth forever. Prepare passes a cache so each link end's
+    // permissions are asked once per request.
+    private static bool CanUseMouths(Map map, Pawn pawn, Link link, Dictionary<Building_Door, bool> cache)
     {
         if (!link.Near.Spawned || !link.Far.Spawned || link.Near.Map != map || link.Far.Map != map)
             return false;
@@ -250,8 +256,17 @@ internal static class ABNativePortals
             return link.Entry.Walkable(map) && link.Exit.Walkable(map);
 
         return link.Entry.WalkableBy(map, pawn) && link.Exit.WalkableBy(map, pawn)
-            && !link.Near.IsForbiddenToPass(pawn) && !link.Far.IsForbiddenToPass(pawn)
-            && link.Near.CanPhysicallyPass(pawn) && link.Far.CanPhysicallyPass(pawn);
+            && Passable(pawn, link.Near, cache) && Passable(pawn, link.Far, cache);
+    }
+
+    private static bool Passable(Pawn pawn, Building_Door end, Dictionary<Building_Door, bool> cache)
+    {
+        if (cache != null && cache.TryGetValue(end, out bool known))
+            return known;
+        bool ok = !end.IsForbiddenToPass(pawn) && end.CanPhysicallyPass(pawn);
+        if (cache != null)
+            cache[end] = ok;
+        return ok;
     }
 
     internal static bool CanCarry(Pawn pawn, Building_Door near, Building_Door far) =>
@@ -366,7 +381,7 @@ internal static class ABNativePortals
         bool canProject = slot > 0 && ABNativePortalKernel.ValidMoveCosts(job.moveTicksCardinal, job.moveTicksDiagonal);
         foreach (Link link in GraphFor(request.map).Links)
         {
-            if (!CanUseMouthsCached(request.map, pawn, link))
+            if (!CanUseMouths(request.map, pawn, link, passable))
                 continue;
             int from = job.indices.CellToIndex(link.Entry);
             int to = job.indices.CellToIndex(link.Exit);
@@ -391,27 +406,6 @@ internal static class ABNativePortals
             CanProject = canProject,
             Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray())
         };
-    }
-
-    // CanUseMouths with each end's permission asked once per request. Same answer, link for link.
-    private static bool CanUseMouthsCached(Map map, Pawn pawn, Link link)
-    {
-        if (!link.Near.Spawned || !link.Far.Spawned || link.Near.Map != map || link.Far.Map != map)
-            return false;
-        if (pawn == null)
-            return link.Entry.Walkable(map) && link.Exit.Walkable(map);
-        return link.Entry.WalkableBy(map, pawn) && link.Exit.WalkableBy(map, pawn)
-            && Passable(pawn, link.Near) && Passable(pawn, link.Far);
-    }
-
-    private static bool Passable(Pawn pawn, Building_Door end)
-    {
-        if (!passable.TryGetValue(end, out bool ok))
-        {
-            ok = !end.IsForbiddenToPass(pawn) && end.CanPhysicallyPass(pawn);
-            passable[end] = ok;
-        }
-        return ok;
     }
 
     private static unsafe IntPtr PathKey(ref PathFinderJob job) =>
