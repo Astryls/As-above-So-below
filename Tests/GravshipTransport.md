@@ -6,7 +6,12 @@ Use the [membership configuration](GravshipMembership.md) with `Tests/GravshipFl
 "parameters": { "rotation": "1" }
 ```
 
-For the paired stair regression, add `"pairedStairs": "true"` to the rotation parameters. Run `floors.gravship.travel` for in-flight reload and direct placement, then `floors.gravship.landing` for native landing and landed reload. Check that both original IDs and reciprocal references survive, with aligned endpoints and one runtime link after placement. Inspect the logs for destroyed things and null keys in `exteriorDoors`. Run `floors.gravship.stairs` with default parameters as the single-end control.
+For the paired stair regression, add `"pairedStairs": "true"` to the rotation parameters. Run `floors.gravship.travel` for in-flight reload and direct placement, then `floors.gravship.landing` for native landing and landed reload. Check that both original IDs and reciprocal references survive, with aligned endpoints and one runtime link after placement. Inspect the logs for destroyed things and null keys in `exteriorDoors`.
+
+Run `floors.gravship.stairs` twice on an anchored source.
+
+- With default parameters, the stationary upper end obstructs both surface cells. Confirm the warning and check that the original linked pair remains at home through landing and reload.
+- With `"basementStairs": "true"`, the lower end is below the departure path. Only the surface end travels. Check removal of the old basement end and creation of a new reciprocal end at the destination, including its identity after reload.
 
 The fixture adds an upper deck to the anchored 100-cell home. A surface pilot and an upper passenger share horizontal coordinates. Two cargo stacks occupy matching stockpiles, with separate allowed areas. A constructed roof beneath the upper stack tests whether departure exposes open air. A sealed upper cabin carries a temperature reading. The extra column extends beyond the surface deck.
 

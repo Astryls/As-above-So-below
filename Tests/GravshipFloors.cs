@@ -56,7 +56,8 @@ public class GravshipFloors : Rwtf.Scenario
     public override string ProgressionMode => "native-frames-v1";
     public override FixtureProvider Fixture => new HomeFixture(this);
     protected virtual bool ShipStairs => false;
-    private bool pairedStairs;
+    private bool pairedStairs, basementStairs;
+    private bool BlockedStairs => ShipStairs && !basementStairs;
     private int stairId, oldEndId, newEndId;
 
     private string target;
@@ -117,7 +118,9 @@ public class GravshipFloors : Rwtf.Scenario
             scenario.transport = scenario.LandDecks || scenario.SaveInFlight && c.Parameter("rotation", "") != "";
             if (banded)
             {
-                ABMod.Settings.upperLevels = 1;
+                scenario.basementStairs = scenario.ShipStairs && c.Parameter("basementStairs", "false") == "true";
+                if (scenario.basementStairs) ABMod.Settings.lowerLevels = 1;
+                else ABMod.Settings.upperLevels = 1;
                 PlanetTile tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
                     .First(t => t.Tile.PrimaryBiome == BiomeDefOf.Desert && t.Tile.hilliness == Hilliness.Flat
                         && !Find.WorldObjects.AnyMapParentAt(t));
@@ -146,7 +149,7 @@ public class GravshipFloors : Rwtf.Scenario
         {
             var bands = c.Map.GetComponent<ABBandMap>();
             bool pass = c.Map.Size.x == 100 && c.Map.Biome.defName == "Desert"
-                && (banded ? bands.bandCount == 2 && bands.surfaceBand == 0 && bands.bandHeight == 100
+                && (banded ? bands.bandCount == 2 && bands.surfaceBand == (scenario.basementStairs ? 1 : 0) && bands.bandHeight == 100
                     : !bands.Banded && c.Map.Size.z == 100)
                 && c.Map.mapPawns.AllPawnsSpawned.Count == 0
                 && Math.Abs(c.Map.mapTemperature.OutdoorTemp - 21) < .01;
@@ -193,7 +196,7 @@ public class GravshipFloors : Rwtf.Scenario
         ABMod.Settings.lowerLevels = InitialBelow;
         ABMod.Settings.allowMoreFloors = false;
 
-        IntVec3 center = ShipStairs || transport ? home.GetComponent<ABBandMap>().RectOfBand(0).CenterCell : home.Center;
+        IntVec3 center = ShipStairs || transport ? home.GetComponent<ABBandMap>().RectOfBand(basementStairs ? 1 : 0).CenterCell : home.Center;
         foreach (var cell in CellRect.CenteredOn(center, 15).Cells)
         {
             foreach (var thing in cell.GetThingList(home).ToList())
@@ -597,13 +600,13 @@ public class GravshipFloors : Rwtf.Scenario
             pairedStairs = transport && c.Parameter("pairedStairs", "false") == "true";
             if (ShipStairs || pairedStairs)
             {
-                var stair = (Building_ABStairs2)ThingMaker.MakeThing(c.Def<ThingDef>("AB2_StairsUp"), ThingDefOf.Steel);
+                var stair = (Building_ABStairs2)ThingMaker.MakeThing(c.Def<ThingDef>(basementStairs ? "AB2_StairsDown" : "AB2_StairsUp"), ThingDefOf.Steel);
                 stair.SetFaction(Faction.OfPlayer);
                 GenSpawn.Spawn(stair, engine.Position + new IntVec3(5, 0, pairedStairs ? 3 : 4), home, Rot4.North);
                 var other = stair.Counterparts.Single();
                 stairId = stair.thingIDNumber;
                 oldEndId = other.thingIDNumber;
-                c.Check(pairedStairs ? "both stairs aboard" : "only surface stair is aboard", engine.OnValidSubstructure(stair)
+                c.Check(pairedStairs ? "both stairs aboard" : "only surface stair has valid support", engine.OnValidSubstructure(stair)
                     && engine.OnValidSubstructure(other) == pairedStairs && other.Counterparts.Single() == stair);
             }
             if (LandDecks && c.Parameter("cargo", "false") == "true") manifest = new CargoFixture(c, engine);
@@ -663,6 +666,14 @@ public class GravshipFloors : Rwtf.Scenario
                 && engine.ValidSubstructure.Contains(pilot.Position), new { fuel, engine.MaxLaunchDistance, reason = engine.CanLaunch(console).Reason });
             SelectView(c, home, "departure");
             if (!propulsion) StartDeparture(c);
+        }
+        if (BlockedStairs && frame == 5)
+        {
+            var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single();
+            c.Check("stationary upper end obstructs two cells", warning.text.Resolve()
+                .Contains("AB_GravshipObstructed".Translate(2).Resolve()));
+            warning.Close();
+            warning.buttonAAction();
         }
         if (existing && frame == 35)
         {
@@ -743,7 +754,9 @@ public class GravshipFloors : Rwtf.Scenario
             var bands = map.GetComponent<ABBandMap>();
             c.Check("native marker", marker.gravship.Engine == engine && (!bands.Banded ||
                 marker.GravshipCells.All(cell => bands.RectOfBand(bands.surfaceBand).Contains(marker.Position + cell))));
-            if (ShipStairs)
+            if (BlockedStairs)
+                c.Check("obstructed stairs excluded", !marker.gravship.Things.OfType<Building_ABStairs2>().Any());
+            if (basementStairs)
             {
                 var stair = marker.gravship.Things.OfType<Building_ABStairs2>().Single();
                 c.Check("departure detached the old link", stair.thingIDNumber == stairId && !stair.Spawned
@@ -1805,7 +1818,7 @@ public class GravshipFloors : Rwtf.Scenario
                 && marker.GravshipRotation == Rot4.North && marker.gravship.Foundations.Count == 250);
             yield break;
         }
-        CheckStairPair(c, marker.gravship.Things, "arrival");
+        if (pairedStairs) CheckStairPair(c, marker.gravship.Things, "arrival");
         passengers?.Packed(marker.gravship, "arrival");
         var surface = bands.RectOfBand(bands.surfaceBand);
         if (target != "ground")
@@ -2009,7 +2022,7 @@ public class GravshipFloors : Rwtf.Scenario
         IntVec3 Rotate(IntVec3 cell) => PrefabUtility.GetAdjustedLocalPosition(cell, rotation);
         Thing FindId(int id) => map.listerThings.AllThings.Single(t => t.thingIDNumber == id);
         manifest?.Check(c, map, landed.Position, rotation, stage);
-        CheckStairPair(c, map.listerThings.AllThings, stage, map);
+        if (pairedStairs) CheckStairPair(c, map.listerThings.AllThings, stage, map);
         passengers?.Landed(map, landed.Position, rotation, stage);
         var thruster = FindId(upperThruster);
         c.Check(stage + " upper thruster", bands.LevelOf(thruster.Position) == 1 && thruster.Rotation == rotation,
@@ -2357,7 +2370,6 @@ public class GravshipFloors : Rwtf.Scenario
 
     private void CheckStairPair(Context c, IEnumerable<Thing> things, string stage, Map map = null)
     {
-        if (!pairedStairs) return;
         var ends = things.OfType<Building_ABStairs2>().ToList();
         var lower = ends.Single(t => t.thingIDNumber == stairId);
         var upper = ends.Single(t => t.thingIDNumber == oldEndId);
@@ -2471,7 +2483,7 @@ public class GravshipFloors : Rwtf.Scenario
         if (stage == "reload")
             c.Check("rotation persisted", ship.Rotation == rot);
         ship.Rotation = rot;
-        CheckStairPair(c, ship.Things, stage);
+        if (pairedStairs) CheckStairPair(c, ship.Things, stage);
         passengers?.Packed(ship, stage);
         var cabin = Rotate(Cabin);
         cabin.y = 1;
@@ -2508,7 +2520,7 @@ public class GravshipFloors : Rwtf.Scenario
         var canary = GenSpawn.Spawn(ThingDefOf.Silver, root + Rotate(Wing), map);
         int decorations = ABAirSpawnGuard.decorMoved;
         Traverse.Create(Find.GravshipController).Method("PlaceGravship", ship, root, map).GetValue();
-        CheckStairPair(c, map.listerThings.AllThings, "placed", map);
+        if (pairedStairs) CheckStairPair(c, map.listerThings.AllThings, "placed", map);
         passengers?.Landed(map, root, rot, "placed");
         var room = (bands.Translate(root, 2) + Rotate(Cabin)).GetRoom(map);
         c.Check("restored cabin", !room.UsesOutdoorTemperature && Math.Abs(room.Temperature - 37f) < .1f,
@@ -2621,14 +2633,19 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check(stage + " choice consumed", Choice(landed.launchInfo) == null);
         var bands = map.GetComponent<ABBandMap>();
         if (LandDecks) VerifyLanding(c, map, landed, stage);
-        if (ShipStairs)
+        if (BlockedStairs)
+        {
+            CheckStairPair(c, c.Map.listerThings.AllThings, stage + " source", c.Map);
+            c.Check(stage + " no stair at destination", !map.listerThings.AllThings.OfType<Building_ABStairs2>().Any());
+        }
+        if (basementStairs)
         {
             var stair = map.listerThings.AllThings.OfType<Building_ABStairs2>().Single(t => t.thingIDNumber == stairId);
             var other = stair.Counterparts.Single();
             if (stage == "landed")
                 newEndId = other.thingIDNumber;
             c.Check(stage + " stair reconnected on destination", stair.Position == landed.Position + new IntVec3(5, 0, 4)
-                && bands.LevelOf(stair.Position) == 0 && other.Map == map && bands.LevelOf(other.Position) == 1
+                && bands.LevelOf(stair.Position) == 0 && other.Map == map && bands.LevelOf(other.Position) == -1
                 && other.Counterparts.Single() == stair && other.thingIDNumber == newEndId && newEndId != oldEndId,
                 new { stairId, oldEndId, newEndId });
             c.Check(stage + " no stale stair at home", !c.Map.listerThings.AllThings.Any(t =>
