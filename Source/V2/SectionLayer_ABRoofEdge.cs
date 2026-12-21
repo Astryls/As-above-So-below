@@ -357,8 +357,12 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            float d = ABRoofEdge.FaceDepth;
-            AddRect(GetSubMesh(tile), cell, Rect.MinMaxRect(0f, 1f - d, 1f, 1f), Rect.MinMaxRect(0f, 0f, 1f, ABRoofEdge.TallFaceV(0f)), y);
+            // In this cell's local z the tall face's z is z - 1. The foot row is mapped on its
+            // own, so it needs a quad of its own.
+            LayerSubMesh sub = GetSubMesh(tile);
+            float bottom = 1f - ABRoofEdge.FaceDepth, knee = bottom + ABRoofEdge.FootRow;
+            AddRect(sub, cell, Rect.MinMaxRect(0f, bottom, 1f, knee), Rect.MinMaxRect(0f, 0f, 1f, ABRoofEdge.FootRow), y);
+            AddRect(sub, cell, Rect.MinMaxRect(0f, knee, 1f, 1f), Rect.MinMaxRect(0f, ABRoofEdge.FootRow, 1f, ABRoofEdge.TallFaceV(0f)), y);
             if (upper != null)
             {
                 EmitFootCover(n, upper);

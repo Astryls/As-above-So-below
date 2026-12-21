@@ -60,8 +60,22 @@ namespace AsAboveSoBelow
         /// </summary>
         internal static float TallFaceV(float z)
         {
-            return z >= FaceTop ? z : (z + FaceDepth) * FaceTop / (FaceTop + FaceDepth);
+            if (z >= FaceTop)
+            {
+                return z;
+            }
+            // The foot outline keeps its own thickness, the one every wall and rim line has;
+            // only the face above it stretches.
+            float footTop = FootRow - FaceDepth;
+            if (z <= footTop)
+            {
+                return z + FaceDepth;
+            }
+            return FootRow + (z - footTop) * (FaceTop - FootRow) / (FaceTop - footTop);
         }
+
+        /// <summary>The dark outline row at the foot of a vanilla wall tile, in cells.</summary>
+        internal const float FootRow = 0.05f;
 
         internal static ABRoofEdgeMode Mode => ABMod.Settings?.roofEdgeMode ?? ABRoofEdgeMode.Full;
 
