@@ -84,12 +84,12 @@ public static partial class ABStackedWaylith
 
 public static partial class ABStacked
 {
-    internal static void ExportQuad(int index, Camera cam, RenderTexture image, float dim)
+    internal static void ExportQuad(int index, Camera cam, RenderTexture image, float dim, int levels = 0)
     {
         Vector3 pos = cam.transform.position;
         float height = cam.orthographicSize * 2;
         var matrix = Matrix4x4.TRS(new Vector3(pos.x, -.05f, pos.z), Quaternion.identity, new Vector3(height * cam.aspect, 1, height));
-        DrawLayer(index, matrix, image, new Vector4(0, 0, 1, 1), dim);
+        DrawLayer(index, matrix, image, new Vector4(0, 0, 1, 1), dim, levels);
     }
 
     internal static void ExportFloors(Map map, ABBandMap bands, int band, CellRect view, ABProgressExport job)
@@ -693,7 +693,7 @@ internal sealed class ABProgressExport
                 var draws = Convert(i == Floors.Count ? selected : Floors[i], view);
                 ABStackedWaylith.ApplyExportCoverage(draws, clearShade);
                 camera.transform.position = pos;
-                var quad = Capture(() => ABStacked.ExportQuad(i, camera, null, Mathf.Pow(ABStacked.TintPerLevel, Floors.Count - i)), 3);
+                var quad = Capture(() => ABStacked.ExportQuad(i, camera, null, Mathf.Pow(ABStacked.TintPerLevel, Floors.Count - i), Floors.Count - i), 3);
                 // A RenderTexture property would call TryEnsureGpuReady on the producer.
                 if (quad.CommandCount != 1) throw new Unsupported("Expected one layer quad");
                 var cmd = quad.Commands[0];
