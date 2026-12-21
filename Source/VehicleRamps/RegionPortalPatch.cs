@@ -246,7 +246,7 @@ public static class RegionPortalPatch
         }
 
         var def = (data.traverseParms.pawn as VehiclePawn)?.VehicleDef
-            ?? PathPreviewReachPatch.SelectedDef(search) ?? search.createdFor;
+            ?? PathPreviewReachPatch.SelectedDef(search) ?? search.regionGridManager.CreatedFor;
         var crossings = RampRegistry.FreshTable(search.map).ForSize(def.size);
         if (crossings == null || crossings.Edges.IsEmpty)
         {
