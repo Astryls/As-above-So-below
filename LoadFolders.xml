@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Load the shared assets and the RimWorld 1.7 assembly and patches. -->
+<!-- Load the shared assets and the RimWorld 1.7 assembly and patches.
+     1.6 loads only its own folder: the last net472 build (0086) with the Defs, Languages and
+     Textures it was built against. The root content belongs to the 1.7 assembly and names
+     classes the 1.6 DLL does not have, so it must not load there. -->
 <loadFolders>
+  <v1.6>
+    <li>1.6</li>
+  </v1.6>
   <v1.7>
     <li>/</li>
     <li>1.7</li>
