@@ -91,6 +91,9 @@ namespace AsAboveSoBelow
                 {
                     SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, RoofReach).ClipInsideRect(band),
                         (ulong)ABDefOf.AB_StackedRoofEdge);
+                    // A wall built on the floor above links to the rim over this wall
+                    // (Patch_Graphic_Linked_ABRoofEdgeLink), so it reprints when the rim comes or goes.
+                    map.mapDrawer.MapMeshDirty(above, (ulong)MapMeshFlagDefOf.Buildings, regenAdjacentCells: true, regenAdjacentSections: false);
                 }
                 if ((dirtyFlags & things) != 0 && ABBands.ShowsBelow(map.terrainGrid.TerrainAt(above)))
                 {
@@ -116,6 +119,12 @@ namespace AsAboveSoBelow
             sending = true;
             try
             {
+                // A rooftop laid or lifted beside a wall on this floor changes that wall's links
+                // to the rim (Patch_Graphic_Linked_ABRoofEdgeLink).
+                if ((dirtyFlags & (ulong)MapMeshFlagDefOf.Terrain) != 0 && fromBand > 0)
+                {
+                    map.mapDrawer.MapMeshDirty(loc, (ulong)MapMeshFlagDefOf.Buildings, regenAdjacentCells: true, regenAdjacentSections: false);
+                }
                 if (fromBand > bands.surfaceBand)
                 {
                     DirtyAround(map, bands, loc, fromBand, (ulong)ABDefOf.AB_StackedRim);

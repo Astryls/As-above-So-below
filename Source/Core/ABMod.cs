@@ -37,7 +37,9 @@ namespace AsAboveSoBelow
             {
                 foreach (Map map in Find.Maps)
                 {
-                    map.mapDrawer?.WholeMapChanged((ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedCrown);
+                    // Buildings: walls on upper floors link to roof edges only while edges are on.
+                    map.mapDrawer?.WholeMapChanged((ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedCrown
+                        | (ulong)MapMeshFlagDefOf.Buildings);
                 }
             }
         }

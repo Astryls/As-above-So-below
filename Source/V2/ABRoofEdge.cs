@@ -41,6 +41,16 @@ namespace AsAboveSoBelow
         /// part the oblique view shows most, the north edge the least.</summary>
         internal const float SouthDepth = 0.45f, NorthDepth = 0.15f, SideDepth = 0.325f;
 
+        /// <summary>How far the floor below's wall face hangs into the see-through cell south of
+        /// the wall, in cells: about the face a vanilla wall atlas draws at its foot. Stacked
+        /// under the face on the rooftop cell, it makes the wall read as two storeys tall in the
+        /// game's slanted view (decision D21).</summary>
+        internal const float FaceDepth = 0.40f;
+
+        /// <summary>The dark outline row at the foot of a wall tile. The face on a rooftop cell
+        /// starts above it, so no line runs between two storeys of one wall (decision D22).</summary>
+        internal const float FootTrim = 0.05f;
+
         internal static ABRoofEdgeMode Mode => ABMod.Settings?.roofEdgeMode ?? ABRoofEdgeMode.Full;
 
         /// <summary>A roof holder whose art the rim can reuse: linked, so its atlas has a tile for
@@ -134,8 +144,8 @@ namespace AsAboveSoBelow
         /// <summary>
         /// The wall tile's links: towards a neighbour the wall below links to (vanilla's own
         /// Graphic_Linked.ShouldLinkWith, so stuff, link flags and Odyssey substructure all
-        /// count) and whose cell above still shows that wall: another rim cell, or a
-        /// see-through cell (an unroofed wall top). An interior wall stays under the rooftop,
+        /// count) and whose cell above still shows that wall: another rim cell, a see-through
+        /// cell (an unroofed wall top), or a wall built on the floor above that the rim runs into. An interior wall stays under the rooftop,
         /// so the rim ends there with the wall's own inner edge.
         /// </summary>
         internal static int LinkMask(Map map, ABBandMap bands, IntVec3 c, Building wall)
@@ -146,12 +156,80 @@ namespace AsAboveSoBelow
             for (int i = 0; i < 4; i++)
             {
                 IntVec3 d = GenAdj.CardinalDirections[i];
-                if (linked.ShouldLinkWith(below + d, wall) && ShowsWallAbove(map, bands, c + d))
+                if (linked.ShouldLinkWith(below + d, wall) && ShowsWallAbove(map, bands, c + d, wall))
                 {
                     mask |= 1 << i;
                 }
             }
             return mask;
+        }
+
+        /// <summary>
+        /// True when the floor below's wall face hangs from <paramref name="n"/> into the
+        /// see-through cell south of it: <paramref name="n"/> is a rim cell facing south, or a
+        /// wall on this floor standing on a wall of the floor below. <paramref name="lower"/> is
+        /// the wall below, whose art the face is drawn with; <paramref name="upper"/> the wall on
+        /// this floor, if any.
+        /// </summary>
+        internal static bool TryHangingFace(Map map, ABBandMap bands, IntVec3 n, out Building lower, out Building upper)
+        {
+            lower = null;
+            upper = null;
+            if (!n.InBounds(map) || bands.InGutter(n) || !DropAt(map, bands, n + IntVec3.South))
+            {
+                return false;
+            }
+            if (TryEdge(map, bands, n, out lower, out _))
+            {
+                return true;
+            }
+            lower = null;
+            if (Mode == ABRoofEdgeMode.Off || !SectionLayer_ABMountainCap.CapOn)
+            {
+                return false;
+            }
+            Building up = map.edificeGrid[n];
+            int band = bands.BandOf(n);
+            if (band <= 0 || !IsEdgeWall(up))
+            {
+                return false;
+            }
+            IntVec3 below = bands.Translate(n, band - 1);
+            Building low = below.InBounds(map) ? map.edificeGrid[below] : null;
+            if (!IsEdgeWall(low))
+            {
+                return false;
+            }
+            lower = low;
+            upper = up;
+            return true;
+        }
+
+        /// <summary>The links of the hanging face under <paramref name="n"/>: east and west where
+        /// the wall below links on and a face hangs there too, so a run of faces reads as one.
+        /// North is always linked: the wall goes on up into the floor above.</summary>
+        internal static int FaceLinkMask(Map map, ABBandMap bands, IntVec3 n, Building lower)
+        {
+            Graphic_Linked linked = (Graphic_Linked)lower.Graphic;
+            int mask = 1;
+            if (linked.ShouldLinkWith(lower.Position + IntVec3.East, lower) && TryHangingFace(map, bands, n + IntVec3.East, out _, out _))
+            {
+                mask |= 2;
+            }
+            if (linked.ShouldLinkWith(lower.Position + IntVec3.West, lower) && TryHangingFace(map, bands, n + IntVec3.West, out _, out _))
+            {
+                mask |= 8;
+            }
+            return mask;
+        }
+
+        /// <summary>A wall built on this floor at <paramref name="n"/> that joins the rim of
+        /// <paramref name="lower"/>: the rim links to it, and it links to the rim
+        /// (Patch_Graphic_Linked_ABRoofEdgeLink), so the wall below runs on into it.</summary>
+        internal static bool UpperWallJoins(Map map, IntVec3 n, Building lower)
+        {
+            Building up = map.edificeGrid[n];
+            return IsEdgeWall(up) && (up.def.graphicData.linkFlags & lower.def.graphicData.linkFlags) != 0;
         }
 
         /// <summary>Whether vanilla's corner filler goes at the diagonal (dx, dz) of a rim cell:
@@ -165,16 +243,16 @@ namespace AsAboveSoBelow
                 return false;
             }
             IntVec3 d = new IntVec3(dx, 0, dz);
-            return linked.ShouldLinkWith(wall.Position + d, wall) && ShowsWallAbove(map, bands, c + d);
+            return linked.ShouldLinkWith(wall.Position + d, wall) && ShowsWallAbove(map, bands, c + d, wall);
         }
 
-        private static bool ShowsWallAbove(Map map, ABBandMap bands, IntVec3 n)
+        private static bool ShowsWallAbove(Map map, ABBandMap bands, IntVec3 n, Building lower)
         {
             if (!n.InBounds(map))
             {
                 return true;
             }
-            return DropAt(map, bands, n) || IsEdgeCell(map, bands, n, out _, out _);
+            return DropAt(map, bands, n) || IsEdgeCell(map, bands, n, out _, out _) || UpperWallJoins(map, n, lower);
         }
 
         /// <summary>The cell rectangle a half rim leaves as rooftop: the cell less the strip on

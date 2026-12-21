@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 21,
+  "next": 23,
   "items": [
     {
       "n": 1,
@@ -220,6 +220,7 @@
       "earlier": []
     },
     {
+      "n": 9,
       "header": "Elevator scope",
       "question": "The new elevator rides on the fork's native portal routing: every car cell is its own lane, pawns enter from any side, and each pair of levels gets a direct edge priced by distance, so pathfinding takes a 3-level ride as one trip. Should 'elevator set' be one 2x2 elevator, or a family of sizes?",
       "options": [
@@ -249,10 +250,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 9
+      "earlier": []
     },
     {
+      "n": 10,
       "header": "Elevator power",
       "question": "Should the elevator need power to run?",
       "options": [
@@ -282,10 +283,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 10
+      "earlier": []
     },
     {
+      "n": 11,
       "header": "Ride time",
       "question": "Stairs hold a pawn 90 ticks per level and ladders 110. How long should an elevator ride take?",
       "options": [
@@ -319,10 +320,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 11
+      "earlier": []
     },
     {
+      "n": 12,
       "header": "Elevator test launch",
       "question": "Build 0118 has the new elevator (lanes on every car cell, direct ride to any level, 75 + 25 ticks per level). May I launch an isolated test that loads AASB_157_OldSave, checks its two old elevators now connect, builds a fresh one, and sends colonists on one-level and three-level rides at the same time?",
       "options": [
@@ -352,10 +353,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 12
+      "earlier": []
     },
     {
+      "n": 13,
       "header": "Elevator relaunch",
       "question": "Run #9 closed before I could drive it (the log shows AASB_203_Resaved loaded and level switching, then the game ended). Build 0121 now has the review fixes. May I relaunch and run the elevator test myself: old save's elevators, a fresh elevator, one-level and three-level rides at once?",
       "options": [
@@ -385,10 +386,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 13
+      "earlier": []
     },
     {
+      "n": 14,
       "header": "Stairs let anyone through",
       "question": "In 2.0.3, stairs and ladders count as doors that are always open (FreePassage true), so prisoners, penned animals and wild predators can walk through them just as they would through a door held open. Elevators still check who may pass. 1.5.x let through only colonists, colony animals, humanlike raiders and harmless wild grazers. What should 2.0.3.x do?",
       "options": [
@@ -422,10 +423,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 14
+      "earlier": []
     },
     {
+      "n": 15,
       "header": "Hooks run while waiting",
       "question": "While a pawn waits at a stairs opening or rides an elevator, the game keeps calling the step hook (TryEnterNextPathCell) on every tick, and other mods' postfixes on it run each time: Fortified trample, Dubs Apparel Tweaks' apparel check, Agility's terrain XP, Lights Out's room check. Do you want this fixed in a point release?",
       "options": [
@@ -455,10 +456,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 15
+      "earlier": []
     },
     {
+      "n": 16,
       "header": "Walls under a roof",
       "question": "Today a roofed building seen from the floor above is a flat dark grey slab: vanilla roofs the wall cells too, so the rooftop hides every wall. True Levels shows only the outer walls, as a strip along the roof edge where it meets open air. Which walls of the floor below should show on our rooftops?",
       "options": [
@@ -492,10 +493,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 16
+      "earlier": []
     },
     {
+      "n": 17,
       "header": "How the edge wall looks",
       "question": "True Levels fakes its half walls: it samples a screen picture of the level below in fixed strips (0.45 cell on the south side, 0.325 on east and west, 0.15 on the north), rebuilt every frame, so modded or thicker walls do not line up. How should our roof edge draw the wall below?",
       "options": [
@@ -529,10 +530,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 17
+      "earlier": []
     },
     {
+      "n": 18,
       "header": "Rooftop surface",
       "question": "The rooftop itself is vanilla's generic floor tile tinted to 32% grey on every building. What should a rooftop look like?",
       "options": [
@@ -566,10 +567,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 18
+      "earlier": []
     },
     {
+      "n": 19,
       "header": "Extras from True Levels",
       "question": "True Levels has a few more display touches around roofs and the floor below. Which should come along in this piece of work?",
       "options": [
@@ -609,10 +610,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 19
+      "earlier": []
     },
     {
+      "n": 20,
       "header": "Roof display test",
       "question": "Build 0125 has roof edges (whole and half wall), wall-coloured rooftops, edge lines, tree crowns over edges and the haze and colour drain sliders. May I launch an isolated test, build a roofed wooden and a granite building with an L-shaped corner myself, look at them from the floor above in both modes, and take screenshots?",
       "options": [
@@ -642,8 +643,77 @@
         "how": "operator",
         "heard": true
       },
+      "earlier": []
+    },
+    {
+      "header": "Half wall look",
+      "question": "The mockup roof-edge-half-wall.html (Code panel) shows build 0128 and two ways to make the half wall read as stacked on the floor below. Which is closer to what you mean?",
+      "options": [
+        {
+          "label": "B. Storeys stacked downward (Recommended)",
+          "description": "Floor 2's face in the edge cell, floor 1's face hanging below it over the ground. Reads as a tall building in the slanted view; rooftop keeps more of its cell."
+        },
+        {
+          "label": "A. Taller face inside the cell",
+          "description": "Floor 1's face at the bottom of the edge cell with floor 2's rising above it, covering the lower part of the rooftop. Nothing drawn over the floor below."
+        },
+        {
+          "label": "Neither, I'll describe it",
+          "description": "Neither mockup matches; I'll explain or send a picture."
+        }
+      ],
+      "multi": false,
+      "why": "The two need different drawing: A stays inside the building's cells, B draws over the floor below outside the wall.",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797831366205,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "B. Storeys stacked downward (Recommended)"
+        ],
+        "text": "",
+        "at": 1797831834552,
+        "how": "operator",
+        "heard": true
+      },
       "earlier": [],
-      "n": 20
+      "n": 21
+    },
+    {
+      "header": "Line between storeys",
+      "question": "Where one storey's plank face meets the next, should a darker board line mark the floor, or should the planks run on as one face?",
+      "options": [
+        {
+          "label": "A faint darker line (Recommended)",
+          "description": "Shows how many storeys the wall has, like the mockups."
+        },
+        {
+          "label": "One continuous face",
+          "description": "No mark between storeys; the wall reads as one tall surface."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797831366205,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "One continuous face"
+        ],
+        "text": "",
+        "at": 1797831840823,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 22
     }
   ]
 }

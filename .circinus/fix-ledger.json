@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "In game test of build 0128 roof display: half wall black border, notch corners, tree crowns over edges.",
+      "cause": "Build 0128 launched clean (run #1): only the known ramp mipmap and generation profile warnings. Run is operator owned, so the half wall border check waits on the operator building the scene."
+    },
+    {
+      "symptom": "Reviewing the roof edge fixes (inside corners, smoothed stone, half wall black lines, crown print guard) for the True Levels style roof display.",
+      "cause": "Review of the roof edge fixes passed with no musts (build 127). Build 0128 adds the follow-ups: crown print failures restore Rand and drop half-printed planes, notch outline corners close, raised rocks no longer count as walls."
+    },
+    {
       "symptom": "2.0.3 release: triage the open bugs against the merged fork, then merge zades-merge into main, tag v2.0.3 and push.",
       "cause": "2.0.3 tagged and pushed to origin main. Triage: 23 cards to Testing as likely fixed by the fork, 3 confirmed still open, 10 new reports filed, summary on #1250. Not yet published to Steam.",
       "version": "3.0.0"
@@ -48,16 +56,6 @@
     {
       "symptom": "Full Roslyn-backed code review of the whole mod: compiler and analyzer findings across four passes, flagging anything that would break a feature with a comment at the site and a report.",
       "cause": "Roslyn review done: 4 passes over 166 files, 209 Harmony targets and 343 reflection lookups verified, 96 foreign targets checked against shipped DLLs. No feature-breaking defect. Report and reusable checker in .circinus/review.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "Investigating two stuck-raider probe dumps the operator captured in game: raiders that stop moving on a banded map.",
-      "cause": "Build 0083, not run in game: shamblers no longer stand on Wait forever when their target is on another level; they walk to the stairs, bash toward them, or wander. Stuck probe gains an AI section; the Wait_Wander raider needs a re-probe.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "Investigating a reported CE bug: pawns stuck in a hunt job loop (report handed over from another agent's session).",
-      "cause": "CE hunt crash fixed in build 0080, not run in game: CE's hunt range check now measures on the hunter's level, the fallback cast search honours range, and a loop guard stops any driver re-asking forever.",
       "version": "1.5.6"
     }
   ]

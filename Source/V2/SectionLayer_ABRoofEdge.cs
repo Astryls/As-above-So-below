@@ -147,6 +147,10 @@ namespace AsAboveSoBelow
                     TerrainDef top = grid.TerrainAt(cell);
                     if (ABBands.ShowsBelow(top))
                     {
+                        if (mode != ABRoofEdgeMode.Off)
+                        {
+                            emitted |= EmitHangingFace(map, bands, cell, y);
+                        }
                         continue;
                     }
                     Building wall = null;
@@ -200,7 +204,10 @@ namespace AsAboveSoBelow
                 {
                     AddRect(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), cell, new Rect(0f, 0f, 1f, 1f), y);
                 }
-                AddRect(tileMesh, cell, new Rect(0f, 0f, 1f, 1f), y);
+                // Over a south drop the floor below's face hangs under this tile: the tile's
+                // foot outline would be a line between two storeys of one wall.
+                Rect tileUV = (drops & 4) != 0 ? Rect.MinMaxRect(0f, ABRoofEdge.FootTrim, 1f, 1f) : new Rect(0f, 0f, 1f, 1f);
+                AddRect(tileMesh, cell, new Rect(0f, 0f, 1f, 1f), tileUV, y);
                 for (int dx = -1; dx <= 1; dx += 2)
                 {
                     for (int dz = -1; dz <= 1; dz += 2)
@@ -225,7 +232,8 @@ namespace AsAboveSoBelow
                 {
                     AddRect(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), cell, strip, y);
                 }
-                AddRect(tileMesh, cell, strip, y);
+                Rect stripUV = side == 4 ? Rect.MinMaxRect(0f, ABRoofEdge.FootTrim, 1f, strip.yMax) : strip;
+                AddRect(tileMesh, cell, strip, stripUV, y);
             }
             // The strips' inner edge, on the rooftop side so it lies in the part the stacked
             // solid pass keeps opaque. Each line stops where a crossing strip begins.
@@ -236,6 +244,13 @@ namespace AsAboveSoBelow
             if ((drops & 4) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
             if ((drops & 2) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
             if ((drops & 8) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
+            // A wall built on this floor beside the rim links to it and so draws no outline on
+            // that side; the line goes on the rooftop's edge instead. Not to the north: that
+            // wall keeps its face (Patch_Graphic_Linked_ABRoofEdgeLink), and the face's own foot
+            // is the line.
+            if ((mask & 4) != 0 && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.South, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
+            if ((mask & 2) != 0 && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.East, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
+            if ((mask & 8) != 0 && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.West, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
             // Notches are drawn over the rooftop, not cleared: they lie inside the part the
             // stacked solid pass keeps opaque (ABRoofEdge.InnerRect).
             for (int dx = -1; dx <= 1; dx += 2)
@@ -263,6 +278,69 @@ namespace AsAboveSoBelow
                 }
             }
             return true;
+        }
+
+        /// <summary>
+        /// The floor below's wall face hanging into this see-through cell from the wall or rim
+        /// north of it (ABRoofEdge.TryHangingFace), so the wall reads as two storeys. The face is
+        /// the foot of the lower wall's own tile, outline included: the wall's foot. Under a wall
+        /// built on this floor, that wall's foot outline is covered with its own face, so no line
+        /// runs between the storeys there either.
+        /// </summary>
+        private bool EmitHangingFace(Map map, ABBandMap bands, IntVec3 cell, float y)
+        {
+            IntVec3 n = cell + IntVec3.North;
+            if (!ABRoofEdge.TryHangingFace(map, bands, n, out Building lower, out Building upper))
+            {
+                return false;
+            }
+            Material atlas = SectionLayer_ABMountainCap.LinkedAtlasFor(lower);
+            if (atlas == null)
+            {
+                return false;
+            }
+            int mask = ABRoofEdge.FaceLinkMask(map, bands, n, lower);
+            Material tile = SectionLayer_ABMountainCap.QueueClone(MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask));
+            if (tile == null)
+            {
+                return false;
+            }
+            float d = ABRoofEdge.FaceDepth;
+            AddRect(GetSubMesh(tile), cell, Rect.MinMaxRect(0f, 1f - d, 1f, 1f), Rect.MinMaxRect(0f, 0f, 1f, d), y);
+            if (upper != null)
+            {
+                EmitFootCover(n, upper);
+            }
+            return true;
+        }
+
+        /// <summary>Just over vanilla's building layer, so the cover lands on the wall's own print.</summary>
+        private static float FootCoverAltitude => AltitudeLayer.Building.AltitudeFor() + 0.03f;
+
+        private void EmitFootCover(IntVec3 n, Building upper)
+        {
+            Material atlas = SectionLayer_ABMountainCap.LinkedAtlasFor(upper);
+            if (atlas == null)
+            {
+                return;
+            }
+            Graphic_Linked linked = (Graphic_Linked)upper.Graphic;
+            int mask = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                if (linked.ShouldLinkWith(n + GenAdj.CardinalDirections[i], upper))
+                {
+                    mask |= 1 << i;
+                }
+            }
+            if ((mask & 4) != 0)
+            {
+                return;
+            }
+            // The wall's vanilla material, not a queue clone: it has to draw in the wall's queue.
+            Material tile = MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask);
+            float t = ABRoofEdge.FootTrim;
+            AddRect(GetSubMesh(tile), n, Rect.MinMaxRect(0f, 0f, 1f, t), Rect.MinMaxRect(0f, t, 1f, 2f * t), FootCoverAltitude);
         }
 
         private bool EmitRoofColour(Map map, ABBandMap bands, IntVec3 cell, int band, Rect part, float y)
@@ -308,6 +386,13 @@ namespace AsAboveSoBelow
         /// with the same rect as UVs, so a part of an atlas tile shows that part of the tile.</summary>
         private static void AddRect(LayerSubMesh sub, IntVec3 cell, Rect r, float y)
         {
+            AddRect(sub, cell, r, r, y);
+        }
+
+        /// <summary>A quad over the local rect <paramref name="r"/> showing the tile's part
+        /// <paramref name="uv"/>, stretched to fit.</summary>
+        private static void AddRect(LayerSubMesh sub, IntVec3 cell, Rect r, Rect uv, float y)
+        {
             int vi = sub.verts.Count;
             float x0 = cell.x + r.xMin, x1 = cell.x + r.xMax, z0 = cell.z + r.yMin, z1 = cell.z + r.yMax;
             float yNorth = y + NorthAltBias * r.yMax;
@@ -316,10 +401,10 @@ namespace AsAboveSoBelow
             sub.verts.Add(new Vector3(x0, yNorth, z1));
             sub.verts.Add(new Vector3(x1, yNorth, z1));
             sub.verts.Add(new Vector3(x1, ySouth, z0));
-            sub.uvs.Add(new Vector3(r.xMin, r.yMin, 0f));
-            sub.uvs.Add(new Vector3(r.xMin, r.yMax, 0f));
-            sub.uvs.Add(new Vector3(r.xMax, r.yMax, 0f));
-            sub.uvs.Add(new Vector3(r.xMax, r.yMin, 0f));
+            sub.uvs.Add(new Vector3(uv.xMin, uv.yMin, 0f));
+            sub.uvs.Add(new Vector3(uv.xMin, uv.yMax, 0f));
+            sub.uvs.Add(new Vector3(uv.xMax, uv.yMax, 0f));
+            sub.uvs.Add(new Vector3(uv.xMax, uv.yMin, 0f));
             for (int i = 0; i < 4; i++)
             {
                 sub.colors.Add(White);
