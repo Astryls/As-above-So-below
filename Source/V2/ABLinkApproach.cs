@@ -160,12 +160,12 @@ namespace AsAboveSoBelow
             {
                 // A car is open on every side: step out onto any free floor beside it, so the rider does not end
                 // the order standing in a lane the next rider needs.
-                foreach (IntVec3 c in GenAdj.CellsAdjacentCardinal(link))
+                foreach (IntVec3 beside in GenAdj.CellsAdjacentCardinal(link))
                 {
-                    if (c.InBounds(map) && c.Standable(map) && c.GetDoor(map) == null
-                        && ABBands.SameBand(map, c, link.Position))
+                    if (beside.InBounds(map) && beside.Standable(map) && beside.GetDoor(map) == null
+                        && ABBands.SameBand(map, beside, link.Position))
                     {
-                        return c;
+                        return beside;
                     }
                 }
                 return IntVec3.Invalid;
