@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 24,
+  "next": 27,
   "items": [
     {
       "n": 1,
@@ -747,6 +747,92 @@
       },
       "earlier": [],
       "n": 23
+    },
+    {
+      "header": "Wall end look",
+      "question": "Where a two-storey face ends at a building corner (screenshot .circinus/pictures/run2-south-wall.png, both ends of the south wall), each storey has its own slanted end, so the corner shows two small slants stacked. Keep that, or draw the whole two-storey face as one taller face with a single slanted end (the planks get about twice as tall)?",
+      "options": [
+        {
+          "label": "Keep the stacked ends (Recommended)",
+          "description": "Planks keep their normal size and match walls built upstairs; the corner shows a slant per storey."
+        },
+        {
+          "label": "One tall face, one slant",
+          "description": "The face is stretched over both storeys: one end slant, planks about twice as tall as on a normal wall."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797855858043,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "show me a mockup of both",
+        "at": 1797858636985,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 24
+    },
+    {
+      "header": "Relaunch for build 0135",
+      "question": "Build 0135 removes the light line still showing between the two storeys and lines the floor 2 wall's top edge up with the rim's. May I relaunch the test, rebuild the same scene and take screenshots in Half and Full?",
+      "options": [
+        {
+          "label": "Relaunch (Recommended)",
+          "description": "Closes the current test game and starts a fresh one with build 0135."
+        },
+        {
+          "label": "Not now",
+          "description": "Leave the current game running on build 0134."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797855858043,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Not now"
+        ],
+        "text": "",
+        "at": 1797858643584,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 25
+    },
+    {
+      "n": 26,
+      "header": "Wall end look",
+      "question": "Where a two-storey face ends at a building corner: one slant per storey, or one tall face with a single slant?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797866947153,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "B: one tall face stretched over both storeys, a single slanted end and one light top edge (planks about twice as tall).",
+        "at": 1797866947153,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
     }
   ]
 }

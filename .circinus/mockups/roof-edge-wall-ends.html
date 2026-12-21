@@ -1,0 +1,70 @@
+<style>
+  .sheet { display: flex; flex-direction: column; gap: 16px; padding: 12px; }
+  .opt { padding: 10px 12px 12px; }
+  .opt .rw-hint { max-width: 560px; margin: 2px 0 8px; line-height: 1.35; }
+  .scene { position: relative; width: 576px; height: 288px; overflow: hidden;
+    background: radial-gradient(circle at 20% 90%, #45431f 0, transparent 40%), #36351c; }
+  .scene > * { position: absolute; }
+  .roof { background-color: #4a2511;
+    background-image: repeating-linear-gradient(to right, #391a0a 0 4px, transparent 4px 96px),
+                      repeating-linear-gradient(to bottom, #391a0a 0 4px, transparent 4px 96px);
+    background-position: -2px -2px; }
+  .face { background-color: #c96a2e;
+    background-image: repeating-linear-gradient(to bottom, transparent 0 10px, rgba(70,28,8,.75) 10px 11px),
+                      repeating-linear-gradient(to right, transparent 0 46px, rgba(70,28,8,.5) 46px 47px),
+                      linear-gradient(#d47a3c, #b85a22); }
+  .face.tall { background-image: repeating-linear-gradient(to bottom, transparent 0 20px, rgba(70,28,8,.75) 20px 22px),
+                      repeating-linear-gradient(to right, transparent 0 46px, rgba(70,28,8,.5) 46px 47px),
+                      linear-gradient(#d47a3c, #b85a22); }
+  .bev { background: #e7a266; }
+  .end { background: #e39a5c; clip-path: polygon(0 0, 100% 7px, 100% 100%, 0 100%); }
+  .end.tall { clip-path: polygon(0 0, 100% 14px, 100% 100%, 0 100%); }
+  .shade { background: linear-gradient(to right, rgba(0,0,0,.18), transparent); }
+  .k { background: #000; }
+  .tag { font: 11px var(--rw-font); color: #fff; background: rgba(0,0,0,.55); padding: 1px 5px; border-radius: 2px; }
+</style>
+
+<div class="sheet rw-modern">
+
+  <div class="opt rw-window">
+    <div class="rw-title">A. Stacked ends: one slant per storey</div>
+    <p class="rw-hint">What build 0135 draws. Each storey keeps the wall's own face at its normal size, so planks match a wall built upstairs beside it. At the building's corner the face ends in two slants, one above the other.</p>
+    <div class="scene">
+      <!-- rooftop of floor 2: cells x 1..5, rows 0..1 (the edge row is row 1) -->
+      <div class="roof" style="left:96px;top:0;width:480px;height:192px"></div>
+      <!-- upper storey face: bottom 0.45 of the edge cell -->
+      <div class="face" style="left:96px;top:149px;width:480px;height:43px"></div>
+      <div class="bev" style="left:96px;top:149px;width:480px;height:5px"></div>
+      <div class="end" style="left:96px;top:149px;width:16px;height:43px"></div>
+      <!-- lower storey face hanging into the open cell -->
+      <div class="face" style="left:96px;top:192px;width:480px;height:38px"></div>
+      <div class="end" style="left:96px;top:192px;width:16px;height:38px"></div>
+      <!-- outlines -->
+      <div class="k" style="left:96px;top:144px;width:480px;height:5px"></div>
+      <div class="k" style="left:92px;top:0;width:4px;height:234px"></div>
+      <div class="k" style="left:92px;top:230px;width:484px;height:4px"></div>
+      <div class="tag" style="left:200px;top:110px">rooftop</div>
+      <div class="tag" style="left:130px;top:250px">floor 1 ground</div>
+      <div class="tag" style="left:8px;top:160px">two slants</div>
+    </div>
+    <p class="rw-hint" style="margin-top:8px">In the game (test run #2, build 0134, Half mode): the wall built on floor 2 on the left, the rim to its right, the door gap, then the east end.</p>
+    <img src="../pictures/run2-south-wall.png" style="width:576px;display:block">
+  </div>
+
+  <div class="opt rw-window">
+    <div class="rw-title">B. One tall face: a single slant</div>
+    <p class="rw-hint">The wall's face is stretched over both storeys: one light top edge, one slanted end the full height at the corner. The planks come out about twice as tall as on a normal wall, so a wall built upstairs beside it shows thinner boards.</p>
+    <div class="scene">
+      <div class="roof" style="left:96px;top:0;width:480px;height:192px"></div>
+      <div class="face tall" style="left:96px;top:149px;width:480px;height:81px"></div>
+      <div class="bev" style="left:96px;top:149px;width:480px;height:6px"></div>
+      <div class="end tall" style="left:96px;top:149px;width:20px;height:81px"></div>
+      <div class="k" style="left:96px;top:144px;width:480px;height:5px"></div>
+      <div class="k" style="left:92px;top:0;width:4px;height:234px"></div>
+      <div class="k" style="left:92px;top:230px;width:484px;height:4px"></div>
+      <div class="tag" style="left:200px;top:110px">rooftop</div>
+      <div class="tag" style="left:130px;top:250px">floor 1 ground</div>
+      <div class="tag" style="left:8px;top:160px">one slant</div>
+    </div>
+  </div>
+</div>

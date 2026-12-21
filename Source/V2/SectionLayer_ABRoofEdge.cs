@@ -198,16 +198,16 @@ namespace AsAboveSoBelow
                 return false;
             }
             LayerSubMesh tileMesh = GetSubMesh(tile);
+            // The wall below has no wall south of it and the cell south is open: its face hangs
+            // there (EmitHangingFace), and the face in this cell is the upper part of one tall face.
+            bool tall = (drops & 4) != 0 && (mask & 4) == 0;
             if (mode == ABRoofEdgeMode.Full)
             {
                 if (clear)
                 {
                     AddRect(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), cell, new Rect(0f, 0f, 1f, 1f), y);
                 }
-                // Over a south drop the floor below's face hangs under this tile: the tile's
-                // foot outline would be a line between two storeys of one wall.
-                Rect tileUV = (drops & 4) != 0 ? Rect.MinMaxRect(0f, ABRoofEdge.FootTrim, 1f, 1f) : new Rect(0f, 0f, 1f, 1f);
-                AddRect(tileMesh, cell, new Rect(0f, 0f, 1f, 1f), tileUV, y);
+                AddTileRect(tileMesh, cell, new Rect(0f, 0f, 1f, 1f), tall, y);
                 for (int dx = -1; dx <= 1; dx += 2)
                 {
                     for (int dz = -1; dz <= 1; dz += 2)
@@ -232,15 +232,9 @@ namespace AsAboveSoBelow
                 {
                     AddRect(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), cell, strip, y);
                 }
-                // Over a south drop every strip starts above the tile's foot row: the floor
-                // below's face hangs under it.
-                // One mapping for every trimmed strip, the Full tile's, so strips that overlap
-                // at a corner show the same part of the tile.
-                float t = ABRoofEdge.FootTrim;
-                Rect stripUV = (drops & 4) != 0 && side != 1
-                    ? Rect.MinMaxRect(strip.xMin, t + strip.yMin * (1f - t), strip.xMax, t + strip.yMax * (1f - t))
-                    : strip;
-                AddRect(tileMesh, cell, strip, stripUV, y);
+                // Every strip takes the same mapping, so strips that overlap at a corner show the
+                // same part of the tile and the tall face's end slant runs through both.
+                AddTileRect(tileMesh, cell, strip, tall, y);
             }
             // The strips' inner edge, on the rooftop side so it lies in the part the stacked
             // solid pass keeps opaque. Each line stops where a crossing strip begins.
@@ -292,12 +286,31 @@ namespace AsAboveSoBelow
             return true;
         }
 
+        /// <summary>A part <paramref name="r"/> of a rim cell showing the same part of the tile,
+        /// or, on a <paramref name="tall"/> wall, the tall face's mapping below FaceTop.</summary>
+        private static void AddTileRect(LayerSubMesh sub, IntVec3 cell, Rect r, bool tall, float y)
+        {
+            float f = ABRoofEdge.FaceTop;
+            if (!tall || r.yMin >= f)
+            {
+                AddRect(sub, cell, r, y);
+                return;
+            }
+            float split = Mathf.Min(r.yMax, f);
+            AddRect(sub, cell, Rect.MinMaxRect(r.xMin, r.yMin, r.xMax, split),
+                Rect.MinMaxRect(r.xMin, ABRoofEdge.TallFaceV(r.yMin), r.xMax, ABRoofEdge.TallFaceV(split)), y);
+            if (r.yMax > f)
+            {
+                AddRect(sub, cell, Rect.MinMaxRect(r.xMin, f, r.xMax, r.yMax), y);
+            }
+        }
+
         /// <summary>
         /// The floor below's wall face hanging into this see-through cell from the wall or rim
-        /// north of it (ABRoofEdge.TryHangingFace), so the wall reads as two storeys. The face is
-        /// the foot of the lower wall's own tile, outline included: the wall's foot. Under a wall
-        /// built on this floor, that wall's foot outline is covered with its own face, so no line
-        /// runs between the storeys there either.
+        /// north of it (ABRoofEdge.TryHangingFace), so the wall reads as two storeys. With the
+        /// face in the cell above it is one tall face (ABRoofEdge.TallFaceV): this is its lower
+        /// part, foot outline included. Under a wall built on this floor, that wall's own face is
+        /// redrawn the same way (EmitFootCover), so the two storeys share one face there too.
         /// </summary>
         private bool EmitHangingFace(Map map, ABBandMap bands, IntVec3 cell, float y)
         {
@@ -324,7 +337,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             float d = ABRoofEdge.FaceDepth;
-            AddRect(GetSubMesh(tile), cell, Rect.MinMaxRect(0f, 1f - d, 1f, 1f), Rect.MinMaxRect(0f, 0f, 1f, ABRoofEdge.FaceTop), y);
+            AddRect(GetSubMesh(tile), cell, Rect.MinMaxRect(0f, 1f - d, 1f, 1f), Rect.MinMaxRect(0f, 0f, 1f, ABRoofEdge.TallFaceV(0f)), y);
             if (upper != null)
             {
                 EmitFootCover(n, upper);
@@ -332,7 +345,7 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        /// <summary>Just over vanilla's building layer, so the cover lands on the wall's own print.</summary>
+        /// <summary>Just over vanilla's building layer, so the redrawn face lands on the wall's own print.</summary>
         private static float FootCoverAltitude => AltitudeLayer.Building.AltitudeFor() + 0.03f;
 
         private void EmitFootCover(IntVec3 n, Building upper)
@@ -356,9 +369,9 @@ namespace AsAboveSoBelow
                 return;
             }
             // The wall's vanilla material, not a queue clone: it has to draw in the wall's queue.
+            // Its face is redrawn as the upper part of the tall face, over vanilla's print.
             Material tile = MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask);
-            float t = ABRoofEdge.FootTrim;
-            AddRect(GetSubMesh(tile), n, Rect.MinMaxRect(0f, 0f, 1f, t), Rect.MinMaxRect(0f, t, 1f, 2f * t), FootCoverAltitude);
+            AddTileRect(GetSubMesh(tile), n, new Rect(0f, 0f, 1f, ABRoofEdge.FaceTop), true, FootCoverAltitude);
         }
 
         private bool EmitRoofColour(Map map, ABBandMap bands, IntVec3 cell, int band, Rect part, float y)

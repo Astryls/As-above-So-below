@@ -47,14 +47,21 @@ namespace AsAboveSoBelow
         /// game's slanted view (decision D21).</summary>
         internal const float FaceDepth = 0.40f;
 
-        /// <summary>The top of the part of a wall tile the hanging face shows. Vanilla's face
-        /// ends in a light bevel row from about 0.40 up; showing any of it draws a light line
-        /// between the storeys (seen in test run #2 on wood walls).</summary>
-        internal const float FaceTop = 0.36f;
+        /// <summary>The top of a vanilla wall tile's face, its light bevel row included: the
+        /// same as the half rim's south strip, so the strip ends on the bevel.</summary>
+        internal const float FaceTop = SouthDepth;
 
-        /// <summary>The dark outline row at the foot of a wall tile. The face on a rooftop cell
-        /// starts above it, so no line runs between two storeys of one wall (decision D22).</summary>
-        internal const float FootTrim = 0.05f;
+        /// <summary>
+        /// Where a wall is two storeys (a face hangs below it), its face is one tall face
+        /// (decisions D22, D26): the tile's face, foot outline to bevel (v 0..FaceTop), stretched
+        /// over the hanging part and the bottom of the cell. <paramref name="z"/> is the cell's
+        /// local z, negative inside the hanging part (down to -FaceDepth); the answer is the v to
+        /// sample. From FaceTop up the tile is sampled as it is.
+        /// </summary>
+        internal static float TallFaceV(float z)
+        {
+            return z >= FaceTop ? z : (z + FaceDepth) * FaceTop / (FaceTop + FaceDepth);
+        }
 
         internal static ABRoofEdgeMode Mode => ABMod.Settings?.roofEdgeMode ?? ABRoofEdgeMode.Full;
 
