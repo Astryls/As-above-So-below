@@ -39,7 +39,7 @@ namespace AsAboveSoBelow
                 {
                     // Buildings: walls on upper floors link to roof edges only while edges are on.
                     map.mapDrawer?.WholeMapChanged((ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedCrown
-                        | (ulong)MapMeshFlagDefOf.Buildings);
+                        | (ulong)Verse.MapMeshFlagDefOf.Buildings);
                 }
             }
         }
