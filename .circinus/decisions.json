@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 13,
+  "next": 14,
   "items": [
     {
       "n": 1,
@@ -354,6 +354,39 @@
       },
       "earlier": [],
       "n": 12
+    },
+    {
+      "header": "Elevator relaunch",
+      "question": "Run #9 closed before I could drive it (the log shows AASB_203_Resaved loaded and level switching, then the game ended). Build 0121 now has the review fixes. May I relaunch and run the elevator test myself: old save's elevators, a fresh elevator, one-level and three-level rides at once?",
+      "options": [
+        {
+          "label": "Relaunch and test (Recommended)",
+          "description": "Isolated session from the main menu; I load AASB_157_OldSave and drive it. Please leave the game window alone until I report."
+        },
+        {
+          "label": "I'll test it myself",
+          "description": "You launch from the top bar and play; I watch for errors and read the log afterwards."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797824591311,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Relaunch and test (Recommended)"
+        ],
+        "text": "",
+        "at": 1797824595761,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 13
     }
   ]
 }
