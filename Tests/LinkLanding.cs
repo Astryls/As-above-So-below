@@ -1337,15 +1337,16 @@ public sealed class LandingMatrix : LandingCase
                 members.Count == 3 && members.All(m => m.Counterparts.Count(cp => cp != null && cp.Spawned) == 2)
                 && members.Select(m => ABBands.BandOf(map, m.Position)).Distinct().Count() == 3,
                 new { members = members.Select(m => m.Position.ToString()) });
-            // #37: native routing is the only crossing and it has no elevator yet - an elevator is an unusable building:
-            // its shaft stands, but no member is stitched into the region graph (so nothing is ever offered through it)
-            // and every member says so.
+            // The elevator rides on native routing: every pair of cars is stitched, so a three-stop shaft is three
+            // pairs, and every car names the two levels it reaches.
             var stitched = new List<KeyValuePair<Building_Door, Building_Door>>();
             ABWormhole.CollectPairs(map, stitched);
-            c.Check("elevator: disabled pending rework - no member is stitched, and each one says so",
-                !stitched.Any(p => members.Contains(p.Key as Building_ABStairs2) || members.Contains(p.Value as Building_ABStairs2))
-                && members.All(m => m.GetInspectString().Contains("AB_ElevatorDisabled".Translate())),
-                new { stitched = stitched.Count, inspect = members.FirstOrDefault()?.GetInspectString() });
+            int shaftPairs = stitched.Count(p => members.Contains(p.Key as Building_ABStairs2) && members.Contains(p.Value as Building_ABStairs2));
+            c.Check("elevator: every pair of cars is stitched and crossable, and each car names the levels it reaches",
+                shaftPairs == 3
+                && stitched.Where(p => members.Contains(p.Key as Building_ABStairs2)).All(p => ABNativePortals.Crossable(p.Key, p.Value))
+                && members.All(m => m.GetInspectString().Contains("Connects to levels")),
+                new { shaftPairs, inspect = members.FirstOrDefault()?.GetInspectString() });
 
             // Fifth review: footprints that cross a level's edge. South-facing 1x2 stairs down and a south-facing
             // elevator anchored on the surface's first row (z 64): their own footprint dips into the gutter (z 63),
@@ -4850,7 +4851,8 @@ public sealed class RoutingPortalDelay : LandingCase
     private static int PricedDelay(Building_Door link)
     {
         object[] args = { link, 0 };
-        bool ok = (bool)AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABStairAnim"), "TryPortalDelay").Invoke(null, args);
+        bool ok = (bool)AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABStairAnim"), "TryPortalDelay",
+            new[] { typeof(Building_Door), typeof(int).MakeByRefType() }).Invoke(null, args);
         return ok ? (int)args[1] : -1;
     }
 

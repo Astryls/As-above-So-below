@@ -74,7 +74,8 @@ namespace AsAboveSoBelow
         /// <summary>The entry hold for a crossable link - the ONE delay, used both to price the crossing in native
         /// routing (ABNativePortals) and to hold the pawn (Begin): the def's own <see cref="ABBandStairsExt.portalDelayTicks"/>
         /// when set, else this mod's values, else the stairs value for any other directional link (another mod's
-        /// stairs). Zero, and so not crossable, for the elevator and for anything that is not a link.</summary>
+        /// stairs). Zero for anything that is not a link, and for the elevator, whose ride depends on which level it goes
+        /// to: ask the two-end overload for that.</summary>
         internal static bool TryPortalDelay(Building_Door link, out int ticks)
         {
             int own = link.def.GetModExtension<ABBandStairsExt>()?.portalDelayTicks ?? 0;
@@ -98,10 +99,37 @@ namespace AsAboveSoBelow
             return ticks > 0;
         }
 
+        /// <summary>The hold for one crossing from near to far: the elevator's ride grows with the levels it
+        /// travels, every other link holds its own fixed delay. Native routing prices each edge with this and
+        /// Begin holds the pawn for exactly this, so the search and the ride agree.</summary>
+        internal static bool TryPortalDelay(Building_Door near, Building_Door far, out int ticks)
+        {
+            if (near is Building_ABStairs2 car && car.LinksAllLevels)
+            {
+                ticks = 0;
+                ABBandMap bands = car.Map != null ? ABBands.CompOf(car.Map) : null;
+                if (bands == null || far == null || !far.Spawned || far.Map != car.Map)
+                {
+                    return false;
+                }
+                int levels = Mathf.Abs(bands.BandOf(far.Position) - bands.BandOf(car.Position));
+                if (levels == 0)
+                {
+                    return false;
+                }
+                ticks = ElevatorBoard + ElevatorPerLevel * levels;
+                return true;
+            }
+            return TryPortalDelay(near, out ticks);
+        }
+
         private const int StairsEntry = 90;
         private const int GrandEntry = 90;
         private const int LadderEntry = 110;
-
+        // Operator's choice: one level is a touch slower than a flight of stairs, three levels take 150 against
+        // the stairs' 270.
+        private const int ElevatorBoard = 75;
+        private const int ElevatorPerLevel = 25;
 
         /// <summary>V1's arrival flourish was 22 ticks for every link type and it does not
         /// need to be longer: the pawn is already where it belongs, this only eases it out
@@ -376,10 +404,10 @@ namespace AsAboveSoBelow
             c.phaseStart = Find.TickManager.TicksGame;
 
             // ⚠ THE HOLD IS THE PORTAL DELAY, NOT A PROPERTY OF THE CLIP (#38 review). Native routing prices the
-            // crossing with TryPortalDelay(near); holding for anything else makes the search lie (a third-party stair
+            // crossing with TryPortalDelay(near, far); holding for anything else makes the search lie (a third-party stair
             // overridden to 10 ticks costing 10 but holding 90, a "ServiceLadder" priced as stairs but held as a
             // ladder). KindOf only picks the art.
-            if (!TryPortalDelay(near, out int climb))
+            if (!TryPortalDelay(near, far, out int climb))
             {
                 return false;
             }
@@ -646,7 +674,8 @@ namespace AsAboveSoBelow
             result.rot = ((flag | flag2) ? 0f : (Mathf.Sin((float)ageTicks * Mathf.PI / 24f) * 3f));
             if (flag2)
             {
-                result.offX += Mathf.Sin(Time.realtimeSinceStartup * 41f) * 0.02f;
+                // Driven by the clip's age, not the clock: poses are read on the render job's worker threads.
+                result.offX += Mathf.Sin(ageTicks * 0.68f) * 0.02f;
                 result.facing = Opposite(result.facing);
             }
 

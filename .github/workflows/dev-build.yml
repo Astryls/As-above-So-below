@@ -16,10 +16,12 @@ concurrency:
 
 jobs:
   build:
+    # Only this repo runs CI; the workflows stay in shared history with upstream.
+    if: github.repository == 'ZadesSC/As-above-So-below'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      RIMWORLD_TOOLING_REF: 86aad59d8a89a3b63410c409a0579aeae7f08b84
+      RIMWORLD_TOOLING_REF: b805b1d0e796e50de53d026b25a714bd6be9045b
       DOTNET_VERSION: '10.0.402'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

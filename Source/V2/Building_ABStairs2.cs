@@ -478,6 +478,8 @@ namespace AsAboveSoBelow
             Scribe_Collections.Look(ref counterparts, "AB2_counterparts", LookMode.Reference);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
+                // A link saved before the list existed has no node, and the loader leaves the list null.
+                counterparts ??= new List<Building_ABStairs2>();
                 counterparts.RemoveAll(c => c == null);
             }
         }
@@ -501,7 +503,7 @@ namespace AsAboveSoBelow
                     mine = "Connects to level" + (levels.Count > 1 ? "s " : " ")
                         + string.Join(", ", levels);
                 }
-                if (levels.Count > 0 && !LinksAllLevels
+                if (levels.Count > 0
                     && !counterparts.Any(c => c != null && c.Spawned && ABNativePortals.Crossable(this, c)))
                 {
                     mine = "Not connected: " + "AB_LinkNotCrossable".Translate();
@@ -510,13 +512,6 @@ namespace AsAboveSoBelow
             if (lastBlock != null && !AnyLiveCounterpart)
             {
                 mine += ": " + lastBlock;
-            }
-            if (LinksAllLevels)
-            {
-                // Not crossable and not stitched (native routing has no elevator yet). The building and its shaft
-                // stay; a connection problem is still reported under it.
-                string disabled = "AB_ElevatorDisabled".Translate();
-                mine = lastBlock != null && !AnyLiveCounterpart ? disabled + "\n" + mine : disabled;
             }
             return string.IsNullOrEmpty(s) ? mine : s + "\n" + mine;
         }

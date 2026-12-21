@@ -152,9 +152,13 @@ namespace AsAboveSoBelow
                 return IntVec3.Invalid;
             }
             Map map = link.Map;
-            if (map == null || !TryGet(link, out ABApproach a))
+            if (map == null)
             {
-                return IntVec3.Invalid; // elevator, or nothing rotatable to point at
+                return IntVec3.Invalid;
+            }
+            if (!TryGet(link, out ABApproach a))
+            {
+                return IntVec3.Invalid; // nothing rotatable to point at
             }
             IntVec3 c = a.outside;
             // Avoid ending the travel order in another doorway.

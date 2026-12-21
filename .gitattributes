@@ -1,0 +1,2 @@
+# Store text files with LF; each checkout gets its platform's line endings.
+* text=auto

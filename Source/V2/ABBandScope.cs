@@ -438,7 +438,7 @@ namespace AsAboveSoBelow
     }
 
     // FilthMaker can thicken an existing thing before it ever calls GenSpawn.
-    [HarmonyPatch(typeof(FilthMaker), nameof(FilthMaker.TryMakeFilth), new Type[]
+    [HarmonyPatch(typeof(FilthMaker), "TryMakeFilth", new Type[]
     {
         typeof(IntVec3), typeof(Map), typeof(ThingDef), typeof(IEnumerable<string>),
         typeof(bool), typeof(Filth), typeof(FilthSourceFlags)

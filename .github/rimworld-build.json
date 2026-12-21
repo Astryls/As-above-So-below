@@ -21,6 +21,7 @@
   "defaultBranch": "main",
   "include": [
     "About",
+    "1.6",
     "1.7",
     "Defs",
     "Languages",
@@ -32,7 +33,11 @@
   "schemaVersion": 1,
   "slug": "AsAboveSoBelow",
   "supportedVersions": [
+    "1.6",
     "1.7"
   ],
-  "versionScheme": "semver"
+  "versionScheme": "semver",
+  "prebuiltAssemblies": {
+    "1.6/Assemblies/AsAboveSoBelow.dll": "5f58409800fbc781ff1d348c61ab49bffabca798490e249ce237adfb2f69e5a5"
+  }
 }
