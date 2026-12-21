@@ -14,7 +14,7 @@ namespace AsAboveSoBelow;
 // only while the current request has usable portal edges.
 internal static class ABNativePortalKernel
 {
-    private const int ExactEntranceLimit = 8;
+    private const int ExactEntranceLimit = 32;
 
     public struct Frame
     {

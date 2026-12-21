@@ -40,15 +40,24 @@ public sealed class SkipTechWorkerHeuristic : Rwtf.Scenario
         Check(c, "with no context the worker uses vanilla",
             Sample, Goal, 0, null, null);
 
-        IntVec3 denseSample = new IntVec3(24, 0, 32);
-        var denseEntries = Enumerable.Range(30, 5).SelectMany(z => new[] {
-            new IntVec3(20, 0, z), new IntVec3(28, 0, z)
-        }).ToArray();
-        var dense = Travel(c.Map.cellIndices, denseEntries, new[] { NearExit, farExit });
-        Check(c, "dense search bounds the approach by an entrance rectangle",
-            denseSample, Goal, 0, dense, 30f);
-
         const int slot = 64;
+        foreach (int offset in new[] { 0, slot })
+        {
+            var entries = Enumerable.Range(30, 16).SelectMany(z => new[] {
+                new IntVec3(20, 0, z), new IntVec3(28, 0, z + offset)
+            }).ToArray();
+            var exits = new[] { NearExit, farExit };
+            var inside = new IntVec3(24, 0, 32);
+            // Four cells from either column, but already inside their projected rectangle.
+            Check(c, $"32 entrances use the exact approach (slot {offset})",
+                inside, Goal, offset, Travel(c.Map.cellIndices, entries, exits), 70f);
+            var dense = Travel(c.Map.cellIndices, entries.Append(new IntVec3(20, 0, 46)).ToArray(), exits);
+            Check(c, $"33 entrances use the rectangle (slot {offset})",
+                inside, Goal, offset, dense, 30f);
+            Check(c, $"outside the rectangle the approach includes two diagonals (slot {offset})",
+                new IntVec3(18, 0, 28), Goal, offset, dense, 58f);
+        }
+
         IntVec3 upperExit = NearExit + IntVec3.North * slot;
         var upperGoal = new CellRect(Goal.minX, Goal.minZ + slot, Goal.Width, Goal.Height);
         var banded = Travel(c.Map.cellIndices, new[] { farEntry, sideEntry }, new[] { upperExit });
