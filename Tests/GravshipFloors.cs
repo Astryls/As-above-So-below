@@ -218,10 +218,12 @@ public class GravshipFloors : Rwtf.Scenario
         capacity = SurfaceOnly && c.Parameter("capacity", "false") == "true";
         abandon = (capacity || LandDecks) && c.Parameter("abandon", "false") == "true";
         thick = capacity && c.Parameter("thick", "false") == "true";
+        journey = LandDecks && c.Parameter("journey", "false") == "true";
+        if (journey) abandon = true;
         if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
         engineId = engine.thingIDNumber;
-        propulsion = LandDecks && c.Parameter("propulsion", "false") == "true";
+        propulsion = journey || LandDecks && c.Parameter("propulsion", "false") == "true";
         if (!propulsion)
         {
             console = Spawn("PilotConsole", 0, 4).TryGetComp<CompPilotConsole>();
@@ -231,12 +233,15 @@ public class GravshipFloors : Rwtf.Scenario
                 Spawn("LargeThruster", x, -6);
         }
         engine.ForceSubstructureDirty();
-        destination = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
-            .OrderBy(t => (Find.WorldGrid.GetTileCenter(t) - Find.WorldGrid.GetTileCenter(home.Tile)).sqrMagnitude)
-            .Where(t => t != home.Tile && !Find.WorldObjects.AnyWorldObjectAt(t)
+        destination = NearbySettlement(home);
+    }
+
+    private PlanetTile NearbySettlement(Map origin) =>
+        Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
+            .OrderBy(t => (Find.WorldGrid.GetTileCenter(t) - Find.WorldGrid.GetTileCenter(origin.Tile)).sqrMagnitude)
+            .Where(t => t != origin.Tile && t != home.Tile && !Find.WorldObjects.AnyWorldObjectAt(t)
                 && t.Tile.hilliness == Hilliness.Flat && TileFinder.IsValidTileForNewSettlement(t, forGravship: true))
             .Skip(FilmFlight ? 100 : 0).First();
-    }
 
     // Probe the confirmation boundary without committing any of these trips.
     private void CheckExcluded(Context c, PlanetTile tile, string name)
@@ -495,8 +500,70 @@ public class GravshipFloors : Rwtf.Scenario
         else console.StartChoosingDestination_NewTemp();
     }
 
+    // journey=true on the ground landing case. Keep the first landing's heading
+    // and let the upstairs passenger pilot the same ship to another new tile.
+    private bool journey, secondLeg;
+    private IEnumerator<bool> relaunch;
+    private IntVec3[] boarding;
+
+    private IEnumerable<bool> PilotAgain(Context c, Map map)
+    {
+        Verify(c, "stopover");
+        var people = crew.Select(id => map.mapPawns.FreeColonistsSpawned.Single(p => p.thingIDNumber == id)).ToArray();
+        var pilot = people[1];
+        var previous = engine.launchInfo;
+        c.Check("cooldown blocks immediate relaunch", !console.CanUseNow().Accepted && engine.cooldownCompleteTick > GenTicks.TicksGame);
+        engine.cooldownCompleteTick = GenTicks.TicksGame;
+        pilot.skills.GetSkill(SkillDefOf.Intellectual).Level = 20;
+        pilot.drafter.Drafted = false;
+        var option = console.CompFloatMenuOptions(pilot).Single();
+        if (option.Disabled) throw new Exception(option.Label);
+        option.action();
+        c.Check("ordered upper console job", pilot.CurJobDef == JobDefOf.PilotConsole && pilot.CurJob.targetA.Thing == console.parent);
+        Dialog_BeginGravshipLaunch dialog;
+        while ((dialog = Find.WindowStack.Windows.OfType<Dialog_BeginGravshipLaunch>().SingleOrDefault()) == null)
+            yield return true;
+        people[0].drafter.Drafted = false;
+        var roles = Traverse.Create(dialog).Field("assignments").GetValue<RitualRoleAssignments>();
+        if (!roles.SpectatorsForReading.Contains(people[0])) roles.TryAssignSpectate(people[0]);
+        c.Check("upper pilot and surface crew", pilot.Position == console.parent.InteractionCell
+            && roles.RoleForPawn(pilot) == roles.GetRole("pilot") && roles.SpectatorsForReading.Contains(people[0]));
+        for (int i = 0; i < 5; i++) yield return true;
+        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "ritual.png"));
+        yield return true;
+        press = "Begin".Translate();
+        while (engine.launchInfo == previous || engine.launchInfo == null) yield return true;
+        var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single();
+        c.Check("ritual launches both decks", engine.launchInfo.pilot == pilot
+            && people.All(p => engine.ValidSubstructureAt(p.Position) && !warning.text.ToString().Contains(p.Name.ToStringShort)),
+            new { crew, engine.launchInfo.quality, engine.launchInfo.doNegativeOutcome });
+        // Keep the ritual roll in the evidence, then isolate the equipment checks
+        // from Odyssey's random landing damage to the only thruster.
+        engine.launchInfo.doNegativeOutcome = false;
+        foreach (var person in people) person.drafter.Drafted = true;
+        boarding = people.Select(p => p.Position - engine.Position).ToArray();
+        warning.buttonAAction();
+        warning.Close();
+        c.Check("ritual opens picker", Find.TilePicker.Active && Choice(engine.launchInfo) == null);
+        destination = NearbySettlement(map);
+        fuel = engine.TotalFuel;
+        if (!GravshipUtility.TryGetPathFuelCost(map.Tile, destination, out float cost, out _, 10f, engine.FuelUseageFactor))
+            throw new Exception("Unreachable second destination");
+        remainingFuel = fuel - cost;
+        secondLeg = true;
+        landing = false;
+        work = null;
+        frame = 2;
+        pictureFrames = 0;
+    }
+
     public override bool AdvanceNative(Context c)
     {
+        if (relaunch != null)
+        {
+            if (relaunch.MoveNext()) return false;
+            relaunch = null;
+        }
         if (frame == 1 && propulsion && passengers == null)
         {
             if (shield.currentHitPoints <= 0 && ++chargeFrames < 360) return false;
@@ -620,10 +687,10 @@ public class GravshipFloors : Rwtf.Scenario
         {
             if (Find.TilePicker.Active || Find.WindowStack.Windows.Count(w => w.GetType().Name == "DestinationDialog") != 1)
                 throw new InvalidOperationException("Expected a single floor prompt on frame " + frame);
-            press = SurfaceOnly ? "AB_SurfaceOnly".Translate() : "−";
+            if (!secondLeg) press = SurfaceOnly ? "AB_SurfaceOnly".Translate() : "−";
         }
         if (!existing && (frame == 52 || frame == 80))
-            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, frame == 52 ? "prompt.png" : "back.png"));
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, (secondLeg ? "again-" : "") + (frame == 52 ? "prompt.png" : "back.png")));
         if (!existing && frame == 60)
             press = "GoBack".Translate();
         if (!existing && frame == 65)
@@ -701,7 +768,8 @@ public class GravshipFloors : Rwtf.Scenario
             Find.CameraDriver.SetRootPosAndSize(center.ToVector3Shifted(), 10f);
             if (++pictureFrames < 10) return false;
             c.Check("upper equipment viewport", ABBandView.CurrentBand(map) == band && Find.CameraDriver.CurrentViewRect.Contains(center));
-            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, manifest == null ? "propulsion.png" : "cargo.png"));
+            var image = manifest != null ? "cargo.png" : secondLeg ? "arrival.png" : "propulsion.png";
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, image));
             return false;
         }
         if (target == "station" && work == null)
@@ -738,6 +806,11 @@ public class GravshipFloors : Rwtf.Scenario
         Current.Game.CurrentMap = abandon ? map : home;
         c.AcquireNativeMap();
         Configure(c);
+        if (journey && !secondLeg)
+        {
+            relaunch = PilotAgain(c, map).GetEnumerator();
+            return false;
+        }
         return true;
     }
 
@@ -1720,9 +1793,15 @@ public class GravshipFloors : Rwtf.Scenario
                 && ship.ConnectParents[generator].thingIDNumber == upperPower);
             c.Check("upper equipment powered flight", ship.PilotConsole.thingIDNumber == upperConsole
                 && thrust.parent.thingIDNumber == upperThruster
-                && ship.launchDirection == IntVec3.North * thrust.Props.directionInfluence
+                && ship.launchDirection == (secondLeg ? console.parent.Rotation.AsIntVec3 : IntVec3.North) * thrust.Props.directionInfluence
                 && tank.Fuel == remainingFuel && tank.Fuel < fuel,
                 new { upperThruster, upperConsole, upperTank, direction = ship.launchDirection.ToString(), tank.Fuel, remainingFuel });
+        }
+        if (secondLeg)
+        {
+            c.Check("second marker keeps heading", marker.Spawned && marker.gravship.Engine == engine
+                && marker.GravshipRotation == Rot4.North && marker.gravship.Foundations.Count == 250);
+            yield break;
         }
         passengers?.Packed(marker.gravship, "arrival");
         var surface = bands.RectOfBand(bands.surfaceBand);
@@ -1934,7 +2013,8 @@ public class GravshipFloors : Rwtf.Scenario
         if (propulsion) CheckPropulsion(c, landed, rotation, remainingFuel, stage);
         if (FilmFlight) c.Check(stage + " gold on upper wing",
             FindId(wingGold).Position == bands.Translate(landed.Position, 2) + Rotate(Wing));
-        if (target == "ground") c.Check(stage + " stationary under overhang", FindId(stationary).Position == wingCell
+        if (secondLeg) c.Check(stage + " pilot identity", landed.launchInfo.pilot.thingIDNumber == crew[1]);
+        if (target == "ground" && !secondLeg) c.Check(stage + " stationary under overhang", FindId(stationary).Position == wingCell
             && map.terrainGrid.FoundationAt(wingCell) == null
             && map.terrainGrid.FoundationAt(bands.Translate(wingCell, 2)) == TerrainDefOf.Substructure,
             new { stationary, position = wingCell.ToString() });
@@ -1942,7 +2022,8 @@ public class GravshipFloors : Rwtf.Scenario
         {
             var root = bands.Translate(landed.Position, i + 1);
             var freight = root + Rotate(Freight);
-            c.Check(stage + " native deck " + i, FindId(cargo[i]).Position == freight && FindId(crew[i]).Position == root + Rotate(Berth)
+            var seat = secondLeg ? landed.Position + boarding[i] : root + Rotate(Berth);
+            c.Check(stage + " native deck " + i, FindId(cargo[i]).Position == freight && FindId(crew[i]).Position == seat
                 && map.terrainGrid.FoundationAt(freight) == TerrainDefOf.Substructure && map.zoneManager.ZoneAt(freight)?.label == "Hold" + i
                 && map.areaManager.GetLabeled("Deck" + i)[freight] && freight.Roofed(map) == (i == 0),
                 new { cargo = cargo[i], crew = crew[i], freight = freight.ToString(), passenger = FindId(crew[i]).Position.ToString() });
@@ -2316,7 +2397,9 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check("enclosed upper cabin", room.CellCount == 1 && !room.UsesOutdoorTemperature);
         room.Temperature = 37f;
         var passenger = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist,
-            Faction.OfPlayer, forceGenerateNewPawn: true, canGeneratePawnRelations: false));
+            Faction.OfPlayer, forceGenerateNewPawn: true, canGeneratePawnRelations: false,
+            validatorPostGear: p => !journey || p.DevelopmentalStage == DevelopmentalStage.Adult
+                && !p.skills.GetSkill(SkillDefOf.Intellectual).TotallyDisabled));
         if (target != "ground")
         {
             passenger.apparel.DestroyAll();
@@ -2526,7 +2609,7 @@ public class GravshipFloors : Rwtf.Scenario
                 t.thingIDNumber == stairId || t.thingIDNumber == oldEndId));
         }
         c.Check(stage + " selected layout, original settings",
-            (SurfaceOnly ? !bands.Banded : bands.bandCount == InitialAbove + InitialBelow && bands.surfaceBand == InitialBelow)
+            (SurfaceOnly ? !bands.Banded : bands.bandCount == InitialAbove + InitialBelow + (secondLeg ? 1 : 0) && bands.surfaceBand == InitialBelow)
             && ABMod.Settings.upperLevels == InitialAbove && ABMod.Settings.lowerLevels == InitialBelow);
         if (target == "station")
         {
