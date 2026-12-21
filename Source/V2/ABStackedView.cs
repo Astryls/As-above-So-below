@@ -745,7 +745,6 @@ namespace AsAboveSoBelow
                             // The engine can allocate native storage before publishing its wrapper.
                             bool firstStop = !provisioned && LatchStop(ex);
                             Exception release = null;
-                            // New slots have never been submitted.
                             Cleanup(ref release, () => DiscardImages(ref release));
                             if (provisioned && release != null) firstStop = LatchStop(ex);
                             if (firstStop) DescribeStop(ex, release);
@@ -817,14 +816,37 @@ namespace AsAboveSoBelow
                         || depth[i].IsNull())
                         throw new InvalidOperationException("incomplete viewed target slot " + i);
                 }
+                // The shader binds every slot before some have had their first map pass.
+                gd.ExecuteOneShot(cmd =>
+                {
+                    Span<VkImageMemoryBarrier> barriers = stackalloc VkImageMemoryBarrier[slots];
+                    for (int i = 0; i < slots; i++)
+                    {
+                        barriers[i] = new VkImageMemoryBarrier
+                        {
+                            OldLayout = VkImageLayout.Undefined,
+                            NewLayout = VkImageLayout.ShaderReadOnlyOptimal,
+                            SrcQueueFamilyIndex = -1,
+                            DstQueueFamilyIndex = -1,
+                            DstAccessMask = VkAccessFlags.ShaderReadBit,
+                            Image = mine.Current(i).Color.Image,
+                            SubresourceRange = new VkImageSubresourceRange
+                            {
+                                AspectMask = VkImageAspectFlags.ColorBit,
+                                LevelCount = 1,
+                                LayerCount = 1,
+                            },
+                        };
+                    }
+                    cmd.PipelineBarrier(VkPipelineStageFlags.TopOfPipeBit, VkPipelineStageFlags.FragmentShaderBit,
+                        VkDependencyFlags.None, default, default, barriers);
+                });
                 for (int i = 0; i < slots; i++)
                 {
                     Waylith.Rendering.RenderTexture t = mine.Current(i);
                     textures[i].width = t.Width;
                     textures[i].height = t.Height;
                     textures[i].GpuResource = t.Color;
-                    // The map pass leaves the image ready to sample; the renderer falls back to
-                    // a white texture for an image whose noted layout is still undefined.
                     t.Color.CurrentLayout = VkImageLayout.ShaderReadOnlyOptimal;
                 }
             }
