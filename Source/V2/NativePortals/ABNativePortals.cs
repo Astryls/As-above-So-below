@@ -19,6 +19,7 @@ internal static class ABNativePortals
     private static readonly ConditionalWeakTable<Map, Geometry> graphs = new();
     private static readonly ConcurrentDictionary<IntPtr, SearchContext> pending = new();
     private static bool active;
+    internal static bool Active => active;
     private static readonly List<Link> NoLinks = new();
     private delegate void PatherAction(Pawn_PathFollower pather);
     private static PatherAction setupNextCell, arrive;
@@ -32,6 +33,7 @@ internal static class ABNativePortals
         public readonly Building_Door Near, Far;
         public readonly IntVec3 Entry, Exit;
         public readonly int Delay;
+        public readonly ABRegisteredPortals.Portal Registered;
 
         internal Link(Building_Door near, Building_Door far, IntVec3 entry, IntVec3 exit, int delay)
         {
@@ -40,17 +42,31 @@ internal static class ABNativePortals
             Entry = entry;
             Exit = exit;
             Delay = delay;
+            Registered = null;
+        }
+
+        internal Link(ABRegisteredPortals.Portal portal, int delay)
+        {
+            Near = Far = null;
+            Entry = portal.Entry;
+            Exit = portal.Exit;
+            Delay = delay;
+            Registered = portal;
         }
     }
 
     internal readonly struct Edge
     {
         public readonly int Exit, Cost;
+        // The sign records which registered edges use a savings comparison.
+        internal readonly int PortalCode;
+        internal bool RequiresSavings => PortalCode < 0;
 
-        internal Edge(int exit, int cost)
+        internal Edge(int exit, int cost, int portalId = 0, bool requiresSavings = false)
         {
             Exit = exit;
             Cost = cost;
+            PortalCode = requiresSavings ? -portalId : portalId;
         }
     }
 
@@ -77,8 +93,56 @@ internal static class ABNativePortals
     internal sealed class SearchContext
     {
         public int Slot;
-        public bool CanProject;
         public Dictionary<int, Edge[]> Edges;
+        public TravelEdges Travel;
+        public float SavingsRatio;
+    }
+
+    // Published only on membership changes. A worker can finish with the old topology;
+    // the follower still resolves its path IDs against the current network.
+    internal sealed class TravelTopology
+    {
+        internal readonly int[][] Ids;
+        internal readonly Dictionary<int, List<int>> EntryIndices;
+
+        internal TravelTopology(int[][] ids, Dictionary<int, List<int>> entryIndices)
+        {
+            Ids = ids;
+            EntryIndices = entryIndices;
+        }
+    }
+
+    internal sealed class TravelEdges
+    {
+        internal readonly TravelTopology Topology;
+        internal readonly int[] EntryWait;
+        internal readonly (int Cell, int Site)[] Entries;
+        internal readonly (int Cell, int Site, int Wait)[] Exits;
+        internal readonly int SkipCost;
+        internal readonly float SavingsRatio;
+
+        internal TravelEdges(TravelTopology topology, ABRegisteredPortals.TravelQuery query, CellIndices indices,
+            float savingsRatio)
+        {
+            Topology = topology;
+            EntryWait = new int[topology.Ids.Length];
+            Array.Fill(EntryWait, -1);
+            Entries = new (int, int)[query.Entries.Count];
+            for (int i = 0; i < Entries.Length; i++)
+            {
+                var entry = query.Entries[i];
+                EntryWait[entry.Site] = entry.Wait;
+                Entries[i] = (indices.CellToIndex(entry.Cell), entry.Site);
+            }
+            Exits = new (int, int, int)[query.Exits.Count];
+            for (int i = 0; i < Exits.Length; i++)
+            {
+                var exit = query.Exits[i];
+                Exits[i] = (indices.CellToIndex(exit.Cell), exit.Site, exit.Wait);
+            }
+            SkipCost = query.SkipCost;
+            SavingsRatio = savingsRatio;
+        }
     }
 
     static ABNativePortals()
@@ -273,6 +337,9 @@ internal static class ABNativePortals
     internal static bool CanCommit(Pawn pawn, Link planned)
     {
         Map map = pawn.Map;
+        if (planned.Registered is { } registered)
+            return pawn.Position == planned.Entry && registered.DelayFor(pawn) >= 0;
+
         if (map == null || pawn.Position != planned.Entry || !CanUseMouths(map, pawn, planned))
             return false;
         if (ElevatorCrossable(planned.Near, planned.Far, out int ride))
@@ -338,7 +405,7 @@ internal static class ABNativePortals
         Map map = pawn.Map;
         IntVec3 mouth = pawn.Position;
         IntVec3 next = NextMoveCell(path, mouth);
-        if (IsPortalMove(map, mouth, next))
+        if (IsPortalMove(map, mouth, next) || (ABRegisteredPortals.Enabled && ABRegisteredPortals.NextPortalId(path) != 0))
             return true; // BeforeMove validates the next portal, including its live permissions.
 
         // Vanilla consumes the step before checking WalkableBy and requests from nextCell.
@@ -363,7 +430,16 @@ internal static class ABNativePortals
 
     private static void Prepare(ref PathFinderJob job, PathRequest request)
     {
-        if (!UsesNativeRouting(request.map))
+        Map map = request.map;
+        bool banded = UsesNativeRouting(map);
+        Dictionary<int, ABRegisteredPortals.Portal> registered = null;
+        ABRegisteredPortals.TravelNetwork network = null;
+        if (ABRegisteredPortals.Enabled)
+        {
+            registered = ABRegisteredPortals.For(map);
+            network = ABRegisteredPortals.NetworkFor(map);
+        }
+        if (!banded && registered == null && network == null)
             return;
 
         Pawn pawn = request.TraverseParms.pawn;
@@ -375,35 +451,46 @@ internal static class ABNativePortals
         // Every link end is asked the same two permission questions for this pawn; an elevator shaft is up to
         // 4 lanes x 42 level pairs, so each end is asked once for the request.
         var passable = new Dictionary<Building_Door, bool>();
-        int slot = ABBands.CompOf(request.map).Slot;
-        bool canProject = slot > 0 && ABNativePortalKernel.ValidMoveCosts(job.moveTicksCardinal, job.moveTicksDiagonal);
-        foreach (Link link in GraphFor(request.map).Links)
+        int slot = banded ? ABBands.CompOf(map).Slot : 0;
+        if (banded)
         {
-            if (!CanUseMouths(request.map, pawn, link, passable))
-                continue;
-            int from = job.indices.CellToIndex(link.Entry);
-            int to = job.indices.CellToIndex(link.Exit);
-            if (!links.TryGetValue(from, out List<Edge> edges))
-            {
-                edges = new List<Edge>();
-                links.Add(from, edges);
-            }
-            int delay = animated ? link.Delay : 0;
-            edges.Add(new Edge(to, delay));
-            if (canProject && ABNativePortalKernel.Octile(link.Entry.x - link.Exit.x,
-                link.Entry.z % slot - link.Exit.z % slot, job.moveTicksCardinal, job.moveTicksDiagonal) > delay)
-                canProject = false;
+            foreach (Link link in GraphFor(map).Links)
+                if (CanUseMouths(map, pawn, link, passable))
+                    AddEdge(link.Entry, link.Exit, animated ? link.Delay : 0, 0);
         }
+        var avoided = pawn != null && (registered != null || network != null)
+            ? ABRegisteredPortals.AvoidedPortal(request) : null;
+        if (registered != null && pawn != null)
+            foreach (var portal in registered.Values)
+            {
+                if (avoided != null && portal.Exit == avoided.Exit)
+                    continue;
+                int delay = portal.DelayFor(pawn);
+                if (delay >= 0)
+                    AddEdge(portal.Entry, portal.Exit, delay, portal.Id);
+            }
 
-        if (links.Count == 0)
+        var travel = pawn == null ? null : network?.Prepare(pawn, avoided);
+        if (links.Count == 0 && travel == null)
             return;
 
         pending[PathKey(ref job)] = new SearchContext
         {
             Slot = slot,
-            CanProject = canProject,
-            Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray())
+            Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray()),
+            Travel = travel,
+            SavingsRatio = travel?.SavingsRatio ?? 0f
         };
+
+        void AddEdge(IntVec3 entry, IntVec3 exit, int delay, int portalId)
+            => StoreEdge(map.cellIndices.CellToIndex(entry), new Edge(map.cellIndices.CellToIndex(exit), delay, portalId));
+
+        void StoreEdge(int from, Edge edge)
+        {
+            if (!links.TryGetValue(from, out List<Edge> edges))
+                links.Add(from, edges = new());
+            edges.Add(edge);
+        }
     }
 
     private static unsafe IntPtr PathKey(ref PathFinderJob job) =>
@@ -412,8 +499,27 @@ internal static class ABNativePortals
     internal static void TakeContext(ref PathFinderJob job, out SearchContext context) =>
         pending.TryRemove(PathKey(ref job), out context);
 
+    internal static void RerunWithoutSavingsEdges(ref PathFinderJob job, SearchContext context)
+    {
+        var edges = new Dictionary<int, Edge[]>();
+        foreach (var pair in context.Edges)
+        {
+            if (!Array.Exists(pair.Value, edge => edge.RequiresSavings))
+                edges.Add(pair.Key, pair.Value);
+            else
+            {
+                var kept = Array.FindAll(pair.Value, edge => !edge.RequiresSavings);
+                if (kept.Length > 0)
+                    edges.Add(pair.Key, kept);
+            }
+        }
+        if (edges.Count > 0)
+            pending[PathKey(ref job)] = new SearchContext { Slot = context.Slot, Edges = edges };
+        job.Execute();
+    }
+
     // The current cell remains the physical next cell while the portal edge is held.
-    // Skip re-entering it or replanning just because the far mouth is occupied.
+    // The crossing handles exit traffic while vanilla sees the pawn at the entry.
     // The rest of PatherTick still handles arrival, displacement and queued requests.
     private static bool WhileHolding(Pawn ___pawn) => !ABWormholePather.PausesNativePath(___pawn);
 
@@ -427,13 +533,18 @@ internal static class ABNativePortals
     private static bool BeforeMove(Pawn_PathFollower __instance, Pawn ___pawn, PawnPath ___curPath,
         IntVec3 ___nextCell, PathEndMode ___peMode)
     {
-        if (!active || ___curPath == null || ___curPath.NodesLeftCount < 2
-            || ___pawn?.Map == null || !ABBands.Banded(___pawn.Map))
+        if (!active || ___curPath == null || ___curPath.NodesLeftCount < 2 || ___pawn?.Map == null)
             return true;
 
+        Map map = ___pawn.Map;
+        bool banded = ABBands.Banded(map);
+        bool registered = ABRegisteredPortals.Enabled;
+        if (!banded && !registered)
+            return true;
         IntVec3 next = NextMoveCell(___curPath, ___nextCell);
         IntVec3 at = ___pawn.Position;
-        if (!IsPortalMove(___pawn.Map, at, next))
+        int portalId = registered ? ABRegisteredPortals.NextPortalId(___curPath) : 0;
+        if (portalId == 0 && (!banded || !IsPortalMove(map, at, next)))
             return true;
 
         // StartPath can leave the previous path moving while its replacement is queued.
@@ -445,7 +556,23 @@ internal static class ABNativePortals
         }
 
         LocalTargetInfo destination = __instance.Destination;
-        Geometry graph = GraphFor(___pawn.Map);
+        if (portalId != 0)
+        {
+            if (ABRegisteredPortals.Resolve(map, portalId, at, next) is { } portal
+                && portal.Entry == at && portal.Exit == next && ___curPath.Peek(0) == at && ___curPath.Peek(1) == next)
+            {
+                int delay = portal.DelayFor(___pawn);
+                if (delay >= 0)
+                {
+                    ABWormholePather.CarryNative(___pawn, new Link(portal, delay), destination, ___peMode);
+                    return false;
+                }
+            }
+            Replan(___pawn, destination, ___peMode);
+            return false;
+        }
+
+        Geometry graph = GraphFor(map);
         foreach (Link link in graph.ByEntry.TryGetValue(at, out List<Link> here) ? here : NoLinks)
         {
             if (link.Entry == at && link.Exit == next && ___curPath.Peek(0) == at && ___curPath.Peek(1) == next
@@ -457,7 +584,7 @@ internal static class ABNativePortals
         }
 
         // The path's permission snapshot may be stale by the time the pawn reaches it.
-        Invalidate(___pawn.Map);
+        Invalidate(map);
         Replan(___pawn, destination, ___peMode);
         return false;
     }
