@@ -1073,16 +1073,9 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>
-        /// THE SPANNING-FLIGHT DETECTOR. A projectile whose origin and destination sit in
-        /// different bands is flying through the gutter and every level between - the exact
-        /// thing this whole file exists to prevent, and the visible form of "fires straight
-        /// down instead of at the target". By the time Launch returns, both private fields
-        /// are final, so ANY mechanism that produces a spanning flight - a path we missed, a
-        /// mod calling Launch directly, a future vanilla change - names itself here with the
-        /// branch the prefix took, instead of costing another run of theorising. §10's rule:
-        /// a diagnostic must print the intermediate values, not the verdict.
-        /// </summary>
+        // Put both endpoints in the same coordinate system before ordinary launch
+        // postfixes calculate a muzzle offset from the direction of travel.
+        [HarmonyPriority(Priority.High)]
         private static void Postfix(Projectile __instance, LaunchState __state, bool __runOriginal)
         {
             List<ABBeamRay.Segment> beamSegments = __state?.beamSegments;
@@ -1301,7 +1294,7 @@ namespace AsAboveSoBelow
             public int band;
         }
 
-        private static void Prefix(ref ShootLine __instance, Map map, out MissState __state)
+        private static void Prefix(ref ShootLine __instance, Map map, bool flyOverhead, out MissState __state)
         {
             __state.band = -1;
             try
@@ -1326,6 +1319,12 @@ namespace AsAboveSoBelow
                                 float.MaxValue, 0f, overheadFire: false, out sol);
                         }
                         IntVec3 from = solved ? sol.entry : bands.Translate(src, __state.band);
+                        // At a ledge the crossing can be the target itself. A zero
+                        // direction defeats vanilla's dot product test for wild misses.
+                        if (solved && !flyOverhead && from == __instance.Dest)
+                        {
+                            from = bands.Translate(ABShaft.FloorCellAt(sol.muzzle), __state.band);
+                        }
                         __instance = new ShootLine(from, __instance.Dest);
                     }
                 }
