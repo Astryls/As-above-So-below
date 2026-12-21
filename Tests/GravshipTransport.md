@@ -6,6 +6,8 @@ Use the [membership configuration](GravshipMembership.md) with `Tests/GravshipFl
 "parameters": { "rotation": "1" }
 ```
 
+For the paired stair regression, add `"pairedStairs": "true"` to the rotation parameters. Run `floors.gravship.travel` for in-flight reload and direct placement, then `floors.gravship.landing` for native landing and landed reload. Check that both original IDs and reciprocal references survive, with aligned endpoints and one runtime link after placement. Inspect the logs for destroyed things and null keys in `exteriorDoors`. Run `floors.gravship.stairs` with default parameters as the single-end control.
+
 The fixture adds an upper deck to the anchored 100-cell home. A surface pilot and an upper passenger share horizontal coordinates. Two cargo stacks occupy matching stockpiles, with separate allowed areas. A constructed roof beneath the upper stack tests whether departure exposes open air. A sealed upper cabin carries a temperature reading. The extra column extends beyond the surface deck.
 
 The scenario starts after the ritual, exercises the console and tile picker, and lets the controller launch. It checks the native ship, rotates it and saves during flight. After reload it rechecks identities, local offsets, rotation and the retained source.
