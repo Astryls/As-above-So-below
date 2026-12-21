@@ -5862,7 +5862,7 @@ public sealed class StackedRender : Rwtf.Scenario
     // thread draws it. Holding the render thread 55 ms (ten times) lets the next frame be captured first.
     static class FrameProbe
     {
-        sealed class Snap { public Waylith.Rendering.MaterialUniformBytes uniforms; public Waylith.Rendering.Texture texture; }
+        sealed class Snap { public int number; public Waylith.Rendering.MaterialUniformBytes uniforms; public Waylith.Rendering.Texture texture; }
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Waylith.Rendering.MeshDrawFrame, Snap> captured = new System.Runtime.CompilerServices.ConditionalWeakTable<Waylith.Rendering.MeshDrawFrame, Snap>();
         public static readonly System.Collections.Concurrent.ConcurrentQueue<object> samples = new System.Collections.Concurrent.ConcurrentQueue<object>();
         public static readonly HashSet<string> capturedTextures = new HashSet<string>();
@@ -5880,6 +5880,8 @@ public sealed class StackedRender : Rwtf.Scenario
         }
         public static void Reset(bool held)
         {
+            // A pooled frame can be reused while the probe is off between steps.
+            captured.Clear();
             observations = mismatches = textureMismatches = delayed = 0;
             while (samples.TryDequeue(out _)) { }
             lock (capturedTextures) capturedTextures.Clear();
@@ -5892,12 +5894,12 @@ public sealed class StackedRender : Rwtf.Scenario
             var f = (Waylith.Rendering.MeshDrawFrame)AccessTools.Field(__result.GetType(), "frame").GetValue(__result);
             var i = f == null ? null : First(f);
             if (i == null) return;
-            captured.AddOrUpdate(f, new Snap { uniforms = i.Uniforms, texture = i.Resources[0] });
+            captured.AddOrUpdate(f, new Snap { number = f.FrameNumber, uniforms = i.Uniforms, texture = i.Resources[0] });
             lock (capturedTextures) capturedTextures.Add(i.Resources[0]?.Name ?? "null");
         }
         static void Drawn(Waylith.Rendering.MeshDrawFrame frame)
         {
-            if (!watch || !captured.TryGetValue(frame, out Snap before)) return;
+            if (!watch || !captured.TryGetValue(frame, out Snap before) || before.number != frame.FrameNumber) return;
             if (hold && delayed < 10) { delayed++; System.Threading.Thread.Sleep(55); }
             var i = First(frame);
             if (i == null) return;
