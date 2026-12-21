@@ -2012,9 +2012,9 @@ public class GravshipFloors : Rwtf.Scenario
             grow.AddCell(upper + Crops + IntVec3.North);
             growId = grow.ID;
 
-            var end = upper + new IntVec3(6, 0, 5);
+            var end = upper + new IntVec3(7, 0, -5);
             map.terrainGrid.SetTerrain(end, ABDefOf.AB_RoofSurface);
-            var bed = GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Bed, ThingDefOf.Steel), end + IntVec3.South, map, Rot4.North);
+            var bed = GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Bed, ThingDefOf.Steel), end + IntVec3.North, map, Rot4.South);
             map.terrainGrid.SetTerrain(end, ABDefOf.AB_OpenAir);
             var shuttle = GenSpawn.Spawn(ThingDef.Named("Shuttle"), upper + new IntVec3(1, 0, 1), map);
             stayed.Add(bed.thingIDNumber, bed.Position);
