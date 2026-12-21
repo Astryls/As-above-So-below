@@ -35,6 +35,29 @@ namespace AsAboveSoBelow
 
         private static Material lineMat;
 
+        /// <summary>The black line where a half wall meets the rooftop, as wide and as dark as
+        /// the outline vanilla's wall atlases draw on their own unlinked sides, so the strip reads
+        /// as the top of the wall below standing out from under the roof.</summary>
+        private const float WallLineWidth = 0.05f;
+
+        private static Material wallLineMat;
+
+        private static Material WallLineMat
+        {
+            get
+            {
+                if (wallLineMat == null)
+                {
+                    wallLineMat = new Material(MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Transparent, new Color(0f, 0f, 0f, 0.92f)))
+                    {
+                        name = "ABRoofEdgeWallLine",
+                        renderQueue = MatBases.Snow.renderQueue - 1,
+                    };
+                }
+                return wallLineMat;
+            }
+        }
+
         public SectionLayer_ABRoofEdge(Section section) : base(section)
         {
             relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.Buildings
@@ -129,7 +152,7 @@ namespace AsAboveSoBelow
                     int drops = 0;
                     bool edge = ABRoofEdge.TryEdge(map, bands, cell, out wall, out drops);
                     Rect roofPart = new Rect(0f, 0f, 1f, 1f);
-                    if (edge && EmitRim(map, bands, cell, wall, drops, mode, clear, y))
+                    if (edge && EmitRim(map, bands, cell, wall, drops, mode, clear, y, lineY))
                     {
                         emitted = true;
                         roofPart = mode == ABRoofEdgeMode.Full ? Rect.zero : ABRoofEdge.InnerRect(drops);
@@ -156,7 +179,7 @@ namespace AsAboveSoBelow
             }
         }
 
-        private bool EmitRim(Map map, ABBandMap bands, IntVec3 cell, Building wall, int drops, ABRoofEdgeMode mode, bool clear, float y)
+        private bool EmitRim(Map map, ABBandMap bands, IntVec3 cell, Building wall, int drops, ABRoofEdgeMode mode, bool clear, float y, float lineY)
         {
             Material atlas = SectionLayer_ABMountainCap.LinkedAtlasFor(wall);
             if (atlas == null)
@@ -203,6 +226,15 @@ namespace AsAboveSoBelow
                 }
                 AddRect(tileMesh, cell, strip, y);
             }
+            // The strips' inner edge, on the rooftop side so it lies in the part the stacked
+            // solid pass keeps opaque. Each line stops where a crossing strip begins.
+            LayerSubMesh lines = GetSubMesh(WallLineMat);
+            Rect inner = ABRoofEdge.InnerRect(drops);
+            float w = WallLineWidth;
+            if ((drops & 1) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMax - w, inner.xMax, inner.yMax), lineY);
+            if ((drops & 4) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
+            if ((drops & 2) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
+            if ((drops & 8) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
             // Notches are drawn over the rooftop, not cleared: they lie inside the part the
             // stacked solid pass keeps opaque (ABRoofEdge.InnerRect).
             for (int dx = -1; dx <= 1; dx += 2)
@@ -211,7 +243,17 @@ namespace AsAboveSoBelow
                 {
                     if (ABRoofEdge.HasNotch(map, bands, cell, drops, dx, dz))
                     {
-                        AddRect(tileMesh, cell, ABRoofEdge.NotchRect(dx, dz), y);
+                        Rect notch = ABRoofEdge.NotchRect(dx, dz);
+                        AddRect(tileMesh, cell, notch, y);
+                        // Its two edges that face the rooftop, outside the notch.
+                        float edgeZ = dz > 0 ? notch.yMin : notch.yMax;
+                        float edgeX = dx > 0 ? notch.xMin : notch.xMax;
+                        AddRect(lines, cell, dz > 0
+                            ? Rect.MinMaxRect(notch.xMin, edgeZ - w, notch.xMax, edgeZ)
+                            : Rect.MinMaxRect(notch.xMin, edgeZ, notch.xMax, edgeZ + w), lineY);
+                        AddRect(lines, cell, dx > 0
+                            ? Rect.MinMaxRect(edgeX - w, notch.yMin, edgeX, notch.yMax)
+                            : Rect.MinMaxRect(edgeX, notch.yMin, edgeX + w, notch.yMax), lineY);
                     }
                 }
             }
