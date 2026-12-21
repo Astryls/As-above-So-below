@@ -13,11 +13,18 @@ internal static class ABRegisteredPortals
 {
     private const string HarmonyId = "astryl.asabovesobelow.registeredportals";
     private static ConditionalWeakTable<Map, Dictionary<int, Portal>> maps;
-    private static ConditionalWeakTable<PawnPath, Dictionary<int, int>> pathSteps;
+    private static ConditionalWeakTable<PawnPath, PortalSteps> pathSteps;
+    private static readonly ConditionalWeakTable<PathRequest, Portal> detours = new();
     private static int lastId;
     [ThreadStatic] private static bool checkingSegments;
 
     internal static bool Enabled;
+
+    private sealed class PortalSteps
+    {
+        internal readonly Dictionary<int, int> Ids = new();
+        internal TraverseParms TraverseParms;
+    }
 
     internal sealed class Portal : IDisposable
     {
@@ -117,6 +124,8 @@ internal static class ABRegisteredPortals
         try
         {
             harmony.Patch(AccessTools.Method(typeof(PawnPath), "Initialize"), postfix: Hook(nameof(ReadSteps)));
+            harmony.Patch(AccessTools.Method(typeof(PathRequest), nameof(PathRequest.Resolve)),
+                postfix: Hook(nameof(RecordTraverseParms)));
             harmony.Patch(AccessTools.Method(typeof(PawnPath), nameof(PawnPath.ReleaseToPool)),
                 prefix: Hook(nameof(ForgetSteps)));
             harmony.Patch(ReachabilityMethod, postfix: Hook(nameof(ExtendReachability)));
@@ -145,22 +154,83 @@ internal static class ABRegisteredPortals
         if (nodes.Count == 0 || nodes[nodes.Count - 1].y != -1)
             return;
 
-        var steps = new Dictionary<int, int>();
+        var steps = new PortalSteps();
         for (int i = 0; i < nodes.Count; i++)
         {
             IntVec3 cell = nodes[i];
             if (cell.y > 0)
-                steps.Add(i, cell.y);
+                steps.Ids.Add(i, cell.y);
             cell.y = 0;
             nodes[i] = cell;
         }
         pathSteps.Add(__instance, steps);
     }
 
+    private static void RecordTraverseParms(PathRequest __instance, PawnPath p)
+    {
+        if (p != null && pathSteps.TryGetValue(p, out var steps))
+            steps.TraverseParms = __instance.TraverseParms;
+    }
+
     private static void ForgetSteps(PawnPath __instance) => pathSteps.Remove(__instance);
 
     internal static int NextPortalId(PawnPath path) =>
-        pathSteps.TryGetValue(path, out var steps) && steps.TryGetValue(path.NodesLeftCount - 2, out int id) ? id : 0;
+        pathSteps.TryGetValue(path, out var steps) && steps.Ids.TryGetValue(path.NodesLeftCount - 2, out int id) ? id : 0;
+
+    internal static bool CanReachAfterTravel(Portal portal, PawnPath path, LocalTargetInfo destination, PathEndMode endMode)
+    {
+        pathSteps.TryGetValue(path, out var steps);
+        var reachability = portal.Map.reachability;
+        IntVec3 from = portal.Exit;
+        checkingSegments = true;
+        try
+        {
+            if (reachability.CanReach(from, destination, endMode, steps.TraverseParms))
+                return true;
+
+            // A mixed route can have another registered hop. Check the walking legs
+            // of this tail without letting reachability route back through this crossing.
+            var nodes = path.NodesReversed;
+            for (int i = path.NodesLeftCount - 3; i >= 0; i--)
+            {
+                if (!steps.Ids.ContainsKey(i))
+                    continue;
+                if (!reachability.CanReach(from, nodes[i + 1], PathEndMode.OnCell, steps.TraverseParms))
+                    return false;
+                from = nodes[i];
+            }
+            return from != portal.Exit && reachability.CanReach(from, destination, endMode, steps.TraverseParms);
+        }
+        finally
+        {
+            checkingSegments = false;
+        }
+    }
+
+    internal static Portal AvoidedPortal(PathRequest request) =>
+        detours.TryGetValue(request, out var portal) ? portal : null;
+
+    internal static bool HasBlockedTravelExit(Portal portal, Pawn pawn) =>
+        portal.WaitTicks != null && ABWormholePather.BlockingPawnAt(pawn, portal.Exit) != null;
+
+    internal static PathRequest RequestDetour(Pawn pawn, Portal occupied, PawnPath path, LocalTargetInfo destination,
+        PathEndMode endMode)
+    {
+        if (!pathSteps.TryGetValue(path, out var steps))
+            return null;
+
+        Map map = pawn.Map;
+        // A skip-only order should keep waiting when neither walking nor another
+        // unoccupied crossing can get to its destination.
+        if (!CanReachThroughPortals(map, pawn.Position, destination, endMode, steps.TraverseParms, detour: true))
+            return null;
+
+        var request = map.pathFinder.CreateRequest(pawn.Position, destination, null, steps.TraverseParms,
+            PathFinderCostTuning.For(pawn), endMode, pawn);
+        detours.Add(request, occupied);
+        map.pathFinder.PushRequest(request);
+        return request;
+    }
 
     private static void ExtendReachability(IntVec3 start, LocalTargetInfo dest, PathEndMode peMode,
         TraverseParms traverseParams, Map ___map, ref bool __result)
@@ -200,7 +270,7 @@ internal static class ABRegisteredPortals
     }
 
     private static bool CanReachThroughPortals(Map map, IntVec3 start, LocalTargetInfo dest, PathEndMode endMode,
-        TraverseParms parms)
+        TraverseParms parms, bool detour = false)
     {
         var portals = For(map);
         if (portals == null || !start.InBounds(map) || !dest.IsValid || !dest.Cell.InBounds(map)
@@ -212,11 +282,14 @@ internal static class ABRegisteredPortals
         checkingSegments = true;
         try
         {
+            if (detour && map.reachability.CanReach(start, dest, endMode, parms))
+                return true;
+
             var costs = new Dictionary<object, int>();
             var usable = new Dictionary<IntVec3, List<IntVec3>>();
             foreach (Portal portal in portals.Values)
             {
-                if (portal.DelayFor(parms.pawn, costs) < 0)
+                if ((detour && HasBlockedTravelExit(portal, parms.pawn)) || portal.DelayFor(parms.pawn, costs) < 0)
                     continue;
                 if (!usable.TryGetValue(portal.Entry, out var exits))
                     usable.Add(portal.Entry, exits = new());

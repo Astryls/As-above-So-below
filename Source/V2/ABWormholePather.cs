@@ -46,6 +46,8 @@ namespace AsAboveSoBelow
             public Crossing yieldTo;
             public bool notifiedArrival;
             public Stance_Cooldown chargeStance;
+            public Pawn detourBlocker;
+            public PathRequest detourRequest;
 
             // Job instances are pooled. A held edge belongs to one order.
             public int? jobId;
@@ -127,6 +129,7 @@ namespace AsAboveSoBelow
         private static void Discard(Crossing crossing)
         {
             holding.Remove(crossing.pawn.thingIDNumber);
+            CancelDetour(crossing);
             ClearChargeStance(crossing);
             ABStairAnim.Clear(crossing.pawn);
         }
@@ -221,8 +224,9 @@ namespace AsAboveSoBelow
                     {
                         if (crossing.yieldCell.IsValid)
                             TickYield(crossing, now);
-                        else if (!TryFinishCrossing(crossing, now) && now >= crossing.fireAtTick)
-                            TryResolveOpposedCrossings(crossing, now);
+                        else if (!TryFinishCrossing(crossing, now) && now >= crossing.fireAtTick
+                            && !TryResolveOpposedCrossings(crossing, now) && crossing.link.Registered?.WaitTicks != null)
+                            TryDetour(crossing);
                     }
                 }
                 catch (Exception error)
@@ -237,31 +241,84 @@ namespace AsAboveSoBelow
             crossingsToTick.Clear();
         }
 
-        private static void TryResolveOpposedCrossings(Crossing crossing, int now)
+        private static bool TryResolveOpposedCrossings(Crossing crossing, int now)
         {
             Pawn pawn = crossing.pawn;
-            if (crossing.jobId == null || now < crossing.retryYieldAtTick
-                || pawn.stances.FullBodyBusy)
-                return;
+            if (crossing.jobId == null || pawn.stances.FullBodyBusy)
+                return false;
 
             Pawn blocker = BlockingPawnAt(pawn, crossing.link.Exit);
             if (blocker == null || pawn.HostileTo(blocker) || blocker.HostileTo(pawn)
                 || !holding.TryGetValue(blocker.thingIDNumber, out Crossing opposite)
-                || opposite.jobId == null || !opposite.HasCurrentJob || opposite.yieldCell.IsValid
+                || opposite.jobId == null || !opposite.HasCurrentJob
                 || (crossing.link.Registered != null
                     ? opposite.link.Exit != crossing.link.Entry || opposite.link.Entry != crossing.link.Exit
                     : opposite.link.Near != crossing.link.Far || opposite.link.Far != crossing.link.Near)
-                || now < opposite.fireAtTick || now < opposite.retryYieldAtTick
-                || blocker.Downed || blocker.stances.FullBodyBusy || !RetainsRoute(opposite)
+                || now < opposite.fireAtTick || blocker.Downed
+                || (!opposite.yieldCell.IsValid && !RetainsRoute(opposite))
                 || !ABNativePortals.CanCommit(blocker, opposite.link)
                 || BlockingPawnAt(blocker, opposite.link.Exit) != pawn)
-                return;
+                return false;
+
+            CancelDetour(crossing);
+            CancelDetour(opposite);
+            if (opposite.yieldCell.IsValid || blocker.stances.FullBodyBusy
+                || now < crossing.retryYieldAtTick || now < opposite.retryYieldAtTick)
+                return true;
 
             // Give both attempts the same order, regardless of which hold was visited first.
             Crossing first = pawn.thingIDNumber > blocker.thingIDNumber ? crossing : opposite;
             Crossing second = first == crossing ? opposite : crossing;
             if (!TryStepAside(first, second) && !TryStepAside(second, first))
                 first.retryYieldAtTick = second.retryYieldAtTick = now + YieldRetryTicks;
+            return true;
+        }
+
+        private static void CancelDetour(Crossing crossing)
+        {
+            crossing.detourRequest?.Dispose();
+            crossing.detourRequest = null;
+            crossing.detourBlocker = null;
+        }
+
+        private static void TryDetour(Crossing crossing)
+        {
+            Pawn pawn = crossing.pawn;
+            if (pawn.stances.FullBodyBusy)
+                return;
+
+            Pawn blocker = BlockingPawnAt(pawn, crossing.link.Exit);
+            if (blocker != crossing.detourBlocker)
+                CancelDetour(crossing);
+            if (blocker == null)
+                return;
+
+            Pawn_PathFollower pather = pawn.pather;
+            if (crossing.detourRequest is { } request)
+            {
+                if (!request.ResultIsReady)
+                    return;
+                crossing.detourRequest = null;
+                // A walking path can still choose the occupied cell at vanilla's pawn cost.
+                if (request.TryGetPath(out var path) && path != null && !path.NodesReversed.Contains(crossing.link.Exit))
+                {
+                    Discard(crossing);
+                    pather.curPathRequest = request;
+                    return;
+                }
+                request.Dispose();
+            }
+
+            // Use the same collision gate as PatherTick and its periodic path lookahead.
+            // Keep the original edge if this blocker leaves no detour.
+            int nodesFromExit = crossing.nodesLeft - 1;
+            if (crossing.detourBlocker == blocker || pather.BestPathHadPawnsInTheWayRecently()
+                || (nodesFromExit >= 15 && !pawn.IsHashIntervalTick(30)))
+                return;
+
+            crossing.detourBlocker = blocker;
+            crossing.detourRequest = ABRegisteredPortals.RequestDetour(pawn, crossing.link.Registered,
+                pather.curPath, crossing.realDest, crossing.realPeMode);
         }
 
         private static bool TryStepAside(Crossing crossing, Crossing opposite)
@@ -406,8 +463,7 @@ namespace AsAboveSoBelow
                 return true;
             }
 
-            // A vanilla search can still choose a cell with pawn collision. Keep the
-            // current order at the mouth and recheck live movement collision on each tick.
+            // Begin charging only once the far mouth is available.
             if (link.Registered is { WaitTicks: not null } travel)
             {
                 if (LandingBlocked(pawn, link))
@@ -428,7 +484,8 @@ namespace AsAboveSoBelow
                     return false;
                 }
                 ClearChargeStance(crossing);
-                if (!ABNativePortals.CanCommit(pawn, link))
+                if (!ABNativePortals.CanCommit(pawn, link)
+                    || !ABRegisteredPortals.CanReachAfterTravel(travel, pather.curPath, destination, crossing.realPeMode))
                 {
                     Replan(crossing);
                     return true;
@@ -437,6 +494,7 @@ namespace AsAboveSoBelow
             if (now < crossing.fireAtTick || pawn.stances.FullBodyBusy || LandingBlocked(pawn, link))
                 return false;
 
+            CancelDetour(crossing);
             holding.Remove(pawn.thingIDNumber);
             IntVec3 landing = link.Exit;
             ABV2Debug.Transit("TRANSITED " + pawn.LabelShort + " " + link.Entry
@@ -485,7 +543,7 @@ namespace AsAboveSoBelow
         // Match Pawn_PathFollower.WillCollideWithPawnAt for ordinary forward movement.
         private static bool WillCollideAt(Pawn pawn, IntVec3 cell) => BlockingPawnAt(pawn, cell) != null;
 
-        private static Pawn BlockingPawnAt(Pawn pawn, IntVec3 cell) =>
+        internal static Pawn BlockingPawnAt(Pawn pawn, IntVec3 cell) =>
             PawnUtility.ShouldCollideWithPawns(pawn)
                 ? PawnUtility.PawnBlockingPathAt(cell, pawn,
                     collideOnlyWithStandingPawns: pawn.IsShambler && !pawn.mindState.anyCloseHostilesRecently)
@@ -640,6 +698,8 @@ namespace AsAboveSoBelow
 
         private static void ClearCrossings()
         {
+            foreach (Crossing crossing in holding.Values)
+                CancelDetour(crossing);
             holding.Clear();
             crossingsToTick.Clear();
         }
