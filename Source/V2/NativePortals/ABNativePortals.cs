@@ -58,13 +58,15 @@ internal static class ABNativePortals
     internal readonly struct Edge
     {
         public readonly int Exit, Cost;
-        public readonly int PortalId;
+        // The sign records which registered edges use a savings comparison.
+        internal readonly int PortalCode;
+        internal bool RequiresSavings => PortalCode < 0;
 
-        internal Edge(int exit, int cost, int portalId = 0)
+        internal Edge(int exit, int cost, int portalId = 0, bool requiresSavings = false)
         {
             Exit = exit;
             Cost = cost;
-            PortalId = portalId;
+            PortalCode = requiresSavings ? -portalId : portalId;
         }
     }
 
@@ -93,6 +95,7 @@ internal static class ABNativePortals
         public int Slot;
         public bool CanProject;
         public Dictionary<int, Edge[]> Edges;
+        public float SavingsRatio;
     }
 
     static ABNativePortals()
@@ -398,6 +401,7 @@ internal static class ABNativePortals
         int slot = banded ? ABBands.CompOf(map).Slot : 0;
         int cardinal = job.moveTicksCardinal, diagonal = job.moveTicksDiagonal;
         bool canProject = slot > 0 && ABNativePortalKernel.ValidMoveCosts(cardinal, diagonal);
+        float savingsRatio = 0f;
         if (banded)
         {
             foreach (Link link in GraphFor(map).Links)
@@ -406,12 +410,15 @@ internal static class ABNativePortals
         }
         if (registered != null && pawn != null)
         {
+            var costs = new Dictionary<object, int>();
             foreach (var portal in registered.Values)
             {
-                int delay = portal.DelayFor(pawn);
+                int delay = portal.DelayFor(pawn, costs);
                 if (delay < 0)
                     continue;
-                AddEdge(portal.Entry, portal.Exit, delay, portal.Id);
+                if (portal.SavingsRatio != null && savingsRatio == 0f)
+                    savingsRatio = portal.SavingsRatio();
+                AddEdge(portal.Entry, portal.Exit, delay, portal.Id, portal.SavingsRatio != null);
             }
         }
 
@@ -422,10 +429,11 @@ internal static class ABNativePortals
         {
             Slot = slot,
             CanProject = canProject,
-            Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray())
+            Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray()),
+            SavingsRatio = savingsRatio
         };
 
-        void AddEdge(IntVec3 entry, IntVec3 exit, int delay, int portalId)
+        void AddEdge(IntVec3 entry, IntVec3 exit, int delay, int portalId, bool requiresSavings = false)
         {
             int from = map.cellIndices.CellToIndex(entry);
             int to = map.cellIndices.CellToIndex(exit);
@@ -434,7 +442,7 @@ internal static class ABNativePortals
                 edges = new List<Edge>();
                 links.Add(from, edges);
             }
-            edges.Add(new Edge(to, delay, portalId));
+            edges.Add(new Edge(to, delay, portalId, requiresSavings));
             if (canProject && ABNativePortalKernel.Octile(entry.x - exit.x,
                 entry.z % slot - exit.z % slot, cardinal, diagonal) > delay)
                 canProject = false;
@@ -446,6 +454,25 @@ internal static class ABNativePortals
 
     internal static void TakeContext(ref PathFinderJob job, out SearchContext context) =>
         pending.TryRemove(PathKey(ref job), out context);
+
+    internal static void RerunWithoutSavingsEdges(ref PathFinderJob job, SearchContext context)
+    {
+        var edges = new Dictionary<int, Edge[]>();
+        foreach (var pair in context.Edges)
+        {
+            if (!Array.Exists(pair.Value, edge => edge.RequiresSavings))
+                edges.Add(pair.Key, pair.Value);
+            else
+            {
+                var kept = Array.FindAll(pair.Value, edge => !edge.RequiresSavings);
+                if (kept.Length > 0)
+                    edges.Add(pair.Key, kept);
+            }
+        }
+        if (edges.Count > 0)
+            pending[PathKey(ref job)] = new SearchContext { Slot = context.Slot, CanProject = context.CanProject, Edges = edges };
+        job.Execute();
+    }
 
     // The current cell remains the physical next cell while the portal edge is held.
     // Skip re-entering it or replanning just because the far mouth is occupied.

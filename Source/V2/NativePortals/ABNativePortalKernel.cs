@@ -22,7 +22,7 @@ internal static class ABNativePortalKernel
         internal bool Projected, SinglePair;
         internal int GoalFloor, EntryFloor, EntryX, EntryZ;
         internal float EntryTail;
-        internal Dictionary<int, (int Parent, int Cost, int Id)> PortalParents;
+        internal Dictionary<int, (int Parent, int Cost, int Code)> PortalParents;
     }
     public static Frame Begin(ref PathFinderJob job)
     {
@@ -179,8 +179,8 @@ internal static class ABNativePortalKernel
             node.status = PathFinderJob.CalcNode.Status.Open;
             job.calcGrid[edge.Exit] = node;
             job.frontier.Enqueue(edge.Exit, node.fCost);
-            if (edge.PortalId != 0)
-                (frame.PortalParents ??= new())[edge.Exit] = (parent, candidate, edge.PortalId);
+            if (edge.PortalCode != 0)
+                (frame.PortalParents ??= new())[edge.Exit] = (parent, candidate, edge.PortalCode);
         }
     }
 
@@ -194,6 +194,7 @@ internal static class ABNativePortalKernel
             return;
 
         bool marked = false;
+        bool requiresSavings = false;
         for (int i = 0; i < job.path.Length - 1; i++)
         {
             IntVec3 cell = job.path[i];
@@ -202,9 +203,10 @@ internal static class ABNativePortalKernel
                 || job.calcGrid[index].gCost != portal.Cost
                 || job.indices.CellToIndex(job.path[i + 1]) != portal.Parent)
                 continue;
-            cell.y = portal.Id;
+            cell.y = Math.Abs(portal.Code);
             job.path[i] = cell;
             marked = true;
+            requiresSavings |= portal.Code < 0;
         }
         if (marked)
         {
@@ -212,6 +214,23 @@ internal static class ABNativePortalKernel
             start.y = -1;
             job.path[job.path.Length - 1] = start;
         }
+        if (requiresSavings)
+            CompareWithOrdinaryRoute(ref job, frame.Context);
+    }
+
+    // Apply SkipTech's worth-it ratio to the full route's native cost. A skip-only
+    // route wins when the same search without SkipTech edges has no path.
+    private static void CompareWithOrdinaryRoute(ref PathFinderJob job, ABNativePortals.SearchContext context)
+    {
+        var skipPath = job.path.ToArray();
+        var skipResult = job.result.Value;
+        ABNativePortals.RerunWithoutSavingsEdges(ref job, context);
+        if (job.path.Length > 0 && skipResult.pathCost >= job.result.Value.pathCost * context.SavingsRatio)
+            return;
+        job.path.Clear();
+        foreach (IntVec3 cell in skipPath)
+            job.path.Add(cell);
+        job.result.Value = skipResult;
     }
 
     // Validate all anchors before editing anything. Reject unknown engine or

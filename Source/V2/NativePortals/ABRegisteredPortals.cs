@@ -25,10 +25,17 @@ internal static class ABRegisteredPortals
         internal readonly int Id;
         internal readonly IntVec3 Entry, Exit;
         private readonly Func<Pawn, int> delayFor;
+        private readonly Func<Pawn, Dictionary<object, int>, int> travelCost;
         internal readonly Action<Pawn> Landed;
+        internal readonly Action<Pawn> Arrived;
+        internal readonly Func<Pawn, int> WaitTicks;
+        internal readonly Func<float> SavingsRatio;
+        internal readonly Thing Focus;
         private bool removed;
 
-        internal Portal(Map map, int id, IntVec3 entry, IntVec3 exit, Func<Pawn, int> delayFor, Action<Pawn> landed)
+        internal Portal(Map map, int id, IntVec3 entry, IntVec3 exit, Func<Pawn, int> delayFor, Action<Pawn> landed,
+            Func<Pawn, Dictionary<object, int>, int> travelCost = null, Action<Pawn> arrived = null,
+            Func<Pawn, int> waitTicks = null, Thing focus = null, Func<float> savingsRatio = null)
         {
             Map = map;
             Id = id;
@@ -36,11 +43,21 @@ internal static class ABRegisteredPortals
             Exit = exit;
             this.delayFor = delayFor;
             Landed = landed;
+            this.travelCost = travelCost;
+            Arrived = arrived;
+            WaitTicks = waitTicks;
+            Focus = focus;
+            SavingsRatio = savingsRatio;
         }
 
-        internal int DelayFor(Pawn pawn) =>
-            !removed && pawn.Spawned && pawn.Map == Map && Entry.WalkableBy(Map, pawn) && Exit.WalkableBy(Map, pawn)
-                ? delayFor(pawn) : -1;
+        internal int DelayFor(Pawn pawn, Dictionary<object, int> costs = null)
+        {
+            if (removed || !pawn.Spawned || pawn.Map != Map)
+                return -1;
+            if (travelCost != null)
+                return travelCost(pawn, costs);
+            return Entry.WalkableBy(Map, pawn) && Exit.WalkableBy(Map, pawn) ? delayFor(pawn) : -1;
+        }
 
         public void Dispose()
         {
@@ -60,14 +77,28 @@ internal static class ABRegisteredPortals
     internal static Portal Register(Map map, IntVec3 entry, IntVec3 exit, Func<Pawn, int> delayFor,
         Action<Pawn> landed)
     {
+        if (delayFor == null)
+            throw new ArgumentNullException(nameof(delayFor));
+        return Add(map, entry, exit, delayFor, landed);
+    }
+
+    // Live travel evaluates both mouths and supplies its own readiness after arrival.
+    // The optional cost cache belongs to one pawn query and is absent at traversal.
+    internal static Portal RegisterTravel(Map map, IntVec3 entry, IntVec3 exit,
+        Func<Pawn, Dictionary<object, int>, int> cost, Action<Pawn> arrived,
+        Func<Pawn, int> waitTicks, Thing focus, Action<Pawn> landed, Func<float> savingsRatio) =>
+        Add(map, entry, exit, null, landed, cost, arrived, waitTicks, focus, savingsRatio);
+
+    private static Portal Add(Map map, IntVec3 entry, IntVec3 exit, Func<Pawn, int> delayFor, Action<Pawn> landed,
+        Func<Pawn, Dictionary<object, int>, int> cost = null, Action<Pawn> arrived = null,
+        Func<Pawn, int> waitTicks = null, Thing focus = null, Func<float> savingsRatio = null)
+    {
         if (map == null || !entry.InBounds(map) || !exit.InBounds(map) || entry == exit
             || entry.y != 0 || exit.y != 0 || ABBands.InGutter(map, entry) || ABBands.InGutter(map, exit))
             throw new ArgumentException("Portal endpoints must be distinct playable cells on the map.");
-        if (delayFor == null)
-            throw new ArgumentNullException(nameof(delayFor));
-
         Enable();
-        var portal = new Portal(map, checked(++lastId), entry, exit, delayFor, landed);
+        var portal = new Portal(map, checked(++lastId), entry, exit, delayFor, landed, cost, arrived, waitTicks, focus,
+            savingsRatio);
         maps.GetOrCreateValue(map).Add(portal.Id, portal);
         return portal;
     }
@@ -75,7 +106,7 @@ internal static class ABRegisteredPortals
     internal static Dictionary<int, Portal> For(Map map) =>
         maps.TryGetValue(map, out var portals) ? portals : null;
 
-    private static void Enable()
+    internal static void Enable()
     {
         if (Enabled)
             return;
@@ -181,26 +212,38 @@ internal static class ABRegisteredPortals
         checkingSegments = true;
         try
         {
-            var usable = new List<Portal>();
+            var costs = new Dictionary<object, int>();
+            var usable = new Dictionary<IntVec3, List<IntVec3>>();
             foreach (Portal portal in portals.Values)
-                if (portal.DelayFor(parms.pawn) >= 0)
-                    usable.Add(portal);
+            {
+                if (portal.DelayFor(parms.pawn, costs) < 0)
+                    continue;
+                if (!usable.TryGetValue(portal.Entry, out var exits))
+                    usable.Add(portal.Entry, exits = new());
+                exits.Add(portal.Exit);
+            }
 
             var open = new Queue<IntVec3>();
             var reached = new HashSet<IntVec3> { start };
+            var entered = new HashSet<IntVec3>();
             open.Enqueue(start);
             while (open.Count > 0)
             {
                 IntVec3 from = open.Dequeue();
-                foreach (Portal portal in usable)
+                foreach (var pair in usable)
                 {
-                    if (reached.Contains(portal.Exit)
-                        || !map.reachability.CanReach(from, portal.Entry, PathEndMode.OnCell, parms))
+                    if (entered.Contains(pair.Key)
+                        || !map.reachability.CanReach(from, pair.Key, PathEndMode.OnCell, parms))
                         continue;
-                    if (map.reachability.CanReach(portal.Exit, dest, endMode, parms))
-                        return true;
-                    reached.Add(portal.Exit);
-                    open.Enqueue(portal.Exit);
+                    entered.Add(pair.Key);
+                    foreach (IntVec3 exit in pair.Value)
+                    {
+                        if (!reached.Add(exit))
+                            continue;
+                        if (map.reachability.CanReach(exit, dest, endMode, parms))
+                            return true;
+                        open.Enqueue(exit);
+                    }
                 }
             }
             return false;
