@@ -228,7 +228,7 @@ namespace AsAboveSoBelow
         private static void TryResolveOpposedCrossings(Crossing crossing, int now)
         {
             Pawn pawn = crossing.pawn;
-            if (crossing.link.Registered != null || crossing.jobId == null || now < crossing.retryYieldAtTick
+            if (crossing.jobId == null || now < crossing.retryYieldAtTick
                 || pawn.stances.FullBodyBusy)
                 return;
 
@@ -236,7 +236,9 @@ namespace AsAboveSoBelow
             if (blocker == null || pawn.HostileTo(blocker) || blocker.HostileTo(pawn)
                 || !holding.TryGetValue(blocker.thingIDNumber, out Crossing opposite)
                 || opposite.jobId == null || !opposite.HasCurrentJob || opposite.yieldCell.IsValid
-                || opposite.link.Near != crossing.link.Far || opposite.link.Far != crossing.link.Near
+                || (crossing.link.Registered != null
+                    ? opposite.link.Exit != crossing.link.Entry || opposite.link.Entry != crossing.link.Exit
+                    : opposite.link.Near != crossing.link.Far || opposite.link.Far != crossing.link.Near)
                 || now < opposite.fireAtTick || now < opposite.retryYieldAtTick
                 || blocker.Downed || blocker.stances.FullBodyBusy || !RetainsRoute(opposite)
                 || !ABNativePortals.CanCommit(blocker, opposite.link)
