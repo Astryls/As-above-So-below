@@ -24,6 +24,8 @@ concurrency:
 
 jobs:
   release:
+    # Only this repo runs CI; the workflows stay in shared history with upstream.
+    if: github.repository == 'ZadesSC/As-above-So-below'
     permissions:
       contents: write
     uses: ZadesSC/HighDensityHydroponics/.github/workflows/rimworld-release.yml@86aad59d8a89a3b63410c409a0579aeae7f08b84

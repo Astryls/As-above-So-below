@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   build:
+    # Only this repo runs CI; the workflows stay in shared history with upstream.
+    if: github.repository == 'ZadesSC/As-above-So-below'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
