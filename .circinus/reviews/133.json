@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "buildId": 133,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T06:11:49.129Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "Fixes from review 132: Things flag for wall relinks with an edge-wall guard, WriteSettings reprints things only on a roof edge mode change, side strips trimmed over a south drop",
+  "diffSource": "since build 127 (2026-12-21T05:12:40Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 3,
+    "note": 6
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "WriteSettings reprints every Things layer on Half<->Full switches, though wall links only change between Off and on",
+      "detail": "Upper walls link to the rim through TryEdge, which only tests Mode != Off (ABRoofEdge.cs:102). ABMod.WriteSettings compares the whole enum (ABMod.cs:46), so switching Half to Full queues MapMeshFlagDefOf.Things on every map for no link change. Compare (printedEdgeMode == ABRoofEdgeMode.Off) != (Settings.roofEdgeMode == ABRoofEdgeMode.Off) instead.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Core/ABMod.cs:46"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "UpperWallJoins is called on off-map neighbours at the map's east/west columns",
+      "detail": "Bands cover the full map width and only have gutter rows in z (ABBandMap.cs:434-441), so a roof edge can sit at x=0 or x=max. LinkMask sets a bit toward an off-map side: ShowsWallAbove returns true when the cell is out of bounds (ABRoofEdge.cs:250-252), and vanilla ShouldLinkWith returns the MapEdge flag there (Graphic_Linked.cs:72-75), which smoothed stone keeps from RockBase (Buildings_Natural.xml:22-25). The new lines at SectionLayer_ABRoofEdge.cs:255-257 then pass that off-map cell to UpperWallJoins, which indexes map.edificeGrid with no bounds check (EdificeGrid.cs:13). The index wraps to the far column of the next row, so it reads the wrong building and can draw a stray line. At the top-right corner it would read past the array, and the catch in Regenerate would switch off ABGuard.Rendering. Add `(cell + IntVec3.East).InBounds(map) &&` (and the South/West versions) to the three conditions, as ShowsWallAbove already does.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:255"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Hanging face draws a foot line across a lower wall that continues south under the open cell",
+      "detail": "LinkMask links an edge south when the wall below continues under the open cell ('a see-through cell (an unroofed wall top)'). TryHangingFace doesn't test for this, and FaceLinkMask starts at 1 and never sets the south bit (ABRoofEdge.cs:211-214). So EmitHangingFace hangs a south-unlinked tile whose dark foot outline lands about 0.6 cell down the open cell, across the lower wall's top, which should look continuous. In EmitHangingFace, after TryHangingFace, return false when `((Graphic_Linked)lower.Graphic).ShouldLinkWith(lower.Position + IntVec3.South, lower)`. The cast is safe: TryHangingFace only returns a lower wall that passes IsEdgeWall.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:297"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Three or more floors: a wall change two floors down can leave the top rim's links out of date",
+      "detail": "LinkMask asks the lower wall's Graphic_Linked.ShouldLinkWith, which now includes this postfix's link to that floor's rim. So a rim on floor n+2 depends on the rim on floor n+1, which depends on the walls of floor n. SendUp only dirties fromBand+1, and its nested MapMeshDirty calls run under `sending`, so nothing reaches floor n+2's AB_StackedRoofEdge. The result is a rim tile that keeps an old link until something else redraws that section.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedRimSignal.cs:71"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "ReGrowth's snow-on-walls postfix on the same method makes the snow overlay's link to the rim depend on patch order",
+      "detail": "ReGrowth sets __result to false during its snow print when the neighbour has no wall. If this postfix runs first, the snow overlay does not link to the rim while the wall does. If it runs second, both link. Neither patch sets a priority, so the order is not fixed. Only matters for the snow overlay. Adding [HarmonyBefore] or [HarmonyAfter] for ReGrowth's Harmony id would fix the order.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "regrowth.botr.core@DECOMPILED/ReGrowthCore/ReGrowthCore/Graphic_Linked_ShouldLinkWith_Patch.cs:6"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Linked wall graphics that replace ShouldLinkWith without calling base never get the upper-wall link, but the rim still links to them",
+      "detail": "UpperWallJoins only compares link flags, so the rim opens toward such a wall while the wall stays closed toward the rim, the one-sided seam the postfix is meant to prevent. One example in the corpus is Security Doors Expanded's Graphic_LinkedSupport, which never calls base. Only matters if a modded wall like that also holds roof.",
+      "evidence": {
+        "kind": "index",
+        "ref": "jarocks.securitydoorsexpanded@default-UNMATCHED/Source/Graphics/Graphic_LinkedSupport.cs:30"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The new ShouldLinkWith postfix has not run in a game and is not in the Schematic",
+      "detail": "Schematic reach shows the postfix was not applied in the last game run, which is older than build 133. verify_patches says the target is not in the Schematic. The wall-relink behaviour has not been seen in a game yet.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/Patch_Graphic_Linked_ABRoofEdgeLink.cs:14"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Trimmed strips map the tile differently where they overlap over a south drop",
+      "detail": "Over a south drop, the south strip maps z 0..0.45 to v 0.05..0.45 (scale 0.889), while the east and west strips map z 0..1 to v 0.05..1 (scale 0.95). Both strips print the same tile in the corner where they overlap. Draw order (1,2,4,8) puts the south strip over the east strip and the west strip over the south strip, so the texture steps by about 0.03 cell at z=0.45. Before this change every strip used the tile as-is and joined without a seam. Using one mapping, v = FootTrim + z*(1-FootTrim), for every trimmed strip (south strip uv yMax = FootTrim + SouthDepth*(1-FootTrim)) keeps them aligned.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:237"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Face may cover lower-floor pawns standing just south of the wall",
+      "detail": "The face is drawn at the cap altitude (terrain - 0.05) and the cap's low queue, over the floor below's image (SectionLayer_ABStackedShade.cs:53 describes that image as under this floor's terrain). A pawn on the lower floor in the top 0.4 of the open cell stands in front of that wall's face but may be drawn under it. I have not checked this in game; it is worth a look while the operator builds the half-wall scene.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:313"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: Graphic_Linked.ShouldLinkWith binds; postfix parameter names (c, parent, __result) match vanilla",
+    "precedents for Graphic_Linked.ShouldLinkWith: postfix matches the corpus (ReGrowth postfix, VMF non-skipping prefix); this one only turns false into true and never skips",
+    "Recursion postfix -> LinkMask -> nested ShouldLinkWith goes one floor down each time and stops at the bottom floor",
+    "(Graphic_Linked) casts in LinkMask and FaceLinkMask are guarded by IsEdgeWall -> LinkedAtlasFor (Graphic is Graphic_Linked)",
+    "Direction to bit mapping (N1 E2 S4 W8) in the postfix matches GenAdj.CardinalDirections order in LinkMask",
+    "Postfix gate (ABGuard.Rendering, banded map, mode != Off) matches the roof edge layer's own gate, so walls never link to a rim that is not drawn",
+    "Postfix hot path: early returns before any band lookup (non-false result, non-building, unspawned, south cell, terrain != AB_RoofSurface)",
+    "Rand.stateStack exists as private static readonly Stack<ulong> (Verse/Rand.cs:18); the reflection is null-safe; Plant.Print push/pop without finally confirmed (Plant.cs:954/1066)",
+    "CutBackToBefore trims verts/tris/uvs/colors; no plant printer writes pollution, normals or uvsChannelTwo",
+    "ABStackedRimSignal: new MapMeshDirty calls run under `sending` (no re-entry); RectOfBand(fromBand+1) guarded by BandExists; DirtyAround corners cover the radius-2 sections; Things reach (1 in SendUp,…",
+    "MapDrawer.MapMeshDirty 2-arg overload behaviour for the Things flag (no adjacent-cell regen) is covered by DirtyAround's corner cells",
+    "ABMod: constructor reads only settings (defof-in-mod-ctor clean); DefOf use is inside the Playing branch; no other WriteSettings callers; roofEdgeMode only set by the settings radio",
+    "IsBuiltRoofHolder: RaisedRocks (mineable, isNaturalRock false) now excluded; ThingDef.IsSmoothed = building.unsmoothedThing != null",
+    "TryHangingFace / FaceLinkMask: bounds and gutter checks before grid reads; FaceLinkMask only calls TryHangingFace on neighbours (no recursion)",
+    "pyxis: mod 1 (astryl.asabovesobelow2) has 0 error classes attributed to its frames",
+    "EmitFootCover's (Graphic_Linked)upper.Graphic cast is safe: LinkedAtlasFor returns null unless Graphic is Graphic_Linked (SectionLayer_ABMountainCap.cs:208-215), and EmitFootCover returns on null fir…",
+    "Foot cover matches vanilla's wall print: same N/E/S/W bit order and same SubMaterialFromAtlas(subGraphic.MatSingleFor) as Graphic_Linked.LinkedDrawMatFrom (Graphic_Linked.cs:49-64), drawn 0.03 over t…",
+    "Foot cover only draws when the upper wall is unlinked south, and the open cell south can never hold a linked neighbour",
+    "Notch line extension: the z-line now reaches w past the inner corner and closes the gap without overlapping the x-line",
+    "New AddRect(r, uv) overload: UVs follow the vertex order, and the old overload forwards r as uv unchanged",
+    "Strip trims only touch strips that start at z=0 (StripRect sides 2/4/8), and the north strip is correctly excluded",
+    "Full-mode tile trim only applies when the south neighbour is an open cell, matching where TryHangingFace hangs a face",
+    "UpperWallJoins lines agree with Patch_Graphic_Linked_ABRoofEdgeLink: the upper wall links exactly when LinkMask has that bit, so its outline is dropped only where this line replaces it",
+    "Rebuilds: the face and cover at n±1 are covered by vanilla's Buildings adjacency (MapDrawer.cs:60-66) and SendUp's 12-cell AB_StackedRoofEdge reach; WriteSettings always marks AB_StackedRoofEdge dirt…",
+    "EmitHangingFace and FaceLinkMask: TryHangingFace checks bounds for n and its east and west neighbours, so no out-of-range reads",
+    "No Harmony patch in the changed file, so verify_patches and precedents don't apply",
+    "Pyxis board: astryl.asabovesobelow2 has 0 Circinus error classes attributed to its code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/Core/ABMod.cs",
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/ABStackedRimSignal.cs",
+    "Source/V2/Patch_Graphic_Linked_ABRoofEdgeLink.cs",
+    "Source/V2/SectionLayer_ABCrowns.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 2,
+  "buildCommit": "6cce74c831c743cc7a3d92d0618795b7916fa0f5",
+  "partial": false
+}

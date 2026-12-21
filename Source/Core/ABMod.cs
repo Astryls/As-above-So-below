@@ -42,8 +42,8 @@ namespace AsAboveSoBelow
                 ulong flags = (ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedCrown;
                 // Walls on upper floors link to roof edges only while edges are on
                 // (Patch_Graphic_Linked_ABRoofEdgeLink), and walls print with the things layer:
-                // reprinting every thing on every map is only worth it when the mode changed.
-                if (printedEdgeMode != Settings.roofEdgeMode)
+                // reprinting every thing on every map is only worth it when edges went on or off.
+                if ((printedEdgeMode == ABRoofEdgeMode.Off) != (Settings.roofEdgeMode == ABRoofEdgeMode.Off))
                 {
                     flags |= (ulong)RimWorld.MapMeshFlagDefOf.Things;
                 }

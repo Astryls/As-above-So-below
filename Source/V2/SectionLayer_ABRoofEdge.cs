@@ -234,8 +234,11 @@ namespace AsAboveSoBelow
                 }
                 // Over a south drop every strip starts above the tile's foot row: the floor
                 // below's face hangs under it.
+                // One mapping for every trimmed strip, the Full tile's, so strips that overlap
+                // at a corner show the same part of the tile.
+                float t = ABRoofEdge.FootTrim;
                 Rect stripUV = (drops & 4) != 0 && side != 1
-                    ? Rect.MinMaxRect(strip.xMin, ABRoofEdge.FootTrim, strip.xMax, strip.yMax)
+                    ? Rect.MinMaxRect(strip.xMin, t + strip.yMin * (1f - t), strip.xMax, t + strip.yMax * (1f - t))
                     : strip;
                 AddRect(tileMesh, cell, strip, stripUV, y);
             }
@@ -252,9 +255,11 @@ namespace AsAboveSoBelow
             // that side; the line goes on the rooftop's edge instead. Not to the north: that
             // wall keeps its face (Patch_Graphic_Linked_ABRoofEdgeLink), and the face's own foot
             // is the line.
-            if ((mask & 4) != 0 && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.South, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
-            if ((mask & 2) != 0 && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.East, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
-            if ((mask & 8) != 0 && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.West, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
+            // Bounds first: bands run the map's full width, so a rim can link off the map's
+            // east or west edge (MapEdge link flag), and the edifice grid does not wrap safely.
+            if ((mask & 4) != 0 && (cell + IntVec3.South).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.South, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
+            if ((mask & 2) != 0 && (cell + IntVec3.East).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.East, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
+            if ((mask & 8) != 0 && (cell + IntVec3.West).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.West, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
             // Notches are drawn over the rooftop, not cleared: they lie inside the part the
             // stacked solid pass keeps opaque (ABRoofEdge.InnerRect).
             for (int dx = -1; dx <= 1; dx += 2)
@@ -295,6 +300,12 @@ namespace AsAboveSoBelow
         {
             IntVec3 n = cell + IntVec3.North;
             if (!ABRoofEdge.TryHangingFace(map, bands, n, out Building lower, out Building upper))
+            {
+                return false;
+            }
+            // A wall below that runs on south under the open cell shows its top there, with no
+            // face to hang.
+            if (((Graphic_Linked)lower.Graphic).ShouldLinkWith(lower.Position + IntVec3.South, lower))
             {
                 return false;
             }
