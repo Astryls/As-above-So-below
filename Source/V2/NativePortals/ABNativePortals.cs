@@ -18,9 +18,6 @@ internal static class ABNativePortals
     private const string HarmonyId = "astryl.asabovesobelow.nativeportals";
     private static readonly ConditionalWeakTable<Map, Geometry> graphs = new();
     private static readonly ConcurrentDictionary<IntPtr, SearchContext> pending = new();
-    // Prepare asks every link end the same two permission questions for one pawn; an elevator shaft is up to
-    // 4 lanes x 42 level pairs, so the answers are kept for the one request.
-    [ThreadStatic] private static Dictionary<Building_Door, bool> passable;
     private static bool active;
     private static readonly List<Link> NoLinks = new();
     private delegate void PatherAction(Pawn_PathFollower pather);
@@ -375,8 +372,9 @@ internal static class ABNativePortals
 
         bool animated = ABMod.Settings?.transitAnim == true;
         var links = new Dictionary<int, List<Edge>>();
-        passable ??= new Dictionary<Building_Door, bool>();
-        passable.Clear();
+        // Every link end is asked the same two permission questions for this pawn; an elevator shaft is up to
+        // 4 lanes x 42 level pairs, so each end is asked once for the request.
+        var passable = new Dictionary<Building_Door, bool>();
         int slot = ABBands.CompOf(request.map).Slot;
         bool canProject = slot > 0 && ABNativePortalKernel.ValidMoveCosts(job.moveTicksCardinal, job.moveTicksDiagonal);
         foreach (Link link in GraphFor(request.map).Links)
