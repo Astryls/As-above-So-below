@@ -192,10 +192,12 @@ namespace AsAboveSoBelow
 
         /// <summary>
         /// True when the floor below's wall face hangs from <paramref name="n"/> into the
-        /// see-through cell south of it: <paramref name="n"/> is a rim cell facing south, or a
-        /// wall on this floor standing on a wall of the floor below. <paramref name="lower"/> is
-        /// the wall below, whose art the face is drawn with; <paramref name="upper"/> the wall on
-        /// this floor, if any.
+        /// see-through cell south of it: <paramref name="n"/> is a rim cell facing south, a
+        /// wall on this floor standing on a wall of the floor below, or a see-through cell over
+        /// a wall of the floor below (an open wall, decision D31: every lower wall seen from
+        /// above hangs the same way, so a run that leaves the roof keeps one bottom line).
+        /// <paramref name="lower"/> is the wall below, whose art the face is drawn with;
+        /// <paramref name="upper"/> the wall on this floor, if any.
         /// </summary>
         internal static bool TryHangingFace(Map map, ABBandMap bands, IntVec3 n, out Building lower, out Building upper)
         {
@@ -214,9 +216,8 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            Building up = map.edificeGrid[n];
             int band = bands.BandOf(n);
-            if (band <= 0 || !IsEdgeWall(up))
+            if (band <= 0)
             {
                 return false;
             }
@@ -226,9 +227,19 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            lower = low;
-            upper = up;
-            return true;
+            Building up = map.edificeGrid[n];
+            if (IsEdgeWall(up))
+            {
+                lower = low;
+                upper = up;
+                return true;
+            }
+            if (DropAt(map, bands, n) && !map.fogGrid.IsFogged(below))
+            {
+                lower = low;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>The links of the hanging face under <paramref name="n"/>: east and west where

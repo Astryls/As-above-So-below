@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 31,
+  "next": 32,
   "items": [
     {
       "n": 1,
@@ -954,6 +954,28 @@
         "choices": [],
         "text": "Dim it to match: the roof edge and its hanging face take the floor below's per-level darkening.",
         "at": 1797871662355,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 31,
+      "header": "Lower wall alignment",
+      "question": "Where the roof edge's tall face meets a floor-below wall seen through an opening, which way should they line up?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797871899248,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "A: every lower wall hangs. Floor-below walls seen through openings get the same tall face hanging 0.4 cell into the cell south of them.",
+        "at": 1797871899248,
         "how": "recorded",
         "heard": true
       },

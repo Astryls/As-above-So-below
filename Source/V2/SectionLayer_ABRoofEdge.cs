@@ -199,6 +199,7 @@ namespace AsAboveSoBelow
                         if (mode != ABRoofEdgeMode.Off)
                         {
                             emitted |= EmitHangingFace(map, bands, cell, y);
+                            emitted |= EmitOpenFace(map, bands, cell, y);
                         }
                         continue;
                     }
@@ -402,6 +403,42 @@ namespace AsAboveSoBelow
             {
                 EmitFootCover(n, upper);
             }
+            return true;
+        }
+
+        /// <summary>
+        /// The upper part of the tall face on a wall of the floor below seen through this cell
+        /// (decision D31). The floor below's image shows the wall as vanilla draws it; its face is
+        /// redrawn over that with the tall mapping, with the wall's vanilla links so the ends
+        /// match the wall top left showing above it, and EmitHangingFace hangs the rest in the
+        /// cell south.
+        /// </summary>
+        private bool EmitOpenFace(Map map, ABBandMap bands, IntVec3 cell, float y)
+        {
+            if (!ABRoofEdge.TryHangingFace(map, bands, cell, out Building lower, out Building upper) || upper != null)
+            {
+                return false;
+            }
+            Graphic_Linked linked = (Graphic_Linked)lower.Graphic;
+            int mask = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                if (linked.ShouldLinkWith(lower.Position + GenAdj.CardinalDirections[i], lower))
+                {
+                    mask |= 1 << i;
+                }
+            }
+            if ((mask & 4) != 0)
+            {
+                return false;
+            }
+            Material atlas = SectionLayer_ABMountainCap.LinkedAtlasFor(lower);
+            Material tile = atlas == null ? null : SectionLayer_ABMountainCap.QueueClone(MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask));
+            if (tile == null)
+            {
+                return false;
+            }
+            AddTileRect(GetSubMesh(Dimmed(tile)), cell, new Rect(0f, 0f, 1f, ABRoofEdge.FaceTop), true, y);
             return true;
         }
 
