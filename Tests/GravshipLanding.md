@@ -6,6 +6,7 @@ Use the [membership configuration](GravshipMembership.md) with the rendered 1.7 
 | --- | --- |
 | New settlement | `{"rotation":"2"}` |
 | Upper equipment only | `{"rotation":"1","abandon":"true","propulsion":"true"}` |
+| Two successive settlements | `{"rotation":"1","journey":"true"}` |
 | Upper equipment and [passengers](GravshipTransport.md) | `{"rotation":"3","abandon":"true","propulsion":"true","passengers":"true"}` |
 | New settlement with extended surface reservation | `{"rotation":"0","longWing":"true"}` |
 | Existing colony | `{"rotation":"3","existing":"true"}` |
@@ -31,3 +32,9 @@ Check the rotated equipment after landing and reload. The surface deck beneath t
 For generated stacked destinations the adapter observes the real upper natural-rock pass. Room updates must be enabled when Odyssey evaluates roof removal, and the updater must return to its entry state after deferred clearance. Check the game log for disabled region updater warnings as well as the semantic assertion. Existing colonies skip generation.
 
 Set `abandon=true` for a new ground or open-space landing without an anchor. This isolates destination clearance from the retained source vacuum rebuild in #273. Validate the destination after source removal. This fixture expects the configured 150-cell settlement width on ground and Odyssey’s ship-sized 100-cell width in open space.
+
+## Two successive settlements
+
+Use `journey=true` alone with rotation 1. This enables upper equipment and removes the source anchor. The first trip starts after the ritual, lands facing east and uses one upper floor. After checking the landed ship and cooldown, the adapter expires the cooldown, sets the upstairs passenger’s Intellectual skill to 20 and chooses the pilot console’s float menu option. The pawn must reach the interaction cell and open the launch dialog. Assign the surface colonist as crew and press Begin. Check the new pilot and both occupants at the abandonment warning. Vanilla determines the launch quality and any negative landing outcome.
+
+The second trip uses the same ship, keeps its heading and accepts the default two upper floors on another new tile. Check the fresh floor prompt, Back action, fuel consumed on each leg, equipment links, crew and cargo positions, areas, stockpiles and final reload. Inspect `ritual.png`, `again-prompt.png` and `arrival.png`. This case exercises piloting on the upper deck with a crew member already on the surface deck. It does not test boarding from outside the ship.
