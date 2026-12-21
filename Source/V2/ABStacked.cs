@@ -522,6 +522,15 @@ namespace AsAboveSoBelow
             float tint = TintPerLevel;
             // The whole-map plane carries map-wide overlays that belong to the view.
             ABStackedWaylith.ViewOnly(MeshPool.wholeMapPlane);
+            // The composite draws the backdrop once, behind every floor image.
+            var debris = ABOrbitalDebrisBands.VisibleLayer(map);
+            if (debris != null)
+            {
+                foreach (var subMesh in debris.subMeshes)
+                {
+                    ABStackedWaylith.ViewOnly(subMesh.mesh);
+                }
+            }
             ABStackedWaylith.BeginFrame(map);
             try
             {
