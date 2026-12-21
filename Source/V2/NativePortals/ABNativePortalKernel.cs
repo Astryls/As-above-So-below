@@ -20,7 +20,9 @@ internal static class ABNativePortalKernel
         internal int Slot, MinX, MaxX, MinZ, MaxZ, Cardinal, Diagonal;
         internal float Strength;
         internal bool Projected, SinglePair;
-        internal int GoalFloor, EntryFloor, EntryX, EntryZ, EntryTail;
+        internal int GoalFloor, EntryFloor, EntryX, EntryZ;
+        internal float EntryTail;
+        internal Dictionary<int, (int Parent, int Cost, int Id)> PortalParents;
     }
     public static Frame Begin(ref PathFinderJob job)
     {
@@ -102,7 +104,8 @@ internal static class ABNativePortalKernel
         frame.EntryFloor = entry.z / frame.Slot;
         frame.EntryX = entry.x;
         frame.EntryZ = entry.z % frame.Slot;
-        frame.EntryTail = crossing + Octile(exit.x - Mathf.Clamp(exit.x, frame.MinX, frame.MaxX), localExit - Mathf.Clamp(localExit, frame.MinZ, frame.MaxZ), frame.Cardinal, frame.Diagonal);
+        frame.EntryTail = (float)crossing + Octile(exit.x - Mathf.Clamp(exit.x, frame.MinX, frame.MaxX),
+            localExit - Mathf.Clamp(localExit, frame.MinZ, frame.MaxZ), frame.Cardinal, frame.Diagonal);
         frame.SinglePair = true;
     }
     public static int Octile(int x, int z, int cardinal, int diagonal)
@@ -121,6 +124,8 @@ internal static class ABNativePortalKernel
     }
     static float ProjectedHeuristic(IntVec3 cell, ref Frame frame)
     {
+        if (!frame.Projected && !frame.SinglePair)
+            return 0;
         int localZ = cell.z % frame.Slot;
         if (frame.SinglePair && cell.z / frame.Slot == frame.EntryFloor)
             return (Octile(cell.x - frame.EntryX, localZ - frame.EntryZ, frame.Cardinal, frame.Diagonal) + frame.EntryTail) * frame.Strength;
@@ -162,7 +167,10 @@ internal static class ABNativePortalKernel
             if (node.status == PathFinderJob.CalcNode.Status.Closed) continue;
             int cost = Cost(ref job, edge.Exit);
             if (cost >= 10000) continue;
-            int candidate = job.calcGrid[parent].gCost + cost + edge.Cost;
+            long total = (long)job.calcGrid[parent].gCost + cost + edge.Cost;
+            if (total >= int.MaxValue)
+                continue;
+            int candidate = (int)total;
             if (node.status != PathFinderJob.CalcNode.Status.None && node.gCost <= candidate) continue;
             if (node.status == PathFinderJob.CalcNode.Status.None)
                 node.hCost = ProjectedHeuristic(job.indices.IndexToCell(edge.Exit), ref frame);
@@ -171,6 +179,38 @@ internal static class ABNativePortalKernel
             node.status = PathFinderJob.CalcNode.Status.Open;
             job.calcGrid[edge.Exit] = node;
             job.frontier.Enqueue(edge.Exit, node.fCost);
+            if (edge.PortalId != 0)
+                (frame.PortalParents ??= new())[edge.Exit] = (parent, candidate, edge.PortalId);
+        }
+    }
+
+    // The native output list is recycled even for cancelled requests. Keep the
+    // annotation there until PawnPath.Initialize restores standard map cells.
+    // A native walking relaxation can replace a portal parent, including from
+    // the same cell. In that case its strictly lower cost invalidates the tag.
+    public static void WritePortalSteps(ref PathFinderJob job, ref Frame frame)
+    {
+        if (frame.PortalParents == null || job.path.Length < 2)
+            return;
+
+        bool marked = false;
+        for (int i = 0; i < job.path.Length - 1; i++)
+        {
+            IntVec3 cell = job.path[i];
+            int index = job.indices.CellToIndex(cell);
+            if (!frame.PortalParents.TryGetValue(index, out var portal)
+                || job.calcGrid[index].gCost != portal.Cost
+                || job.indices.CellToIndex(job.path[i + 1]) != portal.Parent)
+                continue;
+            cell.y = portal.Id;
+            job.path[i] = cell;
+            marked = true;
+        }
+        if (marked)
+        {
+            IntVec3 start = job.path[job.path.Length - 1];
+            start.y = -1;
+            job.path[job.path.Length - 1] = start;
         }
     }
 
@@ -235,6 +275,20 @@ internal static class ABNativePortalKernel
                 result.Add(new CodeInstruction(OpCodes.Ldarg_0)); result.Add(new CodeInstruction(OpCodes.Ldflda, grid)); result.Add(new CodeInstruction(OpCodes.Ldloc_S, (byte)13));
                 result.Add(new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(grid.FieldType, "Item"))); result.Add(new CodeInstruction(OpCodes.Stloc_S, (byte)26));
                 result.Add(new CodeInstruction(OpCodes.Ldloca_S, (byte)26)); result.Add(new CodeInstruction(OpCodes.Ldloc, projected)); result.Add(new CodeInstruction(OpCodes.Br, storeHeuristic));
+            }
+            if (code[i].opcode == OpCodes.Ret)
+            {
+                var first = new CodeInstruction(OpCodes.Ldloca, frame);
+                first.labels.AddRange(code[i].labels);
+                code[i].labels.Clear();
+                result.Add(first);
+                result.Add(new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(typeof(Frame), nameof(Frame.PortalParents))));
+                var noPortals = generator.DefineLabel();
+                code[i].labels.Add(noPortals);
+                result.Add(new CodeInstruction(OpCodes.Brfalse, noPortals));
+                result.Add(new CodeInstruction(OpCodes.Ldarg_0));
+                result.Add(new CodeInstruction(OpCodes.Ldloca, frame));
+                result.Add(CodeInstruction.Call(typeof(ABNativePortalKernel), nameof(WritePortalSteps)));
             }
             result.Add(code[i]);
         }

@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using Verse;
+using Verse.AI;
+
+namespace AsAboveSoBelow;
+
+internal static class ABRegisteredPortals
+{
+    private const string HarmonyId = "astryl.asabovesobelow.registeredportals";
+    private static ConditionalWeakTable<Map, Dictionary<int, Portal>> maps;
+    private static ConditionalWeakTable<PawnPath, Dictionary<int, int>> pathSteps;
+    private static int lastId;
+    [ThreadStatic] private static bool checkingSegments;
+
+    internal static bool Enabled;
+
+    internal sealed class Portal : IDisposable
+    {
+        internal readonly Map Map;
+        internal readonly int Id;
+        internal readonly IntVec3 Entry, Exit;
+        private readonly Func<Pawn, int> delayFor;
+        internal readonly Action<Pawn> Landed;
+        private bool removed;
+
+        internal Portal(Map map, int id, IntVec3 entry, IntVec3 exit, Func<Pawn, int> delayFor, Action<Pawn> landed)
+        {
+            Map = map;
+            Id = id;
+            Entry = entry;
+            Exit = exit;
+            this.delayFor = delayFor;
+            Landed = landed;
+        }
+
+        internal int DelayFor(Pawn pawn) =>
+            !removed && pawn.Spawned && pawn.Map == Map && Entry.WalkableBy(Map, pawn) && Exit.WalkableBy(Map, pawn)
+                ? delayFor(pawn) : -1;
+
+        public void Dispose()
+        {
+            if (removed)
+                return;
+            removed = true;
+            var portals = For(Map);
+            portals.Remove(Id);
+            if (portals.Count == 0)
+                maps.Remove(Map);
+        }
+    }
+
+    // Register on the game thread. Dispose when the physical connection disappears.
+    // Return a nonnegative hold cost or a negative value for a pawn that cannot use the edge now.
+    // The cost callback is read-only and also runs during reachability and while holding.
+    internal static Portal Register(Map map, IntVec3 entry, IntVec3 exit, Func<Pawn, int> delayFor,
+        Action<Pawn> landed)
+    {
+        if (map == null || !entry.InBounds(map) || !exit.InBounds(map) || entry == exit
+            || entry.y != 0 || exit.y != 0 || ABBands.InGutter(map, entry) || ABBands.InGutter(map, exit))
+            throw new ArgumentException("Portal endpoints must be distinct playable cells on the map.");
+        if (delayFor == null)
+            throw new ArgumentNullException(nameof(delayFor));
+
+        Enable();
+        var portal = new Portal(map, checked(++lastId), entry, exit, delayFor, landed);
+        maps.GetOrCreateValue(map).Add(portal.Id, portal);
+        return portal;
+    }
+
+    internal static Dictionary<int, Portal> For(Map map) =>
+        maps.TryGetValue(map, out var portals) ? portals : null;
+
+    private static void Enable()
+    {
+        if (Enabled)
+            return;
+        if (!ABNativePortals.Active)
+            throw new InvalidOperationException("Native portal pathfinding is unavailable.");
+
+        var harmony = new Harmony(HarmonyId);
+        try
+        {
+            harmony.Patch(AccessTools.Method(typeof(PawnPath), "Initialize"), postfix: Hook(nameof(ReadSteps)));
+            harmony.Patch(AccessTools.Method(typeof(PawnPath), nameof(PawnPath.ReleaseToPool)),
+                prefix: Hook(nameof(ForgetSteps)));
+            harmony.Patch(ReachabilityMethod, postfix: Hook(nameof(ExtendReachability)));
+            harmony.Patch(AccessTools.Method(typeof(Pawn_PathFollower), nameof(Pawn_PathFollower.StartPath)),
+                transpiler: Hook(nameof(UsePawnForStartGate)));
+            maps = new();
+            pathSteps = new();
+            Enabled = true;
+        }
+        catch
+        {
+            harmony.UnpatchAll(HarmonyId);
+            throw;
+        }
+    }
+
+    private static HarmonyMethod Hook(string name) => new(typeof(ABRegisteredPortals), name);
+
+    private static System.Reflection.MethodInfo ReachabilityMethod =>
+        AccessTools.Method(typeof(Reachability), nameof(Reachability.CanReach),
+            new[] { typeof(IntVec3), typeof(LocalTargetInfo), typeof(PathEndMode), typeof(TraverseParms) });
+
+    private static void ReadSteps(PawnPath __instance)
+    {
+        var nodes = __instance.NodesReversed;
+        if (nodes.Count == 0 || nodes[nodes.Count - 1].y != -1)
+            return;
+
+        var steps = new Dictionary<int, int>();
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            IntVec3 cell = nodes[i];
+            if (cell.y > 0)
+                steps.Add(i, cell.y);
+            cell.y = 0;
+            nodes[i] = cell;
+        }
+        pathSteps.Add(__instance, steps);
+    }
+
+    private static void ForgetSteps(PawnPath __instance) => pathSteps.Remove(__instance);
+
+    internal static int NextPortalId(PawnPath path) =>
+        pathSteps.TryGetValue(path, out var steps) && steps.TryGetValue(path.NodesLeftCount - 2, out int id) ? id : 0;
+
+    private static void ExtendReachability(IntVec3 start, LocalTargetInfo dest, PathEndMode peMode,
+        TraverseParms traverseParams, Map ___map, ref bool __result)
+    {
+        if (!__result && !checkingSegments && traverseParams.pawn is { } pawn && pawn.Spawned && pawn.Map == ___map)
+            __result = CanReachThroughPortals(___map, start, dest, peMode, traverseParams);
+    }
+
+    // StartPath uses a pawnless PassDoors query. Keep that gate, then test registered
+    // routes with the moving pawn and the permissions used by its path request.
+    private static IEnumerable<CodeInstruction> UsePawnForStartGate(IEnumerable<CodeInstruction> instructions)
+    {
+        var codes = instructions.ToList();
+        int call = codes.FindIndex(code => code.Calls(ReachabilityMethod));
+        if (call < 0 || codes.FindLastIndex(code => code.Calls(ReachabilityMethod)) != call)
+            throw new InvalidOperationException("Unsupported StartPath reachability gate.");
+
+        var loadFollower = new CodeInstruction(OpCodes.Ldarg_0);
+        loadFollower.labels.AddRange(codes[call].labels);
+        codes[call].labels.Clear();
+        codes.Insert(call, loadFollower);
+        codes.Insert(call + 1, new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(typeof(Pawn_PathFollower), "pawn")));
+        codes[call + 2].opcode = OpCodes.Call;
+        codes[call + 2].operand = AccessTools.Method(typeof(ABRegisteredPortals), nameof(StartGate));
+        return codes;
+    }
+
+    private static bool StartGate(Reachability reachability, IntVec3 start, LocalTargetInfo dest, PathEndMode peMode,
+        TraverseParms vanilla, Pawn pawn)
+    {
+        if (reachability.CanReach(start, dest, peMode, vanilla))
+            return true;
+        Job job = pawn.CurJob;
+        return CanReachThroughPortals(pawn.Map, start, dest, peMode,
+            TraverseParms.For(pawn, Danger.Deadly, canBashDoors: job?.canBashDoors == true,
+                canBashFences: job?.canBashFences == true));
+    }
+
+    private static bool CanReachThroughPortals(Map map, IntVec3 start, LocalTargetInfo dest, PathEndMode endMode,
+        TraverseParms parms)
+    {
+        var portals = For(map);
+        if (portals == null || !start.InBounds(map) || !dest.IsValid || !dest.Cell.InBounds(map)
+            || (dest.HasThing && dest.Thing.MapHeld != map))
+            return false;
+
+        // Vanilla answers each walking leg with its original TraverseParms and cache.
+        // Directed portal results depend on live state and stay outside that cache.
+        checkingSegments = true;
+        try
+        {
+            var usable = new List<Portal>();
+            foreach (Portal portal in portals.Values)
+                if (portal.DelayFor(parms.pawn) >= 0)
+                    usable.Add(portal);
+
+            var open = new Queue<IntVec3>();
+            var reached = new HashSet<IntVec3> { start };
+            open.Enqueue(start);
+            while (open.Count > 0)
+            {
+                IntVec3 from = open.Dequeue();
+                foreach (Portal portal in usable)
+                {
+                    if (reached.Contains(portal.Exit)
+                        || !map.reachability.CanReach(from, portal.Entry, PathEndMode.OnCell, parms))
+                        continue;
+                    if (map.reachability.CanReach(portal.Exit, dest, endMode, parms))
+                        return true;
+                    reached.Add(portal.Exit);
+                    open.Enqueue(portal.Exit);
+                }
+            }
+            return false;
+        }
+        finally
+        {
+            checkingSegments = false;
+        }
+    }
+}

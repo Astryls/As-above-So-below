@@ -155,6 +155,14 @@ namespace AsAboveSoBelow
                 jobId = pawn.CurJob?.loadID
             };
             holding[pawn.thingIDNumber] = crossing;
+            if (link.Registered != null)
+            {
+                crossing.fireAtTick += link.Delay;
+                if (link.Delay == 0)
+                    TryFinishCrossing(crossing, crossing.fireAtTick);
+                return;
+            }
+
             ABBandMap bands = ABBands.CompOf(pawn.Map);
             if (ABStairAnim.Begin(pawn, link.Near, link.Far, bands.BandOf(link.Entry), bands.BandOf(link.Exit),
                     out int entryTicks) && entryTicks > 0)
@@ -220,7 +228,8 @@ namespace AsAboveSoBelow
         private static void TryResolveOpposedCrossings(Crossing crossing, int now)
         {
             Pawn pawn = crossing.pawn;
-            if (crossing.jobId == null || now < crossing.retryYieldAtTick || pawn.stances.FullBodyBusy)
+            if (crossing.link.Registered != null || crossing.jobId == null || now < crossing.retryYieldAtTick
+                || pawn.stances.FullBodyBusy)
                 return;
 
             Pawn blocker = BlockingPawnAt(pawn, crossing.link.Exit);
@@ -354,7 +363,8 @@ namespace AsAboveSoBelow
         private static void Replan(Crossing crossing)
         {
             Discard(crossing);
-            ABNativePortals.Invalidate(crossing.pawn.Map);
+            if (crossing.link.Registered == null)
+                ABNativePortals.Invalidate(crossing.pawn.Map);
             ABNativePortals.Replan(crossing.pawn, crossing.realDest, crossing.realPeMode);
         }
 
@@ -392,8 +402,13 @@ namespace AsAboveSoBelow
                 + " -> " + landing + "; resuming to " + crossing.realDest.Cell);
             ABNativePortals.LandAtMouth(pawn);
             ABFogReveal.RevealArrival(pawn, landing);
-            CarryRopees(pawn, link);
-            ABStairAnim.NotifyCarried(pawn, link.Far, landing);
+            if (link.Registered is { } registered)
+                registered.Landed?.Invoke(pawn);
+            else
+            {
+                CarryRopees(pawn, link);
+                ABStairAnim.NotifyCarried(pawn, link.Far, landing);
+            }
             ABBandView.FollowTransit(pawn);
 
             if (pawn.Spawned && !pawn.Dead && pawn.pather == pather && crossing.HasCurrentJob
@@ -407,6 +422,9 @@ namespace AsAboveSoBelow
         {
             if (WillCollideAt(pawn, link.Exit))
                 return true;
+
+            if (link.Registered != null)
+                return false;
 
             // Check the nearby ropees before moving their roper so they can cross together.
             List<Pawn> ropees = pawn.roping?.Ropees;
