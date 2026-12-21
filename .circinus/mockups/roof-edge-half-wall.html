@@ -86,7 +86,7 @@
   </div>
 
   <div class="opt rw-window">
-    <div class="rw-title">B. Storeys stacked downward</div>
+    <div class="rw-title">B. Storeys stacked downward (chosen, D21 and D22: one continuous face)</div>
     <p class="rw-hint">The edge cell shows floor 2's face only, where a wall's face normally sits. Floor 1's face hangs below it, over floor 1's ground in the next cell, so the wall reads as two storeys tall the way a building looks in the game's slanted view. The rooftop keeps more of its cell. A wall built on floor 2 links with the strip, and the hanging face runs under both. Each storey further down adds another band. Things standing right against the wall on floor 1 are partly hidden.</p>
     <div class="scene">
       <div class="roof"></div>
@@ -98,9 +98,8 @@
       <!-- floor 2 face, in the edge cell -->
       <div class="face" style="left:64px;top:294px;width:512px;height:26px"></div>
       <div class="k" style="left:256px;top:291px;width:320px;height:3px"></div>
-      <!-- floor 1 face hanging into the next cell -->
-      <div class="seam" style="left:64px;top:320px;width:512px;height:2px"></div>
-      <div class="face lower" style="left:64px;top:322px;width:512px;height:26px"></div>
+      <!-- floor 1 face hanging into the next cell, one face with floor 2's -->
+      <div class="face" style="left:64px;top:320px;width:512px;height:28px"></div>
       <div class="k" style="left:61px;top:0;width:3px;height:351px"></div>
       <div class="k" style="left:61px;top:348px;width:515px;height:3px"></div>
       <div class="tag" style="left:96px;top:226px">floor 2 wall</div>

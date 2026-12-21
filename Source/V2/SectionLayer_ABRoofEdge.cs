@@ -257,7 +257,10 @@ namespace AsAboveSoBelow
             // is the line.
             // Bounds first: bands run the map's full width, so a rim can link off the map's
             // east or west edge (MapEdge link flag), and the edifice grid does not wrap safely.
-            if ((mask & 4) != 0 && (cell + IntVec3.South).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.South, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
+            // To the south the line goes on the wall's own top edge, over its print, where the
+            // outline of that wall's unlinked stretch beside it runs: on the rooftop side it would
+            // sit one line width higher and show as a step.
+            if ((mask & 4) != 0 && (cell + IntVec3.South).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.South, wall)) AddRect(lines, cell + IntVec3.South, Rect.MinMaxRect(inner.xMin, 1f - w, inner.xMax, 1f), FootCoverAltitude);
             if ((mask & 2) != 0 && (cell + IntVec3.East).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.East, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
             if ((mask & 8) != 0 && (cell + IntVec3.West).InBounds(map) && ABRoofEdge.UpperWallJoins(map, cell + IntVec3.West, wall)) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
             // Notches are drawn over the rooftop, not cleared: they lie inside the part the
@@ -321,7 +324,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             float d = ABRoofEdge.FaceDepth;
-            AddRect(GetSubMesh(tile), cell, Rect.MinMaxRect(0f, 1f - d, 1f, 1f), Rect.MinMaxRect(0f, 0f, 1f, d), y);
+            AddRect(GetSubMesh(tile), cell, Rect.MinMaxRect(0f, 1f - d, 1f, 1f), Rect.MinMaxRect(0f, 0f, 1f, ABRoofEdge.FaceTop), y);
             if (upper != null)
             {
                 EmitFootCover(n, upper);

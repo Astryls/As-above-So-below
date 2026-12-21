@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 23,
+  "next": 24,
   "items": [
     {
       "n": 1,
@@ -714,6 +714,39 @@
       },
       "earlier": [],
       "n": 22
+    },
+    {
+      "header": "Test the stacked face",
+      "question": "Build 0134 has the two-storey wall face (option B, one continuous face) and walls built upstairs joining the roof edge. May I launch an isolated test, build the L-shaped wooden building with a short wall on floor 2 over its south wall myself, set Half mode, and take zoomed screenshots from floor 2?",
+      "options": [
+        {
+          "label": "Launch the test (Recommended)",
+          "description": "I build the scene myself, check Half and Full, and show you screenshots."
+        },
+        {
+          "label": "I'll test it myself",
+          "description": "You press Launch and build the scene; I watch the log and take screenshots when you say."
+        }
+      ],
+      "multi": false,
+      "why": "None of this has been seen in game yet, and I can only build the scene in a test I launch.",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797833568407,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Launch the test (Recommended)"
+        ],
+        "text": "",
+        "at": 1797855482352,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 23
     }
   ]
 }
