@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Reviewing the ZadesSC/As-above-So-below fork (main) for a merge into the mod, with a rollback copy and a play test.",
+      "cause": "ZadesSC fork merged whole on branch zades-merge (build 0114, 2.0.3), 1.6 kept frozen. Run #5 clean: stairs crossing, level +1 view, cross-level fire OK. Rollback: tag pre-zades-merge + zip."
+    },
+    {
       "symptom": "Showcase recording kit for the Workshop page: staged, captioned scenes of levels, stairs crossings, see-below and cross-level combat.",
       "cause": "Showcase kit in (build 0109): six staged scenes (levels tour, see-below, stairs crossing, basement, rooftop, cross-level combat) behind the palette action AsAboveSoBelowII showcase: play all scenes. Not yet recorded.",
       "version": "1.5.6"
@@ -53,11 +57,6 @@
     {
       "symptom": "Fixing god-mode placed ladders (and other links) not connecting to the level above or below.",
       "cause": "God-mode links fixed (build 0069): far end owned before spawn, link ends and carriers exempt from spawn relocation. Also review follow-ups on combat. Not run in game yet.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "In-game test of the combat parity pass (builds 0060-0064): cover, leaning and cast positions across levels.",
-      "cause": "Test run #5 paused: map generated clean, combat not exercised yet. Operator hit god-mode ladders not linking; fixing that first.",
       "version": "1.5.6"
     }
   ]
