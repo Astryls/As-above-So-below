@@ -240,7 +240,7 @@ namespace AsAboveSoBelow
         private static void TryResolveOpposedCrossings(Crossing crossing, int now)
         {
             Pawn pawn = crossing.pawn;
-            if (crossing.link.Registered is { WaitTicks: null } || crossing.jobId == null || now < crossing.retryYieldAtTick
+            if (crossing.jobId == null || now < crossing.retryYieldAtTick
                 || pawn.stances.FullBodyBusy)
                 return;
 
@@ -248,7 +248,9 @@ namespace AsAboveSoBelow
             if (blocker == null || pawn.HostileTo(blocker) || blocker.HostileTo(pawn)
                 || !holding.TryGetValue(blocker.thingIDNumber, out Crossing opposite)
                 || opposite.jobId == null || !opposite.HasCurrentJob || opposite.yieldCell.IsValid
-                || !SharesOpposedLink(crossing.link, opposite.link)
+                || (crossing.link.Registered != null
+                    ? opposite.link.Exit != crossing.link.Entry || opposite.link.Entry != crossing.link.Exit
+                    : opposite.link.Near != crossing.link.Far || opposite.link.Far != crossing.link.Near)
                 || now < opposite.fireAtTick || now < opposite.retryYieldAtTick
                 || blocker.Downed || blocker.stances.FullBodyBusy || !RetainsRoute(opposite)
                 || !ABNativePortals.CanCommit(blocker, opposite.link)
@@ -261,11 +263,6 @@ namespace AsAboveSoBelow
             if (!TryStepAside(first, second) && !TryStepAside(second, first))
                 first.retryYieldAtTick = second.retryYieldAtTick = now + YieldRetryTicks;
         }
-
-        private static bool SharesOpposedLink(ABNativePortals.Link first, ABNativePortals.Link second) =>
-            first.Registered != null
-                ? second.Registered is { WaitTicks: not null } && first.Entry == second.Exit && first.Exit == second.Entry
-                : first.Near == second.Far && first.Far == second.Near;
 
         private static bool TryStepAside(Crossing crossing, Crossing opposite)
         {

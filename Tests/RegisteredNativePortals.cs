@@ -351,3 +351,75 @@ public sealed class RegisteredNativePortalScenario : NativePortalRoutingScenario
         base.Teardown(c);
     }
 }
+
+public sealed class OpposedRegisteredPortals : NativePortalRoutingScenario
+{
+    public override string Id => "aasb.registered-opposed";
+    public override string Intent => "Two colliding pawns pass each other through reciprocal delayed portals.";
+    public override FixtureProvider Fixture => new WorkshopParityFixture(null);
+    private static readonly IntVec3 Upper = new IntVec3(72, 0, 89);
+    private Pawn other;
+    private IDisposable up, down;
+    private int upCount, downCount, orderedAt;
+    private bool opposed;
+    private static OpposedRegisteredPortals active;
+    private Harmony harmony;
+
+    private static void KeepCollisionEnabled(Pawn_MindState __instance)
+    {
+        if (__instance == active?.Walker.mindState || __instance == active?.other.mindState)
+            __instance.anyCloseHostilesRecently = true;
+    }
+
+    public override void Setup(Context c)
+    {
+        base.Setup(c);
+        other = c.SpawnPawn("returning", "Colonist", Upper, Faction.OfPlayer);
+        other.drafter.Drafted = true;
+        active = this;
+        harmony = new Harmony("aasb.test." + Id);
+        harmony.Patch(AccessTools.Method(typeof(Pawn_MindState), "MindStateTickInterval"),
+            postfix: new HarmonyMethod(typeof(OpposedRegisteredPortals), nameof(KeepCollisionEnabled)));
+    }
+
+    public override bool AdvanceNative(Context c)
+    {
+        Walker.mindState.anyCloseHostilesRecently = other.mindState.anyCloseHostilesRecently = true;
+        if (up == null)
+        {
+            var register = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABRegisteredPortals"), "Register");
+            IDisposable Connect(IntVec3 from, IntVec3 to, Action<Pawn> landed) =>
+                (IDisposable)register.Invoke(null, new object[] { c.Map, from, to, new Func<Pawn, int>(_ => 60), landed });
+            up = Connect(Start, Upper, pawn => upCount++);
+            down = Connect(Upper, Start, pawn => downCount++);
+            orderedAt = c.Tick;
+            Go(Walker, UpperGoal);
+            Go(other, Start + IntVec3.West);
+            Walker.CurJob.collideWithPawns = other.CurJob.collideWithPawns = true;
+        }
+        opposed |= HasHold(Walker) && HasHold(other) && Walker.Position == Start && other.Position == Upper
+            && PawnUtility.PawnBlockingPathAt(Upper, Walker) == other
+            && PawnUtility.PawnBlockingPathAt(Start, other) == Walker;
+        return Arrived || c.Tick - orderedAt > 600;
+    }
+
+    private bool Arrived => Walker.Position == UpperGoal && other.Position == Start + IntVec3.West;
+
+    public override void Assert(Context c) =>
+        c.Check("both colliding orders finish and each portal fires once",
+            opposed && Arrived && upCount == 1 && downCount == 1 && !HasHold(Walker) && !HasHold(other),
+            new { opposed, upCount, downCount, first = Walker.Position.ToString(), second = other.Position.ToString() });
+
+    public override void AfterReload(Context c) =>
+        c.Check("both travellers remained at their goals", c.Subject<Pawn>("portal-walker").Position == UpperGoal
+            && c.Subject<Pawn>("returning").Position == Start + IntVec3.West);
+
+    public override void Teardown(Context c)
+    {
+        harmony?.UnpatchAll(harmony.Id);
+        active = null;
+        up?.Dispose();
+        down?.Dispose();
+        base.Teardown(c);
+    }
+}
