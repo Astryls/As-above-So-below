@@ -478,6 +478,8 @@ namespace AsAboveSoBelow
             Scribe_Collections.Look(ref counterparts, "AB2_counterparts", LookMode.Reference);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
+                // A link saved before the list existed has no node, and the loader leaves the list null.
+                counterparts ??= new List<Building_ABStairs2>();
                 counterparts.RemoveAll(c => c == null);
             }
         }

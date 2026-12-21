@@ -22,6 +22,7 @@ internal static class ABNativePortals
     // 4 lanes x 42 level pairs, so the answers are kept for the one request.
     [ThreadStatic] private static Dictionary<Building_Door, bool> passable;
     private static bool active;
+    private static readonly List<Link> NoLinks = new();
     private delegate void PatherAction(Pawn_PathFollower pather);
     private static PatherAction setupNextCell, arrive;
     private static AccessTools.FieldRef<Pawn_PathFollower, int> lastEnteredCellTick, lastMovedTick;
@@ -59,6 +60,21 @@ internal static class ABNativePortals
     private sealed class Geometry
     {
         public readonly List<Link> Links = new();
+        // BeforeMove looks a link up by the cell the pawn stands on, CanCarry by its two ends. Both used to walk
+        // the whole list, which an elevator shaft makes long (8 lanes per level pair for a 2x2 car).
+        public readonly Dictionary<IntVec3, List<Link>> ByEntry = new();
+        public readonly Dictionary<(Building_Door, Building_Door), List<Link>> ByPair = new();
+
+        public void Add(Link link)
+        {
+            Links.Add(link);
+            if (!ByEntry.TryGetValue(link.Entry, out List<Link> here))
+                ByEntry[link.Entry] = here = new List<Link>();
+            here.Add(link);
+            if (!ByPair.TryGetValue((link.Near, link.Far), out List<Link> pair))
+                ByPair[(link.Near, link.Far)] = pair = new List<Link>();
+            pair.Add(link);
+        }
     }
 
     internal sealed class SearchContext
@@ -133,8 +149,8 @@ internal static class ABNativePortals
                 continue;
             }
 
-            geometry.Links.Add(new Link(pair.Key, pair.Value, first.mouth, second.mouth, firstDelay));
-            geometry.Links.Add(new Link(pair.Value, pair.Key, second.mouth, first.mouth, secondDelay));
+            geometry.Add(new Link(pair.Key, pair.Value, first.mouth, second.mouth, firstDelay));
+            geometry.Add(new Link(pair.Value, pair.Key, second.mouth, first.mouth, secondDelay));
         }
         return geometry;
     }
@@ -142,8 +158,10 @@ internal static class ABNativePortals
     /// <summary>Whether native routing can cross between these two link ends: both directional (not the elevator),
     /// both with a portal delay, both mouths on a level, on different levels. The ONE rule: ABWormhole only stitches
     /// regions for pairs that pass it, so region reachability never offers a trip the pather cannot make.</summary>
+    // Without the pathfinder hooks nothing can cross, so nothing may be stitched: CanReach would offer every
+    // cross-level job forever.
     internal static bool Crossable(Building_Door a, Building_Door b) =>
-        Crossable(a, b, out _, out _, out _, out _) || ElevatorCrossable(a, b, out _);
+        active && (Crossable(a, b, out _, out _, out _, out _) || ElevatorCrossable(a, b, out _));
 
     /// <summary>Two cars of one elevator shaft on different levels. A car has no open side: every footprint cell
     /// is a lane of its own, entered from any direction, and its counterpart is the cell at the same offset in the
@@ -176,8 +194,8 @@ internal static class ABNativePortals
             {
                 var ca = new IntVec3(ra.minX + dx, 0, ra.minZ + dz);
                 var cb = new IntVec3(rb.minX + dx, 0, rb.minZ + dz);
-                geometry.Links.Add(new Link(a, b, ca, cb, ride));
-                geometry.Links.Add(new Link(b, a, cb, ca, ride));
+                geometry.Add(new Link(a, b, ca, cb, ride));
+                geometry.Add(new Link(b, a, cb, ca, ride));
             }
         }
     }
@@ -237,8 +255,8 @@ internal static class ABNativePortals
     }
 
     internal static bool CanCarry(Pawn pawn, Building_Door near, Building_Door far) =>
-        GraphFor(pawn.Map).Links.Exists(link => link.Near == near && link.Far == far
-            && CanUseMouths(pawn.Map, pawn, link));
+        GraphFor(pawn.Map).ByPair.TryGetValue((near, far), out List<Link> lanes)
+        && lanes.Exists(link => CanUseMouths(pawn.Map, pawn, link));
 
     internal static bool CanCommit(Pawn pawn, Link planned)
     {
@@ -254,8 +272,8 @@ internal static class ABNativePortals
             || near.mouth != planned.Entry || far.mouth != planned.Exit)
             return false;
 
-        return GraphFor(map).Links.Exists(link => link.Near == planned.Near && link.Far == planned.Far
-            && link.Entry == planned.Entry && link.Exit == planned.Exit);
+        return GraphFor(map).ByPair.TryGetValue((planned.Near, planned.Far), out List<Link> lanes)
+            && lanes.Exists(link => link.Entry == planned.Entry && link.Exit == planned.Exit);
     }
 
     internal static void Replan(Pawn pawn, LocalTargetInfo destination, PathEndMode endMode)
@@ -435,7 +453,8 @@ internal static class ABNativePortals
         }
 
         LocalTargetInfo destination = __instance.Destination;
-        foreach (Link link in GraphFor(___pawn.Map).Links)
+        Geometry graph = GraphFor(___pawn.Map);
+        foreach (Link link in graph.ByEntry.TryGetValue(at, out List<Link> here) ? here : NoLinks)
         {
             if (link.Entry == at && link.Exit == next && ___curPath.Peek(0) == at && ___curPath.Peek(1) == next
                 && CanCommit(___pawn, link))

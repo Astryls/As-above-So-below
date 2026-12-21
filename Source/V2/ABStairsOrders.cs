@@ -146,7 +146,7 @@ namespace AsAboveSoBelow
                     }
 
                     // Order the front tile so the pawn does not walk back onto the link
-                    // after landing. An elevator or blocked front tile uses the link itself.
+                    // after landing; for an elevator, a free cell beside the car. A blocked one uses the link itself.
                     IntVec3 dest = ABLinkApproach.DisembarkCell(building_ABStairs);
                     if (!dest.IsValid)
                     {

@@ -404,7 +404,7 @@ namespace AsAboveSoBelow
             c.phaseStart = Find.TickManager.TicksGame;
 
             // ⚠ THE HOLD IS THE PORTAL DELAY, NOT A PROPERTY OF THE CLIP (#38 review). Native routing prices the
-            // crossing with TryPortalDelay(near); holding for anything else makes the search lie (a third-party stair
+            // crossing with TryPortalDelay(near, far); holding for anything else makes the search lie (a third-party stair
             // overridden to 10 ticks costing 10 but holding 90, a "ServiceLadder" priced as stairs but held as a
             // ladder). KindOf only picks the art.
             if (!TryPortalDelay(near, far, out int climb))
@@ -674,7 +674,8 @@ namespace AsAboveSoBelow
             result.rot = ((flag | flag2) ? 0f : (Mathf.Sin((float)ageTicks * Mathf.PI / 24f) * 3f));
             if (flag2)
             {
-                result.offX += Mathf.Sin(Time.realtimeSinceStartup * 41f) * 0.02f;
+                // Driven by the clip's age, not the clock: poses are read on the render job's worker threads.
+                result.offX += Mathf.Sin(ageTicks * 0.68f) * 0.02f;
                 result.facing = Opposite(result.facing);
             }
 
