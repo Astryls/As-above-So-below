@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "template": "classic",
+  "title": "As above, So below II",
+  "at": 1792267474915,
+  "subtitle": "Seven levels. One colony.",
+  "backgroundImage": {
+    "kind": "mod",
+    "path": ".circinus/pictures/preview-combat.png"
+  },
+  "titleColor": "#fff2c2",
+  "titleFont": "rimworld",
+  "titleEffect": "thick-outline",
+  "scrimStrength": 0.35
+}

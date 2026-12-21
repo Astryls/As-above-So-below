@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "buildId": 85,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-01T05:04:27.412Z",
+  "conversationId": "01a0f432-7687-735a-aab3-8f840d11acaf",
+  "focus": "Pre-generated structures under a sky band: the vault and its one-cell ring leave the mass and become AB_RoofSurface (ABSkyBandGen pass 1b + PregenRoofOver), ABSkySync.Resolve's natural-roof branch must agree so a reload does not undo it, and the GenSpawn prefix now returns false for rooftop/wall-top spawns during sky dressing (RockChunks). Check generator/sync agreement cell by cell, the bool prefix on contested GenSpawn, and anything the ring could break at band edges or in vacuum.",
+  "diffSource": "since build 56 (2026-09-26T03:28:36Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Vacuum: generator writes AB_OpenAir over a pregen vault under natural roof, Resolve answers AB_MountainTop, so the first reload undoes pass 1b",
+      "detail": "ABSkyBandGen.cs pass 2 pregenRoof branch (~line 319) writes `ProjectsUpperLevel ? AB_RoofSurface : air` whichever kind of roof is below. ABSkySync.Resolve (~line 325) only returns AB_RoofSurface when `projects && PregenRoofOver`; with a natural roof and !projects it falls through to AB_MountainTop. AB_OpenAir is in IsDerived (ABSkySync.cs:117), so on an inVacuum map (asteroid rock, natural roof, pregen structure) the vault walls and ring Mineables re-registering in FinalizeLoading rewrite every one of those columns to AB_MountainTop, which is exactly the reload drift this task set out to remove. Pre-change, natural roof wrote AB_MountainTop regardless of projects and the two sides agreed. One change: in pass 1b (ABSkyBandGen.cs ~line 189) add `|| !ABOrbitRules.ProjectsUpperLevel(map, below)` to the continue condition, so in vacuum the vault and ring stay in `solid` (summit, never derived) and Resolve's asteroid rule already agrees; constructed-roof vault cells are not rockish so they still reach the constructed-roof branch and resolve to air on both sides.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkyBandGen.cs:319"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Ring derivation reads 8 neighbours but the edifice hooks sync only the edifice's own rect, so a demolished vault's ring stays roof tiles until the next load",
+      "detail": "PregenRoofOver makes a column's answer depend on its 8 neighbours on the level below, but Patch_EdificeGrid_ABRegister/ABDeRegister call SyncAbove(ed.OccupiedRect()) (ABSkySync.cs:607, :632). Deconstruct a vault wall and its own column re-derives, but the ring cells beside it keep AB_RoofSurface; on the next load the ring Mineables re-register, PregenRoofOver is now false, and they go to AB_MountainTop. Not an error, but it is a reload-visible change rather than a live one, which contradicts the 'deconstruct the vault and the mountain takes the column back' comment. One change: pass `ed.OccupiedRect().ExpandedBy(1)` in those two postfixes; SyncAbove only touches derived cells, so the extra cells cost reads and nothing else.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:607"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "GenSpawn.Spawn is now a bool prefix on a method 22 corpus mods share; the corpus is split, and the refusal is narrow enough that nothing checked breaks",
+      "detail": "precedents: postfix x8, void prefix x8, bool prefix x6, so the corpus has no majority shape. Returning false skips later-ordered prefixes from 14 mods for that one call and hands postfixes a null __result; the three corpus postfixes that read __result (ferny.characterdevelopment, kyrun.reunion, neku.largepawns) all null-check or `is Pawn` it, and GenStep_RockChunks.GrowLowRockFormationFrom and FilthMaker.TryMakeFilth ignore the return. The window is rejectAir scopes only (ABBandScope.Push(map, rect, sky)), AppliesTo pins the map, and the only steps run inside it are RockChunks, filtered Scatterers and mutator GeneratePostTerrain. If a gentler shape is ever wanted, a postfix that Destroys a chunk landing on AB_RoofSurface/AB_WallTop inside the same scope gets the same result without skipping anyone (the formation does not re-test the cell it just spawned at), but this is the mod's own lint, not a corpus majority.",
+      "evidence": {
+        "kind": "lint",
+        "ref": "prefix-returns-void"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: the GenSpawn.Spawn prefix in Source/V2/ABAirSpawnGuard.cs:337 binds (1 of 1 resolved, 4 overloads, one picked)",
+    "precedents GenSpawn.Spawn: 22 corpus mods, 8 postfix / 8 void prefix / 6 bool prefix; postfixes reading __result (characterdevelopment, reunion, largepawns) null-check it",
+    "GenStep_RockChunks.GrowLowRockFormationFrom ignores GenSpawn.Spawn's return and does not re-test the cell it spawned at, so a refused chunk leaves the formation walk intact",
+    "Generator vs Resolve agreement on non-vacuum maps for: built column under natural roof, one-cell ring under natural roof, constructed-roof vault cells, unroofed ring cells (both open air), unroofed w…",
+    "Pass 1b requires roof != null before PregenRoofOver, matching Resolve calling it only inside its roof != null branch",
+    "Band edges: PregenRoofOver's neighbour reads cross only into gutter rows; any cell the band-local nearBuilt mask misses is written AB_MountainTop, which IsDerived excludes, so no seam case can be rew…",
+    "Load order: Map.FinalizeLoading spawns full things before compressed Mineables with a stable size sort, so ring rock re-registers after the vault walls and PregenRoofOver sees the wall in edificeGrid",
+    "RepairAfterLoad is two narrow transitions (WallTop->MountainTop under natural roof, link footprints) and does not touch AB_RoofSurface ring cells",
+    "IsDerived set is OpenAir/RoofSurface/WallTop; MountainTop one-way rule unchanged",
+    "Prefix ordering: refusal tested before CarveInProgress stand-down and after respawningAfterLoad; IsDerivedLevelSpawn exempts link ends and carriers on both the refusal and relocation paths; catch ret…",
+    "ABBandScope.RefusesSpawnAt is armed only by rejectOpenAir (sky scopes), pinned to scopedMap by AppliesTo, and counts into roofRejections which ABBandDressing resets and reports",
+    "Dressing window contents: Eligible() admits RockChunks and non-junk, non-colony-anchored Scatterers; ABBandMutators runs only GeneratePostTerrain, so no pawn-spawning step sits inside the refusal win…",
+    "pyxis_board: As above, So below 2 (modId 1) has 0 Circinus error classes attributed to its code, so there was no class key to look up for the changed code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/GeologicalLandformsBiomeSync.cs",
+    "Source/Compat/GeologicalLandformsCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABBandBiome.cs",
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABBandFieldCentre.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABWaterV2.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/About.xml",
+    "About/Changelog.txt"
+  ],
+  "reviewed": [
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "e4dc724489778aabf12e06b68e7eae9246970614",
+  "partial": false
+}

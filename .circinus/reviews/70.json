@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "buildId": 70,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-26T19:43:28.593Z",
+  "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642",
+  "focus": "the CE launch remap on the 3-argument ProjectileCE.Launch (intendedTarget discriminator, opening emergence, rotation/angle correction, minCollisionDistance, ignoreRoof, fuse) and the cover-eye transpilers",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "AdjustShotHeight eye counts the move to the opening twice, so cross-level lasers aim low",
+      "detail": "CE's AdjustShotHeight returns tsa = -atan2(c - sh0, distance), where distance is target.Thing.Position.DistanceTo(caster.Position) (Verb_LaunchProjectileCE.cs:757). With the eye open that distance is dNew, measured from the opening. The incoming shotAngle was solved at dOld (band-local, from the shooter's column, via seam 2b). The RayCast prefix then adds atan(dh/dNew) - atan(dh/dOld) with dh taken from the already-raised height (TryRemap, line 701/705). That assumes base + tsa were both worked out at dOld. Small-angle result: angle = (th - c)/dNew + (c - sh0)(1/dOld - 1/dNew). When dNew << dOld the second term cancels almost all of CE's raise over the cover, so the beam goes into the cover it was lifted to clear. Change only the AdjustShotHeight transpiler (line 1034): have it call a sibling of CoverEye that returns bands.Translate(caster.Position, targetBand), the shooter's column on the target's level, instead of the entry cell. Keep the scope open so the nested GetHighestCoverAndSmokeForTarget still walks from the opening. Then tsa uses dOld and seam 3b's difference comes out exact.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:1034"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Report scope arms on heightSeamArmed alone, so raw-line cross-level cover is kept when the cover walk did not bind",
+      "detail": "OpenEye only gives up when both flags are false (line 454), so a CE build where GetHighestCoverAndSmokeForTarget changed shape (the transpiler never runs, coverSeamArmed=false) but AdjustShotHeight still binds leaves scope.armed=true. The ShiftVecReportFor postfix then skips its strip (line 908) and keeps the cover and smoke CE found walking the raw line through the gutter and the other levels. That contradicts the coverSeamArmed doc comment. Single change at line 908: strip when !__state.armed || !ABCECompat.coverSeamArmed.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:908"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "AdjustFuse can drop a bursting round's fuse below its armingDelay",
+      "detail": "ProjectileCE_Bursting sets ticksToBurst to at least props.armingDelay (ProjectileCE_Bursting.cs:52), but AdjustFuse only keeps it at 1 or more (line 736). A flak/airburst round coming out of an opening near its aim point can burst before CE's arming delay. The round is far from the shooter, so this is probably harmless, but it breaks a rule CE enforces. Clamping to the props' armingDelay would keep it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:736"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Both position-read transpilers share one WarningOnce key",
+      "detail": "RewritePositionReads warns with the fixed key 0x2B10D2 for both the cover walk and AdjustShotHeight, so if both miss, only the first is logged. The combat report's 'cover walk NOT ARMED' flag covers the first seam but nothing reports heightSeamArmed. Also, swapped > 0 counts as armed even when swapped < expected; the log says so, but nothing warns.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:527"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "All new seams are runtime targets checked against an UNMATCHED CE source",
+      "detail": "verify_patches resolves 0 of 16 targets statically (all runtime TargetMethod). The CE source in the corpus is marked REF DOES NOT MATCH THE INSTALLED BUILD, so the parameter shapes for Launch(Thing, Vector2, Thing), RayCast, GetHighestCoverAndSmokeForTarget and AdjustShotHeight were compared with a different CE build. Only an in-game run with the combat report (launch seam / cover walk flags, openingEmergences, rayCasts, fusesAdjusted) confirms them.",
+      "evidence": {
+        "kind": "index",
+        "ref": "ModSource/ceteam.combatextended@default-UNMATCHED/Source/CombatExtended/CombatExtended/Projectiles/ProjectileCE.cs:752"
+      }
+    }
+  ],
+  "checked": [
+    "3-arg ProjectileCE.Launch is reached by both ProjectileCE's and ProjectileCE_Bursting's 8-arg overloads (ProjectileCE.cs:750-752, ProjectileCE_Bursting.cs:61), and the prefix reads shotAngle/Rotation…",
+    "intendedTarget and minCollisionDistance are set before Launch/RayCast in TryCastShot (Verb_LaunchProjectileCE.cs:1152-1153), so the intendedTarget discriminator correctly leaves fragments and non-ver…",
+    "FlightDir/RotationOf match BaseTrajectoryWorker.GetInitialVelocity and ShotRotation (degrees, +90, x/z mapping), and match RayCast's internal conversion",
+    "TryBallisticAngle matches TryFindShotAngle's low branch and instant branch; viaOpening excludes overhead solutions (ABShaft.IsOverheadFire uses ProjectileFliesOverhead), so the high-arc branch is nev…",
+    "MinCollisionFor matches GetMinCollisionDistance (1.5 / 0.2 = 7.5 threshold)",
+    "RayCast prefix argument indices (__2 origin, __3 angle rad, __4 rotation deg, __5 height) against the CE signature; RayCast has no overrides in the corpus",
+    "Fuse shift sign and units against Bursting's fuzeTiming = distance / (speed/60 * cos(angle)); column-path remaps leave newDist == oldDist",
+    "ignoreRoof=true on emergence agrees with CE's own tall-shooter rule (ProjectileCE.cs:747)",
+    "Cover-walk transpiler: callvirt get_Position swapped in place for a static call with the same stack shape, labels kept; CoverEye passes through every Thing except the eye caster and throws on null li…",
+    "Eye scope: cleared on open, restored by the finalizer via __state, so nested same-level calls read real positions",
+    "shotDist written in the ShiftVecReportFor postfix is read lazily by ShiftVecReport's properties (ShiftVecReport.cs:44/97/116/141), so the correction takes effect",
+    "All new prefixes return void; none can skip CE's original or other mods' patches (prefix-returns-void)",
+    "TryPeekSolutionFor keyed on same tick + root band, and OpenEye's TrySolve does not park a solution",
+    "pyxis: As above, So below 2 (modId 1) has 0 error classes attributed to its code"
+  ],
+  "unreviewed": [
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/Changelog.txt",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/Compat/CombatExtendedCompat.cs"
+  ],
+  "parts": 1
+}

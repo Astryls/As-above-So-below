@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "buildId": 61,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-26T14:41:01.975Z",
+  "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642",
+  "focus": "SolveWithLeaning: vanilla TryFindShootLineFromTo enumeration carried across bands (lean sources, CalcShootableCellsOf dests, range once from root), and the shoot-line patch returning ShootLine(source, dest)",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 0,
+    "note": 4
+  },
+  "findings": [
+    {
+      "severity": "note",
+      "title": "CE path now accepts lean-only solutions but still returns ShootLine(root, targ.Cell)",
+      "detail": "The Combat Extended prefix calls the 5-argument TrySolve, which now goes through SolveWithLeaning. So under CE a shot that only works from a lean-out cell is accepted, but the prefix still builds new ShootLine(root, targ.Cell). The shot happens without the lean, and the comment's 'exactly like vanilla' is now wrong: vanilla's Source is the lean cell. Nothing breaks. If you want CE to match the vanilla path, switch that call to the 7-argument overload and return ShootLine(source, dest).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:340"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "leanSolves counts any non-root cell, not only lean-out cells",
+      "detail": "The counter goes up whenever source != root or dest != targ.Cell. For a multi-cell caster (its other occupied cells are sources) or a multi-cell building target (its other occupied cells are dests), that counts shots with no leaning at all. The combat report's 'did the enumeration run' signal can read non-zero at a battlement for the wrong reason. Checking caster is Pawn / targ.Thing is Pawn before counting would make it mean what its comment says.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABCombatV2.cs:423"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A failing cross-band pair now costs sources × dests solver calls",
+      "detail": "The root/own-cell pair goes first, so successful shots cost what they did before. But when no opening works, which is the usual outcome for a pair on two different levels, every source is tried against every dest. That can be around 5 × 5 ABShaft.TrySolve calls, each walking up to ceil(driftCap) openings with two LineOfSight traces. Target acquisition runs this once per candidate target, and the range overlay once per cell (range is checked first, so out-of-range pairs cost nothing). The per-tick cache only helps repeats within the same tick. Worth reading ABShaft's solves counter in the combat report during a firefight at a battlement before release.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABShaft.cs:421"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Vanilla's includeCorners for full-fillage targets is not carried over",
+      "detail": "Vanilla uses LineOfSightToEdges when the target's Fillage is Full (walls, doors), via CanHitFromCellIgnoringRange. ABShaft.Accepts uses plain LineOfSight at both ends. This was already true before this diff, and the 'verbatim' claim in the diff covers only the mustCastOnOpenGround guard. It only matters when a cross-band shot at a wall-like target passes diagonally by an adjacent wall corner.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse/Verb.cs:844"
+      }
+    }
+  ],
+  "checked": [
+    "FillShootableCells matches ShootLeanUtility.CalcShootableCellsOf for pawns: LeanShootingSourcesFromTo includes the target's own cell only when CanBeSeenOver, and own = -1 / 0 / >0 all give vanilla's …",
+    "The source list matches Verb.TryFindShootLineFromTo: root first, then lean cells (root de-duplicated, since the lean list includes it), and OccupiedRect for non-pawn casters",
+    "Reusing tmpLean is safe: the shooter's lean cells are copied into sources before FillShootableCells overwrites the list",
+    "The mustCastOnOpenGround guard matches Verb.CanHitCellFromCellIgnoringRange line for line",
+    "Range is tested once from the root to the nearest cell of the target's footprint, matching vanilla's OutOfRange. Passing float.MaxValue/0 per pair is safe in ABShaft.Solve: range is only compared, th…",
+    "Lean angles use the other party's position moved onto the asking party's level. Lean and footprint cells are filtered by OnBand (in bounds, same level, not gutter)",
+    "OwnsPair guarantees a non-null, banded ABBandMap before SolveWithLeaning uses it. The overhead-fire branch is unchanged",
+    "Consumers of ShootLine(source, dest): TryCastShot's GenSpawn at Source, PawnLeaner.Notify_WarmingCastAlongLine, the ChangeDestToMissWild prefix/postfix and RebindPendingDest, Projectile.Launch's TryT…",
+    "The ShotReport smoke postfix (ABCombatGeometry.cs) reads the source/dest levels consistently with the opening translation",
+    "TrySolveWithin in ABCombatAcquisition uses the same enumeration as the cast, with min range folded in",
+    "verify_patches: all 8 targets in ABCombatV2.cs bind",
+    "Pyxis board: mod 1 (As above, So below 2) has 0 error classes attributed to its code"
+  ],
+  "unreviewed": [
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABShaft.cs",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/V2/ABCombatV2.cs"
+  ],
+  "parts": 1
+}

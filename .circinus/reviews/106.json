@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "buildId": 106,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T19:37:07.067Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "Build 0106 fixes to the showcase scenes: links and room left standing, wolf cleanup, OnStop guard, the weapon transfer, FindSpot's open-sky test.",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 4,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Combat leaves the shooter stranded on the 7x7 rooftop island",
+      "detail": "Line 387 moves the gunner onto the sky-level rooftop. FindSpot (openMargin 3) guarantees open air on every side of that rooftop, and nothing ever moves the gunner back. The end of Combat and OnStop only undraft. The header comment (lines 6-8) gives stranding someone upstairs as the reason the room is left standing, and this does it to a colonist. Store the gunner's surface cell before line 387, then in OnStop put them back the same way (Position + Notify_Teleported) when they are still spawned on the sky band.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:387"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "The weapon swap is one-way: the colonist ends the take unarmed with their own weapon in inventory",
+      "detail": "Line 383 moves the gunner's own weapon into inventory, and line 385 registers the rifle with Made, so the kit's Stop destroys it while it is equipped (ShowcaseKit.cs:642-645). Nothing puts the original weapon back. Stop destroys the made things before RestorePrefs calls OnStop (ShowcaseKit.cs:292). So OnStop can re-equip a remembered weapon: take it out of gunner.inventory.innerContainer and pass it to AddEquipment once Primary is null.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:383"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "The fallback gunner can be incapable of violence, which silently ruins the take",
+      "detail": "The second SurfaceColonist call (line 356) accepts any colonist. For a pawn with Violent disabled, Pawn.TryStartAttack returns false, and JobDriver_AttackStatic then ends Incompletable without logging anything (JobDriver_AttackStatic.cs:87-96). The scene films 16 seconds of nothing while a manhunter wolf runs loose. Add !p.WorkTagIsDisabled(WorkTags.Violent) to that predicate.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse/Pawn.cs:2962"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Rooftop frames a spot it computed itself, but BuildRoom picks its own spot after a 1 s wait",
+      "detail": "Rooftop takes `centre` from its own FindSpot (lines 336-338) and yields For(1f) at normal speed. BuildRoom then runs FindSpot again (line 306). If a pawn walks into the first rect in that second, the room is built somewhere else, and the sky shot at line 345 frames open air. Frame bands.Translate(room.Value.CenterCell, sky) at line 345, or pass the corner into BuildRoom.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:345"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "OnStop's early return keeps references to the unloaded game's pawns",
+      "detail": "When the map is gone (line 60), `wolf` and `shooter` keep pointing at the old game's pawns until the next OnBegin. The kit's Abandon clears its own pawn lists for exactly this reason (ShowcaseKit.cs:248). Set both to null before returning.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:60"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The bool returned by TryTransferEquipmentToContainer is ignored",
+      "detail": "If the transfer at line 383 fails, the old weapon is still Primary, and AddEquipment logs Log.Error 'got primaryInt equipment ... while already having' (Pawn_EquipmentTracker.cs:221-224). Pawn inventory has no capacity limit, so this should not happen in practice. Skipping the scene when it returns false costs one line.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse/Pawn_EquipmentTracker.cs:219"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The wolf's fallback cell can fall outside the surface band",
+      "detail": "The radius-4 search around r.minZ-6 (lines 370-371) can reach r.minZ-10. FindSpot only keeps the surface band out to r.minZ-7 (WellInside on ExpandedBy(openMargin+2) with margin 2). Clear only checks Standable, so an open cell in the gutter or the next band could be picked. Then the camera-lift test (bands.BandOf(target) == surfaceBand) never holds. Add bands.BandOf(c) == bands.surfaceBand to the Where.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:371"
+      }
+    }
+  ],
+  "checked": [
+    "OnStop guard: GenScene.GoToMainMenu sets Current.Game to null in its long event before the scene load (GenScene.cs:16-25, LongEventHandler.cs:407-443), so OnStop, reached through Abandon when the unl…",
+    "RemoveWolf: Destroy(Vanish) is a supported pawn mode and hands the wolf to world pawns (Pawn.cs:2341); the corpse branch reaches it through ParentHolder; the wolf is not registered with Made, so it i…",
+    "PlaceLink: SetFactionDirect before spawning matches the build 0069 god-mode link fix; Building_ABStairs2.TryEstablish runs inside SpawnSetup and fills Counterparts synchronously, so link.Skip(1) is t…",
+    "FindSpot: the rect matches the north-facing 1x2 footprint of AB2_StairsUp (size (1,2)); the open-sky test covers the LandingRadius=2 landing area; every grid read is preceded by InBounds; radius 30 i…",
+    "Rooftop and perch: the roof-to-rooftop sync is a synchronous RoofGrid.SetRoof postfix (ABSkySync.cs:589-604), so Combat's Standable check right after an inline BuildRoom is valid",
+    "Rifle destroyed while equipped at Stop: Thing.Destroy calls holdingOwner.Notify_ContainedItemDestroyed (Thing.cs:1043-1100), with no error",
+    "Teleport: Position + Notify_Teleported is the mod's own idiom (ABBandSafety.cs:396, ABWormholePather.cs:1844)",
+    "Links and room left standing matches the header comment; no Harmony patch is declared in the changed file, so verify_patches and precedents do not apply"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/Debug/ShowcaseKit.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandMap.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "Source/V2/ABBelowSelectionDraw.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABDevTools.V2SelectionProbe.cs",
+    "Source/V2/ABPollutionCount.cs",
+    "Source/V2/ABSeeBelowDirty.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "1.7/Patches/AB_OpenAirPollution.xml",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "About/Changelog.txt",
+    "Source/ModSource.csproj"
+  ],
+  "reviewed": [
+    "Source/Debug/ShowcaseScenes.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "2fc37af3daa2addca06d337c10a7ce1856a7175d",
+  "partial": false
+}

@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "buildId": 74,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-27T22:01:36.150Z",
+  "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642",
+  "focus": "Build 0074: TryCeilingEntry helper (all-or-nothing commit, ratio = run/drop + across/extents.y), CounterReport warnings for missing GravityPerWidth/GetBoundsFor",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Ceiling-entry scaling assumes a sliding line but the entry is fixed, so high shots get a much wider hit window than CE's",
+      "detail": "TryCeilingEntry keeps the entry at the hole and moves only the aim point by over*ratio, so the flight line pivots about (entry, CeilingHeight). With h the gap from the aim height to the box top, D = drop, R = run and w the half-width, a high shot still hits up to over = h*D/(D-h), not h. A low shot hits only up to about h*D/(D+h). When (D*w + R*h)/(D-h) is more than MaxCeilingMiss (6), every high shot hits: about 6.8 for box top 1.75, aim 1.0, R = 2. CE's aim height is a body-region average (Verb_LaunchProjectileCE.cs:489), so high aim widens it further. One change at line 941: set along = run*over/(drop - over), and along = +MaxCeilingMiss when over >= drop, in place of over*ratio. The line then crosses the target's distance at targetHeight + over, CE's own vertical miss. Instant shots are affected too: RayCast tests the unbounded ray against each box (CE ProjectileCE.cs:559).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:941"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Gravity is read from ProjectilePropertiesCE, not from the round's own GravityPerWidth field",
+      "detail": "The flight uses projectile.GravityPerWidth (LerpedTrajectoryWorker.cs:46). Both the 8-argument Launch (ProjectileCE.cs:741) and the bursting override set that field before the 3-argument Launch this seam prefixes. Reading ProjectileCE.GravityPerWidth (public float, ProjectileCE.cs:34) at lines 846-850 would follow anything that changes gravity per round, and would remove the props type check.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:846"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "CounterReport says 'GetBoundsFor NOT FOUND' after the lookup was found and then switched off because it threw",
+      "detail": "TryTargetBounds sets mBoundsFor = null when GetBoundsFor throws (line 719). The report at line 206 then gives the same 'NOT FOUND' text as a missing method, so a runtime failure looks like a CE rename. A separate flag for 'switched off after throwing' would tell the two apart.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:206"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Pull-back sets a minimum distance but not a side, so a low shot can fly from the hole back toward the shooter",
+      "detail": "Line 943 only checks |aim - entry| < MinCeilingRun. When the opening is over the target (the fast path the TryRemap comment describes) and along < -0.5, the aim point sits on the shooter's side of the hole. shotRotation is then re-aimed from the hole back toward the shooter, and the 'across' term (line 937) is measured along the old bearing, not the flight direction. Mostly visible as rounds flying backwards.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:943"
+      }
+    }
+  ],
+  "checked": [
+    "TryCeilingEntry is all-or-nothing: it works on local copies and writes aimThere/newOrigin/r.newHeight/alongBearing/pulledBack only after TryBallisticAngle succeeds; TryRemap uses ceilingAngle only wh…",
+    "The ratio formula matches its own fixed-slope derivation (w/h + run/drop, with across as the box half-width along the bearing); the problem is the premise, reported above",
+    "CounterReport: operator precedence of the GravityPerWidth ternary is correct, and the whole report returns early when CE is not active (line 183), so the new warnings cannot show without CE",
+    "GetBoundsFor is resolved with a (Thing) argument list, so it picks CE_Utility.GetBoundsFor(Thing) over GetBoundsFor(IntVec3, RoofDef) (CE_Utility.cs:939/967); the static and Bounds return checks matc…",
+    "The pGravityPerWidth float check matches CE's ProjectilePropertiesCE.GravityPerWidth (ProjectilePropertiesCE.cs:96); the Typed() field guards match CE's field types",
+    "CeilingHeight 2f equals CollisionVertical.WallCollisionHeight; a start at exactly 2.0 is not caught by CE's roof test (LastPos.y > 2, ProjectileCE.cs:1080), and ignoreRoof is set for rounds from an o…",
+    "The seam 3 prefix writes shotHeight before the 3-argument Launch reads it for ExactPosition, DistanceTraveled and flight time (ProjectileCE.cs:754-770)",
+    "The RayCast prefix passes shotHeight by ref as __5, matching CE's RayCast parameter order; shotAngle is radians and shotRotation degrees, as TryRemap assumes",
+    "HeightAt's parabola matches CE's GetHeightAtTicks units (shotSpeed in cells/s, GravityPerWidth in cells/s²)",
+    "verify_patches on CombatExtendedCompat.cs: 16 runtime targets, none unresolved statically"
+  ],
+  "unreviewed": [
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/Changelog.txt",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/Compat/CombatExtendedCompat.cs"
+  ],
+  "parts": 1
+}

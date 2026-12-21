@@ -1,0 +1,462 @@
+{
+  "version": 1,
+  "next": 16,
+  "items": [
+    {
+      "n": 1,
+      "header": "Merge scope",
+      "question": "How should the ZadesSC fork come into the mod?",
+      "options": [
+        {
+          "label": "Whole fork on a branch, with tag and zip backup (Recommended",
+          "description": "Their tree on a new git branch; our .circinus sidecars and Changelog restored; main and a pre-zades-merge tag kept for rollback."
+        },
+        {
+          "label": "Whole fork, straight onto main",
+          "description": "Same content, no separate branch. Rollback is still the tag and the zip."
+        },
+        {
+          "label": "Pick themes one at a time",
+          "description": "Take only the themes you name from the list (e.g. gravships, vehicle ramps); slower, and theirs is interdependent."
+        }
+      ],
+      "multi": false,
+      "why": "Decides how the 595 changed files land and how you roll back.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797820328402,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Whole fork on a branch, with tag and zip backup (Recommended"
+        ],
+        "text": "",
+        "at": 1797820410596,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 2,
+      "header": "RimWorld 1.6",
+      "question": "The fork is 1.7 only. Keep our frozen 1.6 DLL folder so 1.6 players still load the old build?",
+      "options": [
+        {
+          "label": "Keep the frozen 1.6 build (Recommended)",
+          "description": "Add a v1.6 entry back to LoadFolders and keep 1.6 in supportedVersions; 1.6 players stay on the build 0086 behaviour."
+        },
+        {
+          "label": "Drop 1.6, as the fork does",
+          "description": "1.7 only. 1.6 players see the mod as incompatible."
+        }
+      ],
+      "multi": false,
+      "why": "Their LoadFolders and About.xml remove 1.6 entirely.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797820328402,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Keep the frozen 1.6 build (Recommended)"
+        ],
+        "text": "",
+        "at": 1797820420208,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 3,
+      "header": "About.xml text",
+      "question": "Their About.xml replaces our description with a one line blurb and sets modVersion 2.0.3. Which do we keep?",
+      "options": [
+        {
+          "label": "Their manifest, our description (Recommended)",
+          "description": "Take their dependencies, loadAfter, incompatibilities and 2.0.3; keep our description text."
+        },
+        {
+          "label": "Their About.xml as is",
+          "description": "One line description, modVersion 2.0.3."
+        },
+        {
+          "label": "Our About.xml, add their new incompatibilities",
+          "description": "Keep our version number and text; merge in their six new incompatibleWith entries and loadAfter lines."
+        }
+      ],
+      "multi": false,
+      "why": "The description is your copy, so I won't replace it without asking.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797820328402,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Their About.xml as is"
+        ],
+        "text": "",
+        "at": 1797820431170,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 4,
+      "header": "ZadesSC fork merge",
+      "question": "How to take the ZadesSC/As-above-So-below fork, whether to keep 1.6, and which About.xml to keep",
+      "options": [],
+      "multi": false,
+      "why": "The operator judges the fork superior to our line and wants it merged, play tested and verified, with a local copy to roll back or review anything he dislikes.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797820456235,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Take the whole fork as it is, on a branch, with a pre-zades-merge tag and a zip backup for rollback. Keep the frozen 1.6 build so 1.6 players still load. Use the fork's About.xml as is (one-line description, modVersion 2.0.3).",
+        "at": 1797820456235,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 5,
+      "header": "Lost crossing on load",
+      "question": "Should a 1.5.x save's in-flight crossing be restored on 2.0.3?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797822546424,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Acceptable as is: the pawn stops at the stairs and waits for a new order. No migration.",
+        "at": 1797822546424,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 6,
+      "header": "Workshop page rewrite",
+      "question": "What happens to the Workshop description after the merge?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797822546425,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Rewrite it for 2.0.3, crediting Zades and the fork's contributors. Done after the elevator is tested, before finishing the merge and pushing.",
+        "at": 1797822546425,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 7,
+      "header": "Elevator rebuild",
+      "question": "What happens to the elevator the fork disabled?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797822546425,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Build a new, more robust and more performant elevator set on the fork's own code (native portals), not by restoring our old elevator.",
+        "at": 1797822546425,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 8,
+      "header": "Bug triage pass",
+      "question": "Is a Pyxis triage pass part of the release work?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797822551590,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Yes: a triage pass over the board goes with finishing the merge and the push.",
+        "at": 1797822551590,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "header": "Elevator scope",
+      "question": "The new elevator rides on the fork's native portal routing: every car cell is its own lane, pawns enter from any side, and each pair of levels gets a direct edge priced by distance, so pathfinding takes a 3-level ride as one trip. Should 'elevator set' be one 2x2 elevator, or a family of sizes?",
+      "options": [
+        {
+          "label": "One 2x2 elevator (Recommended)",
+          "description": "Replaces the disabled one in place, same def, so elevators in old saves start working again."
+        },
+        {
+          "label": "Family: 1x1 lift, 2x2 elevator, 3x3 freight",
+          "description": "Same code for all three; needs two new defs and art for the 1x1 and 3x3 (placeholder textures until drawn)."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797822621373,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "One 2x2 elevator (Recommended)"
+        ],
+        "text": "",
+        "at": 1797822674274,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 9
+    },
+    {
+      "header": "Elevator power",
+      "question": "Should the elevator need power to run?",
+      "options": [
+        {
+          "label": "No power, as before (Recommended)",
+          "description": "Works like stairs: always on. Simplest, nothing to break in old saves."
+        },
+        {
+          "label": "Needs power",
+          "description": "Draws power on every level's car; with no power the shaft stops connecting until power returns. Adds a power comp and repaths on outages."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797822621373,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "No power, as before (Recommended)"
+        ],
+        "text": "",
+        "at": 1797822679891,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 10
+    },
+    {
+      "header": "Ride time",
+      "question": "Stairs hold a pawn 90 ticks per level and ladders 110. How long should an elevator ride take?",
+      "options": [
+        {
+          "label": "75 ticks plus 25 per level (Recommended)",
+          "description": "One level: 100 (a touch slower than stairs). Three levels: 150 (stairs would take 270). Rewards tall colonies."
+        },
+        {
+          "label": "Flat 90 ticks, any distance",
+          "description": "Same as one flight of stairs, whatever the number of levels."
+        },
+        {
+          "label": "60 ticks plus 20 per level",
+          "description": "Faster: one level 80, three levels 120."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797822621373,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "75 ticks plus 25 per level (Recommended)"
+        ],
+        "text": "",
+        "at": 1797822688781,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 11
+    },
+    {
+      "header": "Elevator test launch",
+      "question": "Build 0118 has the new elevator (lanes on every car cell, direct ride to any level, 75 + 25 ticks per level). May I launch an isolated test that loads AASB_157_OldSave, checks its two old elevators now connect, builds a fresh one, and sends colonists on one-level and three-level rides at the same time?",
+      "options": [
+        {
+          "label": "Launch the test (Recommended)",
+          "description": "Isolated session, main menu start, I load the old save and drive the test myself."
+        },
+        {
+          "label": "Not now",
+          "description": "Leave the build ready; you launch it later from the top bar."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797823420924,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Launch the test (Recommended)"
+        ],
+        "text": "",
+        "at": 1797823432286,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 12
+    },
+    {
+      "header": "Elevator relaunch",
+      "question": "Run #9 closed before I could drive it (the log shows AASB_203_Resaved loaded and level switching, then the game ended). Build 0121 now has the review fixes. May I relaunch and run the elevator test myself: old save's elevators, a fresh elevator, one-level and three-level rides at once?",
+      "options": [
+        {
+          "label": "Relaunch and test (Recommended)",
+          "description": "Isolated session from the main menu; I load AASB_157_OldSave and drive it. Please leave the game window alone until I report."
+        },
+        {
+          "label": "I'll test it myself",
+          "description": "You launch from the top bar and play; I watch for errors and read the log afterwards."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797824591311,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Relaunch and test (Recommended)"
+        ],
+        "text": "",
+        "at": 1797824595761,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 13
+    },
+    {
+      "header": "Stairs let anyone through",
+      "question": "In 2.0.3, stairs and ladders count as doors that are always open (FreePassage true), so prisoners, penned animals and wild predators can walk through them just as they would through a door held open. Elevators still check who may pass. 1.5.x let through only colonists, colony animals, humanlike raiders and harmless wild grazers. What should 2.0.3.x do?",
+      "options": [
+        {
+          "label": "Restore the 1.5.x permission rule (Recommended)",
+          "description": "Stairs and ladders stay open for traffic but refuse prisoners, pen animals and predators. One override in Building_ABStairs2. Needs a test with a prison and a pen."
+        },
+        {
+          "label": "Keep the fork's behaviour",
+          "description": "Stairs act like doors held open. Players build a real door in front of a staircase to keep prisoners or animals in."
+        },
+        {
+          "label": "Test it in game first",
+          "description": "Launch, put a prisoner and a pen beside a staircase, and see what actually happens before deciding."
+        }
+      ],
+      "multi": false,
+      "why": "The fork changed it on purpose for traffic speed, so it is a design call rather than a plain bug.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797826098215,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Keep the fork's behaviour"
+        ],
+        "text": "",
+        "at": 1797826431076,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 14
+    },
+    {
+      "header": "Hooks run while waiting",
+      "question": "While a pawn waits at a stairs opening or rides an elevator, the game keeps calling the step hook (TryEnterNextPathCell) on every tick, and other mods' postfixes on it run each time: Fortified trample, Dubs Apparel Tweaks' apparel check, Agility's terrain XP, Lights Out's room check. Do you want this fixed in a point release?",
+      "options": [
+        {
+          "label": "Fix it: no step hook while held (Recommended)",
+          "description": "Make the pather wait without calling the step hook, so other mods see one step on arrival. Small change in the fork's portal code; needs a crossing test."
+        },
+        {
+          "label": "Leave it until someone reports it",
+          "description": "Effects are small in most mods (a cheap check per tick); Fortified trample is the one that could visibly misbehave."
+        }
+      ],
+      "multi": false,
+      "why": "Found in review only; no player has reported it yet.",
+      "askedBy": {
+        "conversationId": "01a29669-5b5a-74a7-a0fb-e9defa0cf1f6",
+        "chatTitle": "Look at the fork ZadesSC/As-above-So-below (branch main) wit"
+      },
+      "askedAt": 1797826098215,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Leave it until someone reports it"
+        ],
+        "text": "",
+        "at": 1797826448587,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 15
+    }
+  ]
+}
