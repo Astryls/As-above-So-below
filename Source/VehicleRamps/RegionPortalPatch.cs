@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using AsAboveSoBelow;
 using HarmonyLib;
 using Verse;
 using Vehicles;
@@ -10,8 +11,8 @@ namespace AASBVehicleRamps;
 
 /// <summary>
 /// Transpiler on Vehicle Framework's region search, <c>ChunkSearch.CanReach(in Data)</c>. Each region the search
-/// dequeues is passed to <see cref="LinkRamps"/>, which treats every usable ramp crossing whose entry cell lies in
-/// that region as a region link to the region of the crossing's exit cell. The exit region goes through VF's own
+/// dequeues is passed to <see cref="LinkRamps"/>, which treats a usable ramp crossing as a link between the
+/// regions at its mouths. The exit region goes through VF's own
 /// <c>RegionReachable</c>, so the visited marker, passability, <c>Allows(traverseParms)</c> and the destination check
 /// are VF's. One search therefore covers every floor joined by ramps, and each region is visited at most once.
 /// The call is injected right after the dequeue (outside the method's try blocks, so it may return true directly)
@@ -19,8 +20,8 @@ namespace AASBVehicleRamps;
 /// <para>
 /// No region index outlives a query. VF rebuilds its regions whenever walkability changes (also on its dedicated
 /// thread), so a retained region-to-edge index would need its own invalidation. Instead, at the first dequeue of each
-/// query (after VF's <c>Prepare</c> has brought the region grid up to date), the entry cells of the usable edges are
-/// looked up in the live region grid once and grouped by region in pooled buffers; every dequeue then costs one
+/// query (after VF's <c>Prepare</c> has brought the region grid up to date), the usable edges are grouped by their
+/// entry regions in pooled buffers; every dequeue then costs one
 /// dictionary lookup. The buffers grow only when a table has more edges than before, so the steady state allocates
 /// nothing. Both mouths must have clear lanes. That check reads live map terrain and things, so links are offered
 /// only on the main thread.
@@ -183,7 +184,7 @@ public static class RegionPortalPatch
 
     private static bool TryLink(ChunkSearch search, in RampEdge edge, in ChunkSearch.Data data)
     {
-        var exitRegion = s_grid[edge.ExitIndex];
+        var exitRegion = RegionAtMouth(search, s_grid, s_def, in edge, entry: false);
         if (exitRegion == null || !exitRegion.valid)
         {
             RampDiagnostics.Add(ref RampDiagnostics.ReachExitNoRegion);
@@ -206,6 +207,33 @@ public static class RegionPortalPatch
         return search.RegionReachable(exitRegion, in data.traverseParms);
     }
 
+    private static VehicleRegion RegionAtMouth(ChunkSearch search, VehicleRegion[] grid, VehicleDef def,
+        in RampEdge edge, bool entry)
+    {
+        var region = grid[entry ? edge.EntryIndex : edge.ExitIndex];
+        if (region != null || search.regionGridManager.CreatedFor.size.z / 2 != edge.ApproachDistance + 1)
+        {
+            return region;
+        }
+
+        // A longer shared-grid owner can leave a shorter vehicle's crossing cell without a region.
+        // Join the region one cell outward only if this vehicle can drive the entire extended lane.
+        var outward = entry ? edge.Group.EntryOutward : edge.Group.ExitOutward;
+        var anchor = (entry ? edge.Entry : edge.Exit) + outward;
+        var lane = entry ? edge.EntryLane : edge.ExitLane;
+        var extendedLane = lane.Encapsulate(lane.MovedBy(outward));
+        var map = search.map;
+        var floor = entry ? edge.EntryFloor : edge.ExitFloor;
+        if (!extendedLane.InBounds(map) || ABBands.BandOf(map, extendedLane.Min) != floor
+            || ABBands.BandOf(map, extendedLane.Max) != floor)
+        {
+            return null;
+        }
+
+        region = grid[map.cellIndices.CellToIndex(anchor)];
+        return region != null && region.valid && RampClearance.IsClear(map, def, extendedLane) ? region : null;
+    }
+
     private static void Begin(ChunkSearch search, in ChunkSearch.Data data)
     {
         s_search = search;
@@ -218,7 +246,7 @@ public static class RegionPortalPatch
         }
 
         var def = (data.traverseParms.pawn as VehiclePawn)?.VehicleDef
-            ?? PathPreviewReachPatch.SelectedDef(search) ?? search.createdFor;
+            ?? PathPreviewReachPatch.SelectedDef(search) ?? search.regionGridManager.CreatedFor;
         var crossings = RampRegistry.FreshTable(search.map).ForSize(def.size);
         if (crossings == null || crossings.Edges.IsEmpty)
         {
@@ -239,7 +267,7 @@ public static class RegionPortalPatch
 
         for (var i = 0; i < edges.Length; i++)
         {
-            var entryRegion = grid[edges[i].EntryIndex];
+            var entryRegion = RegionAtMouth(search, grid, def, in edges[i], entry: true);
             if (entryRegion == null || !entryRegion.valid)
             {
                 continue;

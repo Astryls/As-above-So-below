@@ -312,6 +312,7 @@ public static class StartupBinding
         MemberBinding.RequireField(search, "regionGridManager", typeof(VehicleRegionGridManager));
         MemberBinding.RequireField(search, "reachedIndex", typeof(uint));
         MemberBinding.RequireField(data, "traverseParms", typeof(TraverseParms));
+        MemberBinding.RequireProperty(typeof(VehicleRegionGridManager), "CreatedFor", typeof(VehicleDef), false);
         MemberBinding.RequireMethod(typeof(VehicleRegionGridManager), "GetGridType", new[] { typeof(TraverseParms) },
             typeof(RegionGridType));
         MemberBinding.RequireMethod(typeof(VehicleRegionGridManager), "get_Item", new[] { typeof(RegionGridType) },
