@@ -14,6 +14,7 @@ internal static class ABRegisteredPortals
     private const string HarmonyId = "astryl.asabovesobelow.registeredportals";
     private static ConditionalWeakTable<Map, Dictionary<int, Portal>> maps;
     private static ConditionalWeakTable<PawnPath, PortalSteps> pathSteps;
+    private static ConditionalWeakTable<Map, TravelNetwork> networks;
     private static readonly ConditionalWeakTable<PathRequest, Portal> detours = new();
     private static int lastId;
     [ThreadStatic] private static bool checkingSegments;
@@ -32,17 +33,14 @@ internal static class ABRegisteredPortals
         internal readonly int Id;
         internal readonly IntVec3 Entry, Exit;
         private readonly Func<Pawn, int> delayFor;
-        private readonly Func<Pawn, Dictionary<object, int>, int> travelCost;
         internal readonly Action<Pawn> Landed;
         internal readonly Action<Pawn> Arrived;
         internal readonly Func<Pawn, int> WaitTicks;
-        internal readonly Func<float> SavingsRatio;
         internal readonly Thing Focus;
         private bool removed;
 
         internal Portal(Map map, int id, IntVec3 entry, IntVec3 exit, Func<Pawn, int> delayFor, Action<Pawn> landed,
-            Func<Pawn, Dictionary<object, int>, int> travelCost = null, Action<Pawn> arrived = null,
-            Func<Pawn, int> waitTicks = null, Thing focus = null, Func<float> savingsRatio = null)
+            Action<Pawn> arrived = null, Func<Pawn, int> waitTicks = null, Thing focus = null)
         {
             Map = map;
             Id = id;
@@ -50,20 +48,16 @@ internal static class ABRegisteredPortals
             Exit = exit;
             this.delayFor = delayFor;
             Landed = landed;
-            this.travelCost = travelCost;
             Arrived = arrived;
             WaitTicks = waitTicks;
             Focus = focus;
-            SavingsRatio = savingsRatio;
         }
 
-        internal int DelayFor(Pawn pawn, Dictionary<object, int> costs = null)
+        internal int DelayFor(Pawn pawn)
         {
             if (removed || !pawn.Spawned || pawn.Map != Map)
                 return -1;
-            if (travelCost != null)
-                return travelCost(pawn, costs);
-            return Entry.WalkableBy(Map, pawn) && Exit.WalkableBy(Map, pawn) ? delayFor(pawn) : -1;
+            return WaitTicks != null || (Entry.WalkableBy(Map, pawn) && Exit.WalkableBy(Map, pawn)) ? delayFor(pawn) : -1;
         }
 
         public void Dispose()
@@ -72,8 +66,7 @@ internal static class ABRegisteredPortals
                 return;
             removed = true;
             var portals = For(Map);
-            portals.Remove(Id);
-            if (portals.Count == 0)
+            if (portals?.Remove(Id) == true && portals.Count == 0)
                 maps.Remove(Map);
         }
     }
@@ -86,29 +79,48 @@ internal static class ABRegisteredPortals
     {
         if (delayFor == null)
             throw new ArgumentNullException(nameof(delayFor));
-        return Add(map, entry, exit, delayFor, landed);
-    }
-
-    // Live travel evaluates both mouths and supplies its own readiness after arrival.
-    // The optional cost cache belongs to one pawn query and is absent at traversal.
-    internal static Portal RegisterTravel(Map map, IntVec3 entry, IntVec3 exit,
-        Func<Pawn, Dictionary<object, int>, int> cost, Action<Pawn> arrived,
-        Func<Pawn, int> waitTicks, Thing focus, Action<Pawn> landed, Func<float> savingsRatio) =>
-        Add(map, entry, exit, null, landed, cost, arrived, waitTicks, focus, savingsRatio);
-
-    private static Portal Add(Map map, IntVec3 entry, IntVec3 exit, Func<Pawn, int> delayFor, Action<Pawn> landed,
-        Func<Pawn, Dictionary<object, int>, int> cost = null, Action<Pawn> arrived = null,
-        Func<Pawn, int> waitTicks = null, Thing focus = null, Func<float> savingsRatio = null)
-    {
         if (map == null || !entry.InBounds(map) || !exit.InBounds(map) || entry == exit
             || entry.y != 0 || exit.y != 0 || ABBands.InGutter(map, entry) || ABBands.InGutter(map, exit))
             throw new ArgumentException("Portal endpoints must be distinct playable cells on the map.");
         Enable();
-        var portal = new Portal(map, checked(++lastId), entry, exit, delayFor, landed, cost, arrived, waitTicks, focus,
-            savingsRatio);
+        var portal = new Portal(map, NewId(), entry, exit, delayFor, landed);
         maps.GetOrCreateValue(map).Add(portal.Id, portal);
         return portal;
     }
+
+    internal static int NewId() => checked(++lastId);
+
+    internal static void AddNetwork(Map map, TravelNetwork network) => networks.Add(map, network);
+
+    internal static void RemoveNetwork(Map map) => networks.Remove(map);
+
+    internal static TravelNetwork NetworkFor(Map map) =>
+        networks.TryGetValue(map, out var network) ? network : null;
+
+    internal abstract class TravelNetwork
+    {
+        internal abstract TravelQuery Query(Pawn pawn, bool detour = false, Portal avoided = null);
+        internal abstract ABNativePortals.TravelEdges Prepare(Pawn pawn, Portal avoided);
+        internal abstract Portal Resolve(int id, IntVec3 entry, IntVec3 exit);
+    }
+
+    internal readonly record struct Mouth(IntVec3 Cell, int Site, int Wait);
+
+    internal sealed class TravelQuery
+    {
+        internal readonly List<Mouth> Entries, Exits;
+        internal readonly int SkipCost;
+
+        internal TravelQuery(List<Mouth> entries, List<Mouth> exits, int skipCost)
+        {
+            Entries = entries;
+            Exits = exits;
+            SkipCost = skipCost;
+        }
+    }
+
+    internal static Portal Resolve(Map map, int id, IntVec3 entry, IntVec3 exit) =>
+        For(map)?.GetValueOrDefault(id) ?? NetworkFor(map)?.Resolve(id, entry, exit);
 
     internal static Dictionary<int, Portal> For(Map map) =>
         maps.TryGetValue(map, out var portals) ? portals : null;
@@ -133,6 +145,7 @@ internal static class ABRegisteredPortals
             harmony.Patch(AccessTools.Method(typeof(Pawn_PathFollower), nameof(Pawn_PathFollower.StartPath)),
                 transpiler: Hook(nameof(UsePawnForStartGate)));
             maps = new();
+            networks = new();
             pathSteps = new();
             Enabled = true;
         }
@@ -196,7 +209,7 @@ internal static class ABRegisteredPortals
             {
                 if (!steps.Ids.TryGetValue(i, out int id))
                     continue;
-                if (!For(portal.Map).TryGetValue(id, out var onward)
+                if (Resolve(portal.Map, id, nodes[i + 1], nodes[i]) is not { } onward
                     || onward.DelayFor(steps.TraverseParms.pawn) < 0
                     || !reachability.CanReach(from, nodes[i + 1], PathEndMode.OnCell, steps.TraverseParms))
                     return false;
@@ -212,9 +225,6 @@ internal static class ABRegisteredPortals
 
     internal static Portal AvoidedPortal(PathRequest request) =>
         detours.TryGetValue(request, out var portal) ? portal : null;
-
-    internal static bool HasBlockedTravelExit(Portal portal, Pawn pawn) =>
-        portal.WaitTicks != null && ABWormholePather.BlockingPawnAt(pawn, portal.Exit) != null;
 
     internal static PathRequest RequestDetour(Pawn pawn, Portal occupied, PawnPath path, LocalTargetInfo destination,
         PathEndMode endMode)
@@ -276,7 +286,8 @@ internal static class ABRegisteredPortals
         TraverseParms parms, bool detour = false)
     {
         var portals = For(map);
-        if (portals == null || !start.InBounds(map) || !dest.IsValid || !dest.Cell.InBounds(map)
+        var network = NetworkFor(map);
+        if ((portals == null && network == null) || !start.InBounds(map) || !dest.IsValid || !dest.Cell.InBounds(map)
             || (dest.HasThing && dest.Thing.MapHeld != map))
             return false;
 
@@ -288,41 +299,76 @@ internal static class ABRegisteredPortals
             if (detour && map.reachability.CanReach(start, dest, endMode, parms))
                 return true;
 
-            var costs = new Dictionary<object, int>();
-            var usable = new Dictionary<IntVec3, List<IntVec3>>();
-            foreach (Portal portal in portals.Values)
-            {
-                if ((detour && HasBlockedTravelExit(portal, parms.pawn)) || portal.DelayFor(parms.pawn, costs) < 0)
-                    continue;
-                if (!usable.TryGetValue(portal.Entry, out var exits))
-                    usable.Add(portal.Entry, exits = new());
-                exits.Add(portal.Exit);
-            }
+            var travel = network?.Query(parms.pawn, detour);
+            if (travel == null && portals == null)
+                return false;
+
+            Dictionary<IntVec3, List<IntVec3>> usable = null;
+            if (portals != null)
+                foreach (Portal portal in portals.Values)
+                {
+                    if (portal.DelayFor(parms.pawn) < 0)
+                        continue;
+                    usable ??= new();
+                    if (!usable.TryGetValue(portal.Entry, out var exits))
+                        usable.Add(portal.Entry, exits = new());
+                    exits.Add(portal.Exit);
+                }
+
+            var travelExits = travel == null ? null : new HashSet<IntVec3>();
+            if (travel != null)
+                foreach (var exit in travel.Exits)
+                    travelExits.Add(exit.Cell);
 
             var open = new Queue<IntVec3>();
             var reached = new HashSet<IntVec3> { start };
-            var entered = new HashSet<IntVec3>();
+            var entered = usable == null ? null : new HashSet<IntVec3>();
             open.Enqueue(start);
             while (open.Count > 0)
             {
                 IntVec3 from = open.Dequeue();
-                foreach (var pair in usable)
-                {
-                    if (entered.Contains(pair.Key)
-                        || !map.reachability.CanReach(from, pair.Key, PathEndMode.OnCell, parms))
-                        continue;
-                    entered.Add(pair.Key);
-                    foreach (IntVec3 exit in pair.Value)
+                if (usable != null)
+                    foreach (var pair in usable)
                     {
-                        if (!reached.Add(exit))
+                        if (entered.Contains(pair.Key) || !CanWalkTo(pair.Key))
                             continue;
-                        if (map.reachability.CanReach(exit, dest, endMode, parms))
-                            return true;
-                        open.Enqueue(exit);
+                        entered.Add(pair.Key);
+                        foreach (IntVec3 exit in pair.Value)
+                            if (Visit(exit))
+                                return true;
                     }
+
+                if (travelExits == null || travelExits.Count == 0)
+                    continue;
+                foreach (var entry in travel.Entries)
+                {
+                    if ((travelExits.Count == 1 && travelExits.Contains(entry.Cell)) || !CanWalkTo(entry.Cell))
+                        continue;
+                    // A reachable entrance opens every remaining exit except its own cell.
+                    bool repeat = travelExits.Contains(entry.Cell) && !reached.Contains(entry.Cell);
+                    foreach (IntVec3 exit in travelExits)
+                        if (exit != entry.Cell && Visit(exit))
+                            return true;
+                    travelExits.Clear();
+                    if (!repeat)
+                        break;
+                    travelExits.Add(entry.Cell);
                 }
+
+                bool CanWalkTo(IntVec3 cell) =>
+                    map.reachability.CanReach(from, cell, PathEndMode.OnCell, parms);
             }
             return false;
+
+            bool Visit(IntVec3 exit)
+            {
+                if (!reached.Add(exit))
+                    return false;
+                if (map.reachability.CanReach(exit, dest, endMode, parms))
+                    return true;
+                open.Enqueue(exit);
+                return false;
+            }
         }
         finally
         {

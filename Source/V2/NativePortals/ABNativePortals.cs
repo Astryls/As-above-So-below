@@ -95,7 +95,68 @@ internal static class ABNativePortals
         public int Slot;
         public bool CanProject;
         public Dictionary<int, Edge[]> Edges;
+        public TravelEdges Travel;
         public float SavingsRatio;
+    }
+
+    // Published only on membership changes. A worker can finish with the old topology;
+    // the follower still resolves its path IDs against the current network.
+    internal sealed class TravelTopology
+    {
+        internal readonly int[][] Ids;
+        internal readonly Dictionary<int, List<int>> EntryIndices;
+
+        internal TravelTopology(int[][] ids, Dictionary<int, List<int>> entryIndices)
+        {
+            Ids = ids;
+            EntryIndices = entryIndices;
+        }
+    }
+
+    internal sealed class TravelEdges
+    {
+        internal readonly TravelTopology Topology;
+        internal readonly int[] EntryWait;
+        internal readonly (int Cell, int Site, int Wait)[] Exits;
+        internal readonly int SkipCost;
+        internal readonly float SavingsRatio;
+
+        internal TravelEdges(TravelTopology topology, ABRegisteredPortals.TravelQuery query, CellIndices indices,
+            float savingsRatio)
+        {
+            Topology = topology;
+            EntryWait = new int[topology.Ids.Length];
+            Array.Fill(EntryWait, -1);
+            foreach (var entry in query.Entries)
+                EntryWait[entry.Site] = entry.Wait;
+            Exits = new (int, int, int)[query.Exits.Count];
+            for (int i = 0; i < Exits.Length; i++)
+            {
+                var exit = query.Exits[i];
+                Exits[i] = (indices.CellToIndex(exit.Cell), exit.Site, exit.Wait);
+            }
+            SkipCost = query.SkipCost;
+            SavingsRatio = savingsRatio;
+        }
+
+        internal IEnumerable<(int From, Edge Edge)> Edges()
+        {
+            foreach (var pair in Topology.EntryIndices)
+                foreach (int entry in pair.Value)
+                {
+                    int wait = EntryWait[entry];
+                    if (wait < 0)
+                        continue;
+                    var ids = Topology.Ids[entry];
+                    foreach (var exit in Exits)
+                    {
+                        int id = ids[exit.Site];
+                        int delay = SkipCost + Math.Max(wait, exit.Wait);
+                        if (id != 0)
+                            yield return (pair.Key, new Edge(exit.Cell, delay, id, true));
+                    }
+                }
+        }
     }
 
     static ABNativePortals()
@@ -385,8 +446,14 @@ internal static class ABNativePortals
     {
         Map map = request.map;
         bool banded = UsesNativeRouting(map);
-        var registered = ABRegisteredPortals.Enabled ? ABRegisteredPortals.For(map) : null;
-        if (!banded && registered == null)
+        Dictionary<int, ABRegisteredPortals.Portal> registered = null;
+        ABRegisteredPortals.TravelNetwork network = null;
+        if (ABRegisteredPortals.Enabled)
+        {
+            registered = ABRegisteredPortals.For(map);
+            network = ABRegisteredPortals.NetworkFor(map);
+        }
+        if (!banded && registered == null && network == null)
             return;
 
         Pawn pawn = request.TraverseParms.pawn;
@@ -408,24 +475,46 @@ internal static class ABNativePortals
                 if (CanUseMouths(map, pawn, link, passable))
                     AddEdge(link.Entry, link.Exit, animated ? link.Delay : 0, 0);
         }
+        var avoided = pawn != null && (registered != null || network != null)
+            ? ABRegisteredPortals.AvoidedPortal(request) : null;
         if (registered != null && pawn != null)
-        {
-            var costs = new Dictionary<object, int>();
-            var avoided = ABRegisteredPortals.AvoidedPortal(request);
             foreach (var portal in registered.Values)
             {
-                if (avoided != null && (portal.Exit == avoided.Exit || ABRegisteredPortals.HasBlockedTravelExit(portal, pawn)))
+                if (avoided != null && portal.Exit == avoided.Exit)
                     continue;
-                int delay = portal.DelayFor(pawn, costs);
-                if (delay < 0)
-                    continue;
-                if (portal.SavingsRatio != null && savingsRatio == 0f)
-                    savingsRatio = portal.SavingsRatio();
-                AddEdge(portal.Entry, portal.Exit, delay, portal.Id, portal.SavingsRatio != null);
+                int delay = portal.DelayFor(pawn);
+                if (delay >= 0)
+                    AddEdge(portal.Entry, portal.Exit, delay, portal.Id);
+            }
+
+        var travel = pawn == null ? null : network?.Prepare(pawn, avoided);
+        if (travel != null)
+        {
+            savingsRatio = travel.SavingsRatio;
+            Span<(int From, Edge Edge)> small = stackalloc (int, Edge)[2];
+            int count = 0;
+            foreach (var pair in travel.Edges())
+            {
+                if (count < small.Length)
+                    small[count] = pair;
+                if (count <= small.Length)
+                    count++;
+                if (canProject)
+                    CheckProjection(map.cellIndices.IndexToCell(pair.From), map.cellIndices.IndexToCell(pair.Edge.Exit),
+                        pair.Edge.Cost);
+                if (count > small.Length && !canProject)
+                    break;
+            }
+            // Keep the exact two-floor heuristic for an isolated reciprocal pair.
+            if (count <= small.Length)
+            {
+                for (int i = 0; i < count; i++)
+                    StoreEdge(small[i].From, small[i].Edge);
+                travel = null;
             }
         }
 
-        if (links.Count == 0)
+        if (links.Count == 0 && travel == null)
             return;
 
         pending[PathKey(ref job)] = new SearchContext
@@ -433,19 +522,25 @@ internal static class ABNativePortals
             Slot = slot,
             CanProject = canProject,
             Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray()),
+            Travel = travel,
             SavingsRatio = savingsRatio
         };
 
-        void AddEdge(IntVec3 entry, IntVec3 exit, int delay, int portalId, bool requiresSavings = false)
+        void AddEdge(IntVec3 entry, IntVec3 exit, int delay, int portalId)
         {
-            int from = map.cellIndices.CellToIndex(entry);
-            int to = map.cellIndices.CellToIndex(exit);
+            StoreEdge(map.cellIndices.CellToIndex(entry), new Edge(map.cellIndices.CellToIndex(exit), delay, portalId));
+            CheckProjection(entry, exit, delay);
+        }
+
+        void StoreEdge(int from, Edge edge)
+        {
             if (!links.TryGetValue(from, out List<Edge> edges))
-            {
-                edges = new List<Edge>();
-                links.Add(from, edges);
-            }
-            edges.Add(new Edge(to, delay, portalId, requiresSavings));
+                links.Add(from, edges = new());
+            edges.Add(edge);
+        }
+
+        void CheckProjection(IntVec3 entry, IntVec3 exit, int delay)
+        {
             if (canProject && ABNativePortalKernel.Octile(entry.x - exit.x,
                 entry.z % slot - exit.z % slot, cardinal, diagonal) > delay)
                 canProject = false;
@@ -517,7 +612,7 @@ internal static class ABNativePortals
         LocalTargetInfo destination = __instance.Destination;
         if (portalId != 0)
         {
-            if (ABRegisteredPortals.For(map)?.TryGetValue(portalId, out var portal) == true
+            if (ABRegisteredPortals.Resolve(map, portalId, at, next) is { } portal
                 && portal.Entry == at && portal.Exit == next && ___curPath.Peek(0) == at && ___curPath.Peek(1) == next)
             {
                 int delay = portal.DelayFor(___pawn);

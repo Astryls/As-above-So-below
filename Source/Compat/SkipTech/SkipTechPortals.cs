@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Verse;
 using Verse.AI;
@@ -14,7 +13,6 @@ internal static class SkipTechPortals
     internal const string PackageId = "migcorp.skiptech";
     private const string PatchId = "astryl.asabovesobelow.skiptech";
     private static SkipTechBinding api;
-    private static ConditionalWeakTable<MapComponent, Network> networks;
 
     internal static void Install()
     {
@@ -48,7 +46,6 @@ internal static class SkipTechPortals
                 removed.Add(hook);
             }
 
-            networks = new();
             api = binding;
             Log.Message(ABLog.Tag + " SkipTech automatic routing uses native portals.");
 
@@ -88,89 +85,200 @@ internal static class SkipTechPortals
         Map map = __instance.map;
         if (__0.parent.Map != map || !__0.parent.Position.InBounds(map) || ABBands.InGutter(map, __0.parent.Position))
             return;
-        networks.GetValue(__instance, component => new Network(component)).Add(__0);
+        var network = ABRegisteredPortals.NetworkFor(map) as Network;
+        if (network == null)
+        {
+            network = new Network(__instance);
+            ABRegisteredPortals.AddNetwork(map, network);
+        }
+        network.Add(__0);
     }
 
-    private static void DoorUnregistered(MapComponent __instance, ThingComp __0)
-    {
-        if (networks.TryGetValue(__instance, out Network network))
-            network.Remove(__0);
-    }
+    private static void DoorUnregistered(MapComponent __instance, ThingComp __0) =>
+        (ABRegisteredPortals.NetworkFor(__instance.map) as Network)?.Remove(__0);
 
-    private static void MapRemoved(MapComponent __instance)
-    {
-        if (!networks.TryGetValue(__instance, out Network network))
-            return;
-        foreach (Door door in network.Doors.Values)
-            door.DisposeLinks();
-        networks.Remove(__instance);
-    }
+    private static void MapRemoved(MapComponent __instance) =>
+        (ABRegisteredPortals.NetworkFor(__instance.map) as Network)?.Clear();
 
-    private sealed class Network
+    private sealed class Network : ABRegisteredPortals.TravelNetwork
     {
         private readonly MapComponent component;
-        internal readonly Dictionary<ThingComp, Door> Doors = new();
+        private readonly Dictionary<ThingComp, Door> doors = new();
+        private Door[] sites;
+        private ABNativePortals.TravelTopology topology;
+        private bool topologyCurrent;
 
         internal Network(MapComponent component) => this.component = component;
 
         internal void Add(ThingComp comp)
         {
-            if (Doors.ContainsKey(comp))
+            if (doors.ContainsKey(comp))
                 return;
-
-            var door = new Door(comp);
-            foreach (Door peer in Doors.Values)
-            {
-                if (peer.Cell == door.Cell)
-                    continue;
-                var outbound = Connect(door, peer);
-                var inbound = Connect(peer, door);
-                door.Outgoing.Add(peer, outbound);
-                peer.Outgoing.Add(door, inbound);
-            }
-            Doors.Add(comp, door);
+            doors.Add(comp, new Door(comp));
+            sites = null;
+            topologyCurrent = false;
         }
 
         internal void Remove(ThingComp comp)
         {
-            if (!Doors.Remove(comp, out Door door))
+            if (!doors.Remove(comp, out Door door))
                 return;
-
-            foreach (Door peer in door.Outgoing.Keys)
+            door.Active = false;
+            sites = null;
+            topologyCurrent = false;
+            if (doors.Count == 0)
             {
-                peer.Outgoing[door].Dispose();
-                peer.Outgoing.Remove(door);
+                topology = null;
+                ABRegisteredPortals.RemoveNetwork(component.map);
             }
-            door.DisposeLinks();
         }
 
-        private ABRegisteredPortals.Portal Connect(Door from, Door to) =>
-            ABRegisteredPortals.RegisterTravel(component.map, from.Cell, to.Cell,
-                (pawn, costs) => Cost(pawn, from, to, costs),
+        internal void Clear()
+        {
+            foreach (Door door in doors.Values)
+                door.Active = false;
+            doors.Clear();
+            sites = null;
+            topology = null;
+            topologyCurrent = false;
+            ABRegisteredPortals.RemoveNetwork(component.map);
+        }
+
+        private Door[] Sites => sites ??= doors.Values.ToArray();
+
+        private ABNativePortals.TravelTopology Topology()
+        {
+            if (topologyCurrent)
+                return topology;
+
+            Door[] current = Sites;
+
+            // Copy surviving IDs. A respawn gets a fresh Door and cannot claim an older path's tag.
+            var ids = new int[current.Length][];
+            var indices = new Dictionary<int, List<int>>();
+            for (int i = 0; i < current.Length; i++)
+            {
+                Door from = current[i];
+                var row = ids[i] = new int[current.Length];
+                for (int j = 0; j < current.Length; j++)
+                {
+                    Door to = current[j];
+                    if (from.Cell != to.Cell)
+                        row[j] = from.Index >= 0 && to.Index >= 0
+                            ? topology.Ids[from.Index][to.Index] : ABRegisteredPortals.NewId();
+                }
+
+                int cell = component.map.cellIndices.CellToIndex(from.Cell);
+                if (!indices.TryGetValue(cell, out var entries))
+                    indices.Add(cell, entries = new());
+                entries.Add(i);
+            }
+            for (int i = 0; i < current.Length; i++)
+                current[i].Index = i;
+            topologyCurrent = true;
+            return topology = new ABNativePortals.TravelTopology(ids, indices);
+        }
+
+        internal override ABRegisteredPortals.TravelQuery Query(Pawn pawn, bool detour, ABRegisteredPortals.Portal avoided)
+        {
+            if (doors.Count < 2 || !pawn.Spawned || pawn.Map != component.map || !Allows(pawn))
+                return null;
+
+            int skipCost = SkipCost();
+            int maxWait = int.MaxValue - skipCost;
+            Door[] current = Sites;
+            List<ABRegisteredPortals.Mouth> entries = null, exits = null;
+            for (int i = 0; i < current.Length; i++)
+            {
+                Door door = current[i];
+                int wait = MouthCost(door, pawn, true);
+                if (wait >= 0 && wait <= maxWait)
+                    (entries ??= new()).Add(new(door.Cell, i, wait));
+            }
+            if (entries == null)
+                return null;
+
+            for (int i = 0; i < current.Length; i++)
+            {
+                Door door = current[i];
+                if ((avoided != null && door.Cell == avoided.Exit)
+                    || (detour && ABWormholePather.BlockingPawnAt(pawn, door.Cell) != null))
+                    continue;
+                int wait = MouthCost(door, pawn, false);
+                if (wait >= 0 && wait <= maxWait)
+                    (exits ??= new()).Add(new(door.Cell, i, wait));
+            }
+            if (exits == null)
+                return null;
+            IntVec3 firstCell = entries[0].Cell;
+            if (entries.TrueForAll(entry => entry.Cell == firstCell)
+                && exits.TrueForAll(exit => exit.Cell == firstCell))
+                return null;
+
+            return new ABRegisteredPortals.TravelQuery(entries, exits, skipCost);
+        }
+
+        internal override ABNativePortals.TravelEdges Prepare(Pawn pawn, ABRegisteredPortals.Portal avoided)
+        {
+            var query = Query(pawn, avoided != null, avoided);
+            return query == null ? null : new(Topology(), query, component.map.cellIndices, api.WorthItFactor());
+        }
+
+        internal override ABRegisteredPortals.Portal Resolve(int id, IntVec3 entry, IntVec3 exit)
+        {
+            if (topology == null)
+                return null;
+
+            var current = Topology();
+            var indices = component.map.cellIndices;
+            if (!current.EntryIndices.TryGetValue(indices.CellToIndex(entry), out var fromSites)
+                || !current.EntryIndices.TryGetValue(indices.CellToIndex(exit), out var toSites))
+                return null;
+            foreach (int i in fromSites)
+                foreach (int j in toSites)
+                    if (current.Ids[i][j] == id)
+                        return TravelPortal(Sites[i], Sites[j], id);
+            return null;
+        }
+
+        private ABRegisteredPortals.Portal TravelPortal(Door from, Door to, int id) =>
+            new(component.map, id, from.Cell, to.Cell, pawn => Cost(pawn, from, to), pawn => Landed(pawn, from, to),
                 pawn =>
                 {
                     api.ArrivedEntry(from.Comp, pawn);
                     api.ArrivedExit(to.Comp, pawn);
                 },
-                pawn => Remaining(pawn, from, to), from.Comp.parent, pawn => Landed(pawn, from, to), api.WorthItFactor);
+                pawn => Remaining(pawn, from, to), from.Comp.parent);
 
-        private int Cost(Pawn pawn, Door from, Door to, Dictionary<object, int> costs)
+        private bool Allows(Pawn pawn) => api.AutomaticDisabled() <= 0 && api.FilterPawn(component, pawn);
+
+        private static int SkipCost() => Math.Max(0, UnityEngine.Mathf.CeilToInt(api.SkipCost()));
+
+        private int Cost(Pawn pawn, Door from, Door to)
         {
-            if (costs == null || !costs.TryGetValue(this, out int skip))
-            {
-                skip = api.AutomaticDisabled() > 0 || !api.FilterPawn(component, pawn)
-                    ? -1 : Math.Max(0, UnityEngine.Mathf.CeilToInt(api.SkipCost()));
-                if (costs != null)
-                    costs.Add(this, skip);
-            }
-            if (skip < 0)
+            if (!from.Active || !to.Active || !Allows(pawn))
                 return -1;
 
-            int entry = from.Entry.Cost(pawn, costs);
+            int entry = MouthCost(from, pawn, true);
             if (entry < 0)
                 return -1;
-            int exit = to.Exit.Cost(pawn, costs);
-            return exit < 0 ? -1 : skip + Math.Max(entry, exit);
+            int exit = MouthCost(to, pawn, false);
+            return exit < 0 ? -1 : SkipCost() + Math.Max(entry, exit);
+        }
+
+        private static int MouthCost(Door door, Pawn pawn, bool entry)
+        {
+            ThingComp comp = door.Comp;
+            if (comp.parent.Map != pawn.Map || comp.parent.Position != door.Cell || !door.Cell.WalkableBy(pawn.Map, pawn)
+                || !(entry ? api.CanEnter(comp, pawn) : api.CanExit(comp, pawn)))
+                return -1;
+
+            int cost;
+            if (entry)
+                api.EntryReady(comp, pawn, out cost);
+            else
+                api.ExitReady(comp, pawn, out cost);
+            return api.ChargeEstimate(comp, pawn, entry, cost);
         }
 
         private static int Remaining(Pawn pawn, Door from, Door to)
@@ -213,55 +321,13 @@ internal static class SkipTechPortals
     {
         internal readonly ThingComp Comp;
         internal readonly IntVec3 Cell;
-        internal readonly Mouth Entry, Exit;
-        internal readonly Dictionary<Door, ABRegisteredPortals.Portal> Outgoing = new();
+        internal bool Active = true;
+        internal int Index = -1;
 
         internal Door(ThingComp comp)
         {
             Comp = comp;
             Cell = comp.parent.Position;
-            Entry = new Mouth(this, true);
-            Exit = new Mouth(this, false);
-        }
-
-        internal void DisposeLinks()
-        {
-            foreach (var link in Outgoing.Values)
-                link.Dispose();
-            Outgoing.Clear();
-        }
-    }
-
-    private sealed class Mouth
-    {
-        private readonly Door door;
-        private readonly bool entry;
-
-        internal Mouth(Door door, bool entry)
-        {
-            this.door = door;
-            this.entry = entry;
-        }
-
-        internal int Cost(Pawn pawn, Dictionary<object, int> costs)
-        {
-            if (costs != null && costs.TryGetValue(this, out int cost))
-                return cost;
-
-            ThingComp comp = door.Comp;
-            cost = -1;
-            if (comp.parent.Map == pawn.Map && comp.parent.Position == door.Cell && door.Cell.WalkableBy(pawn.Map, pawn)
-                && (entry ? api.CanEnter(comp, pawn) : api.CanExit(comp, pawn)))
-            {
-                if (entry)
-                    api.EntryReady(comp, pawn, out cost);
-                else
-                    api.ExitReady(comp, pawn, out cost);
-                cost = api.ChargeEstimate(comp, pawn, entry, cost);
-            }
-            if (costs != null)
-                costs.Add(this, cost);
-            return cost;
         }
     }
 }

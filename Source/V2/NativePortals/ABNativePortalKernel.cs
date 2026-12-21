@@ -76,7 +76,7 @@ internal static class ABNativePortalKernel
     private static void PrepareSinglePair(ref PathFinderJob job, ref Frame frame)
     {
         var edges = frame.Context.Edges;
-        if (edges.Count != 2)
+        if (frame.Context.Travel != null || edges.Count != 2)
             return;
 
         var iterator = edges.GetEnumerator();
@@ -156,32 +156,67 @@ internal static class ABNativePortalKernel
     public static void Expand(ref PathFinderJob job, int parent, ref Frame frame)
     {
         var context = frame.Context;
-        if (context != null && context.Edges.TryGetValue(parent, out var edges))
+        if (context == null)
+            return;
+
+        if (context.Edges.TryGetValue(parent, out var edges))
             ExpandEdges(ref job, parent, ref frame, edges);
+        if (context.Travel is { } travel && travel.Topology.EntryIndices.TryGetValue(parent, out var entries))
+            ExpandTravel(ref job, parent, ref frame, travel, entries);
     }
+
+    private static void ExpandTravel(ref PathFinderJob job, int parent, ref Frame frame,
+        ABNativePortals.TravelEdges travel, List<int> entries)
+    {
+        foreach (int entry in entries)
+        {
+            int wait = travel.EntryWait[entry];
+            if (wait < 0)
+                continue;
+
+            int[] ids = travel.Topology.Ids[entry];
+            foreach (var exit in travel.Exits)
+            {
+                int id = ids[exit.Site];
+                if (id != 0)
+                {
+                    int delay = travel.SkipCost + Math.Max(wait, exit.Wait);
+                    ExpandEdge(ref job, parent, ref frame, new ABNativePortals.Edge(exit.Cell, delay, id, true));
+                }
+            }
+        }
+    }
+
     static void ExpandEdges(ref PathFinderJob job, int parent, ref Frame frame, ABNativePortals.Edge[] edges)
     {
         foreach (var edge in edges)
-        {
-            var node = job.calcGrid[edge.Exit];
-            if (node.status == PathFinderJob.CalcNode.Status.Closed) continue;
-            int cost = Cost(ref job, edge.Exit);
-            if (cost >= 10000) continue;
-            long total = (long)job.calcGrid[parent].gCost + cost + edge.Cost;
-            if (total >= int.MaxValue)
-                continue;
-            int candidate = (int)total;
-            if (node.status != PathFinderJob.CalcNode.Status.None && node.gCost <= candidate) continue;
-            if (node.status == PathFinderJob.CalcNode.Status.None)
-                node.hCost = ProjectedHeuristic(job.indices.IndexToCell(edge.Exit), ref frame);
-            node.parentIndex = parent; node.gCost = candidate;
-            node.fCost = Math.Max(0, candidate + node.hCost);
-            node.status = PathFinderJob.CalcNode.Status.Open;
-            job.calcGrid[edge.Exit] = node;
-            job.frontier.Enqueue(edge.Exit, node.fCost);
-            if (edge.PortalCode != 0)
-                (frame.PortalParents ??= new())[edge.Exit] = (parent, candidate, edge.PortalCode);
-        }
+            ExpandEdge(ref job, parent, ref frame, edge);
+    }
+
+    private static void ExpandEdge(ref PathFinderJob job, int parent, ref Frame frame, ABNativePortals.Edge edge)
+    {
+        var node = job.calcGrid[edge.Exit];
+        if (node.status == PathFinderJob.CalcNode.Status.Closed)
+            return;
+        int cost = Cost(ref job, edge.Exit);
+        if (cost >= 10000)
+            return;
+        long total = (long)job.calcGrid[parent].gCost + cost + edge.Cost;
+        if (total >= int.MaxValue)
+            return;
+        int candidate = (int)total;
+        if (node.status != PathFinderJob.CalcNode.Status.None && node.gCost <= candidate)
+            return;
+        if (node.status == PathFinderJob.CalcNode.Status.None)
+            node.hCost = ProjectedHeuristic(job.indices.IndexToCell(edge.Exit), ref frame);
+        node.parentIndex = parent;
+        node.gCost = candidate;
+        node.fCost = Math.Max(0, candidate + node.hCost);
+        node.status = PathFinderJob.CalcNode.Status.Open;
+        job.calcGrid[edge.Exit] = node;
+        job.frontier.Enqueue(edge.Exit, node.fCost);
+        if (edge.PortalCode != 0)
+            (frame.PortalParents ??= new())[edge.Exit] = (parent, candidate, edge.PortalCode);
     }
 
     // The native output list is recycled even for cancelled requests. Keep the
