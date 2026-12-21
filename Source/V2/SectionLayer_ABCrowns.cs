@@ -24,6 +24,18 @@ namespace AsAboveSoBelow
 
         private readonly List<int> vertsBefore = new List<int>();
 
+        private readonly List<int> trisBefore = new List<int>();
+
+        private readonly List<int> uvsBefore = new List<int>();
+
+        private readonly List<int> colorsBefore = new List<int>();
+
+        /// <summary>Rand's state stack. Plant.Print pushes and pops around its body with no
+        /// finally, so a print that throws leaves its seed on the stack, and the game then warns
+        /// every frame the section rebuilds that the stack is not empty.</summary>
+        private static readonly Stack<ulong> randStack =
+            (Stack<ulong>)typeof(Rand).GetField("stateStack", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)?.GetValue(null);
+
         private static readonly Dictionary<Material, Material> dimmed = new Dictionary<Material, Material>();
 
         private static float dimmedTint = -1f;
@@ -77,6 +89,7 @@ namespace AsAboveSoBelow
                     }
                     // Plant.Print is vanilla's, and other mods patch it and subclass Plant: one
                     // plant that cannot print loses its crown, not the whole of stacked rendering.
+                    int randDepth = randStack?.Count ?? 0;
                     try
                     {
                         PrintRaised(plant, cell.z - below.z);
@@ -84,6 +97,11 @@ namespace AsAboveSoBelow
                     }
                     catch (Exception e)
                     {
+                        while (randStack != null && randStack.Count > randDepth)
+                        {
+                            Rand.PopState();
+                        }
+                        CutBackToBefore();
                         Log.ErrorOnce(ABLog.Tag + " Tree crown: " + plant.def.defName + " could not be printed over the edge above; its crown stays under the floor. " + e,
                             plant.def.shortHash ^ 0x2C70);
                     }
@@ -126,9 +144,15 @@ namespace AsAboveSoBelow
         private void PrintRaised(Plant plant, int dz)
         {
             vertsBefore.Clear();
+            trisBefore.Clear();
+            uvsBefore.Clear();
+            colorsBefore.Clear();
             for (int i = 0; i < subMeshes.Count; i++)
             {
                 vertsBefore.Add(subMeshes[i].verts.Count);
+                trisBefore.Add(subMeshes[i].tris.Count);
+                uvsBefore.Add(subMeshes[i].uvs.Count);
+                colorsBefore.Add(subMeshes[i].colors.Count);
             }
             plant.Print(this);
             for (int i = 0; i < subMeshes.Count; i++)
@@ -140,6 +164,29 @@ namespace AsAboveSoBelow
                     p.z += dz;
                     verts[v] = p;
                 }
+            }
+        }
+
+        /// <summary>Drops what a print that threw had already added, so its first planes do not
+        /// stay behind on the floor below at the plant's own position.</summary>
+        private void CutBackToBefore()
+        {
+            for (int i = 0; i < subMeshes.Count; i++)
+            {
+                LayerSubMesh sub = subMeshes[i];
+                bool old = i < vertsBefore.Count;
+                Cut(sub.verts, old ? vertsBefore[i] : 0);
+                Cut(sub.tris, old ? trisBefore[i] : 0);
+                Cut(sub.uvs, old ? uvsBefore[i] : 0);
+                Cut(sub.colors, old ? colorsBefore[i] : 0);
+            }
+        }
+
+        private static void Cut<T>(List<T> list, int count)
+        {
+            if (list.Count > count)
+            {
+                list.RemoveRange(count, list.Count - count);
             }
         }
 

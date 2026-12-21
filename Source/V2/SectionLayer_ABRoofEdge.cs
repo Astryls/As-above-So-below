@@ -249,9 +249,13 @@ namespace AsAboveSoBelow
                         // Its two edges that face the rooftop, outside the notch.
                         float edgeZ = dz > 0 ? notch.yMin : notch.yMax;
                         float edgeX = dx > 0 ? notch.xMin : notch.xMax;
+                        // The line along z runs w past the notch's inner corner, so the two lines
+                        // meet there instead of leaving a w by w gap.
+                        float x0 = dx > 0 ? notch.xMin - w : notch.xMin;
+                        float x1 = dx > 0 ? notch.xMax : notch.xMax + w;
                         AddRect(lines, cell, dz > 0
-                            ? Rect.MinMaxRect(notch.xMin, edgeZ - w, notch.xMax, edgeZ)
-                            : Rect.MinMaxRect(notch.xMin, edgeZ, notch.xMax, edgeZ + w), lineY);
+                            ? Rect.MinMaxRect(x0, edgeZ - w, x1, edgeZ)
+                            : Rect.MinMaxRect(x0, edgeZ, x1, edgeZ + w), lineY);
                         AddRect(lines, cell, dx > 0
                             ? Rect.MinMaxRect(edgeX - w, notch.yMin, edgeX, notch.yMax)
                             : Rect.MinMaxRect(edgeX, notch.yMin, edgeX + w, notch.yMax), lineY);

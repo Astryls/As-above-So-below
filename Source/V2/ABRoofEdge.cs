@@ -44,8 +44,8 @@ namespace AsAboveSoBelow
         internal static ABRoofEdgeMode Mode => ABMod.Settings?.roofEdgeMode ?? ABRoofEdgeMode.Full;
 
         /// <summary>A roof holder whose art the rim can reuse: linked, so its atlas has a tile for
-        /// every set of links. Natural rock is the cap's business; smoothed stone is mineable but
-        /// not natural rock, and counts.</summary>
+        /// every set of links. Rock is the cap's business, collapsed and raised rocks included;
+        /// smoothed stone is mineable but built, and counts.</summary>
         internal static bool IsEdgeWall(Building b)
         {
             return IsBuiltRoofHolder(b) && SectionLayer_ABMountainCap.LinkedAtlasFor(b) != null;
@@ -53,7 +53,7 @@ namespace AsAboveSoBelow
 
         private static bool IsBuiltRoofHolder(Building b)
         {
-            return b != null && b.def.holdsRoof && !(b.def.building?.isNaturalRock ?? false);
+            return b != null && b.def.holdsRoof && (!b.def.mineable || b.def.IsSmoothed);
         }
 
         private static bool AnyDiagonalDrop(Map map, ABBandMap bands, IntVec3 c)
