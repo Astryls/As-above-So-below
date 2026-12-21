@@ -45,6 +45,41 @@ namespace AsAboveSoBelow
 
         private static readonly Dictionary<int, Material> wallLineMatsByQueue = new Dictionary<int, Material>();
 
+        private static readonly Dictionary<Material, Material> dimmedTiles = new Dictionary<Material, Material>();
+
+        private static float dimmedTint = 1f;
+
+        /// <summary>
+        /// The wall below's tile as the floor below is drawn: darkened by ABStacked.TintPerLevel,
+        /// as SectionLayer_ABCrowns dims crowns. Undimmed, the roof edge was brighter than the same
+        /// wall seen through an opening beside it (decision D28). One level is right from any
+        /// floor: viewed from further up, this floor is itself composited and dimmed again.
+        /// </summary>
+        private static Material Dimmed(Material tile)
+        {
+            float tint = ABStacked.TintPerLevel;
+            if (tint != dimmedTint)
+            {
+                foreach (Material old in dimmedTiles.Values)
+                {
+                    UnityEngine.Object.Destroy(old);
+                }
+                dimmedTiles.Clear();
+                dimmedTint = tint;
+            }
+            if (tint >= 1f)
+            {
+                return tile;
+            }
+            if (!dimmedTiles.TryGetValue(tile, out Material copy))
+            {
+                copy = new Material(tile) { name = tile.name + " (AB roof edge)" };
+                copy.color = tile.color * new Color(tint, tint, tint, 1f);
+                dimmedTiles[tile] = copy;
+            }
+            return copy;
+        }
+
         /// <summary>The wall line in another queue: a line drawn on a wall's own print has to draw
         /// after the wall, and the wall's cutout queue is above the line's.</summary>
         private static Material WallLineMatAt(int queue)
@@ -211,7 +246,7 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            LayerSubMesh tileMesh = GetSubMesh(tile);
+            LayerSubMesh tileMesh = GetSubMesh(Dimmed(tile));
             // The wall below has no wall south of it and the cell south is open: its face hangs
             // there (EmitHangingFace), and the face in this cell is the upper part of one tall face.
             bool tall = (drops & 4) != 0 && (mask & 4) == 0;
@@ -359,7 +394,7 @@ namespace AsAboveSoBelow
             }
             // In this cell's local z the tall face's z is z - 1. The foot row is mapped on its
             // own, so it needs a quad of its own.
-            LayerSubMesh sub = GetSubMesh(tile);
+            LayerSubMesh sub = GetSubMesh(Dimmed(tile));
             float bottom = 1f - ABRoofEdge.FaceDepth, knee = bottom + ABRoofEdge.FootRow;
             AddRect(sub, cell, Rect.MinMaxRect(0f, bottom, 1f, knee), Rect.MinMaxRect(0f, 0f, 1f, ABRoofEdge.FootRow), y);
             AddRect(sub, cell, Rect.MinMaxRect(0f, knee, 1f, 1f), Rect.MinMaxRect(0f, ABRoofEdge.FootRow, 1f, ABRoofEdge.TallFaceV(0f)), y);

@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "In game test of build 0139: tall two-storey wall face (D26), upper wall joins and south join line, Half and Full modes.",
+      "cause": "Build 0139 launched clean (run #1): only the known ramp mipmap and generation profile warnings. Run is operator owned, so the tall face check waits on the operator building the scene."
+    },
+    {
+      "symptom": "Half wall stacking: floor below's wall face hangs under the rim (D21, one continuous face D22), and walls built upstairs link into roof edges.",
+      "cause": "Build 0139: wall below hangs its face under the rim as one tall face with a single end slant (D21, D22, D26); walls built upstairs join roof edges. Joins seen in run #2; tall face untested in game."
+    },
+    {
       "symptom": "In game test of build 0128 roof display: half wall black border, notch corners, tree crowns over edges.",
       "cause": "Build 0128 launched clean (run #1): only the known ramp mipmap and generation profile warnings. Run is operator owned, so the half wall border check waits on the operator building the scene."
     },
@@ -46,16 +54,6 @@
     {
       "symptom": "In-game run of build 0084: first launch without force after the Map.Center rewrite, watching the bridge for anything attributed to us and reading AB2: combat report for the unrun combat transpilers' arm flags.",
       "cause": "Run #3 on build 0084: launched without force, 4-band desert map, only the expected generation profile warning. Screenshots show two sky-level faults over an ancient danger (ledge overlap, plateau over the vault): next work.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "Rewriting Patch_Map_ABSurfaceCenter's \"get_Center\" string target as nameof(Map.Center) + MethodType.Getter so verify_patches resolves it and launches no longer need force.",
-      "cause": "Build 0084: Patch_Map_ABSurfaceCenter now targets nameof(Map.Center) with MethodType.Getter. Same MethodInfo, verify_patches resolves it (202 of 311, 0 unresolved), so run_test_cycle no longer needs force. Review 84 clean.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "Full Roslyn-backed code review of the whole mod: compiler and analyzer findings across four passes, flagging anything that would break a feature with a comment at the site and a report.",
-      "cause": "Roslyn review done: 4 passes over 166 files, 209 Harmony targets and 343 reflection lookups verified, 96 foreign targets checked against shipped DLLs. No feature-breaking defect. Report and reusable checker in .circinus/review.",
       "version": "1.5.6"
     }
   ]
