@@ -443,6 +443,20 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
+                // The viewed image is drawn over the lower decks. Move the debris to the
+                // composite only after committing the redirect, so the native fallback still has it.
+                if (p.debrisMeshIds != null)
+                {
+                    for (int i = map.Draws.Count - 1; i >= 0; i--)
+                    {
+                        FinalDrawItem draw = map.Draws[i];
+                        if (Array.IndexOf(p.debrisMeshIds, draw.Mesh.MeshId) >= 0)
+                        {
+                            map.Draws.RemoveAt(i);
+                            p.frame.Draws.Add(draw);
+                        }
+                    }
+                }
                 __state = new MapState
                 {
                     map = map,
@@ -531,6 +545,7 @@ namespace AsAboveSoBelow
         private sealed class ViewPayload : IDisposable
         {
             public MeshDrawFrame frame;
+            public int[] debrisMeshIds;
             // Borrowed until retirement. Only Waylith disposes the lower feature's payload.
             public Payload lower;
             public bool backdrop;
@@ -910,6 +925,24 @@ namespace AsAboveSoBelow
                 return null;
             }
 
+            private static int[] OrbitalDebrisMeshIds()
+            {
+                var debris = ABOrbitalDebrisBands.VisibleLayer(Find.CurrentMap);
+                if (debris == null)
+                {
+                    return null;
+                }
+                var ids = new List<int>(debris.subMeshes.Count);
+                foreach (var subMesh in debris.subMeshes)
+                {
+                    if (subMesh.finalized && !subMesh.disabled && subMesh.mesh.EngineMesh is { } mesh)
+                    {
+                        ids.Add(mesh.Id);
+                    }
+                }
+                return ids.ToArray();
+            }
+
             public object CaptureFrame(in FrameTiming timing)
             {
                 if (!installed) return null;
@@ -966,6 +999,7 @@ namespace AsAboveSoBelow
                     var p = new ViewPayload
                     {
                         frame = pending,
+                        debrisMeshIds = OrbitalDebrisMeshIds(),
                         lower = lower,
                         clear = ABStacked.CompositeBackground,
                     };

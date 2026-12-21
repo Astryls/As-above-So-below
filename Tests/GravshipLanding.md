@@ -12,6 +12,7 @@ Use the [membership configuration](GravshipMembership.md) with the rendered 1.7 
 | Existing colony | `{"rotation":"3","existing":"true"}` |
 | Existing colony, then abort | `{"rotation":"0","existing":"true","abort":"true"}` |
 | Open orbit | `{"rotation":"0","TO":"open"}` |
+| Open orbit rendering | `{"rotation":"0","TO":"open","abandon":"true","renderOrbit":"true"}` |
 
 Run the ground cases with rotations 0 through 3 to cover different final orientations. The abort and orbit cases confirm the default marker in its original orientation. For a single-deck control use `floors.gravship.surface` and the anchored capacity setup. The [in-flight checkpoint](GravshipTransport.md) is a separate case.
 
@@ -24,6 +25,8 @@ The anchored source has 100-cell floors. The destination settlement has 150-cell
 - The existing colony has its own upper obstruction before arrival. Check that it survives, remove it, retry, and place the ship. A separate colony with no upper floor tests refusal before departure. The abort case checks Back, then a second abort, confirmation, and the resulting map.
 - The selector checks the minimum against zero configured upper floors and forces an invalid count through the callback as a negative control. A synthetic seven-upper-floor request checks the one-trip limit and performance warning flag without creating a tall map.
 - Orbit checks automatic placement separately from manual placement. The latter still requires contact with land. The non-surface blocker rectangles constrain the anchor. The actual upper roof must still block confirmation.
+- The rendering case samples the lower red tank in five screenshots. It checks the direct view, the view through space after a full reach rebuild, a temporary opaque upper deck, the reopened view after an incremental update, and fog on the lower deck. It restores the original terrain and fog before the standard landing and reload checks.
+- For the station debris regression, run `floors.gravship` with `{"TO":"station","renderDebris":"true"}` and native rendered frames. The adapter follows finalized Odyssey debris through 0 → +1 → 0, pan and zoom, and checks that lower-floor captures exclude the debris. A temporary surface deck must hide the scrap from +1. PNG pairs with the sampled mesh enabled and disabled isolate its pixels from the moving planet. Run the same parameters with `floors.gravship.surface` for the single-floor control. Both cases check regenerated debris vertices after reload.
 
 All ground cases check that Odyssey packs the active upper thruster and rotates it in the landing preview. The upper equipment case puts the only console, large tank and thruster on +1. It breaks and repairs the thruster using native breakdown methods, waits for a shield generator to charge from a gravcore power cell, and launches via the upper console. At arrival check the packed pilot console, thrust direction and magnitude, fuel cost, shield power connection and the projected exhaust cells in all four orientations.
 
