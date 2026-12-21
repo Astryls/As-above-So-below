@@ -411,8 +411,11 @@ internal static class ABNativePortals
         if (registered != null && pawn != null)
         {
             var costs = new Dictionary<object, int>();
+            var avoided = ABRegisteredPortals.AvoidedPortal(request);
             foreach (var portal in registered.Values)
             {
+                if (avoided != null && (portal.Exit == avoided.Exit || ABRegisteredPortals.HasBlockedTravelExit(portal, pawn)))
+                    continue;
                 int delay = portal.DelayFor(pawn, costs);
                 if (delay < 0)
                     continue;
@@ -475,7 +478,7 @@ internal static class ABNativePortals
     }
 
     // The current cell remains the physical next cell while the portal edge is held.
-    // Skip re-entering it or replanning just because the far mouth is occupied.
+    // The crossing handles exit traffic while vanilla sees the pawn at the entry.
     // The rest of PatherTick still handles arrival, displacement and queued requests.
     private static bool WhileHolding(Pawn ___pawn) => !ABWormholePather.PausesNativePath(___pawn);
 
