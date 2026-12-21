@@ -75,8 +75,18 @@ namespace AsAboveSoBelow
                     {
                         continue;
                     }
-                    PrintRaised(plant, cell.z - below.z);
-                    printed = true;
+                    // Plant.Print is vanilla's, and other mods patch it and subclass Plant: one
+                    // plant that cannot print loses its crown, not the whole of stacked rendering.
+                    try
+                    {
+                        PrintRaised(plant, cell.z - below.z);
+                        printed = true;
+                    }
+                    catch (Exception e)
+                    {
+                        Log.ErrorOnce(ABLog.Tag + " Tree crown: " + plant.def.defName + " could not be printed over the edge above; its crown stays under the floor. " + e,
+                            plant.def.shortHash ^ 0x2C70);
+                    }
                 }
                 if (printed)
                 {
@@ -144,6 +154,10 @@ namespace AsAboveSoBelow
             float tint = ABStacked.TintPerLevel;
             if (tint != dimmedTint)
             {
+                foreach (Material old in dimmed.Values)
+                {
+                    UnityEngine.Object.Destroy(old);
+                }
                 dimmed.Clear();
                 dimmedTint = tint;
             }

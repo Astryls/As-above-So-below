@@ -23,7 +23,8 @@ namespace AsAboveSoBelow
     ///
     /// A roof edge cell is a bare built rooftop (AB_RoofSurface) with nothing covering it, not
     /// fogged, standing on a roof holder drawn with linked art (any wall, smoothed stone, a
-    /// modded wall), with a see-through cell beside it on at least one side. Interior walls are
+    /// modded wall), with a see-through cell beside it on at least one side, or only on a
+    /// diagonal: the wall at a building's inside corner, where the outline turns. Interior walls are
     /// not edges, by the operator's choice: the rim is the building's outline only. A door has
     /// no linked art, so a door in the outer wall leaves a gap of rooftop in the rim.
     ///
@@ -43,10 +44,28 @@ namespace AsAboveSoBelow
         internal static ABRoofEdgeMode Mode => ABMod.Settings?.roofEdgeMode ?? ABRoofEdgeMode.Full;
 
         /// <summary>A roof holder whose art the rim can reuse: linked, so its atlas has a tile for
-        /// every set of links. Natural rock chunks are mineable and are the cap's business.</summary>
+        /// every set of links. Natural rock is the cap's business; smoothed stone is mineable but
+        /// not natural rock, and counts.</summary>
         internal static bool IsEdgeWall(Building b)
         {
-            return b != null && b.def.holdsRoof && !b.def.mineable && b.Graphic is Graphic_Linked;
+            return IsBuiltRoofHolder(b) && SectionLayer_ABMountainCap.LinkedAtlasFor(b) != null;
+        }
+
+        private static bool IsBuiltRoofHolder(Building b)
+        {
+            return b != null && b.def.holdsRoof && !(b.def.building?.isNaturalRock ?? false);
+        }
+
+        private static bool AnyDiagonalDrop(Map map, ABBandMap bands, IntVec3 c)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if (DropAt(map, bands, c + GenAdj.DiagonalDirections[i]))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>A see-through cell of the floor: where a rim faces.</summary>
@@ -99,7 +118,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             drops = DropMask(map, bands, c);
-            if (drops == 0)
+            if (drops == 0 && !AnyDiagonalDrop(map, bands, c))
             {
                 return false;
             }
@@ -217,7 +236,7 @@ namespace AsAboveSoBelow
         internal static Color? RoofColour(Map map, IntVec3 below, Dictionary<Room, Color?> rooms)
         {
             Building b = map.edificeGrid[below];
-            if (b != null && b.def.holdsRoof && !b.def.mineable)
+            if (IsBuiltRoofHolder(b))
             {
                 return Shade(b.DrawColor);
             }
@@ -241,17 +260,22 @@ namespace AsAboveSoBelow
 
         private static readonly Dictionary<Color32, int> votes = new Dictionary<Color32, int>();
 
+        /// <summary>Room.BorderCells names a wall once per room cell beside it, so a long wall would
+        /// outvote the rest, and a big room costs its area each time.</summary>
+        private static readonly HashSet<IntVec3> counted = new HashSet<IntVec3>();
+
         private static Color? MostCommonWallColour(Map map, Room room)
         {
             votes.Clear();
+            counted.Clear();
             foreach (IntVec3 c in room.BorderCells)
             {
-                if (!c.InBounds(map))
+                if (!c.InBounds(map) || !counted.Add(c))
                 {
                     continue;
                 }
                 Building w = map.edificeGrid[c];
-                if (w == null || !w.def.holdsRoof || w.def.mineable)
+                if (!IsBuiltRoofHolder(w))
                 {
                     continue;
                 }
@@ -270,6 +294,7 @@ namespace AsAboveSoBelow
                 }
             }
             votes.Clear();
+            counted.Clear();
             return bestCount > 0 ? Shade(best) : (Color?)null;
         }
 

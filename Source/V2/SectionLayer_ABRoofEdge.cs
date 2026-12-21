@@ -105,6 +105,9 @@ namespace AsAboveSoBelow
                     return;
                 }
                 bool clear = ABStackedWaylith.Check();
+                // Before any tile is cloned: QueueClone reads the cap's queue as it stands, and a
+                // clone made before the cap computed it would keep the wrong queue for the session.
+                _ = SectionLayer_ABMountainCap.LowQueue;
                 float y = SectionLayer_ABMountainCap.Altitude;
                 float lineY = AltitudeLayer.Terrain.AltitudeFor() + 0.02f;
                 TerrainGrid grid = map.terrainGrid;
@@ -126,9 +129,9 @@ namespace AsAboveSoBelow
                     int drops = 0;
                     bool edge = ABRoofEdge.TryEdge(map, bands, cell, out wall, out drops);
                     Rect roofPart = new Rect(0f, 0f, 1f, 1f);
-                    if (edge)
+                    if (edge && EmitRim(map, bands, cell, wall, drops, mode, clear, y))
                     {
-                        emitted |= EmitRim(map, bands, cell, wall, drops, mode, clear, y);
+                        emitted = true;
                         roofPart = mode == ABRoofEdgeMode.Full ? Rect.zero : ABRoofEdge.InnerRect(drops);
                     }
                     if (tint && top == ABDefOf.AB_RoofSurface && roofPart.width > 0f && grid.ColorAt(cell) == null)

@@ -114,6 +114,21 @@
   <AB_DepthDim>Darken lower levels</AB_DepthDim>
   <AB_DepthDimTip>A level below the one you are viewing is drawn slightly darker, and darker again for each further level down, so a deep column reads as depth instead of as flat levels stacked in a list.</AB_DepthDimTip>
   <AB_DepthDimAmount>Brightness per level down: {0}   (three levels down: {1})</AB_DepthDimAmount>
+  <AB_HazeBelow>Haze density {0}</AB_HazeBelow>
+  <AB_HazeBelowTip>Pale blue atmospheric haze generator. Creates a pale sky blue visual effect that compounds and intensifies with each level below the current view, ranging from 0% to 60%. Purely aesthetic, adjustable at any time.</AB_HazeBelowTip>
+  <AB_DrainBelow>Colour drain {0}</AB_DrainBelow>
+  <AB_DrainBelowTip>Highlight: Makes the viewed level stand out by desaturating levels below. At full strength, the level directly underneath turns grey. The further down, the more colour is drained.</AB_DrainBelowTip>
+  <AB_RoofEdges>Outer walls visible</AB_RoofEdges>
+  <AB_RoofEdgesTip>Roof Edge Visibility Setting. Determines how the outer walls of a roofed building appear on its rooftop when viewed from above. It makes the building's outline visible and detailed, showing wall art and material color, instead of appearing as a flat grey slab. A door in the outer wall is represented by a gap in the rim. Works with any wall type, including smoothed stone and modded walls. The setting offers three options: 'Whole wall' (shows full wall top), 'Half wall' (shows strip facing drop, deepest south side), or 'Off' (plain rooftop). It is purely visual.</AB_RoofEdgesTip>
+  <AB_RoofEdges_Full>Whole wall</AB_RoofEdges_Full>
+  <AB_RoofEdges_Half>Half wall</AB_RoofEdges_Half>
+  <AB_RoofEdges_Off>Off</AB_RoofEdges_Off>
+  <AB_RooftopTint>Rooftops match walls</AB_RooftopTint>
+  <AB_RooftopTintTip>Rooftop tinting adapts to underlying walls' colour. It visually aligns rooftops with their corresponding building facades for aesthetic consistency across a settlement's architecture. Painted roofs retain applied colours. Unwalled rooftops default to dark grey. This feature is purely cosmetic and has no impact on gameplay functions or structures.</AB_RooftopTintTip>
+  <AB_EdgeOutline>Edge line</AB_EdgeOutline>
+  <AB_EdgeOutlineTip>Edge line. A thin dark line drawn along unprotected upper level edges over open air. It clearly defines where each floor ends and helps orient users, particularly on rooftops extending beyond walls. Purely aesthetic, serving as a visual boundary marker in open areas lacking natural barriers like rock lips or high walls.</AB_EdgeOutlineTip>
+  <AB_CrownsOverEdges>Trees overhang edge above</AB_CrownsOverEdges>
+  <AB_CrownsOverEdgesTip>Edge Peeking Crowns: Trees taller than a single cell space next to level edges extend their crowns over the adjacent higher level rather than being obscured at the boundary line, providing an unobstructed view of their full foliage. This effect is purely visual and does not affect gameplay mechanics.</AB_CrownsOverEdgesTip>
   <AB_CacheLowerFloors>Cache lower floors</AB_CacheLowerFloors>
   <AB_CacheLowerFloorsTip>Lower floors seen through an opening keep their prepared drawing from frame to frame instead of preparing it again every frame, which is faster. Turn this off if a lower floor ever shows something out of date.</AB_CacheLowerFloorsTip>
   <AB_LowerFloorRefresh>Refresh cached lower floors every {0} s</AB_LowerFloorRefresh>

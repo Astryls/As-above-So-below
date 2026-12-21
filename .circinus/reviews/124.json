@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "buildId": 124,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T05:03:02.082Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "New roof edge, rooftop tint, edge outline and tree crown section layers; their dirtying through the rim signal; stacked solid coverage and reach for half/full roof edges; haze/drain in AB_StackedLayer.frag.glsl",
+  "diffSource": "since the restore point taken before this chat began (2026-12-21T04:22:07Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 6,
+    "note": 6
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Inner corners of a building outline never become rim cells, so the outline has a gap there and HasNotch never fires",
+      "detail": "IsEdgeCell stops when DropMask is 0 (ABRoofEdge.cs:102). At the inside corner of an L-shaped building the corner wall cell has no open straight-side neighbour, only an open diagonal, so it stays plain rooftop. Its neighbours' LinkMask does not link toward it (ShowsWallAbove -> IsEdgeCell false), which leaves a gap in the Full mode outline. HasNotch (line 196) is meant for exactly this cell but only runs from EmitRim on cells TryEdge accepted, so the Half mode notch is never drawn. One change: in IsEdgeCell, when drops == 0, still accept the cell if any of its four diagonals is DropAt. Test the diagonal directly, not IsEdgeCell on neighbours, so the checks cannot recurse. With drops 0, Half mode keeps InnerRect(0) solid and draws only the notch, as EmitRim's comment intends.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABRoofEdge.cs:102"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "IsEdgeWall's !def.mineable excludes smoothed stone walls, which the tooltip says are supported",
+      "detail": "SmoothedGranite and the other smoothed rocks inherit <mineable>true</mineable> from RockBase, so IsEdgeWall (line 49), RoofColour (line 220) and MostCommonWallColour (line 254) all reject smoothed stone walls. A building walled in smoothed stone gets no rim and no rooftop colour, although the class doc and AB_RoofEdgesTip both say smoothed stone works. Test def.building?.isNaturalRock (false for smoothed rock) instead of def.mineable at line 49 and in the two colour checks. If smoothed rock is meant to stay the cap's job (SectionLayer_ABMountainCap.IsNaturalRock counts any mineable building as rock), correct the tooltip instead.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Defs/Core/ThingDefs_Misc/Various_Stone.xml (SmoothedGranite <- GraniteBase <- RockBase, mineable=true); Source/V2/ABRoofEdge.cs:49"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "One throwing Plant.Print trips the whole Rendering kill switch",
+      "detail": "SectionLayer_ABCrowns.Regenerate calls vanilla Plant.Print, which other mods can reach: yayo's rim3d patches it with a prefix that can skip the original, and the corpus has 73 Plant subclasses (VEF). Any exception lands in the outer catch, which calls ABGuard.Disable(ABGuard.Rendering, e, \"tree crown layer\") with no subject. That switches off the Rendering subsystem the other stacked layers check, all for a cosmetic crown, and the blame message can't name the plant. Wrap the PrintRaised(plant, ...) call in its own try/catch that skips that plant and logs once. If you keep the switch, at least pass `plant` as the subject.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "Plant.Print (com.yayo.rimworld3d Prefix6.cs:7, prefix returning bool)"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Crown copies get no haze or drain, so they don't match the tree trunk below",
+      "detail": "Haze and drain are applied once per floor, when that floor's image is drawn (ABStacked.cs:738-739: _Haze = Compound(hazeBelow, levels), _Drain = Compound(drainBelow, levels)). A crown printed into the upper floor gets the upper floor's haze and drain (none when that floor is the one being viewed), while its trunk and the ground around it get one level more. Dim() only multiplies the copy by TintPerLevel. With hazeBelow or drainBelow above 0, the raised crown looks clearer and more saturated than the trunk it continues. In Dim(), add one level of haze (lerp toward HazeColour) and drain (desaturate) to the copied colour, and key the `dimmed` cache on haze and drain as well as tint.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABCrowns.cs:144"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Half-mode notch (and Full-mode corner) never drawn at a building's concave corner",
+      "detail": "The notch loop runs only inside EmitRim, which runs only when TryEdge is true. IsEdgeCell needs drops != 0 (ABRoofEdge.cs, the `if (drops == 0) return false` in IsEdgeCell). At the concave corner of an L-shaped building, the corner cell has rooftop on its inner sides and rim cells on the other two, so drops == 0: EmitRim is never called and HasNotch never runs for the case NotchRect was written for. The Half-mode strips of the two neighbours leave the notch of rooftop visible. In Full mode those neighbours don't link to the corner either, so each ends in a cap. Single change: in Regenerate, when !edge and mode == Half, if the wall below the cell passes IsEdgeWall, run the HasNotch loop (drops = 0) and draw NotchRect with that wall's tile. The notch lies inside the part the stacked solid pass keeps opaque, so it needs no clear.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:129"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "EmitRim's QueueClone can cache a renderQueue-1 tile before the cap's queue is computed",
+      "detail": "QueueClone builds clones with the raw lowQueue field (SectionLayer_ABMountainCap.cs:290), not with the LowQueue property that calls EnsureQueue. In this layer the first EnsureQueue call is in RoofMat or ClearMat, both after the tile clone in EmitRim. Whether the cap's Regenerate (which calls EnsureQueue) ran first depends only on SectionLayer subclass enumeration order (Section.cs:48, no ordering). Clones are never cleared, so the bad ordering would leave those rim tiles under the terrain for the whole session. Single change: read SectionLayer_ABMountainCap.LowQueue once at the top of this Regenerate, before the cell loop.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:290"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "TryEdge accepts walls whose atlas the rim cannot draw, so the cell loses its solid coverage with nothing drawn in its place",
+      "detail": "IsEdgeWall only checks b.Graphic is Graphic_Linked. SectionLayer_ABRoofEdge.EmitRim returns without drawing when SectionLayer_ABMountainCap.LinkedAtlasFor returns null (subGraphicRef(linked)?.MatSingleFor(t)). SectionLayer_ABStackedSolid still treats the cell as a rim edge, and Full mode sets roofPart to Rect.zero, so nothing is drawn there. Requiring LinkedAtlasFor(b) != null in IsEdgeWall would make the two agree. Rare in practice.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:210"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "MostCommonWallColour counts walls once per adjacent room cell and re-scans big rooms in every section",
+      "detail": "Room.BorderCells returns a border cell once for each room cell next to it, with no de-duplication (8 region lookups per room cell). So straight wall runs outvote corners, and the cost grows with room area. SectionLayer_ABRoofEdge clears roomColours for each section, so a large room is re-scanned in every section it spans, all at once after ABMod.WriteSettings dirties every section. A static HashSet<IntVec3> de-duplication in MostCommonWallColour would fix both the weighting and most of the cost.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Verse/Room.cs:305"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "RoofReach 12 can leave rooftop colour stale over long or manually roofed rooms",
+      "detail": "ABRoofEdge.RoofColour takes a vote over the room's whole BorderCells. The 320-cell auto-roof limit still allows a 4x80 room, and manually roofed rooms have no limit, so a wall or paint change more than 12 cells away changes the vote without rebuilding that rooftop. Cosmetic until the next dirty. Dirtying the changed room's extents, translated up, instead of a fixed reach would cover it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedRimSignal.cs:61"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Dimmed crown materials are dropped without being destroyed when the tint changes",
+      "detail": "Dim() calls dimmed.Clear() when TintPerLevel changes. The Material copies made with new Material(...) are never destroyed, so each settings change leaks a few Unity materials. Small, but easy to fix: Object.Destroy the values before clearing.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABCrowns.cs:145"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Solid coverage is removed on edge cells even when the rim layer draws nothing",
+      "detail": "SectionLayer_ABStackedSolid clears coverage on every TryEdge cell (Half keeps only the inner rect). SectionLayer_ABRoofEdge.EmitRim returns false without drawing when LinkedAtlasFor or QueueClone returns null, which leaves that cell showing the floor below through the rooftop. Rare, because IsEdgeWall already requires Graphic_Linked, but the two layers don't share the 'rim actually drawn' decision.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:158"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "roofPart is narrowed even when EmitRim draws nothing",
+      "detail": "Line 132 sets roofPart to Rect.zero (Full) or InnerRect (Half) whatever EmitRim returned. When the atlas or tile is null, a Full-mode cell gets neither rim nor rooftop colour. Rare (TryEdge already requires CapOn and a Graphic_Linked wall), but moving the assignment under `if (EmitRim(...))` keeps the tint there.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:132"
+      }
+    }
+  ],
+  "checked": [
+    "Defs/Misc/AB_MapMeshFlags.xml defines AB_StackedRoofEdge and AB_StackedCrown for the new ABDefOf fields; 15 vanilla+DLC flags plus 5 from this mod is well under the 64-bit mask from FlagDefUtility.Se…",
+    "ABMod.WriteSettings: WholeMapChanged(ulong) exists; MapMeshFlagDef's implicit ulong cast is null-safe; guarded by ProgramState.Playing; every new section-cached setting (roofEdgeMode, rooftopTint, ed…",
+    "ABSettings: Scribe defaults match field initializers; all new translation keys exist in Languages/English/Keyed with {0} where formatted; the scroll height comes from list.CurHeight, so the added row…",
+    "ABStacked.DrawLayer: every caller passes levels; Compound returns 0 at 0 levels and clamps drain; haze clamped to MaxHaze for out-of-range saved values; the shader declares _HazeColor/_Haze/_Drain, a…",
+    "ABProgressExport: export passes levels = Floors.Count - i, so the selected floor gets no haze or drain",
+    "verify_patches Source/V2/ABStacked.cs: DrawDynamicThings, DoTerrainChangedEffects and RemoveGravshipTerrainUnsafe all resolve; untouched by the diff; postfixes match the corpus majority",
+    "ABStackedReach.SeedRim: TryEdge added after the existing rim tests, cheapest check (terrain) first, main-thread path",
+    "ABRoofEdge Half mode geometry: InnerRect never inverts (opposite strips leave 0.35 and 0.4), and NotchRect depths match the neighbouring strips' StripRect depths",
+    "ABBandMap.Translate and BandOf usage in IsEdgeCell (band - 1 is the floor below, guarded by band <= 0)",
+    "Patch_MapDrawer_ABStackedRimSignal binds to the 4-argument MapMeshDirty (verify_patches: 1 of 1 resolved) and is a postfix, as all 4 corpus mods do it",
+    "SendUp's re-entry guard: `sending` is set and cleared in try/finally around DirtySections, and Send sets it again afterwards; the 2-argument overload goes through the patched 4-argument one, so the p…",
+    "Wall build and removal send Buildings (Building.cs:139, 241) and roof changes send Roofs (RoofGrid.cs:100), so wallChange covers deconstruction",
+    "Fog reveal sends FogOfWar|Things (FogGrid.cs:56, 114) and plant growth sends Things (Plant.cs:617-829), so crowns rebuild on unfog and growth",
+    "ABBandMap.Translate moves z only (ABBandMap.cs:460), so PrintRaised's z-only vertex shift is correct",
+    "Crown size test matches Plant.Print's own size (drawSize.x * visualSizeRange.LerpThroughRange(growth))",
+    "Dim(): the shadow submesh (Printer_Shadow uses MatBases.SunShadowFade and adds no uvs) is cleared before merging, so uv counts stay consistent; GetSubMesh finds submeshes by material (MapDrawLayer.cs…",
+    "The Section constructor creates every SectionLayer subclass (Section.cs:48), so the crown layer exists on every map and returns early when the map isn't banded",
+    "AB_StackedRoofEdge and AB_StackedCrown defs match the ABDefOf fields; MapMeshFlagDef masks are 1L<<index with 15 vanilla+DLC flags plus 5 from this mod, well under 64",
+    "WriteSettings sends WholeMapChanged with both new flags, so changing a setting rebuilds roof edges and crowns",
+    "SectionLayer_ABStackedSolid: the AddQuad refactor keeps the old vertex and triangle order; the Half-mode inner rect sets solid=false, which closes the open run correctly; the layer listens for AB_Sta…",
+    "SectionLayer_ABMountainCap: LinkedAtlasFor mirrors Graphic_Linked's subGraphic.MatSingleFor; QueueClone and AddCornerFiller were only widened to internal, no behaviour change",
+    "DirtySections: the rect is clipped to the map and to its band, and always contains the source cell, so it is never empty",
+    "Pyxis board: 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "DirtySections names one cell per overlapped section, clamped inside the rect; MapMeshDirty with regenAdjacentCells/Sections false dirties exactly that section (Verse/MapDrawer.cs:66)",
+    "relevantChangeTypes listens to Terrain, Buildings, FogOfWar, AB_StackedRim (RimReach 2 covers the two-cell neighbour reads in LinkMask, FillsCorner and HasNotch) and AB_StackedRoofEdge; a settings ch…",
+    "RoofMat follows vanilla painted terrain (TerrainGrid.GetMaterial: def.graphic.GetColoredVersion with def.graphic.Shader); Graphic_Terrain inherits Graphic_Single's override, so the base 'CloneColored…",
+    "AB_RoofSurface renders at 2000+230, under the cap's LowQueue, so the colour draws over the rooftop and under snow (Defs/Terrain/AB_Terrain.xml:49)",
+    "Half mode order: colour on InnerRect at LowQueue, clears on strips at LowQueue, tiles at LowQueue+1; notches sit inside InnerRect, which SectionLayer_ABStackedSolid keeps opaque (SectionLayer_ABStack…",
+    "Full mode: clear and tile only after the atlas resolves, so no cleared hole without art; the stacked solid pass opens the same cells TryEdge accepts",
+    "FinalizeMesh skips empty submeshes (Verse/MapDrawLayer.cs:76) and ClearSubMeshes runs first, so leftover empty submeshes cause no 'Cannot cook Verts' errors",
+    "Section.RegenerateDirtyLayers runs on the main thread; the static roomColours, roofMats and lineMat are not shared across threads, and roomColours is cleared on both the success and exception paths",
+    "Exceptions in Regenerate are caught and routed to ABGuard.Disable; nothing reaches vanilla's 'Could not regenerate layer' log",
+    "AddRect writes verts, uvs, colors and tris in matching counts; the north tilt matches Printer_Plane",
+    "No Harmony patch in this file; defof-in-mod-ctor does not apply (the SectionLayer ctor runs at map load, after DefOfs are bound); the other lint rules do not apply"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Languages/English/Keyed/AsAboveSoBelow.xml",
+    "1.7/Shaders/AB_StackedLayer.frag.glsl",
+    "LICENSE"
+  ],
+  "reviewed": [
+    "Source/Compat/ABProgressExport.cs",
+    "Source/Core/ABDefOf.cs",
+    "Source/Core/ABMod.cs",
+    "Source/Core/ABSettings.cs",
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/ABStacked.cs",
+    "Source/V2/ABStackedReach.cs",
+    "Source/V2/ABStackedRimSignal.cs",
+    "Source/V2/SectionLayer_ABCrowns.cs",
+    "Source/V2/SectionLayer_ABMountainCap.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABStackedSolid.cs",
+    "Defs/Misc/AB_MapMeshFlags.xml"
+  ],
+  "parts": 3,
+  "buildCommit": "9f8e1d26aca6e46d11aff1071d8f7866542ed85f",
+  "partial": false
+}
