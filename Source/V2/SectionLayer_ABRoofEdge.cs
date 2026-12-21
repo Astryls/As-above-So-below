@@ -1,0 +1,306 @@
+using System;
+using System.Collections.Generic;
+using RimWorld;
+using UnityEngine;
+using Verse;
+
+namespace AsAboveSoBelow
+{
+    /// <summary>
+    /// What a rooftop shows of the building under it, and the edges of upper floors:
+    ///  - Roof edges (ABRoofEdge): the outer wall below drawn with its own atlas tile on the
+    ///    rooftop cell over it, the whole tile (Full) or the strips facing the drops (Half).
+    ///    Each drawn part is cleared first, as the mountain cap clears under its rock tiles, so
+    ///    the tile's transparent edge shows the floor below rather than rooftop.
+    ///  - Rooftop colour: a bare rooftop takes the colour of the walls it stands on
+    ///    (ABRoofEdge.RoofColour), drawn as the rooftop's own terrain material in that colour.
+    ///    A rooftop the player painted keeps the paint.
+    ///  - Edge outline: a thin dark line along every side of a solid cell that faces a
+    ///    see-through cell, where no rim art (rock lip or wall tile) already draws an edge:
+    ///    balconies, rooftops past their walls, and the like.
+    /// Everything here is cached with the section and rebuilt only on a change: the rim signal
+    /// (Patch_MapDrawer_ABStackedRimSignal) sends AB_StackedRoofEdge up from the floor below.
+    /// Kill switch: Rendering.
+    /// </summary>
+    public class SectionLayer_ABRoofEdge : SectionLayer
+    {
+        /// <summary>Outline width, in cells.</summary>
+        private const float LineWidth = 0.06f;
+
+        private static readonly Color LineColour = new Color(0f, 0f, 0f, 0.5f);
+
+        private static readonly Dictionary<Room, Color?> roomColours = new Dictionary<Room, Color?>();
+
+        private static readonly Dictionary<Color32, Material> roofMats = new Dictionary<Color32, Material>();
+
+        private static Material lineMat;
+
+        public SectionLayer_ABRoofEdge(Section section) : base(section)
+        {
+            relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.Buildings
+                | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)ABDefOf.AB_StackedRim | (ulong)ABDefOf.AB_StackedRoofEdge;
+        }
+
+        public override bool Visible => ABGuard.On(ABGuard.Rendering);
+
+        /// <summary>Over the floor's terrain, laid floors included (they draw under it by queue),
+        /// and under vanilla's snow and sand.</summary>
+        private static Material LineMat
+        {
+            get
+            {
+                if (lineMat == null)
+                {
+                    lineMat = new Material(MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.Transparent, LineColour))
+                    {
+                        name = "ABRoofEdgeLine",
+                        renderQueue = MatBases.Snow.renderQueue - 1,
+                    };
+                }
+                return lineMat;
+            }
+        }
+
+        /// <summary>The rooftop's own terrain material in <paramref name="colour"/>, the way vanilla
+        /// colours painted terrain (TerrainGrid.GetMaterial), at the cap's low queue so it draws
+        /// over the rooftop and under the clears and tiles of rims.</summary>
+        private static Material RoofMat(Color colour)
+        {
+            Color32 key = colour;
+            if (roofMats.TryGetValue(key, out Material mat))
+            {
+                return mat;
+            }
+            Graphic g = ABDefOf.AB_RoofSurface.graphic;
+            Material coloured = g?.GetColoredVersion(g.Shader, colour, Color.white)?.MatSingle;
+            if (coloured != null)
+            {
+                mat = new Material(coloured) { renderQueue = SectionLayer_ABMountainCap.LowQueue };
+            }
+            roofMats[key] = mat;
+            return mat;
+        }
+
+        public override void Regenerate()
+        {
+            ClearSubMeshes(MeshParts.All);
+            Map map = section.map;
+            if (!ABGuard.On(ABGuard.Rendering))
+            {
+                return;
+            }
+            try
+            {
+                ABBandMap bands = ABBands.CompOf(map);
+                if (bands == null || !bands.Banded)
+                {
+                    return;
+                }
+                ABSettings s = ABMod.Settings;
+                ABRoofEdgeMode mode = ABRoofEdge.Mode;
+                bool tint = s == null || s.rooftopTint;
+                bool outline = s == null || s.edgeOutline;
+                if (mode == ABRoofEdgeMode.Off && !tint && !outline)
+                {
+                    return;
+                }
+                bool clear = ABStackedWaylith.Check();
+                float y = SectionLayer_ABMountainCap.Altitude;
+                float lineY = AltitudeLayer.Terrain.AltitudeFor() + 0.02f;
+                TerrainGrid grid = map.terrainGrid;
+                bool emitted = false;
+                roomColours.Clear();
+                foreach (IntVec3 cell in section.CellRect)
+                {
+                    int band = bands.BandOf(cell);
+                    if (band <= 0 || bands.InGutter(cell))
+                    {
+                        continue;
+                    }
+                    TerrainDef top = grid.TerrainAt(cell);
+                    if (ABBands.ShowsBelow(top))
+                    {
+                        continue;
+                    }
+                    Building wall = null;
+                    int drops = 0;
+                    bool edge = ABRoofEdge.TryEdge(map, bands, cell, out wall, out drops);
+                    Rect roofPart = new Rect(0f, 0f, 1f, 1f);
+                    if (edge)
+                    {
+                        emitted |= EmitRim(map, bands, cell, wall, drops, mode, clear, y);
+                        roofPart = mode == ABRoofEdgeMode.Full ? Rect.zero : ABRoofEdge.InnerRect(drops);
+                    }
+                    if (tint && top == ABDefOf.AB_RoofSurface && roofPart.width > 0f && grid.ColorAt(cell) == null)
+                    {
+                        emitted |= EmitRoofColour(map, bands, cell, band, roofPart, y);
+                    }
+                    if (outline && !edge)
+                    {
+                        emitted |= EmitOutline(map, bands, cell, lineY);
+                    }
+                }
+                roomColours.Clear();
+                if (emitted)
+                {
+                    FinalizeMesh(MeshParts.All);
+                }
+            }
+            catch (Exception e)
+            {
+                roomColours.Clear();
+                ABGuard.Disable(ABGuard.Rendering, e, "roof edge layer");
+            }
+        }
+
+        private bool EmitRim(Map map, ABBandMap bands, IntVec3 cell, Building wall, int drops, ABRoofEdgeMode mode, bool clear, float y)
+        {
+            Material atlas = SectionLayer_ABMountainCap.LinkedAtlasFor(wall);
+            if (atlas == null)
+            {
+                return false;
+            }
+            int mask = ABRoofEdge.LinkMask(map, bands, cell, wall);
+            Material tile = SectionLayer_ABMountainCap.QueueClone(MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask));
+            if (tile == null)
+            {
+                return false;
+            }
+            LayerSubMesh tileMesh = GetSubMesh(tile);
+            if (mode == ABRoofEdgeMode.Full)
+            {
+                if (clear)
+                {
+                    AddRect(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), cell, new Rect(0f, 0f, 1f, 1f), y);
+                }
+                AddRect(tileMesh, cell, new Rect(0f, 0f, 1f, 1f), y);
+                for (int dx = -1; dx <= 1; dx += 2)
+                {
+                    for (int dz = -1; dz <= 1; dz += 2)
+                    {
+                        if (ABRoofEdge.FillsCorner(map, bands, cell, wall, mask, dx, dz))
+                        {
+                            SectionLayer_ABMountainCap.AddCornerFiller(tileMesh, map, cell, dx, dz, y);
+                        }
+                    }
+                }
+                return true;
+            }
+
+            for (int side = 1; side <= 8; side <<= 1)
+            {
+                if ((drops & side) == 0)
+                {
+                    continue;
+                }
+                Rect strip = ABRoofEdge.StripRect(side);
+                if (clear)
+                {
+                    AddRect(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), cell, strip, y);
+                }
+                AddRect(tileMesh, cell, strip, y);
+            }
+            // Notches are drawn over the rooftop, not cleared: they lie inside the part the
+            // stacked solid pass keeps opaque (ABRoofEdge.InnerRect).
+            for (int dx = -1; dx <= 1; dx += 2)
+            {
+                for (int dz = -1; dz <= 1; dz += 2)
+                {
+                    if (ABRoofEdge.HasNotch(map, bands, cell, drops, dx, dz))
+                    {
+                        AddRect(tileMesh, cell, ABRoofEdge.NotchRect(dx, dz), y);
+                    }
+                }
+            }
+            return true;
+        }
+
+        private bool EmitRoofColour(Map map, ABBandMap bands, IntVec3 cell, int band, Rect part, float y)
+        {
+            IntVec3 below = bands.Translate(cell, band - 1);
+            if (!below.InBounds(map))
+            {
+                return false;
+            }
+            Color? colour = ABRoofEdge.RoofColour(map, below, roomColours);
+            Material mat = colour.HasValue ? RoofMat(colour.Value) : null;
+            if (mat == null)
+            {
+                return false;
+            }
+            // The terrain shader samples the texture by mesh position, so the cell's part keeps
+            // the rooftop's tiling: the UVs are the same local rect as the geometry.
+            AddRect(GetSubMesh(mat), cell, part, y);
+            return true;
+        }
+
+        private bool EmitOutline(Map map, ABBandMap bands, IntVec3 cell, float y)
+        {
+            int drops = ABRoofEdge.DropMask(map, bands, cell);
+            if (drops == 0 || SectionLayer_ABMountainCap.CapDrawsOn(map, bands, cell))
+            {
+                return false;
+            }
+            LayerSubMesh sub = GetSubMesh(LineMat);
+            if ((drops & 1) != 0) AddRect(sub, cell, Rect.MinMaxRect(0f, 1f - LineWidth, 1f, 1f), y);
+            if ((drops & 2) != 0) AddRect(sub, cell, Rect.MinMaxRect(1f - LineWidth, 0f, 1f, 1f), y);
+            if ((drops & 4) != 0) AddRect(sub, cell, Rect.MinMaxRect(0f, 0f, 1f, LineWidth), y);
+            if ((drops & 8) != 0) AddRect(sub, cell, Rect.MinMaxRect(0f, 0f, LineWidth, 1f), y);
+            return true;
+        }
+
+        private static readonly Color32 White = new Color32(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+
+        /// <summary>Vanilla Printer_Plane tilts every plane: the north verts sit +0.01 higher.</summary>
+        private const float NorthAltBias = 0.01f;
+
+        /// <summary>A quad over the local rect <paramref name="r"/> (0..1) of <paramref name="cell"/>,
+        /// with the same rect as UVs, so a part of an atlas tile shows that part of the tile.</summary>
+        private static void AddRect(LayerSubMesh sub, IntVec3 cell, Rect r, float y)
+        {
+            int vi = sub.verts.Count;
+            float x0 = cell.x + r.xMin, x1 = cell.x + r.xMax, z0 = cell.z + r.yMin, z1 = cell.z + r.yMax;
+            float yNorth = y + NorthAltBias * r.yMax;
+            float ySouth = y + NorthAltBias * r.yMin;
+            sub.verts.Add(new Vector3(x0, ySouth, z0));
+            sub.verts.Add(new Vector3(x0, yNorth, z1));
+            sub.verts.Add(new Vector3(x1, yNorth, z1));
+            sub.verts.Add(new Vector3(x1, ySouth, z0));
+            sub.uvs.Add(new Vector3(r.xMin, r.yMin, 0f));
+            sub.uvs.Add(new Vector3(r.xMin, r.yMax, 0f));
+            sub.uvs.Add(new Vector3(r.xMax, r.yMax, 0f));
+            sub.uvs.Add(new Vector3(r.xMax, r.yMin, 0f));
+            for (int i = 0; i < 4; i++)
+            {
+                sub.colors.Add(White);
+            }
+            sub.tris.Add(vi);
+            sub.tris.Add(vi + 1);
+            sub.tris.Add(vi + 2);
+            sub.tris.Add(vi);
+            sub.tris.Add(vi + 2);
+            sub.tris.Add(vi + 3);
+        }
+
+        /// <summary>Dirties this layer and the stacked solid pass in every section that overlaps
+        /// <paramref name="r"/>. A custom flag dirties only the named cell's own section.</summary>
+        internal static void DirtySections(Map map, CellRect r, ulong flag)
+        {
+            r = r.ClipInsideMap(map);
+            if (r.Area == 0)
+            {
+                return;
+            }
+            int sx0 = r.minX / Section.Size, sx1 = r.maxX / Section.Size;
+            int sz0 = r.minZ / Section.Size, sz1 = r.maxZ / Section.Size;
+            for (int sx = sx0; sx <= sx1; sx++)
+            {
+                for (int sz = sz0; sz <= sz1; sz++)
+                {
+                    IntVec3 c = new IntVec3(Mathf.Clamp(sx * Section.Size, r.minX, r.maxX), 0, Mathf.Clamp(sz * Section.Size, r.minZ, r.maxZ));
+                    map.mapDrawer.MapMeshDirty(c, flag, regenAdjacentCells: false, regenAdjacentSections: false);
+                }
+            }
+        }
+    }
+}

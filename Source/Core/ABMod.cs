@@ -32,6 +32,14 @@ namespace AsAboveSoBelow
         {
             base.WriteSettings();
             ABStacked.Invalidate();
+            // Roof edges, rooftop colour, outlines and crowns are cached in the sections.
+            if (Current.ProgramState == ProgramState.Playing && Find.Maps != null)
+            {
+                foreach (Map map in Find.Maps)
+                {
+                    map.mapDrawer?.WholeMapChanged((ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedCrown);
+                }
+            }
         }
     }
 

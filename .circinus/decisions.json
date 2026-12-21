@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 16,
+  "next": 20,
   "items": [
     {
       "n": 1,
@@ -457,6 +457,160 @@
       },
       "earlier": [],
       "n": 15
+    },
+    {
+      "header": "Walls under a roof",
+      "question": "Today a roofed building seen from the floor above is a flat dark grey slab: vanilla roofs the wall cells too, so the rooftop hides every wall. True Levels shows only the outer walls, as a strip along the roof edge where it meets open air. Which walls of the floor below should show on our rooftops?",
+      "options": [
+        {
+          "label": "Outer walls only (Recommended)",
+          "description": "The building's outline shows as a rim around the rooftop wherever it meets open air; interior walls stay hidden under the roof, as in True Levels."
+        },
+        {
+          "label": "All walls, as a floor plan",
+          "description": "Every wall under the roof shows, so you can read the rooms below from above. Busier, and the rooftop gets cut into rooms."
+        },
+        {
+          "label": "Outer walls, interior as faint lines",
+          "description": "Outer rim drawn as the wall; interior walls drawn as thin dark lines on the rooftop."
+        }
+      ],
+      "multi": false,
+      "why": "This decides which cells the new roof-edge layer draws.",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797827433429,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Outer walls only (Recommended)"
+        ],
+        "text": "",
+        "at": 1797827849429,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 16
+    },
+    {
+      "header": "How the edge wall looks",
+      "question": "True Levels fakes its half walls: it samples a screen picture of the level below in fixed strips (0.45 cell on the south side, 0.325 on east and west, 0.15 on the north), rebuilt every frame, so modded or thicker walls do not line up. How should our roof edge draw the wall below?",
+      "options": [
+        {
+          "label": "The real wall tile, full cell (Recommended)",
+          "description": "Print the lower wall's own linked sprite (its stuff colour, smoothed stone, modded walls) on the rooftop cell. Matches how unroofed wall tops already look. Cached, redrawn only when a roof or wall cha"
+        },
+        {
+          "label": "Half wall like True Levels",
+          "description": "Only the part of the wall facing the drop shows (deeper on the south face), the rest of the cell stays rooftop. Drawn from the real wall sprite, cached."
+        },
+        {
+          "label": "Both, chosen in mod settings",
+          "description": "Full or half, a setting with full as the default. More code and more to test."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797827433429,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Both, chosen in mod settings"
+        ],
+        "text": "",
+        "at": 1797827869259,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 17
+    },
+    {
+      "header": "Rooftop surface",
+      "question": "The rooftop itself is vanilla's generic floor tile tinted to 32% grey on every building. What should a rooftop look like?",
+      "options": [
+        {
+          "label": "Tinted by the walls below (Recommended)",
+          "description": "A wood building gets a brown roof, granite a granite-grey one: the colour of the supporting walls' stuff, on a roof texture. Rooftops tell buildings apart."
+        },
+        {
+          "label": "Keep the dark steel tile",
+          "description": "No change to the surface; only the edges are new."
+        },
+        {
+          "label": "One new roof texture for all",
+          "description": "A single tar-and-gravel style roof texture instead of the floor tile, same colour everywhere."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797827433429,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Tinted by the walls below (Recommended)"
+        ],
+        "text": "",
+        "at": 1797827874029,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 18
+    },
+    {
+      "header": "Extras from True Levels",
+      "question": "True Levels has a few more display touches around roofs and the floor below. Which should come along in this piece of work?",
+      "options": [
+        {
+          "label": "Haze and colour drain sliders",
+          "description": "Settings that haze and desaturate floors seen below, beside our existing depth dimming. One shader change, no extra render passes."
+        },
+        {
+          "label": "Tree crowns over roof edges",
+          "description": "Tall trees on the floor below draw their crowns over the edge of the floor above, instead of being cut off at the drop."
+        },
+        {
+          "label": "Thin outline at floor edges",
+          "description": "A dark line along every edge of an upper floor where it meets open air, on top of our drop shadow."
+        },
+        {
+          "label": "None for now",
+          "description": "Only the roof edges and rooftop surface."
+        }
+      ],
+      "multi": true,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797827433429,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Haze and colour drain sliders",
+          "Tree crowns over roof edges",
+          "Thin outline at floor edges"
+        ],
+        "text": "",
+        "at": 1797827893598,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 19
     }
   ]
 }

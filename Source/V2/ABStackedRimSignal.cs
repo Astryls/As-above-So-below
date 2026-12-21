@@ -55,8 +55,58 @@ namespace AsAboveSoBelow
             }
         }
 
+        /// <summary>How far above a changed wall the rooftop is rebuilt: a rooftop's colour is
+        /// read from its whole room below, and auto roofed rooms are at most about 18 cells
+        /// across (AutoBuildRoofAreaSetter's 320 cell limit).</summary>
+        private const int RoofReach = 12;
+
+        /// <summary>How far a tree's crown reaches over the floor above, in cells.</summary>
+        private const int CrownReach = 2;
+
+        /// <summary>
+        /// The floor above draws from this one in two places that stacked rendering does not
+        /// otherwise rebuild: roof edges and rooftop colour (walls, roofs and paint below) and
+        /// tree crowns over an edge (plants below an opening). Paint and plants arrive as Things.
+        /// </summary>
+        private static void SendUp(Map map, ABBandMap bands, IntVec3 loc, int fromBand, ulong dirtyFlags)
+        {
+            ulong wallFlags = (ulong)MapMeshFlagDefOf.Buildings | (ulong)MapMeshFlagDefOf.Roofs;
+            ulong things = (ulong)MapMeshFlagDefOf.Things;
+            if ((dirtyFlags & (wallFlags | things)) == 0 || !bands.BandExists(fromBand + 1) || bands.InGutter(loc))
+            {
+                return;
+            }
+            IntVec3 above = bands.Translate(loc, fromBand + 1);
+            if (!above.InBounds(map) || bands.InGutter(above))
+            {
+                return;
+            }
+            CellRect band = bands.RectOfBand(fromBand + 1);
+            sending = true;
+            try
+            {
+                bool wallChange = (dirtyFlags & wallFlags) != 0
+                    || ((dirtyFlags & things) != 0 && (map.edificeGrid[loc]?.def.holdsRoof ?? false));
+                if (wallChange)
+                {
+                    SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, RoofReach).ClipInsideRect(band),
+                        (ulong)ABDefOf.AB_StackedRoofEdge);
+                }
+                if ((dirtyFlags & things) != 0 && ABBands.ShowsBelow(map.terrainGrid.TerrainAt(above)))
+                {
+                    SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, CrownReach).ClipInsideRect(band),
+                        (ulong)ABDefOf.AB_StackedCrown);
+                }
+            }
+            finally
+            {
+                sending = false;
+            }
+        }
+
         private static void Send(Map map, ABBandMap bands, IntVec3 loc, int fromBand, ulong dirtyFlags)
         {
+            SendUp(map, bands, loc, fromBand, dirtyFlags);
             ulong seen = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.Buildings
                 | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)MapMeshFlagDefOf.Roofs;
             if ((dirtyFlags & seen) == 0 || bands.InGutter(loc))

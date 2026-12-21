@@ -21,4 +21,17 @@
     <defName>AB_StackedBelow</defName>
   </MapMeshFlagDef>
 
+  <!-- A wall, roof or paint change on the floor below a rooftop. Sent by
+       Patch_MapDrawer_ABStackedRimSignal; SectionLayer_ABRoofEdge and
+       SectionLayer_ABStackedSolid listen. -->
+  <MapMeshFlagDef>
+    <defName>AB_StackedRoofEdge</defName>
+  </MapMeshFlagDef>
+
+  <!-- A plant change on the floor below an opening. Sent by
+       Patch_MapDrawer_ABStackedRimSignal; only SectionLayer_ABCrowns listens. -->
+  <MapMeshFlagDef>
+    <defName>AB_StackedCrown</defName>
+  </MapMeshFlagDef>
+
 </Defs>

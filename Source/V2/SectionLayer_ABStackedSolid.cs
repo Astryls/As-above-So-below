@@ -14,7 +14,8 @@ namespace AsAboveSoBelow
     /// so what overhangs them keeps its own coverage. Nor do the cells the mountain cap clears
     /// under its atlas edge tiles (SectionLayer_ABMountainCap.IsAtlasRimCell): their tiles'
     /// corners show the floor below. Natural rock walls keep coverage only on the
-    /// portions the rock root fill leaves opaque.
+    /// portions the rock root fill leaves opaque. A roof edge (ABRoofEdge) keeps coverage
+    /// only on the rooftop it leaves: none in Full mode, the inner rect in Half.
     ///
     /// One quad per run of solid cells in a row. Built from this floor only.
     /// </summary>
@@ -23,7 +24,7 @@ namespace AsAboveSoBelow
         public SectionLayer_ABStackedSolid(Section section) : base(section)
         {
             relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.Buildings
-                | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)ABDefOf.AB_StackedRim;
+                | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)ABDefOf.AB_StackedRim | (ulong)ABDefOf.AB_StackedRoofEdge;
         }
 
         public override bool Visible => ABStacked.On;
@@ -59,6 +60,16 @@ namespace AsAboveSoBelow
                             IntVec3 c = new IntVec3(x, 0, z);
                             solid = ABBands.IsSolid(bands, grid, c)
                                 && !SectionLayer_ABMountainCap.IsAtlasRimCell(map, bands, c);
+                            if (solid && ABRoofEdge.TryEdge(map, bands, c, out _, out int edgeDrops))
+                            {
+                                solid = false;
+                                if (ABRoofEdge.Mode == ABRoofEdgeMode.Half)
+                                {
+                                    sub ??= GetSubMesh(ABStacked.SolidMat);
+                                    Rect inner = ABRoofEdge.InnerRect(edgeDrops);
+                                    AddQuad(sub, x + inner.xMin, z + inner.yMin, x + inner.xMax, z + inner.yMax, y);
+                                }
+                            }
                             if (solid && bands.BandOf(c) > bands.surfaceBand)
                                 cleared = SectionLayer_ABRockRootFill.ClearedSectors(map, bands, c);
                         }
@@ -81,13 +92,7 @@ namespace AsAboveSoBelow
                             continue;
                         }
                         sub = sub ?? GetSubMesh(ABStacked.SolidMat);
-                        int v = sub.verts.Count;
-                        sub.verts.Add(new Vector3(start, y, z));
-                        sub.verts.Add(new Vector3(start, y, z + 1));
-                        sub.verts.Add(new Vector3(x, y, z + 1));
-                        sub.verts.Add(new Vector3(x, y, z));
-                        sub.tris.Add(v); sub.tris.Add(v + 1); sub.tris.Add(v + 2);
-                        sub.tris.Add(v); sub.tris.Add(v + 2); sub.tris.Add(v + 3);
+                        AddQuad(sub, start, z, x, z + 1, y);
                         start = -1;
                     }
                 }
@@ -100,6 +105,17 @@ namespace AsAboveSoBelow
             {
                 ABGuard.Disable(ABGuard.Rendering, e, "stacked solid coverage layer");
             }
+        }
+
+        private static void AddQuad(LayerSubMesh sub, float x0, float z0, float x1, float z1, float y)
+        {
+            int v = sub.verts.Count;
+            sub.verts.Add(new Vector3(x0, y, z0));
+            sub.verts.Add(new Vector3(x0, y, z1));
+            sub.verts.Add(new Vector3(x1, y, z1));
+            sub.verts.Add(new Vector3(x1, y, z0));
+            sub.tris.Add(v); sub.tris.Add(v + 1); sub.tris.Add(v + 2);
+            sub.tris.Add(v); sub.tris.Add(v + 2); sub.tris.Add(v + 3);
         }
     }
 }
