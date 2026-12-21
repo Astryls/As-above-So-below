@@ -33,7 +33,8 @@ public sealed class VehicleRampSharedRegion : RampCase
         var marshal = SpawnVehicle(Marshal, new IntVec3(77, 0, 105), Rot4.West);
         var bulldog = SpawnVehicle(Bulldog, west, Rot4.East);
         var pathing = c.Map.GetCachedMapComponent<VehiclePathingSystem>();
-        RampEdge climb = default;
+        // RWTF discovers the adapter before the ramp assembly loads. Keep RampEdge out of closure fields.
+        RampEdge Climb() => Table.EdgesFor(bulldog.VehicleDef.size).Single(edge => edge.Climbs);
         Thing blocker = null;
 
         Step(Wait(90));
@@ -41,7 +42,7 @@ public sealed class VehicleRampSharedRegion : RampCase
         {
             pathing.GridOwners.TransferOwnership(marshal.VehicleDef);
             pathing.RegenerateGrids(VehiclePathingSystem.GridSelection.All, VehiclePathingSystem.GridDeferment.Forced);
-            climb = Table.EdgesFor(bulldog.VehicleDef.size).Single(edge => edge.Climbs);
+            var climb = Climb();
             ctx.Check("Marshal owns the Bulldog's shared grid", bulldog.VehicleDef.size == new IntVec2(3, 5)
                 && marshal.VehicleDef.size == new IntVec2(3, 6)
                 && pathing[bulldog.VehicleDef].VehicleRegionGridManager.CreatedFor == marshal.VehicleDef);
@@ -57,7 +58,7 @@ public sealed class VehicleRampSharedRegion : RampCase
         Step(Wait(90));
         Step(ctx =>
         {
-            CheckWestRegions(ctx, pathing, bulldog, climb);
+            CheckWestRegions(ctx, pathing, bulldog, Climb());
             ReachCaches.Clear(ctx.Map);
             ctx.Check("wall in the added row closes the region link", !Reach(bulldog, west, east));
             blocker.Destroy();
@@ -73,6 +74,7 @@ public sealed class VehicleRampSharedRegion : RampCase
         Step(Drive(() => bulldog, east, "Bulldog climb"));
         Step(ctx =>
         {
+            var climb = Climb();
             CheckCrossing(ctx, "climb", LastCrossing(), climb.Entry, climb.Exit);
             CheckMoveMenu(ctx, bulldog, west);
             return true;
@@ -80,6 +82,7 @@ public sealed class VehicleRampSharedRegion : RampCase
         Step(Drive(() => bulldog, west, "Bulldog descent"));
         Step(ctx =>
         {
+            var climb = Climb();
             CheckCrossing(ctx, "descent", LastCrossing(), climb.Exit, climb.Entry);
             ctx.Check("Bulldog crossed twice", RampDiagnostics.Crossings == 2);
             return true;
