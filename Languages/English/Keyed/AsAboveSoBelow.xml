@@ -119,7 +119,7 @@
   <AB_DrainBelow>Colour drain {0}</AB_DrainBelow>
   <AB_DrainBelowTip>Highlight: Makes the viewed level stand out by desaturating levels below. At full strength, the level directly underneath turns grey. The further down, the more colour is drained.</AB_DrainBelowTip>
   <AB_RoofEdges>Outer walls visible</AB_RoofEdges>
-  <AB_RoofEdgesTip>Roof Edge Visibility Setting. Determines how the outer walls of a roofed building appear on its rooftop when viewed from above. It makes the building's outline visible and detailed, showing wall art and material color, instead of appearing as a flat grey slab. A door in the outer wall is represented by a gap in the rim. Works with any wall type, including smoothed stone and modded walls. The setting offers three options: 'Whole wall' (shows full wall top), 'Half wall' (shows strip facing drop, deepest south side), or 'Off' (plain rooftop). It is purely visual.</AB_RoofEdgesTip>
+  <AB_RoofEdgesTip>Rooftop Wall Visibility Setting. Determines how outer walls of roofed buildings appear on their rooftops when viewed from above. Offers three options: 'Half wall' (default), 'Whole wall', and 'Off'. Half wall displays a strip of wall along each open side, deepest on the south, integrating with the floor above. Whole wall shows the full top of outer walls. Off presents a plain rooftop. A door in an outer wall creates a gap in the outline. Compatible with any wall type, including smoothed stone and modded walls. Visual only, impacting appearance not functionality.</AB_RoofEdgesTip>
   <AB_RoofEdges_Full>Whole wall</AB_RoofEdges_Full>
   <AB_RoofEdges_Half>Half wall</AB_RoofEdges_Half>
   <AB_RoofEdges_Off>Off</AB_RoofEdges_Off>

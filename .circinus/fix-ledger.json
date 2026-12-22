@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "In game test of build 0145: Half wall as the default roof edge view on a fresh settings load, upward tall face unchanged.",
+      "cause": "Build 0145 launched clean (run #3): only the known ramp mipmap and generation profile warnings, 377 of 535 patches as before. Saved settings carry no roof edge entry, so Half wall loads as the default."
+    },
+    {
+      "symptom": "Make Half wall the default roof edge view before shipping (operator request, replaces D17's Full default).",
+      "cause": "Build 0145: Half wall is the default roof edge view and listed first in settings (D33). Review waits on the operator's call; nothing pushed."
+    },
+    {
       "symptom": "In game test of build 0144: two-storey wall face rising inside the wall's cell (D32), no clipping of floor 1 things, dimmed upper wall faces, Half and Full.",
       "cause": "Build 0144 launched clean (run #2): only the known ramp mipmap warning, 377 of 535 patches as on earlier runs. Run is operator owned, so the upward wall face check waits on the operator's screenshots."
     },
@@ -40,16 +48,6 @@
     {
       "symptom": "New elevator built on the fork's native portal routing (replacing the disabled one), then the Workshop page rewrite with credit to Zades.",
       "cause": "Elevator rebuilt on native portals (lane per car cell, direct ride, 75+25/level); old-save elevators reconnect; verified run #10. Workshop page rewritten with credit to ZadesSC.",
-      "version": "3.0.0"
-    },
-    {
-      "symptom": "Old save test: load a 1.5.x As above, So below II save on the merged 2.0.3 build (zades-merge) and check what survives.",
-      "cause": "1.5.7 save loads clean on 2.0.3: links, column net, zones, rooftops, hauling across levels all kept. Old elevators stop connecting (fork disables them), and a mid-crossing pawn stops at the stairs.",
-      "version": "3.0.0"
-    },
-    {
-      "symptom": "Reviewing the ZadesSC/As-above-So-below fork (main) for a merge into the mod, with a rollback copy and a play test.",
-      "cause": "ZadesSC fork merged whole on branch zades-merge (build 0114, 2.0.3), 1.6 kept frozen. Run #5 clean: stairs crossing, level +1 view, cross-level fire OK. Rollback: tag pre-zades-merge + zip.",
       "version": "3.0.0"
     }
   ]

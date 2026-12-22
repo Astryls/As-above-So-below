@@ -216,7 +216,7 @@ namespace AsAboveSoBelow
                         emitted = true;
                         roofPart = mode == ABRoofEdgeMode.Full ? Rect.zero : ABRoofEdge.InnerRect(drops, ABRoofEdge.RisesSouth(map, bands, cell, wall));
                     }
-                    if (tint && top == ABDefOf.AB_RoofSurface && roofPart.width > 0f && grid.ColorAt(cell) == null)
+                    if (tint && top == ABDefOf.AB_RoofSurface && roofPart.width > 0f && roofPart.height > 0f && grid.ColorAt(cell) == null)
                     {
                         emitted |= EmitRoofColour(map, bands, cell, band, roofPart, y);
                     }
@@ -299,7 +299,15 @@ namespace AsAboveSoBelow
             // there would lie on the face as a black bar.
             bool roofLeft = inner.height > w;
             if ((drops & 1) != 0 && roofLeft) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMax - w, inner.xMax, inner.yMax), lineY);
-            if ((drops & 4) != 0 && roofLeft) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
+            if ((drops & 4) != 0 && roofLeft)
+            {
+                // On a rising wall the south line sits at the notch row (TallTop is 1 - NorthDepth),
+                // so it stops where a north notch's art begins instead of crossing it.
+                float southX0 = inner.xMin, southX1 = inner.xMax;
+                if (tall && ABRoofEdge.HasNotch(map, bands, cell, drops, 1, 1)) southX1 = Mathf.Min(southX1, ABRoofEdge.NotchRect(1, 1, false).xMin);
+                if (tall && ABRoofEdge.HasNotch(map, bands, cell, drops, -1, 1)) southX0 = Mathf.Max(southX0, ABRoofEdge.NotchRect(-1, 1, false).xMax);
+                AddRect(lines, cell, Rect.MinMaxRect(southX0, inner.yMin, southX1, inner.yMin + w), lineY);
+            }
             if ((drops & 2) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
             if ((drops & 8) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
             // A wall built on this floor beside the rim links to it and so draws no outline on
@@ -344,7 +352,7 @@ namespace AsAboveSoBelow
                         float x1 = dx > 0 ? notch.xMax : notch.xMax + w;
                         // Under a north notch on a rising wall the cell's own face reaches the
                         // notch, so there is no rooftop for that line to edge.
-                        if (dz < 0 || !tall || (drops & 4) == 0)
+                        if (dz < 0 || !tall)
                         {
                             AddRect(lines, cell, dz > 0
                                 ? Rect.MinMaxRect(x0, edgeZ - w, x1, edgeZ)
