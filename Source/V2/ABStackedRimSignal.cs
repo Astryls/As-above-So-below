@@ -55,8 +55,65 @@ namespace AsAboveSoBelow
             }
         }
 
+        /// <summary>How far above a changed wall the rooftop is rebuilt: a rooftop's colour is
+        /// read from its whole room below, and auto roofed rooms are at most about 18 cells
+        /// across (AutoBuildRoofAreaSetter's 320 cell limit).</summary>
+        private const int RoofReach = 12;
+
+        /// <summary>How far a tree's crown reaches over the floor above, in cells.</summary>
+        private const int CrownReach = 2;
+
+        /// <summary>
+        /// The floor above draws from this one in two places that stacked rendering does not
+        /// otherwise rebuild: roof edges and rooftop colour (walls, roofs and paint below) and
+        /// tree crowns over an edge (plants below an opening). Paint and plants arrive as Things.
+        /// </summary>
+        private static void SendUp(Map map, ABBandMap bands, IntVec3 loc, int fromBand, ulong dirtyFlags)
+        {
+            ulong wallFlags = (ulong)MapMeshFlagDefOf.Buildings | (ulong)MapMeshFlagDefOf.Roofs;
+            ulong things = (ulong)MapMeshFlagDefOf.Things;
+            if ((dirtyFlags & (wallFlags | things)) == 0 || !bands.BandExists(fromBand + 1) || bands.InGutter(loc))
+            {
+                return;
+            }
+            IntVec3 above = bands.Translate(loc, fromBand + 1);
+            if (!above.InBounds(map) || bands.InGutter(above))
+            {
+                return;
+            }
+            CellRect band = bands.RectOfBand(fromBand + 1);
+            sending = true;
+            try
+            {
+                bool wallChange = (dirtyFlags & wallFlags) != 0
+                    || ((dirtyFlags & things) != 0 && (map.edificeGrid[loc]?.def.holdsRoof ?? false));
+                if (wallChange)
+                {
+                    SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, RoofReach).ClipInsideRect(band),
+                        (ulong)ABDefOf.AB_StackedRoofEdge);
+                    // A wall built on the floor above links to the rim over this wall
+                    // (Patch_Graphic_Linked_ABRoofEdgeLink), so it reprints when the rim comes or
+                    // goes. Walls print in the things layer, the heaviest there is.
+                    if (AnyEdgeWallAround(map, bands, above, 1, fromBand + 1))
+                    {
+                        map.mapDrawer.MapMeshDirty(above, (ulong)MapMeshFlagDefOf.Things, regenAdjacentCells: true, regenAdjacentSections: false);
+                    }
+                }
+                if ((dirtyFlags & things) != 0 && ABBands.ShowsBelow(map.terrainGrid.TerrainAt(above)))
+                {
+                    SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, CrownReach).ClipInsideRect(band),
+                        (ulong)ABDefOf.AB_StackedCrown);
+                }
+            }
+            finally
+            {
+                sending = false;
+            }
+        }
+
         private static void Send(Map map, ABBandMap bands, IntVec3 loc, int fromBand, ulong dirtyFlags)
         {
+            SendUp(map, bands, loc, fromBand, dirtyFlags);
             ulong seen = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.Buildings
                 | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)MapMeshFlagDefOf.Roofs;
             if ((dirtyFlags & seen) == 0 || bands.InGutter(loc))
@@ -66,6 +123,14 @@ namespace AsAboveSoBelow
             sending = true;
             try
             {
+                // A rooftop laid or lifted beside a wall on this floor changes that wall's links
+                // to the rim (Patch_Graphic_Linked_ABRoofEdgeLink), and so does fog over it.
+                // Whether a cell is a rim reads the drops all round it, so the reach is the rim's.
+                if ((dirtyFlags & ((ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.FogOfWar)) != 0 && fromBand > 0
+                    && AnyEdgeWallAround(map, bands, loc, RimReach, fromBand))
+                {
+                    DirtyAround(map, bands, loc, fromBand, (ulong)MapMeshFlagDefOf.Things);
+                }
                 if (fromBand > bands.surfaceBand)
                 {
                     DirtyAround(map, bands, loc, fromBand, (ulong)ABDefOf.AB_StackedRim);
@@ -107,6 +172,19 @@ namespace AsAboveSoBelow
             map.mapDrawer.MapMeshDirty(new IntVec3(r.minX, 0, r.maxZ), flag);
             map.mapDrawer.MapMeshDirty(new IntVec3(r.maxX, 0, r.minZ), flag);
             map.mapDrawer.MapMeshDirty(new IntVec3(r.maxX, 0, r.maxZ), flag);
+        }
+
+        private static bool AnyEdgeWallAround(Map map, ABBandMap bands, IntVec3 c, int radius, int band)
+        {
+            CellRect r = CellRect.CenteredOn(c, radius).ClipInsideMap(map).ClipInsideRect(bands.RectOfBand(band));
+            foreach (IntVec3 n in r)
+            {
+                if (ABRoofEdge.IsEdgeWall(map.edificeGrid[n]))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Whether any cell of the 3x3 around <paramref name="c"/> shows the floor
