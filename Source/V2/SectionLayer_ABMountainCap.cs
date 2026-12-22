@@ -202,18 +202,6 @@ namespace AsAboveSoBelow
             return mat;
         }
 
-        /// <summary>The atlas behind a built thing's linked graphic, in its own colour (stuff or
-        /// paint), as vanilla's Graphic_Linked.LinkedDrawMatFrom reads it. Null while the cap is
-        /// off or the thing's graphic is not linked.</summary>
-        internal static Material LinkedAtlasFor(Thing t)
-        {
-            if (!CapOn || !(t?.Graphic is Graphic_Linked linked))
-            {
-                return null;
-            }
-            return subGraphicRef(linked)?.MatSingleFor(t);
-        }
-
         /// <summary>Variant materials for rocks whose graphic is not a linked atlas (Better
         /// Mountains' Graphic_Random). Same live-graphic check as the atlas cache.</summary>
         private static readonly Dictionary<ThingDef, (Graphic graphic, Material[] mats)> variantMats =

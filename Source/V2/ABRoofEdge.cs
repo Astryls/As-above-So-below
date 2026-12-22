@@ -48,7 +48,7 @@ namespace AsAboveSoBelow
         /// and raised rocks included; smoothed stone is mineable but built, and counts.</summary>
         internal static bool IsEdgeWall(Building b)
         {
-            return IsBuiltRoofHolder(b) && SectionLayer_ABMountainCap.LinkedAtlasFor(b) != null;
+            return IsBuiltRoofHolder(b) && b.Graphic is Graphic_Linked;
         }
 
         private static bool IsBuiltRoofHolder(Building b)
@@ -87,7 +87,7 @@ namespace AsAboveSoBelow
         internal static bool TryEdge(Map map, ABBandMap bands, IntVec3 c, out int drops)
         {
             drops = 0;
-            return Mode != ABRoofEdgeMode.Off && SectionLayer_ABMountainCap.CapOn && IsEdgeCell(map, bands, c, out drops);
+            return Mode != ABRoofEdgeMode.Off && IsEdgeCell(map, bands, c, out drops);
         }
 
         private static bool IsEdgeCell(Map map, ABBandMap bands, IntVec3 c, out int drops)
@@ -160,13 +160,11 @@ namespace AsAboveSoBelow
         {
             internal Rect south, middle, north;
 
-            internal static RoofParts Whole => new RoofParts { middle = new Rect(0f, 0f, 1f, 1f) };
-
             internal bool Any => middle.height > 0f;
         }
 
         /// <summary>The rooftop left of an edge cell in the current mode: what the stacked solid
-        /// pass keeps opaque and what takes the rooftop colour.</summary>
+        /// pass keeps opaque.</summary>
         internal static RoofParts RoofLeft(Map map, ABBandMap bands, IntVec3 c, int drops)
         {
             RoofParts parts = default;

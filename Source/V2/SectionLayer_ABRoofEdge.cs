@@ -44,9 +44,9 @@ namespace AsAboveSoBelow
 
         private static Material cutMat;
 
-        /// <summary>Cuts the rooftop: AB_ClearCorner under a name of its own, so it leaves no
-        /// coverage at all. The cap's ClearMat leaves the drop shadow's, which would darken the
-        /// wall below. Drawn after vanilla's snow and sand, so theirs is cut back too.</summary>
+        /// <summary>Cuts the rooftop: AB_ClearCorner in clear, so it leaves no coverage at
+        /// all. The cap's ClearMat leaves the drop shadow's, which would darken the wall below, and
+        /// a Progress Renderer export sets that one's by name, so this has its own name. Drawn after vanilla's snow and sand, so theirs is cut back too.</summary>
         private static Material CutMat => cutMat ?? (cutMat =
             new Material(DefDatabase<ShaderDef>.GetNamed(ABStacked.ClearCornerShaderName).Shader)
             {
@@ -161,15 +161,14 @@ namespace AsAboveSoBelow
                     }
                     int drops = 0;
                     bool edge = cut && ABRoofEdge.TryEdge(map, bands, cell, out drops);
-                    ABRoofEdge.RoofParts roof = edge ? ABRoofEdge.RoofLeft(map, bands, cell, drops) : ABRoofEdge.RoofParts.Whole;
                     if (edge)
                     {
                         EmitCut(map, bands, cell, drops, mode, lineY);
                         emitted = true;
                     }
-                    if (tint && top == ABDefOf.AB_RoofSurface && roof.Any && grid.ColorAt(cell) == null)
+                    if (tint && top == ABDefOf.AB_RoofSurface && grid.ColorAt(cell) == null)
                     {
-                        emitted |= EmitRoofColour(map, bands, cell, band, roof, y);
+                        emitted |= EmitRoofColour(map, bands, cell, band, y);
                     }
                     if (outline && !edge)
                     {
@@ -247,7 +246,7 @@ namespace AsAboveSoBelow
             }
         }
 
-        private bool EmitRoofColour(Map map, ABBandMap bands, IntVec3 cell, int band, ABRoofEdge.RoofParts roof, float y)
+        private bool EmitRoofColour(Map map, ABBandMap bands, IntVec3 cell, int band, float y)
         {
             IntVec3 below = bands.Translate(cell, band - 1);
             if (!below.InBounds(map))
@@ -260,12 +259,8 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            // The terrain shader samples the texture by mesh position, so the parts keep the
-            // rooftop's tiling.
-            LayerSubMesh sub = GetSubMesh(mat);
-            if (roof.south.height > 0f) AddRect(sub, cell, roof.south, y);
-            if (roof.middle.height > 0f) AddRect(sub, cell, roof.middle, y);
-            if (roof.north.height > 0f) AddRect(sub, cell, roof.north, y);
+            // The whole cell: a cut draws later and clears its own part.
+            AddRect(GetSubMesh(mat), cell, new Rect(0f, 0f, 1f, 1f), y);
             return true;
         }
 
