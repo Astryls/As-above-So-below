@@ -84,6 +84,10 @@ namespace AsAboveSoBelow
             return RandomOnSide(bands.RectOfBand(floor), side);
         }
 
+        /// <summary>A random edge cell of one floor: a random side, then a random cell on it.</summary>
+        internal static IntVec3 RandomEdgeCellOf(CellRect floor) =>
+            RandomOnSide(floor, new Rot4(Rand.RangeInclusive(0, 3)));
+
         /// <summary>Every offered edge cell (on the given side of each offered floor, or the
         /// whole perimeter), each once.</summary>
         private static void AddOfferedEdgeCells(ABBandMap bands, Rot4? dir, List<IntVec3> into)
@@ -113,21 +117,26 @@ namespace AsAboveSoBelow
                     }
                     continue;
                 }
-                for (int x = r.minX; x <= r.maxX; x++)
+                AddPerimeter(r, into);
+            }
+        }
+
+        private static void AddPerimeter(CellRect r, List<IntVec3> into)
+        {
+            for (int x = r.minX; x <= r.maxX; x++)
+            {
+                into.Add(new IntVec3(x, 0, r.minZ));
+                if (r.maxZ != r.minZ)
                 {
-                    into.Add(new IntVec3(x, 0, r.minZ));
-                    if (r.maxZ != r.minZ)
-                    {
-                        into.Add(new IntVec3(x, 0, r.maxZ));
-                    }
+                    into.Add(new IntVec3(x, 0, r.maxZ));
                 }
-                for (int z = r.minZ + 1; z < r.maxZ; z++)
+            }
+            for (int z = r.minZ + 1; z < r.maxZ; z++)
+            {
+                into.Add(new IntVec3(r.minX, 0, z));
+                if (r.maxX != r.minX)
                 {
-                    into.Add(new IntVec3(r.minX, 0, z));
-                    if (r.maxX != r.minX)
-                    {
-                        into.Add(new IntVec3(r.maxX, 0, z));
-                    }
+                    into.Add(new IntVec3(r.maxX, 0, z));
                 }
             }
         }
@@ -160,31 +169,112 @@ namespace AsAboveSoBelow
             {
                 cells.Clear();
                 AddOfferedEdgeCells(bands, dir, cells);
-                cells.Shuffle();
-                for (int i = 0; i < cells.Count; i++)
-                {
-                    try
-                    {
-                        if (validator == null || validator(cells[i]))
-                        {
-                            result = cells[i];
-                            return true;
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        // Vanilla's sweep does the same: one bad cell does not end the search.
-                        Log.Error("TryFindRandomEdgeCellWith exception validating " + cells[i] + ": " + e);
-                    }
-                }
+                return SweepShuffled(cells, validator, out result);
             }
             finally
             {
                 cells.Clear();
                 SimplePool<List<IntVec3>>.Return(cells);
             }
+        }
+
+        private static bool SweepShuffled(List<IntVec3> cells, Predicate<IntVec3> validator, out IntVec3 result)
+        {
+            cells.Shuffle();
+            for (int i = 0; i < cells.Count; i++)
+            {
+                try
+                {
+                    if (validator == null || validator(cells[i]))
+                    {
+                        result = cells[i];
+                        return true;
+                    }
+                }
+                catch (Exception e)
+                {
+                    // Vanilla's sweep does the same: one bad cell does not end the search.
+                    Log.Error("TryFindRandomEdgeCellWith exception validating " + cells[i] + ": " + e);
+                }
+            }
             result = IntVec3.Invalid;
             return false;
+        }
+
+        // ---- an entry cell to dig toward (leaving pawns) --------------------------
+
+        private sealed class DigSearch
+        {
+            internal Map Map;
+            internal CellRect Floor;
+            internal ABDigReach Reach;
+        }
+
+        /// <summary>Narrows the next `TryFindRandomEdgeCellWith` call on its map to one
+        /// floor's dig-reachable edge. That call takes it, so edge searches made by a
+        /// validator are not narrowed.</summary>
+        [ThreadStatic]
+        private static DigSearch digSearch;
+
+        /// <summary>Vanilla's `TryFindRandomPawnEntryCell` over one floor's dig-reachable
+        /// edge cells, so its validator and other mods' patches to it apply.</summary>
+        internal static bool TryRandomDigEntryCell(Map map, CellRect floor, ABDigReach reach, out IntVec3 result)
+        {
+            if (!reach.TouchesEdgeOf(floor))
+            {
+                result = IntVec3.Invalid;
+                return false;
+            }
+            DigSearch prior = digSearch;
+            digSearch = new DigSearch { Map = map, Floor = floor, Reach = reach };
+            try
+            {
+                return RCellFinder.TryFindRandomPawnEntryCell(out result, map, 0f, allowFogged: true,
+                    c => floor.Contains(c) && reach.Contains(c));
+            }
+            finally
+            {
+                digSearch = prior;
+            }
+        }
+
+        /// <summary>Runs the pending dig search, if there is one for this map, with vanilla's
+        /// shape: 100 random tries, then a shuffled sweep. Cells the pawn cannot dig to are
+        /// skipped before the validator, whose colony check is slow.</summary>
+        internal static bool TryDigSearch(Map map, Predicate<IntVec3> validator, out IntVec3 result, out bool found)
+        {
+            result = IntVec3.Invalid;
+            found = false;
+            DigSearch search = digSearch;
+            if (search == null || search.Map != map)
+            {
+                return false;
+            }
+            digSearch = null;
+            for (int i = 0; i < 100; i++)
+            {
+                IntVec3 c = RandomEdgeCellOf(search.Floor);
+                if (search.Reach.Contains(c) && validator(c))
+                {
+                    result = c;
+                    found = true;
+                    return true;
+                }
+            }
+            List<IntVec3> cells = SimplePool<List<IntVec3>>.Get();
+            try
+            {
+                cells.Clear();
+                AddPerimeter(search.Floor, cells);
+                cells.RemoveAll(c => !search.Reach.Contains(c));
+                found = SweepShuffled(cells, validator, out result);
+                return true;
+            }
+            finally
+            {
+                cells.Clear();
+                SimplePool<List<IntVec3>>.Return(cells);
+            }
         }
 
         private static bool TryRoadEdgeTile(Map map, ABBandMap bands, Rot4? dir, Predicate<IntVec3> validator,
@@ -545,6 +635,10 @@ namespace AsAboveSoBelow
                 if (bands == null || !bands.Banded)
                 {
                     return true;
+                }
+                if (ABFloorEdgeCells.TryDigSearch(map, validator, out result, out __result))
+                {
+                    return false;
                 }
                 __result = ABFloorEdgeCells.TryRandomOfferedEdgeCell(map, bands, null, roadChance, validator,
                     out result);
