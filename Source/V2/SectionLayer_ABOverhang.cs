@@ -53,6 +53,9 @@ namespace AsAboveSoBelow
         private static readonly Stack<ulong> randStack =
             (Stack<ulong>)AccessTools.Field(typeof(Rand), "stateStack")?.GetValue(null);
 
+        private static readonly AccessTools.FieldRef<Plant, float> GrowthRef =
+            AccessTools.FieldRefAccess<Plant, float>("growthInt");
+
         private static Material maskMat, clearMat;
 
         private static int reach;
@@ -73,6 +76,10 @@ namespace AsAboveSoBelow
         private readonly Dictionary<(Material mat, int levels), LayerSubMesh> pieces = new Dictionary<(Material, int), LayerSubMesh>();
         private readonly List<(LayerSubMesh sub, int levels)> pieceList = new List<(LayerSubMesh, int)>();
         private LayerSubMesh mask, clear;
+
+        // Growth of this section's unfinished plants when it last printed them. A wild plant
+        // grows without a reprint, and a copy must match the plant as it is drawn.
+        private readonly Dictionary<Plant, float> printedGrowth = new Dictionary<Plant, float>();
         private CellRect bounds;
 
         // Working state of one rebuild.
@@ -103,7 +110,7 @@ namespace AsAboveSoBelow
         private static Material ClearMat => clearMat ?? (clearMat =
             new Material(DefDatabase<ShaderDef>.GetNamed(ABStacked.ClearCornerShaderName).Shader)
             {
-                name = ABStackedWaylith.ClearCornerMaterialName,
+                name = ABStackedWaylith.ClearShapesMaterialName,
                 renderQueue = ShapeQueue + 1,
                 color = Color.clear,
             });
@@ -514,6 +521,13 @@ namespace AsAboveSoBelow
             List<LayerSubMesh> own = subMeshes;
             int randDepth = randStack?.Count ?? 0;
             subMeshes = scratch;
+            Plant plant = t as Plant;
+            float grown = 0f;
+            if (plant != null)
+            {
+                grown = GrowthRef(plant);
+                GrowthRef(plant) = PrintedGrowth(plant);
+            }
             try
             {
                 t.Print(this);
@@ -531,6 +545,10 @@ namespace AsAboveSoBelow
             finally
             {
                 subMeshes = own;
+                if (plant != null)
+                {
+                    GrowthRef(plant) = grown;
+                }
             }
             bool any = false;
             foreach (LayerSubMesh sub in scratch)
@@ -553,6 +571,25 @@ namespace AsAboveSoBelow
                 }
             }
             return any;
+        }
+
+        private float PrintedGrowth(Plant plant)
+        {
+            Section home = SectionsRef(Map.mapDrawer)[plant.Position.x / Section.Size, plant.Position.z / Section.Size];
+            return home != null && LayerOf(home).printedGrowth.TryGetValue(plant, out float growth) ? growth : GrowthRef(plant);
+        }
+
+        private void RecordGrowth()
+        {
+            printedGrowth.Clear();
+            foreach (IntVec3 c in section.CellRect)
+            {
+                Plant plant = c.GetPlant(Map);
+                if (plant != null && GrowthRef(plant) < 1f)
+                {
+                    printedGrowth[plant] = GrowthRef(plant);
+                }
+            }
         }
 
         /// <summary>A thing's sun shadow falls on its own floor only.</summary>
@@ -722,14 +759,19 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>A section printed its things again. That is also when wild growth shows, which
-        /// sends no change of its own, so copies of those things are printed again too, and so are
-        /// the copies these things may stand in front of.</summary>
+        /// sends no change of its own, so the growth is noted, copies of those things are printed
+        /// again too, and so are the copies these things may stand in front of.</summary>
         internal static void SectionPrinted(Section printed)
         {
             Map map = printed.map;
             Section[,] sections = SectionsRef(map.mapDrawer);
             ABBandMap bands = ABBands.CompOf(map);
-            if (Current.ProgramState != ProgramState.Playing || sections == null || bands == null || !bands.Banded || !Enabled)
+            if (sections == null || bands == null || !bands.Banded)
+            {
+                return;
+            }
+            LayerOf(printed).RecordGrowth();
+            if (Current.ProgramState != ProgramState.Playing || !Enabled)
             {
                 return;
             }
