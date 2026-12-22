@@ -94,9 +94,12 @@ public sealed class WorkshopParityFixture : FixtureProvider
         {
             roofSync.SetValue(null, previousRoofSync);
         }
-        var link = GenSpawn.Spawn(ThingMaker.MakeThing(c.Def<ThingDef>(connector), ThingDefOf.Steel),
-            new IntVec3(64, 0, 30), c.Map);
-        link.SetFaction(Faction.OfPlayer);
+        if (connector != null)
+        {
+            var link = GenSpawn.Spawn(ThingMaker.MakeThing(c.Def<ThingDef>(connector), ThingDefOf.Steel),
+                new IntVec3(64, 0, 30), c.Map);
+            link.SetFaction(Faction.OfPlayer);
+        }
         c.Map.roofCollapseBuffer.Clear();
         c.Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
     }

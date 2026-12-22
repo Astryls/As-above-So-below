@@ -24,10 +24,12 @@ concurrency:
 
 jobs:
   release:
+    # Only this repo runs CI; the workflows stay in shared history with upstream.
+    if: github.repository == 'ZadesSC/As-above-So-below'
     permissions:
       contents: write
-    uses: ZadesSC/HighDensityHydroponics/.github/workflows/rimworld-release.yml@86aad59d8a89a3b63410c409a0579aeae7f08b84
+    uses: ZadesSC/HighDensityHydroponics/.github/workflows/rimworld-release.yml@b805b1d0e796e50de53d026b25a714bd6be9045b
     with:
       channel: ${{ github.event_name == 'push' && (contains(github.ref_name, '-') && 'prerelease' || 'stable') || inputs.channel }}
       version: ${{ inputs.version || '' }}
-      tooling-ref: 86aad59d8a89a3b63410c409a0579aeae7f08b84
+      tooling-ref: b805b1d0e796e50de53d026b25a714bd6be9045b
