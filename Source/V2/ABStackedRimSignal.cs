@@ -91,13 +91,6 @@ namespace AsAboveSoBelow
                 {
                     SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, RoofReach).ClipInsideRect(band),
                         (ulong)ABDefOf.AB_StackedRoofEdge);
-                    // A wall built on the floor above links to the rim over this wall
-                    // (Patch_Graphic_Linked_ABRoofEdgeLink), so it reprints when the rim comes or
-                    // goes. Walls print in the things layer, the heaviest there is.
-                    if (AnyEdgeWallAround(map, bands, above, 1, fromBand + 1))
-                    {
-                        map.mapDrawer.MapMeshDirty(above, (ulong)MapMeshFlagDefOf.Things, regenAdjacentCells: true, regenAdjacentSections: false);
-                    }
                 }
                 if ((dirtyFlags & things) != 0 && ABBands.ShowsBelow(map.terrainGrid.TerrainAt(above)))
                 {
@@ -123,14 +116,6 @@ namespace AsAboveSoBelow
             sending = true;
             try
             {
-                // A rooftop laid or lifted beside a wall on this floor changes that wall's links
-                // to the rim (Patch_Graphic_Linked_ABRoofEdgeLink), and so does fog over it.
-                // Whether a cell is a rim reads the drops all round it, so the reach is the rim's.
-                if ((dirtyFlags & ((ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.FogOfWar)) != 0 && fromBand > 0
-                    && AnyEdgeWallAround(map, bands, loc, RimReach, fromBand))
-                {
-                    DirtyAround(map, bands, loc, fromBand, (ulong)MapMeshFlagDefOf.Things);
-                }
                 if (fromBand > bands.surfaceBand)
                 {
                     DirtyAround(map, bands, loc, fromBand, (ulong)ABDefOf.AB_StackedRim);
@@ -172,19 +157,6 @@ namespace AsAboveSoBelow
             map.mapDrawer.MapMeshDirty(new IntVec3(r.minX, 0, r.maxZ), flag);
             map.mapDrawer.MapMeshDirty(new IntVec3(r.maxX, 0, r.minZ), flag);
             map.mapDrawer.MapMeshDirty(new IntVec3(r.maxX, 0, r.maxZ), flag);
-        }
-
-        private static bool AnyEdgeWallAround(Map map, ABBandMap bands, IntVec3 c, int radius, int band)
-        {
-            CellRect r = CellRect.CenteredOn(c, radius).ClipInsideMap(map).ClipInsideRect(bands.RectOfBand(band));
-            foreach (IntVec3 n in r)
-            {
-                if (ABRoofEdge.IsEdgeWall(map.edificeGrid[n]))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /// <summary>Whether any cell of the 3x3 around <paramref name="c"/> shows the floor

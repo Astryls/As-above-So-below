@@ -15,7 +15,7 @@ namespace AsAboveSoBelow
     /// under its atlas edge tiles (SectionLayer_ABMountainCap.IsAtlasRimCell): their tiles'
     /// corners show the floor below. Natural rock walls keep coverage only on the
     /// portions the rock root fill leaves opaque. A roof edge (ABRoofEdge) keeps coverage
-    /// only on the rooftop it leaves: none in Full mode, the inner rect in Half.
+    /// only on the rooftop it leaves (ABRoofEdge.RoofLeft).
     ///
     /// One quad per run of solid cells in a row. Built from this floor only.
     /// </summary>
@@ -60,17 +60,16 @@ namespace AsAboveSoBelow
                             IntVec3 c = new IntVec3(x, 0, z);
                             solid = !bands.InGutter(c) && !ABStacked.ShowsLowerFloor(grid.TerrainAt(c))
                                 && !SectionLayer_ABMountainCap.IsAtlasRimCell(map, bands, c);
-                            if (solid && ABRoofEdge.TryEdge(map, bands, c, out Building edgeWall, out int edgeDrops))
+                            if (solid && ABRoofEdge.TryEdge(map, bands, c, out int edgeDrops))
                             {
                                 solid = false;
-                                if (ABRoofEdge.Mode == ABRoofEdgeMode.Half)
+                                ABRoofEdge.RoofParts roof = ABRoofEdge.RoofLeft(map, bands, c, edgeDrops);
+                                if (roof.Any)
                                 {
-                                    Rect inner = ABRoofEdge.InnerRect(edgeDrops, ABRoofEdge.RisesSouth(map, bands, c, edgeWall));
-                                    if (inner.height > 0f)
-                                    {
-                                        sub ??= GetSubMesh(ABStacked.SolidMat);
-                                        AddQuad(sub, x + inner.xMin, z + inner.yMin, x + inner.xMax, z + inner.yMax, y);
-                                    }
+                                    sub ??= GetSubMesh(ABStacked.SolidMat);
+                                    AddPart(sub, x, z, roof.south, y);
+                                    AddPart(sub, x, z, roof.middle, y);
+                                    AddPart(sub, x, z, roof.north, y);
                                 }
                             }
                             if (solid && bands.BandOf(c) > bands.surfaceBand)
@@ -107,6 +106,14 @@ namespace AsAboveSoBelow
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.Rendering, e, "stacked solid coverage layer");
+            }
+        }
+
+        private static void AddPart(LayerSubMesh sub, int x, int z, Rect r, float y)
+        {
+            if (r.height > 0f)
+            {
+                AddQuad(sub, x + r.xMin, z + r.yMin, x + r.xMax, z + r.yMax, y);
             }
         }
 
