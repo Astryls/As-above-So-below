@@ -475,6 +475,12 @@ namespace AsAboveSoBelow
         private bool EmitOutline(Map map, ABBandMap bands, IntVec3 cell, float y)
         {
             int drops = ABRoofEdge.DropMask(map, bands, cell);
+            if (drops != 0 && bands.BandOf(cell) <= bands.surfaceBand)
+            {
+                // The surface deck of an orbital map already gets vanilla's substructure border
+                // where it meets Space; a line there would double it.
+                drops &= ~SpaceMask(map, cell);
+            }
             if (drops == 0 || SectionLayer_ABMountainCap.CapDrawsOn(map, bands, cell))
             {
                 return false;
@@ -486,6 +492,22 @@ namespace AsAboveSoBelow
             if ((drops & 8) != 0) AddRect(sub, cell, Rect.MinMaxRect(0f, 0f, LineWidth, 1f), y);
             return true;
         }
+
+        private static int SpaceMask(Map map, IntVec3 c)
+        {
+            int mask = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                IntVec3 n = c + GenAdj.CardinalDirections[i];
+                if (n.InBounds(map) && map.terrainGrid.TerrainAt(n) == TerrainDefOf.Space)
+                {
+                    mask |= SideBit(GenAdj.CardinalDirections[i]);
+                }
+            }
+            return mask;
+        }
+
+        private static int SideBit(IntVec3 d) => d == IntVec3.North ? 1 : d == IntVec3.East ? 2 : d == IntVec3.South ? 4 : 8;
 
         private static readonly Color32 White = new Color32(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
 
