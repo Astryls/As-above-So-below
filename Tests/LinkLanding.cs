@@ -138,16 +138,18 @@ public sealed class RoofProjection : LandingCase
             var map = c.Map;
             var grid = map.terrainGrid;
             var roof = map.roofGrid;
+            // A built roof raises a rooftop whatever stands under it (D37, D38): the ground
+            // rule (ProjectsUpperLevel) now decides thin rock and wall tops only.
             var cases = new (TerrainDef ground, TerrainDef foundation, bool projects)[]
             {
-                (TerrainDefOf.Soil, null, false),
+                (TerrainDefOf.Soil, null, true),
                 (TerrainDefOf.Vacstone_Rough, null, true),
                 (TerrainDefOf.Vacstone_RoughHewn, null, true),
                 (TerrainDefOf.Vacstone_Rough.smoothedTerrain, null, true),
                 (TerrainDefOf.OrbitalPlatform, null, true),
                 (TerrainDefOf.MechanoidPlatform, null, true),
-                (TerrainDefOf.Space, null, false),
-                (TerrainDefOf.Space, c.Def<TerrainDef>("Bridge"), false),
+                (TerrainDefOf.Space, null, true),
+                (TerrainDefOf.Space, c.Def<TerrainDef>("Bridge"), true),
                 (TerrainDefOf.Space, c.Def<TerrainDef>("HeavyBridge"), true),
                 (TerrainDefOf.Space, TerrainDefOf.Substructure, true),
             };

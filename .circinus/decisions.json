@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 38,
+  "next": 39,
   "items": [
     {
       "n": 1,
@@ -1161,6 +1161,28 @@
           "heard": true
         }
       ]
+    },
+    {
+      "n": 38,
+      "header": "Orbit roofs walkable",
+      "question": "Which roofs in orbit get a walkable rooftop above them, and what does a gravship carry?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+        "chatTitle": "https://github.com/ZadesSC/As-above-So-below/releases/tag/v3"
+      },
+      "askedAt": 1797918828220,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Every built roof gets a walkable rooftop, gravship or not. A rooftop over a roof not on gravship substructure is not carried when the ship leaves.",
+        "at": 1797918828220,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
     }
   ]
 }

@@ -275,7 +275,7 @@ namespace AsAboveSoBelow
             TerrainGrid grid = map.terrainGrid;
             TerrainDef current = DerivedLayerAt(grid, target);
             bool vacuumSky = VacuumSky(map, bands, above);
-            if (!IsDerived(current, vacuumSky))
+            if (!IsDerived(current, vacuumSky) || (current == TerrainDefOf.Space && !BuiltSupport(map, below)))
             {
                 return; // generated summit, or a floor laid on ground that is not ours
             }
@@ -345,10 +345,8 @@ namespace AsAboveSoBelow
 
             TerrainGrid grid = map.terrainGrid;
             TerrainDef foundation = grid.FoundationAt(below);
-            // A gravship's substructure holds a walkable roof in orbit as it does on the ground
-            // (decision D37); departure re-derives the cells above its roofs.
             if (foundation != null)
-                return foundation.IsSubstructure || (foundation.bridge && HasAffordance(foundation, TerrainAffordanceDefOf.Heavy));
+                return foundation.bridge && !foundation.IsSubstructure && HasAffordance(foundation, TerrainAffordanceDefOf.Heavy);
 
             return ProjectsRoofInVacuum(grid.BaseTerrainAt(below));
         }
@@ -379,6 +377,35 @@ namespace AsAboveSoBelow
             return roof != null && (!roof.isNatural || roof == RoofDefOf.RoofRockThin);
         }
 
+        /// <summary>
+        /// Whether a rooftop roof of the floor below raises walkable ground above it. A built
+        /// roof always does, whatever stands under it, in orbit as on the ground (decisions
+        /// D37, D38): a gravship carries the rooftop over its own substructure away with it
+        /// (ABGravshipTransport re-derives the cells above its roofs), and leaves the rest.
+        /// Thin rock keeps the ground rule (ProjectsUpperLevel).
+        /// </summary>
+        internal static bool RaisesRooftop(Map map, IntVec3 below, RoofDef roof)
+        {
+            return !roof.isNatural || ProjectsUpperLevel(map, below);
+        }
+
+        /// <summary>
+        /// The floor below holds something built that can raise ground over a vacuum map's
+        /// Space: a built roof, or a built roof holder (its wall top). Natural rock does not:
+        /// asteroid floors shrink floor by floor (ABAsteroidLayers) and their rings of Space
+        /// stay open.
+        /// </summary>
+        private static bool BuiltSupport(Map map, IntVec3 below)
+        {
+            RoofDef roof = map.roofGrid.RoofAt(below);
+            if (roof != null && !roof.isNatural)
+            {
+                return true;
+            }
+            ThingDef ed = below.GetEdificeSafe(map)?.def;
+            return ed != null && ed.holdsRoof && !ed.mineable && ed.building?.isNaturalRock != true;
+        }
+
         /// <param name="current">The derived layer now at the target, so a thin rock rooftop
         /// already there keeps its rock.</param>
         private static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current)
@@ -386,7 +413,7 @@ namespace AsAboveSoBelow
             RoofDef roofDef = map.roofGrid.RoofAt(below);
             if (IsRooftopRoof(roofDef))
             {
-                if (!ProjectsUpperLevel(map, below))
+                if (!RaisesRooftop(map, below, roofDef))
                 {
                     return ABDefOf.AB_OpenAir;
                 }
@@ -449,7 +476,7 @@ namespace AsAboveSoBelow
             {
                 foreach (IntVec3 c in bands.RectOfBand(band))
                 {
-                    if (map.roofGrid.RoofAt(c) != null || c.GetEdifice(map)?.def.holdsRoof == true)
+                    if (BuiltSupport(map, c))
                     {
                         SyncAbove(map, c);
                     }
@@ -511,6 +538,10 @@ namespace AsAboveSoBelow
             if (floorOnTop != null)
             {
                 sb.Append(" (player floor on top: ").Append(floorOnTop.defName).Append(")");
+            }
+            if (current == TerrainDefOf.Space && VacuumSky(map, bands, above) && !BuiltSupport(map, below))
+            {
+                return sb.Append(" -> STOP: Space over nothing built (natural rock keeps its Space)").ToString();
             }
             if (!IsDerived(current, VacuumSky(map, bands, above)))
             {

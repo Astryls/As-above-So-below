@@ -546,6 +546,10 @@ namespace AsAboveSoBelow
                 return false;
 
             map.terrainGrid.SetTerrain(cell, TerrainDefOf.Space);
+            // A roof built under the landing since raises a rooftop here now (D37).
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands != null && bands.Banded && bands.BandOf(cell) > 0)
+                ABSkySync.SyncAbove(map, bands.Translate(cell, bands.BandOf(cell) - 1));
             return true;
         }
 
