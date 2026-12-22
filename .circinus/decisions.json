@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 34,
+  "next": 36,
   "items": [
     {
       "n": 1,
@@ -1024,6 +1024,76 @@
         "heard": true
       },
       "earlier": []
+    },
+    {
+      "header": "Test the 3.0.2 merge",
+      "question": "Zades' v3.0.2 is merged on the branch zades-302-merge and both DLLs build. May I launch an isolated test with SkipTech and Vehicle Framework loaded as companions, check the startup lines (ramps active, SkipTech routing on), walk colonists up stairs and an elevator, and look at a roof edge in Half mode?",
+      "options": [
+        {
+          "label": "Launch with SkipTech and VF (Recommended)",
+          "description": "Covers the new SkipTech routing and the rebuilt ramp DLL as well as our roof display and elevator."
+        },
+        {
+          "label": "Launch the mod alone",
+          "description": "Faster; checks our features and Zades' render changes, not SkipTech or ramps."
+        },
+        {
+          "label": "Not now",
+          "description": "Leave the branch unmerged into main until you test it yourself."
+        }
+      ],
+      "multi": false,
+      "why": "Nothing in this merge has run in game yet; the ramp DLL's VF binding only fails at startup.",
+      "askedBy": {
+        "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+        "chatTitle": "https://github.com/ZadesSC/As-above-So-below/releases/tag/v3"
+      },
+      "askedAt": 1797914715145,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Launch with SkipTech and VF (Recommended)"
+        ],
+        "text": "",
+        "at": 1797914945927,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 34
+    },
+    {
+      "header": "Roof edges facing Space",
+      "question": "Zades now treats Space as an opening for the stacked view, so on a multi-deck gravship in orbit you see the lower deck through Space beside a deck. Our roof edges, tree crowns and edge lines still treat Space as solid, so a rooftop beside Space ends flat with no wall face. Make them treat Space like open air?",
+      "options": [
+        {
+          "label": "Yes, treat Space like open air (Recommended)",
+          "description": "Rooftops on upper decks beside Space show the wall below, as they do beside open air. Small change in ABRoofEdge and crowns; needs an orbital test."
+        },
+        {
+          "label": "Leave it for now",
+          "description": "Rooftops beside Space stay flat; a card on the board keeps it."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+        "chatTitle": "https://github.com/ZadesSC/As-above-So-below/releases/tag/v3"
+      },
+      "askedAt": 1797914715145,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Yes, treat Space like open air (Recommended)"
+        ],
+        "text": "",
+        "at": 1797914969387,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 35
     }
   ]
 }

@@ -99,7 +99,7 @@ namespace AsAboveSoBelow
                         map.mapDrawer.MapMeshDirty(above, (ulong)MapMeshFlagDefOf.Things, regenAdjacentCells: true, regenAdjacentSections: false);
                     }
                 }
-                if ((dirtyFlags & things) != 0 && ABBands.ShowsBelow(map.terrainGrid.TerrainAt(above)))
+                if ((dirtyFlags & things) != 0 && ABStacked.ShowsLowerFloor(map.terrainGrid.TerrainAt(above)))
                 {
                     SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, CrownReach).ClipInsideRect(band),
                         (ulong)ABDefOf.AB_StackedCrown);

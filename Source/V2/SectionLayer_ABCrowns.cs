@@ -130,7 +130,7 @@ namespace AsAboveSoBelow
                 {
                     IntVec3 n = new IntVec3(cell.x + dx, 0, cell.z + dz);
                     if (n.InBounds(map) && !bands.InGutter(n) && bands.BandOf(n) == band
-                        && !ABBands.ShowsBelow(map.terrainGrid.TerrainAt(n)))
+                        && !ABStacked.ShowsLowerFloor(map.terrainGrid.TerrainAt(n)))
                     {
                         return true;
                     }

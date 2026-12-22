@@ -194,7 +194,7 @@ namespace AsAboveSoBelow
                         continue;
                     }
                     TerrainDef top = grid.TerrainAt(cell);
-                    if (ABBands.ShowsBelow(top))
+                    if (ABStacked.ShowsLowerFloor(top))
                     {
                         if (mode != ABRoofEdgeMode.Off)
                         {
