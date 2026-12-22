@@ -59,7 +59,7 @@ internal sealed class ABGravshipDeparture
             var terrain = above.GetTerrain(map);
             // A building on the rooftop holds that rooftop up once the ship's roof leaves
             // (ABSkySync defers the trim under an occupant), and nothing would trim it later.
-            if (ABBands.IsRooftop(terrain) && ABSkySync.RooftopOccupant(map, above) is Building)
+            if (ABBands.IsRooftop(terrain) && map.thingGrid.ThingAt(above, ThingCategory.Building) != null)
                 return true;
             if (terrain == ABDefOf.AB_OpenAir || terrain == TerrainDefOf.Space || terrain == ABDefOf.AB_WallTop
                 || ABBands.IsRooftop(terrain)) return false;

@@ -281,7 +281,14 @@ namespace AsAboveSoBelow
                         RescueStrandedColonists(__result, component);
                         Carve(__result, component);
                         // FinalizeInit ran before the map was banded, so its pass did nothing.
-                        ABSkySync.SyncVacuumRoofs(__result);
+                        try
+                        {
+                            ABSkySync.SyncVacuumRoofs(__result);
+                        }
+                        catch (Exception e)
+                        {
+                            ABGuard.Disable(ABGuard.RoofSync, e, "V2 vacuum rooftops after post-init carve");
+                        }
                         carveMs = stopwatch.Elapsed.TotalMilliseconds;
                     }
 
