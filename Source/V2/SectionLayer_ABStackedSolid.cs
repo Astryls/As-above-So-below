@@ -58,7 +58,7 @@ namespace AsAboveSoBelow
                         if (x <= rect.maxX)
                         {
                             IntVec3 c = new IntVec3(x, 0, z);
-                            solid = !bands.InGutter(c) && !ABStacked.ShowsLowerFloor(grid.TerrainAt(c))
+                            solid = !bands.InGutter(c) && !ABStacked.ShowsLowerFloor(map, bands, c)
                                 && !SectionLayer_ABMountainCap.IsAtlasRimCell(map, bands, c);
                             if (solid && ABRoofEdge.TryEdge(map, bands, c, out Building edgeWall, out int edgeDrops))
                             {

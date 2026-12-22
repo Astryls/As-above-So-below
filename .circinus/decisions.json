@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 36,
+  "next": 37,
   "items": [
     {
       "n": 1,
@@ -1094,6 +1094,43 @@
       },
       "earlier": [],
       "n": 35
+    },
+    {
+      "header": "Orbit roofs from above",
+      "question": "On orbital maps, a roofed room seen from the floor above shows its dark interior because the mod puts no rooftop on Space. What should a roofed room look like from above in orbit?",
+      "options": [
+        {
+          "label": "Draw a roof look, not walkable (Recommended)",
+          "description": "Draw the rooftop surface over roofed cells seen from above, but nobody can stand on it. Gravship decks keep working as now: lay substructure on the floor above to build there."
+        },
+        {
+          "label": "Walkable rooftop, like on the ground",
+          "description": "Write a real rooftop over roofed rooms in orbit. Changes Zades' vacuum rule, so colonists could walk on gravship roofs with no deck."
+        },
+        {
+          "label": "Leave it as Zades made it",
+          "description": "Keep seeing into roofed rooms from above in orbit. No change."
+        }
+      ],
+      "multi": false,
+      "why": "The fix is different depending on whether a roof in orbit should only look solid or also be walkable.",
+      "askedBy": {
+        "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+        "chatTitle": "https://github.com/ZadesSC/As-above-So-below/releases/tag/v3"
+      },
+      "askedAt": 1797917356741,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Draw a roof look, not walkable (Recommended)"
+        ],
+        "text": "",
+        "at": 1797917920399,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 36
     }
   ]
 }

@@ -1,21 +1,10 @@
-using System;
-using System.Linq;
-using System.Reflection;
-using Verse;
-using RimWorld;
-
-public static class CircinusEval
-{
-    static Type T(string name) { return AppDomain.CurrentDomain.GetAssemblies().Select(a => { try { return a.GetType(name); } catch { return null; } }).FirstOrDefault(t => t != null); }
-    public static string Run()
-    {
-        Map map = Find.CurrentMap;
-        object settings = T("AsAboveSoBelow.ABMod").GetProperty("Settings", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).GetValue(null);
-        FieldInfo mode = settings.GetType().GetField("roofEdgeMode");
-        mode.SetValue(settings, Enum.Parse(mode.FieldType, "Half"));
-        map.mapDrawer.RegenerateEverythingNow();
-        Find.CameraDriver.JumpToCurrentMapLoc(new IntVec3(128, 0, 367 + 252));
-        Find.CameraDriver.SetRootSize(10f);
-        return "mode=" + mode.GetValue(settings);
-    }
-}
+using System; using System.Linq; using System.Reflection; using Verse; using RimWorld;
+public static class CircinusEval { public static string Run() {
+ var map = Find.CurrentMap; var asm = map.components.First(c=>c.GetType().Name=="ABBandMap").GetType().Assembly;
+ var v = asm.GetType("AsAboveSoBelow.ABBandView"); var cb = v.GetMethod("CurrentBand", BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic, null, new[]{typeof(Map)}, null);
+ var st = asm.GetType("AsAboveSoBelow.ABStacked"); 
+ string s = "currentBand "+cb.Invoke(null,new object[]{map}) + " cam "+Find.CameraDriver.MapPosition;
+ foreach (var p in st.GetProperties(BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)) try { s += " "+p.Name+"="+p.GetValue(null);} catch{}
+ var re = asm.GetType("AsAboveSoBelow.ABRoofEdge");
+ var mode = asm.GetType("AsAboveSoBelow.ABMod");
+ return s; } }

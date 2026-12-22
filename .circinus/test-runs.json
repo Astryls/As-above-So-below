@@ -376,6 +376,34 @@
       "reason": "game-closed",
       "errorClasses": 4,
       "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c"
+    },
+    {
+      "startedAt": 1797915399272,
+      "endedAt": 1797915706685,
+      "reason": "game-closed",
+      "errorClasses": 4,
+      "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46"
+    },
+    {
+      "startedAt": 1797915715611,
+      "endedAt": 1797916214111,
+      "reason": "game-closed",
+      "errorClasses": 3,
+      "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46"
+    },
+    {
+      "startedAt": 1797916215847,
+      "endedAt": 1797916459296,
+      "reason": "game-closed",
+      "errorClasses": 5,
+      "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46"
+    },
+    {
+      "startedAt": 1797916477164,
+      "endedAt": 1797918027070,
+      "reason": "game-closed",
+      "errorClasses": 3,
+      "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46"
     }
   ]
 }

@@ -173,7 +173,8 @@ namespace AsAboveSoBelow
                 ABRoofEdgeMode mode = ABRoofEdge.Mode;
                 bool tint = s == null || s.rooftopTint;
                 bool outline = s == null || s.edgeOutline;
-                if (mode == ABRoofEdgeMode.Off && !tint && !outline)
+                // A roof look draws whatever the settings: it is the only roof there is.
+                if (mode == ABRoofEdgeMode.Off && !tint && !outline && !ABOrbitRules.InVacuum(map))
                 {
                     return;
                 }
@@ -194,7 +195,8 @@ namespace AsAboveSoBelow
                         continue;
                     }
                     TerrainDef top = grid.TerrainAt(cell);
-                    if (ABStacked.ShowsLowerFloor(top))
+                    bool roofLook = ABRoofEdge.RoofLook(map, bands, cell);
+                    if (!roofLook && ABStacked.ShowsLowerFloor(top))
                     {
                         if (mode != ABRoofEdgeMode.Off)
                         {
@@ -216,9 +218,13 @@ namespace AsAboveSoBelow
                         emitted = true;
                         roofPart = mode == ABRoofEdgeMode.Full ? Rect.zero : ABRoofEdge.InnerRect(drops, ABRoofEdge.RisesSouth(map, bands, cell, wall));
                     }
-                    if (tint && top == ABDefOf.AB_RoofSurface && roofPart.width > 0f && roofPart.height > 0f && grid.ColorAt(cell) == null)
+                    if (roofLook && roofPart.width > 0f && roofPart.height > 0f)
                     {
-                        emitted |= EmitRoofColour(map, bands, cell, band, roofPart, y);
+                        emitted |= EmitRoofColour(map, bands, cell, band, roofPart, y, tint, plain: true);
+                    }
+                    else if (tint && top == ABDefOf.AB_RoofSurface && roofPart.width > 0f && roofPart.height > 0f && grid.ColorAt(cell) == null)
+                    {
+                        emitted |= EmitRoofColour(map, bands, cell, band, roofPart, y, true, plain: false);
                     }
                     if (outline && !edge)
                     {
@@ -453,14 +459,20 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        private bool EmitRoofColour(Map map, ABBandMap bands, IntVec3 cell, int band, Rect part, float y)
+        /// <param name="plain">Draw the uncoloured rooftop when there is no wall colour: a roof
+        /// look (ABRoofEdge.RoofLook) has no rooftop terrain under it to fall back on.</param>
+        private bool EmitRoofColour(Map map, ABBandMap bands, IntVec3 cell, int band, Rect part, float y, bool tint, bool plain)
         {
             IntVec3 below = bands.Translate(cell, band - 1);
             if (!below.InBounds(map))
             {
                 return false;
             }
-            Color? colour = ABRoofEdge.RoofColour(map, below, roomColours);
+            Color? colour = tint ? ABRoofEdge.RoofColour(map, below, roomColours) : null;
+            if (!colour.HasValue && plain)
+            {
+                colour = Color.white;
+            }
             Material mat = colour.HasValue ? RoofMat(colour.Value) : null;
             if (mat == null)
             {
