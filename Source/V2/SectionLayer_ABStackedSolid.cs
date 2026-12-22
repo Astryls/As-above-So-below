@@ -60,13 +60,13 @@ namespace AsAboveSoBelow
                             IntVec3 c = new IntVec3(x, 0, z);
                             solid = ABBands.IsSolid(bands, grid, c)
                                 && !SectionLayer_ABMountainCap.IsAtlasRimCell(map, bands, c);
-                            if (solid && ABRoofEdge.TryEdge(map, bands, c, out _, out int edgeDrops))
+                            if (solid && ABRoofEdge.TryEdge(map, bands, c, out Building edgeWall, out int edgeDrops))
                             {
                                 solid = false;
                                 if (ABRoofEdge.Mode == ABRoofEdgeMode.Half)
                                 {
                                     sub ??= GetSubMesh(ABStacked.SolidMat);
-                                    Rect inner = ABRoofEdge.InnerRect(edgeDrops);
+                                    Rect inner = ABRoofEdge.InnerRect(edgeDrops, ABRoofEdge.RisesSouth(map, bands, c, edgeWall));
                                     AddQuad(sub, x + inner.xMin, z + inner.yMin, x + inner.xMax, z + inner.yMax, y);
                                 }
                             }

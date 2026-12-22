@@ -41,37 +41,35 @@ namespace AsAboveSoBelow
         /// part the oblique view shows most, the north edge the least.</summary>
         internal const float SouthDepth = 0.45f, NorthDepth = 0.15f, SideDepth = 0.325f;
 
-        /// <summary>How far the floor below's wall face hangs into the see-through cell south of
-        /// the wall, in cells: about the face a vanilla wall atlas draws at its foot. Stacked
-        /// under the face on the rooftop cell, it makes the wall read as two storeys tall in the
-        /// game's slanted view (decision D21).</summary>
-        internal const float FaceDepth = 0.40f;
+        /// <summary>How much taller a two-storey wall's face is than a vanilla wall's, in cells.
+        /// The face grows upward inside the wall's own cell, the way the game draws height, so
+        /// nothing is drawn over the floor below's ground south of the wall (decision D32, which
+        /// replaced the face hanging into the cell south: that clipped pawns and furniture).</summary>
+        internal const float Rise = 0.40f;
 
-        /// <summary>The top of a vanilla wall tile's face, its light bevel row included: the
-        /// same as the half rim's south strip, so the strip ends on the bevel.</summary>
+        /// <summary>The top of a vanilla wall tile's face, its light bevel row included.</summary>
         internal const float FaceTop = SouthDepth;
 
+        /// <summary>The top of a two-storey wall's face in its cell: the half rim's south strip
+        /// on such a wall is this deep.</summary>
+        internal const float TallTop = FaceTop + Rise;
+
         /// <summary>
-        /// Where a wall is two storeys (a face hangs below it), its face is one tall face
-        /// (decisions D22, D26): the tile's face, foot outline to bevel (v 0..FaceTop), stretched
-        /// over the hanging part and the bottom of the cell. <paramref name="z"/> is the cell's
-        /// local z, negative inside the hanging part (down to -FaceDepth); the answer is the v to
-        /// sample. From FaceTop up the tile is sampled as it is.
+        /// The tall face's mapping on a two-storey wall (decisions D22, D26), as three bands of
+        /// the cell's local z, each sampled linearly: the foot outline 0..FootRow kept 1:1 so it
+        /// is as thick as every other wall line; the face FootRow..TallTop showing the tile's
+        /// face v FootRow..FaceTop stretched; and the tile's own top strip TallTop..1 as it is.
+        /// The part of the tile between FaceTop and TallTop (the wall top's fill) is the part a
+        /// taller face hides. Band <paramref name="band"/> spans z0..z1 and samples v0..v1.
         /// </summary>
-        internal static float TallFaceV(float z)
+        internal static void TallBand(int band, out float z0, out float z1, out float v0, out float v1)
         {
-            if (z >= FaceTop)
+            switch (band)
             {
-                return z;
+                case 0: z0 = 0f; z1 = FootRow; v0 = 0f; v1 = FootRow; return;
+                case 1: z0 = FootRow; z1 = TallTop; v0 = FootRow; v1 = FaceTop; return;
+                default: z0 = TallTop; z1 = 1f; v0 = TallTop; v1 = 1f; return;
             }
-            // The foot outline keeps its own thickness, the one every wall and rim line has;
-            // only the face above it stretches.
-            float footTop = FootRow - FaceDepth;
-            if (z <= footTop)
-            {
-                return z + FaceDepth;
-            }
-            return FootRow + (z - footTop) * (FaceTop - FootRow) / (FaceTop - footTop);
         }
 
         /// <summary>The dark outline row at the foot of a vanilla wall tile, in cells.</summary>
@@ -190,16 +188,23 @@ namespace AsAboveSoBelow
             return mask;
         }
 
+        /// <summary>A wall of the floor below whose face shows: the cell south of
+        /// <paramref name="c"/> is see-through and the wall does not run on south under it.</summary>
+        internal static bool RisesSouth(Map map, ABBandMap bands, IntVec3 c, Building lower)
+        {
+            return DropAt(map, bands, c + IntVec3.South)
+                && !((Graphic_Linked)lower.Graphic).ShouldLinkWith(lower.Position + IntVec3.South, lower);
+        }
+
         /// <summary>
-        /// True when the floor below's wall face hangs from <paramref name="n"/> into the
-        /// see-through cell south of it: <paramref name="n"/> is a rim cell facing south, a
-        /// wall on this floor standing on a wall of the floor below, or a see-through cell over
-        /// a wall of the floor below (an open wall, decision D31: every lower wall seen from
-        /// above hangs the same way, so a run that leaves the roof keeps one bottom line).
-        /// <paramref name="lower"/> is the wall below, whose art the face is drawn with;
-        /// <paramref name="upper"/> the wall on this floor, if any.
+        /// True when the wall at <paramref name="n"/> shows as two storeys, its face rising
+        /// inside its own cell (TallBand): <paramref name="n"/> is a rim cell, a wall on this
+        /// floor standing on a wall of the floor below, or a see-through cell over a wall of the
+        /// floor below (an open wall, decision D31, so a run that leaves the roof keeps one
+        /// face), and that wall's face shows (RisesSouth). <paramref name="lower"/> is the wall
+        /// below; <paramref name="upper"/> the wall on this floor, if any.
         /// </summary>
-        internal static bool TryHangingFace(Map map, ABBandMap bands, IntVec3 n, out Building lower, out Building upper)
+        internal static bool TryTallFace(Map map, ABBandMap bands, IntVec3 n, out Building lower, out Building upper)
         {
             lower = null;
             upper = null;
@@ -207,11 +212,11 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            if (TryEdge(map, bands, n, out lower, out _))
+            if (TryEdge(map, bands, n, out Building rim, out _))
             {
-                return true;
+                lower = rim;
+                return RisesSouth(map, bands, n, rim);
             }
-            lower = null;
             if (Mode == ABRoofEdgeMode.Off || !SectionLayer_ABMountainCap.CapOn)
             {
                 return false;
@@ -223,7 +228,7 @@ namespace AsAboveSoBelow
             }
             IntVec3 below = bands.Translate(n, band - 1);
             Building low = below.InBounds(map) ? map.edificeGrid[below] : null;
-            if (!IsEdgeWall(low))
+            if (!IsEdgeWall(low) || !RisesSouth(map, bands, n, low))
             {
                 return false;
             }
@@ -240,24 +245,6 @@ namespace AsAboveSoBelow
                 return true;
             }
             return false;
-        }
-
-        /// <summary>The links of the hanging face under <paramref name="n"/>: east and west where
-        /// the wall below links on and a face hangs there too, so a run of faces reads as one.
-        /// North is always linked: the wall goes on up into the floor above.</summary>
-        internal static int FaceLinkMask(Map map, ABBandMap bands, IntVec3 n, Building lower)
-        {
-            Graphic_Linked linked = (Graphic_Linked)lower.Graphic;
-            int mask = 1;
-            if (linked.ShouldLinkWith(lower.Position + IntVec3.East, lower) && TryHangingFace(map, bands, n + IntVec3.East, out _, out _))
-            {
-                mask |= 2;
-            }
-            if (linked.ShouldLinkWith(lower.Position + IntVec3.West, lower) && TryHangingFace(map, bands, n + IntVec3.West, out _, out _))
-            {
-                mask |= 8;
-            }
-            return mask;
         }
 
         /// <summary>A wall built on this floor at <paramref name="n"/> that joins the rim of
@@ -293,37 +280,39 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>The cell rectangle a half rim leaves as rooftop: the cell less the strip on
-        /// each dropped side. Local coordinates, 0..1.</summary>
-        internal static Rect InnerRect(int drops)
+        /// each dropped side, the south strip as deep as the wall's face (TallTop where it
+        /// rises). Local coordinates, 0..1.</summary>
+        internal static Rect InnerRect(int drops, bool tall)
         {
             float x0 = (drops & 8) != 0 ? SideDepth : 0f;
             float x1 = (drops & 2) != 0 ? 1f - SideDepth : 1f;
-            float z0 = (drops & 4) != 0 ? SouthDepth : 0f;
+            float z0 = (drops & 4) != 0 ? (tall ? TallTop : SouthDepth) : 0f;
             float z1 = (drops & 1) != 0 ? 1f - NorthDepth : 1f;
             return Rect.MinMaxRect(x0, z0, x1, z1);
         }
 
         /// <summary>The strip of a half rim on one dropped side (bit as in <see cref="DropMask"/>),
         /// local 0..1.</summary>
-        internal static Rect StripRect(int side)
+        internal static Rect StripRect(int side, bool tall)
         {
             switch (side)
             {
                 case 1: return Rect.MinMaxRect(0f, 1f - NorthDepth, 1f, 1f);
                 case 2: return Rect.MinMaxRect(1f - SideDepth, 0f, 1f, 1f);
-                case 4: return Rect.MinMaxRect(0f, 0f, 1f, SouthDepth);
+                case 4: return Rect.MinMaxRect(0f, 0f, 1f, tall ? TallTop : SouthDepth);
                 default: return Rect.MinMaxRect(0f, 0f, SideDepth, 1f);
             }
         }
 
         /// <summary>The square a half rim adds at an inner corner, where two rim neighbours turn
-        /// around a see-through diagonal: without it their strips leave a notch of rooftop.</summary>
-        internal static Rect NotchRect(int dx, int dz)
+        /// around a see-through diagonal: without it their strips leave a notch of rooftop.
+        /// <paramref name="tall"/>: the neighbour whose south strip the notch meets rises.</summary>
+        internal static Rect NotchRect(int dx, int dz, bool tall)
         {
             float x0 = dx > 0 ? 1f - SideDepth : 0f;
             float x1 = dx > 0 ? 1f : SideDepth;
             float z0 = dz > 0 ? 1f - NorthDepth : 0f;
-            float z1 = dz > 0 ? 1f : SouthDepth;
+            float z1 = dz > 0 ? 1f : (tall ? TallTop : SouthDepth);
             return Rect.MinMaxRect(x0, z0, x1, z1);
         }
 

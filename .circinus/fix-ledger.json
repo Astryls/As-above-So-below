@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "In game test of build 0141: lower wall dimmed like the floor below (D28) and open walls hanging the tall face (D31), Half and Full.",
+      "cause": "Build 0141 checked in game, Full and Half: the lower wall face runs on one bottom line from roof edge into open walls, same colour; free-standing walls hang with single end slants. Only the known warnings logged."
+    },
+    {
+      "symptom": "Lower wall on roof edges: dim it like the floor below (D28) so it matches walls seen through openings; mockup for how it lines up with open walls (D29).",
+      "cause": "Build 0141: floor-below walls on roof edges are dimmed like the floor below (D28), and walls seen through openings hang the same tall face (D31), so the south wall keeps one bottom line. Reviewed, not yet seen in game."
+    },
+    {
       "symptom": "In game test of build 0139: tall two-storey wall face (D26), upper wall joins and south join line, Half and Full modes.",
       "cause": "Build 0139 launched clean (run #1): only the known ramp mipmap and generation profile warnings. Run is operator owned, so the tall face check waits on the operator building the scene."
     },
@@ -44,16 +52,6 @@
     {
       "symptom": "1.7 perf pass 2: a specialised live-cell evaluator for the path cost grid, then the per-path clears, air cells in background effects, and pollution counting. Circinus median share 1.113% across 284 measured runs.",
       "cause": "Build 0104: path grid air skip removed (warm vanilla JIT beat it, measured), pollution count cached (4.8 ms to 0.001 ms), open air unpollutable on 1.7. Below-level selection brackets fixed on 1.7, verified run #6.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "Porting to RimWorld 1.7 (Waylith, .NET 10): recompile, then a perf survey incl. the per-cell cost of air tiles. Circinus median share 1.113% across 284 measured runs.",
-      "cause": "1.7 port done (net10, 1.6 dll frozen at 0086, curtain moved to Waylith material state) and path grid air skip in: identical output, 3.20 to 2.96 ms per grid job. Runs #1-#2 clean. Circinus median share 1.113% across 284 measured runs.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "In-game run of build 0084: first launch without force after the Map.Center rewrite, watching the bridge for anything attributed to us and reading AB2: combat report for the unrun combat transpilers' arm flags.",
-      "cause": "Run #3 on build 0084: launched without force, 4-band desert map, only the expected generation profile warning. Screenshots show two sky-level faults over an ancient danger (ledge overlap, plateau over the vault): next work.",
       "version": "1.5.6"
     }
   ]

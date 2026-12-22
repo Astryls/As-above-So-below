@@ -198,10 +198,14 @@ namespace AsAboveSoBelow
                     {
                         if (mode != ABRoofEdgeMode.Off)
                         {
-                            emitted |= EmitHangingFace(map, bands, cell, y);
                             emitted |= EmitOpenFace(map, bands, cell, y);
                         }
                         continue;
+                    }
+                    if (mode != ABRoofEdgeMode.Off && ABRoofEdge.IsEdgeWall(map.edificeGrid[cell])
+                        && ABRoofEdge.TryTallFace(map, bands, cell, out _, out Building upperWall) && upperWall != null)
+                    {
+                        emitted |= EmitFootCover(cell, upperWall);
                     }
                     Building wall = null;
                     int drops = 0;
@@ -210,7 +214,7 @@ namespace AsAboveSoBelow
                     if (edge && EmitRim(map, bands, cell, wall, drops, mode, clear, y, lineY))
                     {
                         emitted = true;
-                        roofPart = mode == ABRoofEdgeMode.Full ? Rect.zero : ABRoofEdge.InnerRect(drops);
+                        roofPart = mode == ABRoofEdgeMode.Full ? Rect.zero : ABRoofEdge.InnerRect(drops, ABRoofEdge.RisesSouth(map, bands, cell, wall));
                     }
                     if (tint && top == ABDefOf.AB_RoofSurface && roofPart.width > 0f && grid.ColorAt(cell) == null)
                     {
@@ -248,9 +252,9 @@ namespace AsAboveSoBelow
                 return false;
             }
             LayerSubMesh tileMesh = GetSubMesh(Dimmed(tile));
-            // The wall below has no wall south of it and the cell south is open: its face hangs
-            // there (EmitHangingFace), and the face in this cell is the upper part of one tall face.
-            bool tall = (drops & 4) != 0 && (mask & 4) == 0;
+            // The wall below has no wall south of it and the cell south is open: its face shows,
+            // and rises as one tall face inside this cell (ABRoofEdge.TallBand).
+            bool tall = ABRoofEdge.RisesSouth(map, bands, cell, wall);
             if (mode == ABRoofEdgeMode.Full)
             {
                 if (clear)
@@ -277,7 +281,7 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                Rect strip = ABRoofEdge.StripRect(side);
+                Rect strip = ABRoofEdge.StripRect(side, tall);
                 if (clear)
                 {
                     AddRect(GetSubMesh(SectionLayer_ABMountainCap.ClearMat), cell, strip, y);
@@ -289,7 +293,7 @@ namespace AsAboveSoBelow
             // The strips' inner edge, on the rooftop side so it lies in the part the stacked
             // solid pass keeps opaque. Each line stops where a crossing strip begins.
             LayerSubMesh lines = GetSubMesh(WallLineMat);
-            Rect inner = ABRoofEdge.InnerRect(drops);
+            Rect inner = ABRoofEdge.InnerRect(drops, tall);
             float w = WallLineWidth;
             if ((drops & 1) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMax - w, inner.xMax, inner.yMax), lineY);
             if ((drops & 4) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
@@ -322,8 +326,12 @@ namespace AsAboveSoBelow
                 {
                     if (ABRoofEdge.HasNotch(map, bands, cell, drops, dx, dz))
                     {
-                        Rect notch = ABRoofEdge.NotchRect(dx, dz);
-                        AddRect(tileMesh, cell, notch, y);
+                        // Below the corner the notch meets the south strip of the rim beside it,
+                        // as deep as that wall's face.
+                        bool notchTall = dz < 0 && ABRoofEdge.IsEdgeCell(map, bands, cell + new IntVec3(dx, 0, 0), out Building side, out _)
+                            && ABRoofEdge.RisesSouth(map, bands, cell + new IntVec3(dx, 0, 0), side);
+                        Rect notch = ABRoofEdge.NotchRect(dx, dz, notchTall);
+                        AddTileRect(tileMesh, cell, notch, notchTall, y);
                         // Its two edges that face the rooftop, outside the notch.
                         float edgeZ = dz > 0 ? notch.yMin : notch.yMax;
                         float edgeX = dx > 0 ? notch.xMin : notch.xMax;
@@ -343,132 +351,90 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        /// <summary>A part <paramref name="r"/> of a rim cell showing the same part of the tile,
-        /// or, on a <paramref name="tall"/> wall, the tall face's mapping below FaceTop.</summary>
+        /// <summary>A part <paramref name="r"/> of a cell showing the same part of the tile, or,
+        /// on a <paramref name="tall"/> wall, the tall face's mapping (ABRoofEdge.TallBand).</summary>
         private static void AddTileRect(LayerSubMesh sub, IntVec3 cell, Rect r, bool tall, float y)
         {
-            float f = ABRoofEdge.FaceTop;
-            if (!tall || r.yMin >= f)
+            if (!tall)
             {
                 AddRect(sub, cell, r, y);
                 return;
             }
-            float split = Mathf.Min(r.yMax, f);
-            AddRect(sub, cell, Rect.MinMaxRect(r.xMin, r.yMin, r.xMax, split),
-                Rect.MinMaxRect(r.xMin, ABRoofEdge.TallFaceV(r.yMin), r.xMax, ABRoofEdge.TallFaceV(split)), y);
-            if (r.yMax > f)
+            for (int band = 0; band < 3; band++)
             {
-                AddRect(sub, cell, Rect.MinMaxRect(r.xMin, f, r.xMax, r.yMax), y);
+                ABRoofEdge.TallBand(band, out float z0, out float z1, out float v0, out float v1);
+                float lo = Mathf.Max(r.yMin, z0), hi = Mathf.Min(r.yMax, z1);
+                if (hi <= lo)
+                {
+                    continue;
+                }
+                float k = (v1 - v0) / (z1 - z0);
+                AddRect(sub, cell, Rect.MinMaxRect(r.xMin, lo, r.xMax, hi),
+                    Rect.MinMaxRect(r.xMin, v0 + (lo - z0) * k, r.xMax, v0 + (hi - z0) * k), y);
             }
         }
 
         /// <summary>
-        /// The floor below's wall face hanging into this see-through cell from the wall or rim
-        /// north of it (ABRoofEdge.TryHangingFace), so the wall reads as two storeys. With the
-        /// face in the cell above it is one tall face (ABRoofEdge.TallFaceV): this is its lower
-        /// part, foot outline included. Under a wall built on this floor, that wall's own face is
-        /// redrawn the same way (EmitFootCover), so the two storeys share one face there too.
+        /// The tall face of a wall of the floor below seen through this cell (decision D31). The
+        /// floor below's image shows the wall as vanilla draws it; the face is redrawn over it
+        /// up to TallTop, with the wall's vanilla links so the ends match the wall top left
+        /// showing above it.
         /// </summary>
-        private bool EmitHangingFace(Map map, ABBandMap bands, IntVec3 cell, float y)
+        private bool EmitOpenFace(Map map, ABBandMap bands, IntVec3 cell, float y)
         {
-            IntVec3 n = cell + IntVec3.North;
-            if (!ABRoofEdge.TryHangingFace(map, bands, n, out Building lower, out Building upper))
-            {
-                return false;
-            }
-            // A wall below that runs on south under the open cell shows its top there, with no
-            // face to hang.
-            if (((Graphic_Linked)lower.Graphic).ShouldLinkWith(lower.Position + IntVec3.South, lower))
+            if (!ABRoofEdge.TryTallFace(map, bands, cell, out Building lower, out Building upper) || upper != null)
             {
                 return false;
             }
             Material atlas = SectionLayer_ABMountainCap.LinkedAtlasFor(lower);
-            if (atlas == null)
-            {
-                return false;
-            }
-            int mask = ABRoofEdge.FaceLinkMask(map, bands, n, lower);
-            Material tile = SectionLayer_ABMountainCap.QueueClone(MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask));
+            Material tile = atlas == null ? null : SectionLayer_ABMountainCap.QueueClone(MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)VanillaLinks(lower, lower.Position)));
             if (tile == null)
             {
                 return false;
             }
-            // In this cell's local z the tall face's z is z - 1. The foot row is mapped on its
-            // own, so it needs a quad of its own.
-            LayerSubMesh sub = GetSubMesh(Dimmed(tile));
-            float bottom = 1f - ABRoofEdge.FaceDepth, knee = bottom + ABRoofEdge.FootRow;
-            AddRect(sub, cell, Rect.MinMaxRect(0f, bottom, 1f, knee), Rect.MinMaxRect(0f, 0f, 1f, ABRoofEdge.FootRow), y);
-            AddRect(sub, cell, Rect.MinMaxRect(0f, knee, 1f, 1f), Rect.MinMaxRect(0f, ABRoofEdge.FootRow, 1f, ABRoofEdge.TallFaceV(0f)), y);
-            if (upper != null)
-            {
-                EmitFootCover(n, upper);
-            }
+            AddTileRect(GetSubMesh(Dimmed(tile)), cell, new Rect(0f, 0f, 1f, ABRoofEdge.TallTop), true, y);
             return true;
         }
 
-        /// <summary>
-        /// The upper part of the tall face on a wall of the floor below seen through this cell
-        /// (decision D31). The floor below's image shows the wall as vanilla draws it; its face is
-        /// redrawn over that with the tall mapping, with the wall's vanilla links so the ends
-        /// match the wall top left showing above it, and EmitHangingFace hangs the rest in the
-        /// cell south.
-        /// </summary>
-        private bool EmitOpenFace(Map map, ABBandMap bands, IntVec3 cell, float y)
+        private static int VanillaLinks(Building wall, IntVec3 at)
         {
-            if (!ABRoofEdge.TryHangingFace(map, bands, cell, out Building lower, out Building upper) || upper != null)
-            {
-                return false;
-            }
-            Graphic_Linked linked = (Graphic_Linked)lower.Graphic;
+            Graphic_Linked linked = (Graphic_Linked)wall.Graphic;
             int mask = 0;
             for (int i = 0; i < 4; i++)
             {
-                if (linked.ShouldLinkWith(lower.Position + GenAdj.CardinalDirections[i], lower))
+                if (linked.ShouldLinkWith(at + GenAdj.CardinalDirections[i], wall))
                 {
                     mask |= 1 << i;
                 }
             }
-            if ((mask & 4) != 0)
-            {
-                return false;
-            }
-            Material atlas = SectionLayer_ABMountainCap.LinkedAtlasFor(lower);
-            Material tile = atlas == null ? null : SectionLayer_ABMountainCap.QueueClone(MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask));
-            if (tile == null)
-            {
-                return false;
-            }
-            AddTileRect(GetSubMesh(Dimmed(tile)), cell, new Rect(0f, 0f, 1f, ABRoofEdge.FaceTop), true, y);
-            return true;
+            return mask;
         }
 
         /// <summary>Just over vanilla's building layer, so the redrawn face lands on the wall's own print.</summary>
         private static float FootCoverAltitude => AltitudeLayer.Building.AltitudeFor() + 0.03f;
 
-        private void EmitFootCover(IntVec3 n, Building upper)
+        /// <summary>
+        /// A wall built on this floor standing on a wall of the floor below: its face is redrawn
+        /// over vanilla's print as the same tall face as the rim beside it, and dimmed like it
+        /// (decision D28), so the run reads as one wall. Above TallTop vanilla's top stays.
+        /// </summary>
+        private bool EmitFootCover(IntVec3 n, Building upper)
         {
             Material atlas = SectionLayer_ABMountainCap.LinkedAtlasFor(upper);
             if (atlas == null)
             {
-                return;
+                return false;
             }
-            Graphic_Linked linked = (Graphic_Linked)upper.Graphic;
-            int mask = 0;
-            for (int i = 0; i < 4; i++)
-            {
-                if (linked.ShouldLinkWith(n + GenAdj.CardinalDirections[i], upper))
-                {
-                    mask |= 1 << i;
-                }
-            }
+            int mask = VanillaLinks(upper, n);
             if ((mask & 4) != 0)
             {
-                return;
+                return false;
             }
             // The wall's vanilla material, not a queue clone: it has to draw in the wall's queue.
-            // Its face is redrawn as the upper part of the tall face, over vanilla's print.
+            // Dimmed's copy keeps that queue.
             Material tile = MaterialAtlasPool.SubMaterialFromAtlas(atlas, (LinkDirections)mask);
-            AddTileRect(GetSubMesh(tile), n, new Rect(0f, 0f, 1f, ABRoofEdge.FaceTop), true, FootCoverAltitude);
+            AddTileRect(GetSubMesh(Dimmed(tile)), n, new Rect(0f, 0f, 1f, ABRoofEdge.TallTop), true, FootCoverAltitude);
+            return true;
         }
 
         private bool EmitRoofColour(Map map, ABBandMap bands, IntVec3 cell, int band, Rect part, float y)
