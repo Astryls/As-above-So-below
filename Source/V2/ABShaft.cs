@@ -332,6 +332,13 @@ namespace AsAboveSoBelow
             return sol.valid;
         }
 
+        internal static bool IsCrossBandPair(Map map, ABBandMap bands, IntVec3 root, IntVec3 target)
+        {
+            return bands != null && bands.Banded && root.InBounds(map) && target.InBounds(map)
+                && bands.BandOf(root) != bands.BandOf(target)
+                && !bands.InGutter(root) && !bands.InGutter(target);
+        }
+
         /// <summary>The real 3D distance a projectile covers between two cells on different
         /// levels: band-local horizontal against <see cref="StoreyHeight"/> per level.</summary>
         public static float CrossBandDistance(ABBandMap bands, IntVec3 root, IntVec3 target)
