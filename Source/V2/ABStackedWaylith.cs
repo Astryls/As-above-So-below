@@ -1772,8 +1772,8 @@ namespace AsAboveSoBelow
                     }
                     if (f.waterReaders != null)
                         RecordWater(in ctx, f);
-                    // Keep the real context: its frame slot picks the buffers the renderer reuses. Since
-                    // 1.7.5041 the offscreen one always says slot 0 of 1, because the host waits for each bake.
+                    // Keep the real context: its frame slot picks the buffers the renderer reuses. In 1.7.5041 the
+                    // offscreen one always says slot 0 of 1, which is only safe for bakes that wait for the GPU.
                     IRenderContext target = f.offscreen;
                     FrameContext fc = new FrameContext(ctx.RenderContext, ctx.Resources, cb, target.GetRenderPass(), f.framebuffer,
                         target.GetExtent(), target.SampleCount, target.ColorFormat, target.DepthFormat);
