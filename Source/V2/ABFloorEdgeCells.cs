@@ -240,7 +240,9 @@ namespace AsAboveSoBelow
 
         /// <summary>Runs the pending dig search, if there is one for this map, with vanilla's
         /// shape: 100 random tries, then a shuffled sweep. Cells the pawn cannot dig to are
-        /// skipped before the validator, whose colony check is slow.</summary>
+        /// skipped before the validator. Its colony check tries every colonist and building before
+        /// it fails, and the answer is the same across a district, so each district is asked
+        /// once.</summary>
         internal static bool TryDigSearch(Map map, Predicate<IntVec3> validator, out IntVec3 result, out bool found)
         {
             result = IntVec3.Invalid;
@@ -251,10 +253,11 @@ namespace AsAboveSoBelow
                 return false;
             }
             digSearch = null;
+            var colonyReach = new Dictionary<District, bool>();
             for (int i = 0; i < 100; i++)
             {
                 IntVec3 c = RandomEdgeCellOf(search.Floor);
-                if (search.Reach.Contains(c) && validator(c))
+                if (search.Reach.Contains(c) && Valid(c))
                 {
                     result = c;
                     found = true;
@@ -267,13 +270,30 @@ namespace AsAboveSoBelow
                 cells.Clear();
                 AddPerimeter(search.Floor, cells);
                 cells.RemoveAll(c => !search.Reach.Contains(c));
-                found = SweepShuffled(cells, validator, out result);
+                found = SweepShuffled(cells, Valid, out result);
                 return true;
             }
             finally
             {
                 cells.Clear();
                 SimplePool<List<IntVec3>>.Return(cells);
+            }
+
+            bool Valid(IntVec3 c)
+            {
+                District district = c.Walkable(map) ? c.GetDistrict(map) : null;
+                if (district != null)
+                {
+                    if (!colonyReach.TryGetValue(district, out bool reaches))
+                    {
+                        colonyReach.Add(district, reaches = map.reachability.CanReachColony(c));
+                    }
+                    if (!reaches)
+                    {
+                        return false;
+                    }
+                }
+                return validator(c);
             }
         }
 

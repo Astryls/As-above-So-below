@@ -947,13 +947,20 @@ public sealed class FloorEdgesDigScenario : FloorEdgesCase
                 x => ABBands.BandOf(Map, x) == 0 && stairDigger.CanReach(x, PathEndMode.OnCell, Danger.Deadly, false, false,
                     TraverseMode.PassAllDestroyableThings));
             bool found = RCellFinder.TryFindBestExitSpot(stairDigger, out IntVec3 spot, TraverseMode.PassAllDestroyableThings, false);
-            bool foundRandom = RCellFinder.TryFindRandomExitSpot(stairDigger, out IntVec3 spotRandom, TraverseMode.PassAllDestroyableThings);
-            var detail = new { walk, ownFloor, found, spot = spot.ToString(), foundRandom, spotRandom = spotRandom.ToString(),
+            // Like vanilla's, the random finder has no roof rule, so the open edge cells of the roofed seam and side
+            // rooms count. Forty tries can miss them, so ask often.
+            var randomSpots = new List<IntVec3>();
+            for (int i = 0; i < 40; i++)
+                if (RCellFinder.TryFindRandomExitSpot(stairDigger, out IntVec3 s, TraverseMode.PassAllDestroyableThings))
+                    randomSpots.Add(s);
+            bool randomOwnFloor = randomSpots.Count > 0
+                && randomSpots.All(s => ABBands.BandOf(Map, s) == 0 && s.OnEdge(Map) && s.Standable(Map));
+            var detail = new { walk, ownFloor, found, spot = spot.ToString(), randomFound = randomSpots.Count, randomOwnFloor,
                 ground = ABBands.BandOf(Map, spot) == 1 && spot.OnEdge(Map) };
             c.Event("dig-to-stairs", detail);
             c.Check("dig to stairs, premise: the raider cannot walk out and has no dig target on its own floor", !walk && !ownFloor, detail);
-            c.Check("dig to stairs: the best finder picks a ground-floor edge past the ladder; the random finder keeps to the basement and finds none",
-                found && detail.ground && !foundRandom, detail);
+            c.Check("dig to stairs: the best finder picks a ground-floor edge past the ladder; the random finder only picks basement edge cells",
+                found && detail.ground && randomOwnFloor, detail);
             LordMaker.MakeNewLord(hostile, new LordJob_ExitMapBest(LocomotionUrgency.Jog, canDig: true), Map, new[] { stairDigger });
         });
         View(new IntVec3(28, 0, 24), 11f);
