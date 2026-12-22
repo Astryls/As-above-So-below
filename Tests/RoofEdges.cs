@@ -203,10 +203,10 @@ public sealed class RoofEdges : Rwtf.Scenario
             counts.Add(Layers().Sum(l => l.subMeshes.Count));
         }
         c.Check("brightness changes leave no meshes behind", counts.Last() == counts[0], new { counts });
-        var walls = new HashSet<Texture>(m.listerThings.ThingsOfDef(ThingDefOf.Wall).Select(w => (w.Graphic as Graphic_Linked)?.MatSingle?.mainTexture).Where(t => t != null));
+        var own = new HashSet<Texture> { BaseContent.WhiteTex, ABDefOf.AB_RoofSurface.graphic.MatSingle.mainTexture };
         var drawn = Layers().SelectMany(l => l.subMeshes).Where(x => x.verts.Count > 0 && x.material != null).ToList();
-        c.Check("the layer draws no wall art", drawn.Count > 0 && !drawn.Any(x => walls.Contains(x.material.mainTexture)),
-            new { names = drawn.Select(x => x.material.name).Distinct().ToArray() });
+        c.Check("the layer draws only the rooftop's own art", drawn.Count > 0 && drawn.All(x => x.material.name == ABStackedWaylith.RoofCutMaterialName || own.Contains(x.material.mainTexture)),
+            new { names = drawn.Select(x => x.material.name + ": " + x.material.mainTexture?.name).Distinct().ToArray() });
 
         // Taking a wall down and putting it back below updates the floor above by itself.
         var gone = At(-6, 0);
