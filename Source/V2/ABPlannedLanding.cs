@@ -554,7 +554,7 @@ namespace AsAboveSoBelow
                 {
                     ABSkySync.SyncAbove(map, bands.Translate(cell, bands.BandOf(cell) - 1));
                 }
-                catch (Exception e)
+                catch (System.Exception e)
                 {
                     ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky sync after a released landing");
                 }
