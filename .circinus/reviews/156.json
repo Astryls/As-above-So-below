@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "buildId": 156,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T06:36:21.568Z",
+  "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+  "focus": "BuiltSupport narrowed to built roofs only (no roof holders), because a link stair's DoorBase holdsRoof made a wall top over its orbital landing.",
+  "diffSource": "since build 148 (2026-12-22T04:51:01Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 1
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Wall top can still reach a stair's far footprint in orbit via roofed-then-unroofed, bypassing the narrowed Space gate",
+      "detail": "The new gate (ABSkySync.cs:278) only stops writes while the cell above is still Space. If the floor below is roofed, the cell above becomes AB_RoofSurface. If that roof is then removed while the link stands with no far end, nothing protects the cell (CarriesOwnStructure is false). Resolve then falls through to UnroofedTerrain, which returns AB_WallTop for any holdsRoof edifice (every link, via DoorBase) where ProjectsUpperLevel is true. In vacuum that covers vacstone, heavy bridges and any terrain whose name contains 'Platform' (ProjectsRoofInVacuum, ABSkySync.cs:354-367). This is the 'roofs only, no roof holders' rule BuiltSupport documents, and it is broken. On a reconnect, CanLandAt (ABOrbitRules.cs:50-53) can pass the wall top whenever the far end's affordance need is null or the wall top provides it, and the landing is laid only on Space (Building_ABStairs2.cs:307). The far end would then stand on impassable ground, the same failure this build fixes. One change at one place: make OpenAirIn (ABSkySync.cs:47) also map AB_WallTop to TerrainDefOf.Space when vacuumSky is true, so no unroofed holder raises ground over a vacuum floor. The existing IsOpenAir/RooftopOccupant guard the…",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:447"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "SyncVacuumRoofs does not repair stairs already left on a wall top by builds 149-155",
+      "detail": "The load pass only visits cells where BuiltSupport is true (built roof below). A far end already sitting on AB_WallTop from the intermediate builds has no built roof under it, and its cell is protected by CarriesOwnStructure, so it stays as it is after this fix. The ledger says 0149 was not published, so this is probably limited to the operator's test saves. Worth knowing before judging an old save in the next in-game check.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:476"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches on Source/V2/ABSkySync.cs: all 8 targets bind (RoofGrid.SetRoof, EdificeGrid.Register/DeRegister, Map.FinalizeLoading prefix+finalizer, Map.FinalizeInit prefix, TerrainGrid.SetTerrain …",
+    "Map.FinalizeInit prefix: corpus mostly postfixes it, but this prefix already hosted FlushDeferred and its reason (write terrain before path costs and regions rebuild) holds. SyncVacuumRoofs is wrappe…",
+    "FlushDeferred clears deferringMap before SyncVacuumRoofs runs, so the load pass is not swallowed into the defer queue. Suspended is try/finally scoped (ABBandedGeneration.cs:664-683, ABStructureFit.c…",
+    "Slow-path generation calls SyncVacuumRoofs itself after the post-init carve, inside its own try/catch (ABBandedGeneration.cs:281-290)",
+    "Null safety without Odyssey: VacuumSky is false when Odyssey is off (ABOrbitRules.InVacuum), IsDerived(null) short-circuits the Space gate, and want is null-checked before IsOpenAir",
+    "WriteDerived with Space: Space is non-layerable, so RemoveTopLayer(doLeavings) then SetTerrain nulls the under grid as with AB_OpenAir. DoTerrainChangedEffects has no Space-specific destruction (Terr…",
+    "Vanilla has no item or pawn handling tied to TerrainDefOf.Space beyond generation and placement (search_source)",
+    "From Space the only terrain sync can write is AB_RoofSurface (built roof, so RaisesRooftop is true), so a fresh unroofed stair in orbit keeps Space for its AB_OrbitalLanding",
+    "A connected far end on a rooftop keeps it when the roof below is removed (CarriesOwnStructure plus the Building_ABStairs2 exception, ABSkySync.cs:283-289)",
+    "RaisesRooftop is the same as before off-vacuum (ProjectsUpperLevel is always true there), so ABSkyBandGen.cs:232 generation is unchanged on ground maps",
+    "DebugSyncInfo has the same gates in the same outcome order as SyncOrDefer (ABSkySync.cs:539-547)",
+    "Tests: LinkLanding.cs:151-191 covers roof to RoofSurface and removal back to Space in simulated vacuum. GravshipFloors.cs:1203 covers the replacement landing on OrbitalPlatform",
+    "pyxis_board: 0 Circinus error classes attributed to astryl.asabovesobelow2"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABGravshipDeparture.cs",
+    "Source/V2/ABPlannedLanding.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs",
+    "Tests/LinkLanding.cs"
+  ],
+  "reviewed": [
+    "Source/V2/ABSkySync.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "e5e8963d9b3e4eff1602355d910d2b8df83c4382",
+  "partial": false
+}
