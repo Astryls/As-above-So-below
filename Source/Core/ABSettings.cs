@@ -90,8 +90,8 @@ namespace AsAboveSoBelow
         /// <summary>A thin dark line along upper floor edges that have no rim art.</summary>
         public bool edgeOutline = true;
 
-        /// <summary>Tree crowns on the floor below draw over the edge of the floor above
-        /// (SectionLayer_ABCrowns).</summary>
+        /// <summary>Trees and buildings on lower floors draw over the edges of the floors they
+        /// reach (SectionLayer_ABOverhang).</summary>
         public bool crownsOverEdges = true;
 
         /// <summary>Keep lower floors' section draws from frame to frame instead of making

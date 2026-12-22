@@ -36,10 +36,10 @@ namespace AsAboveSoBelow
         {
             base.WriteSettings();
             ABStacked.Invalidate();
-            // Roof edges, rooftop colour, outlines and crowns are cached in the sections.
+            // Roof edges, rooftop colour, outlines and overhangs are cached in the sections.
             if (Current.ProgramState == ProgramState.Playing && Find.Maps != null)
             {
-                ulong flags = (ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedCrown;
+                ulong flags = (ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedOverhang;
                 // Walls on upper floors link to roof edges only while edges are on
                 // (Patch_Graphic_Linked_ABRoofEdgeLink), and walls print with the things layer:
                 // reprinting every thing on every map is only worth it when edges went on or off.

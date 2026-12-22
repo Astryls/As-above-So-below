@@ -12,9 +12,9 @@ namespace AsAboveSoBelow
 {
     /// <summary>
     /// Kept section items: a lower floor's section layers that draw only their own finished
-    /// submeshes (MapDrawLayer.DrawLayer, or SectionLayer_Things' with its debug and cutscene
-    /// conditions off) are not drawn again while nothing about them changes. Their draw items
-    /// are made once and handed to each frame's pass as persistent draws. Every other layer is
+    /// submeshes (MapDrawLayer.DrawLayer, SectionLayer_Things' with its debug and cutscene
+    /// conditions off, or SectionLayer_ABOverhang's) are not drawn again while nothing about
+    /// them changes. Their draw items are made once and handed to each frame's pass as persistent draws. Every other layer is
     /// drawn live, as are sections that don't fit the ordering below.
     ///
     /// A section's kept items are remade when the section regenerates (any of Section's
@@ -685,7 +685,8 @@ namespace AsAboveSoBelow
                 if (!plainTypes.TryGetValue(t, out bool yes))
                 {
                     Type declared = t.GetMethod(nameof(MapDrawLayer.DrawLayer), BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null)?.DeclaringType;
-                    yes = declared == typeof(MapDrawLayer) || declared == typeof(SectionLayer_Things);
+                    yes = declared == typeof(MapDrawLayer) || declared == typeof(SectionLayer_Things)
+                        || declared == typeof(SectionLayer_ABOverhang);
                     plainTypes[t] = yes;
                 }
                 if (yes && layer is SectionLayer_Things)

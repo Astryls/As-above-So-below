@@ -904,7 +904,7 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>Keeps the reach masks in step with terrain, one cell at a time, and dirties
-    /// the drop shadow of neighbouring sections a changed cell can reach.</summary>
+    /// the drop shadow and overhangs of other sections a changed cell can reach.</summary>
     [HarmonyPatch(typeof(TerrainGrid), "DoTerrainChangedEffects")]
     public static class Patch_TerrainGrid_ABStackedCell
     {
@@ -914,6 +914,7 @@ namespace AsAboveSoBelow
             if (ABStacked.On && Current.ProgramState == ProgramState.Playing)
             {
                 SectionLayer_ABStackedShade.DirtyAround(___map, c);
+                SectionLayer_ABOverhang.TerrainChanged(___map, c);
             }
         }
     }

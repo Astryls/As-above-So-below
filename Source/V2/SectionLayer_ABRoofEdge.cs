@@ -50,8 +50,8 @@ namespace AsAboveSoBelow
         private static float dimmedTint = 1f;
 
         /// <summary>
-        /// The wall below's tile as the floor below is drawn: darkened by ABStacked.TintPerLevel,
-        /// as SectionLayer_ABCrowns dims crowns. Undimmed, the roof edge was brighter than the same
+        /// The wall below's tile as the floor below is drawn: darkened by ABStacked.TintPerLevel.
+        /// Undimmed, the roof edge was brighter than the same
         /// wall seen through an opening beside it (decision D28). One level is right from any
         /// floor: viewed from further up, this floor is itself composited and dimmed again.
         /// </summary>
