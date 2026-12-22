@@ -33,6 +33,21 @@ namespace AsAboveSoBelow
         /// <summary>Limits and default of the per-level dim (settings depthFalloffPerLevel).</summary>
         public const float MinFalloff = 0.60f, MaxFalloff = 1f, DefaultFalloff = 0.85f;
 
+        /// <summary>Most haze per level (settings hazeBelow): past this a floor one level down
+        /// is more fog than floor.</summary>
+        public const float MaxHaze = 0.6f;
+
+        /// <summary>The haze colour, a pale sky blue, premultiplied by the floor's coverage in
+        /// AB_StackedLayer.</summary>
+        private static readonly Vector4 HazeColour = new Vector4(0.72f, 0.78f, 0.86f, 1f);
+
+        /// <summary>A per-level amount, <paramref name="perLevel"/>, compounded over
+        /// <paramref name="levels"/> levels down the way the dim is: 1 - (1 - a)^k.</summary>
+        private static float Compound(float perLevel, int levels)
+        {
+            return perLevel <= 0f ? 0f : 1f - Mathf.Pow(1f - Mathf.Clamp01(perLevel), levels);
+        }
+
         /// <summary>The frame the layers were issued for, and what is behind them.</summary>
         public static int CompositeFrame = -1;
         public static Color CompositeBackground;
@@ -718,8 +733,9 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void DrawLayer(int n, Matrix4x4 m, RenderTexture image, Vector4 rect, float tint)
+        private static void DrawLayer(int n, Matrix4x4 m, RenderTexture image, Vector4 rect, float tint, int levels)
         {
+            ABSettings s = ABMod.Settings;
             Material mat = layerMats[n];
             if (mat == null)
             {
@@ -732,6 +748,9 @@ namespace AsAboveSoBelow
             layerProps.SetTexture("_MainTex", image);
             layerProps.SetVector("_Rect", rect);
             layerProps.SetFloat("_Tint", tint);
+            layerProps.SetVector("_HazeColor", HazeColour);
+            layerProps.SetFloat("_Haze", Compound(Mathf.Min(s?.hazeBelow ?? 0f, MaxHaze), levels));
+            layerProps.SetFloat("_Drain", Compound(s?.drainBelow ?? 0f, levels));
             Graphics.DrawMesh(Quad, m, mat, 0, null, 0, layerProps);
         }
 
@@ -762,7 +781,7 @@ namespace AsAboveSoBelow
                     {
                         continue;
                     }
-                    DrawLayer(n++, m, img.rt, img.drawn, Mathf.Pow(tint, viewBand - band));
+                    DrawLayer(n++, m, img.rt, img.drawn, Mathf.Pow(tint, viewBand - band), viewBand - band);
                     MarkUsed(img);
                 }
                 Matrix4x4 wide = Matrix4x4.TRS(new Vector3(camPos.x, y, camPos.z), Quaternion.identity, new Vector3(halfW * 6f, 1f, halfH * 6f));

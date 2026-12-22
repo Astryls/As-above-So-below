@@ -54,6 +54,15 @@ namespace AsAboveSoBelow
         /// (Patch_MapDrawer_ABStackedRimSignal). Only the rock root fill listens to it.</summary>
         public static MapMeshFlagDef AB_StackedBelow;
 
+        /// <summary>A wall, roof or paint change on the floor below a rooftop
+        /// (Patch_MapDrawer_ABStackedRimSignal). The roof edge layer and the stacked solid pass
+        /// listen to it.</summary>
+        public static MapMeshFlagDef AB_StackedRoofEdge;
+
+        /// <summary>A plant change on the floor below an opening
+        /// (Patch_MapDrawer_ABStackedRimSignal). Only the tree crown layer listens to it.</summary>
+        public static MapMeshFlagDef AB_StackedCrown;
+
         static ABDefOf()
         {
             DefOfHelper.EnsureInitializedInCtor(typeof(ABDefOf));

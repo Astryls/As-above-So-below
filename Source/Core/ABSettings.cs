@@ -73,6 +73,27 @@ namespace AsAboveSoBelow
         /// <summary>Brightness per level down, read every frame.</summary>
         public float depthFalloffPerLevel = ABStacked.DefaultFalloff;
 
+        /// <summary>Haze laid over lower floors, compounding per level down like the dim
+        /// (ABStacked.HazePerLevel). 0 is none.</summary>
+        public float hazeBelow;
+
+        /// <summary>Colour drained from lower floors, compounding per level down. 0 is none.</summary>
+        public float drainBelow;
+
+        /// <summary>How the outer walls of a roofed building show on the rooftop above
+        /// (ABRoofEdge).</summary>
+        public ABRoofEdgeMode roofEdgeMode = ABRoofEdgeMode.Half;
+
+        /// <summary>Rooftops take the colour of the walls under them (SectionLayer_ABRoofEdge).</summary>
+        public bool rooftopTint = true;
+
+        /// <summary>A thin dark line along upper floor edges that have no rim art.</summary>
+        public bool edgeOutline = true;
+
+        /// <summary>Tree crowns on the floor below draw over the edge of the floor above
+        /// (SectionLayer_ABCrowns).</summary>
+        public bool crownsOverEdges = true;
+
         /// <summary>Keep lower floors' section draws from frame to frame instead of making
         /// them again every frame (ABStackedWaylith.State). Off draws them live.</summary>
         public bool cacheLowerFloors = true;
@@ -270,6 +291,12 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref depthFalloff, "depthFalloff", true);
             Scribe_Values.Look(ref depthFalloffPerLevel, "depthFalloffPerLevel",
                 ABStacked.DefaultFalloff);
+            Scribe_Values.Look(ref hazeBelow, "hazeBelow", 0f);
+            Scribe_Values.Look(ref drainBelow, "drainBelow", 0f);
+            Scribe_Values.Look(ref roofEdgeMode, "roofEdgeMode", ABRoofEdgeMode.Half);
+            Scribe_Values.Look(ref rooftopTint, "rooftopTint", true);
+            Scribe_Values.Look(ref edgeOutline, "edgeOutline", true);
+            Scribe_Values.Look(ref crownsOverEdges, "crownsOverEdges", true);
             Scribe_Values.Look(ref cacheLowerFloors, "cacheLowerFloors", true);
             Scribe_Values.Look(ref lowerFloorRefreshSeconds, "lowerFloorRefreshSeconds", DefaultRefreshSeconds);
             Scribe_Values.Look(ref transitAnim, "transitAnim", true);
@@ -453,6 +480,25 @@ namespace AsAboveSoBelow
                 depthFalloffPerLevel = list.Slider(depthFalloffPerLevel,
                     ABStacked.MinFalloff, ABStacked.MaxFalloff);
             }
+
+            list.Label("AB_HazeBelow".Translate(hazeBelow.ToStringPercent()), tooltip: "AB_HazeBelowTip".Translate());
+            hazeBelow = Mathf.Round(list.Slider(hazeBelow, 0f, ABStacked.MaxHaze) * 20f) / 20f;
+            list.Label("AB_DrainBelow".Translate(drainBelow.ToStringPercent()), tooltip: "AB_DrainBelowTip".Translate());
+            drainBelow = Mathf.Round(list.Slider(drainBelow, 0f, 1f) * 20f) / 20f;
+
+            list.Gap(10f);
+            list.Label("AB_RoofEdges".Translate(), tooltip: "AB_RoofEdgesTip".Translate());
+            foreach (ABRoofEdgeMode mode in new[] { ABRoofEdgeMode.Half, ABRoofEdgeMode.Full, ABRoofEdgeMode.Off })
+            {
+                if (list.RadioButton(("AB_RoofEdges_" + mode).Translate(), roofEdgeMode == mode, 12f))
+                {
+                    roofEdgeMode = mode;
+                }
+            }
+            list.CheckboxLabeled("AB_RooftopTint".Translate(), ref rooftopTint, "AB_RooftopTintTip".Translate());
+            list.CheckboxLabeled("AB_EdgeOutline".Translate(), ref edgeOutline, "AB_EdgeOutlineTip".Translate());
+            list.CheckboxLabeled("AB_CrownsOverEdges".Translate(), ref crownsOverEdges, "AB_CrownsOverEdgesTip".Translate());
+            list.Gap(10f);
 
             list.CheckboxLabeled("AB_CacheLowerFloors".Translate(), ref cacheLowerFloors,
                 "AB_CacheLowerFloorsTip".Translate());
