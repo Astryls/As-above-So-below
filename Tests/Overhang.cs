@@ -230,6 +230,38 @@ public sealed class OverhangScenario : Rwtf.Scenario
         var mine = pieces.SelectMany(p => p.sub.verts).Where(v => Mathf.Abs(v.x - tall.DrawPos.x) < 2.2f).ToList();
         c.Check("rules: copies keep the real x and z", mine.Count > 0 && mine.All(v => real.Contains((v.x, v.z))), new { verts = mine.Count });
         View(1, -2, -2, 13); foreach (var w in Shot("rules-1")) yield return w;
+        foreach (var w in Seam()) yield return w;
+    }
+
+    /// <summary>One section over the last rows of a floor and the first rows of the next, each with a copy.</summary>
+    IEnumerable<bool> Seam()
+    {
+        Reset(); Size(pine, 4f);
+        int end = b.RectOfBand(s0 + 1).maxZ, start = b.RectOfBand(s0 + 2).minZ;
+        IntVec3 At(int dx, int z) => new IntVec3(mid.x + dx, 0, z);
+        var north = CellRect.FromLimits(mid.x - 4, end - 4, mid.x + 4, end); var south = CellRect.FromLimits(mid.x - 4, start, mid.x + 4, start + 6);
+        void Site(CellRect r, TerrainDef t)
+        {
+            foreach (var q in r)
+            {
+                foreach (var x in q.GetThingList(m).ToArray()) if (!x.Destroyed && (x.def.destroyable || x is Pawn)) x.Destroy(DestroyMode.Vanish);
+                m.roofGrid.SetRoof(q, null); m.fogGrid.Unfog(q); m.terrainGrid.SetTerrain(q, t);
+            }
+            m.roofCollapseBuffer.Clear();
+        }
+        Site(north.MovedBy(0, -b.Slot), TerrainDefOf.Soil); Site(north, TerrainDefOf.WoodPlankFloor);
+        Site(south.MovedBy(0, -2 * b.Slot), TerrainDefOf.Soil); Site(south.MovedBy(0, -b.Slot), TerrainDefOf.WoodPlankFloor); Site(south, TerrainDefOf.WoodPlankFloor);
+        m.terrainGrid.SetTerrain(At(0, end), ABDefOf.AB_OpenAir);
+        Fill(CellRect.FromLimits(mid.x - 4, start, mid.x + 4, start), ABDefOf.AB_OpenAir);
+        var first = Tree(pine, At(0, end - b.Slot)); var second = Tree(pine, At(0, start - b.Slot));
+        cam = At(0, start + 5).ToVector3Shifted(); size = 12; ABBandView.SetBand(m, s0 + 2, false); foreach (var w in Frames(20)) yield return w;
+        c.Check("seam: one section holds copies on two floors", m.mapDrawer.SectionAt(At(0, end)) == m.mapDrawer.SectionAt(At(0, start)) && CopiesOf(first, 1) == 1 && CopiesOf(second, 1) == 1,
+            new { end, start, first = CopiesOf(first, 1), second = CopiesOf(second, 1) });
+        var layer = Layer(m.mapDrawer.SectionAt(At(0, start)));
+        var masked = new HashSet<IntVec3>(((LayerSubMesh)AccessTools.Field(LayerType, "mask").GetValue(layer)).verts.Where((v, i) => i % 4 == 0).Select(v => v.ToIntVec3()));
+        c.Check("seam: the mask lies on open cells only", masked.Count > 0 && masked.All(q => OpenAt(q)), new { masked = masked.Count, solid = masked.Count(q => !OpenAt(q)) });
+        float top = Pieces(At(0, start)).Where(p => p.levels > 0).SelectMany(p => p.sub.verts).Where(v => v.z < start - b.Slot - 1).Select(v => v.z).DefaultIfEmpty(-1f).Max();
+        c.Check("seam: a copy ends where its floor ends", top > 0f && top <= end - b.Slot + 1.001f, new { top, limit = end - b.Slot + 1 });
     }
 
     float Top(IntVec3 at) => Pieces(at).Where(p => p.levels > 0).SelectMany(p => p.sub.verts).Select(v => v.z).DefaultIfEmpty(-1f).Max();

@@ -63,7 +63,7 @@ namespace AsAboveSoBelow
         private struct Copy
         {
             public CellRect cells;
-            public int row;
+            public int row, floor;
         }
 
         private struct Vertex
@@ -104,7 +104,7 @@ namespace AsAboveSoBelow
         internal bool HasCopies => copies.Count > 0;
 
         private static Material MaskMat => maskMat ?? (maskMat =
-            new Material(DefDatabase<ShaderDef>.GetNamed("AB_OverhangMask").Shader) { name = "ABOverhangMask" });
+            new Material(DefDatabase<ShaderDef>.GetNamed(ABStacked.OverhangMaskShaderName).Shader) { name = "ABOverhangMask" });
 
         /// <summary>Takes the shapes' colour back out. The pipeline patch knows it by name.</summary>
         private static Material ClearMat => clearMat ?? (clearMat =
@@ -180,8 +180,17 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                PrintInFront(map, bands);
-                CoverCells(map, bands);
+                // A section can hold the end of one floor and the start of the next.
+                int last = -1;
+                for (int i = 0; i < copies.Count; i++)
+                {
+                    if (copies[i].floor > last)
+                    {
+                        last = copies[i].floor;
+                        PrintInFront(map, bands, last);
+                    }
+                }
+                CoverCells(map);
                 for (int i = 0; i < subMeshes.Count; i++)
                 {
                     if (subMeshes[i].verts.Count > 0)
@@ -247,7 +256,7 @@ namespace AsAboveSoBelow
         {
             ThingDef def = t.def;
             IntVec3 c = t.Position;
-            if (!PrintsHigh(def) || map.fogGrid.IsFogged(c) || !Patch_SectionLayer_ABHideCarrierUnderColumn.ShouldPrint(t)
+            if (!PrintsHigh(def) || (!def.seeThroughFog && map.fogGrid.IsFogged(c)) || !Patch_SectionLayer_ABHideCarrierUnderColumn.ShouldPrint(t)
                 || AdaptiveStorageCompat.HidesFromSectionLayer(t, map))
             {
                 return false;
@@ -362,8 +371,10 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            CellRect swept = CellsOf(print, Sway).MovedBy(0, dz);
-            copies.Add(new Copy { cells = swept, row = cells.minZ + dz });
+            CellRect whole = CellsOf(print, Sway);
+            CellRect kept = whole.ClipInsideRect(bands.RectOfBand(band));
+            CellRect swept = kept.MovedBy(0, dz);
+            copies.Add(new Copy { cells = swept, row = cells.minZ + dz, floor = band + levels });
             bounds = bounds.Encapsulate(swept.ClipInsideMap(map));
             foreach (IntVec3 c in swept)
             {
@@ -374,7 +385,15 @@ namespace AsAboveSoBelow
                 if (!Skipped(sub))
                 {
                     SetHeights(sub.verts, print, bands, cells.minZ);
-                    Append(sub, PieceFor(sub.material, levels));
+                    if (kept == whole)
+                    {
+                        Append(sub, PieceFor(sub.material, levels));
+                    }
+                    else
+                    {
+                        // Past the floor's edge lie the rows of the next floor.
+                        AppendCut(sub, PieceFor(sub.material, levels), kept);
+                    }
                 }
             }
         }
@@ -386,18 +405,20 @@ namespace AsAboveSoBelow
         /// <summary>This floor's tall things that stand further south than a copy and overlap it,
         /// printed again in the cells it covers. They are cut there rather than masked: a mask's
         /// depth on solid cells would also hide the ground shadows drawn later.</summary>
-        private void PrintInFront(Map map, ABBandMap bands)
+        private void PrintInFront(Map map, ABBandMap bands, int floor)
         {
-            CellRect all = copies[0].cells;
-            int lastRow = copies[0].row;
-            for (int i = 1; i < copies.Count; i++)
+            CellRect all = CellRect.Empty;
+            int lastRow = -1;
+            for (int i = 0; i < copies.Count; i++)
             {
-                all = all.Encapsulate(copies[i].cells);
-                lastRow = Mathf.Max(lastRow, copies[i].row);
+                if (copies[i].floor == floor)
+                {
+                    all = lastRow < 0 ? copies[i].cells : all.Encapsulate(copies[i].cells);
+                    lastRow = Mathf.Max(lastRow, copies[i].row);
+                }
             }
             CellRect search = all.ExpandedBy(Reach);
             search.maxZ = Mathf.Min(search.maxZ, lastRow - 1 + Reach);
-            int floor = bands.BandOf(new IntVec3(copies[0].cells.minX, 0, copies[0].row));
             var covered = new HashSet<IntVec3>();
             foreach (IntVec3 cell in search.ClipInsideRect(bands.RectOfBand(floor)))
             {
@@ -441,7 +462,7 @@ namespace AsAboveSoBelow
             CellRect band = bands.RectOfBand(floor);
             for (int i = 0; i < copies.Count; i++)
             {
-                if (copies[i].row <= row || !copies[i].cells.Overlaps(drawn))
+                if (copies[i].floor != floor || copies[i].row <= row || !copies[i].cells.Overlaps(drawn))
                 {
                     continue;
                 }
@@ -455,17 +476,14 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>The clear over every cell the copies touch, and the mask over those that are
-        /// not solid cells of this floor (openings, the gutter, off the map).</summary>
-        private void CoverCells(Map map, ABBandMap bands)
+        /// <summary>The clear over every cell the copies touch, and the mask over the open ones.</summary>
+        private void CoverCells(Map map)
         {
-            int floor = bands.BandOf(new IntVec3(copies[0].cells.minX, 0, copies[0].row));
-            CellRect band = bands.RectOfBand(floor);
             clear ??= AddSubMesh(ClearMat);
             foreach (IntVec3 c in touched)
             {
                 AddQuad(clear, c);
-                if (!band.Contains(c) || Open(map, c))
+                if (Open(map, c))
                 {
                     mask ??= AddSubMesh(MaskMat);
                     AddQuad(mask, c);
@@ -518,16 +536,17 @@ namespace AsAboveSoBelow
                 sub.Clear(MeshParts.All);
                 sub.pollution.Clear();
             }
-            List<LayerSubMesh> own = subMeshes;
-            int randDepth = randStack?.Count ?? 0;
-            subMeshes = scratch;
             Plant plant = t as Plant;
             float grown = 0f;
             if (plant != null)
             {
+                float printed = PrintedGrowth(plant);
                 grown = GrowthRef(plant);
-                GrowthRef(plant) = PrintedGrowth(plant);
+                GrowthRef(plant) = printed;
             }
+            List<LayerSubMesh> own = subMeshes;
+            int randDepth = randStack?.Count ?? 0;
+            subMeshes = scratch;
             try
             {
                 t.Print(this);
@@ -638,7 +657,7 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>Appends the parts of each triangle inside <paramref name="cells"/>.</summary>
-        private static void AppendCut(LayerSubMesh from, LayerSubMesh to, HashSet<IntVec3> cells)
+        private static void AppendCut(LayerSubMesh from, LayerSubMesh to, IEnumerable<IntVec3> cells)
         {
             clipIn ??= new List<Vertex>();
             clipOut ??= new List<Vertex>();
