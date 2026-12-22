@@ -476,7 +476,11 @@ namespace AsAboveSoBelow
             {
                 foreach (IntVec3 c in bands.RectOfBand(band))
                 {
-                    if (BuiltSupport(map, c))
+                    // A rooftop with no roof under it any more, too: a pawn standing on it when
+                    // its ship left put the trim off, and nothing else comes back to that column.
+                    IntVec3 above = bands.Translate(c, band + 1);
+                    if (BuiltSupport(map, c)
+                        || (above.InBounds(map) && ABBands.IsRooftop(DerivedLayerAt(map.terrainGrid, above))))
                     {
                         SyncAbove(map, c);
                     }
@@ -677,11 +681,19 @@ namespace AsAboveSoBelow
             try
             {
                 ABSkySync.FlushDeferred(__instance);
-                ABSkySync.SyncVacuumRoofs(__instance);
             }
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky sync load flush");
+                return;
+            }
+            try
+            {
+                ABSkySync.SyncVacuumRoofs(__instance);
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.RoofSync, e, "V2 vacuum rooftops on map init");
             }
         }
     }
