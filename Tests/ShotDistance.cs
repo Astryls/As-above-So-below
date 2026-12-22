@@ -81,6 +81,13 @@ public sealed class ShotDistanceScenario : Rwtf.Scenario
             CheckRadius(c, verb, LowerCell, 0f, "changed input vector");
             c.Check("unscoped helper retains vanilla vector semantics",
                 VerbUtility.CalculateAdjustedForcedMiss(4f, LowerCell - ShooterCell) == 4f);
+
+            observer.Patch(AccessTools.Method(typeof(ShotReport), nameof(ShotReport.HitReportFor)),
+                postfix: new HarmonyMethod(typeof(ShotDistanceScenario), nameof(CorrectReport)) { priority = Priority.First });
+            ShotReport corrected = ShotReport.HitReportFor(shooter, verb, target);
+            c.Check("another patch's distance and accuracy factors survive",
+                Read(corrected, "distance") == 11f && Read(corrected, "factorFromShooterAndDist") == 0.25f
+                && Read(corrected, "factorFromEquipment") == 0.75f);
         }
         finally
         {
@@ -130,6 +137,13 @@ public sealed class ShotDistanceScenario : Rwtf.Scenario
             projectile.Destroy();
         c.Check(label + " cast uses adjusted forced-miss radius", fired && samples == 1 && Near(adjustedRadius, expected),
             new { fired, samples, adjustedRadius, expected });
+    }
+
+    private static void CorrectReport(ref ShotReport __result)
+    {
+        AccessTools.StructFieldRefAccess<ShotReport, float>("distance")(ref __result) = 11f;
+        AccessTools.StructFieldRefAccess<ShotReport, float>("factorFromShooterAndDist")(ref __result) = 0.25f;
+        AccessTools.StructFieldRefAccess<ShotReport, float>("factorFromEquipment")(ref __result) = 0.75f;
     }
 
     private static void ReplaceVector(ref IntVec3 vector)
