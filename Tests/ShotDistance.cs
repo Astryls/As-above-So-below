@@ -13,6 +13,7 @@ public sealed class ShotDistanceScenario : Rwtf.Scenario
     private static readonly IntVec3 UpperCell = new IntVec3(66, 0, 95);
     private static readonly FieldInfo ForcedMiss = AccessTools.Field(typeof(VerbProperties), "forcedMissRadius");
     private static bool replaceVector;
+    private static bool replaceDistance;
     private static int samples;
     private static float adjustedRadius;
     private Harmony observer;
@@ -84,6 +85,12 @@ public sealed class ShotDistanceScenario : Rwtf.Scenario
 
             observer.Patch(AccessTools.Method(typeof(ShotReport), nameof(ShotReport.HitReportFor)),
                 postfix: new HarmonyMethod(typeof(ShotDistanceScenario), nameof(CorrectReport)) { priority = Priority.First });
+            replaceDistance = false;
+            ShotReport factors = ShotReport.HitReportFor(shooter, verb, target);
+            c.Check("factor-only edits survive at the physical distance",
+                Near(Read(factors, "distance"), Mathf.Sqrt(17f)) && Read(factors, "factorFromShooterAndDist") == 0.25f
+                && Read(factors, "factorFromEquipment") == 0.75f);
+            replaceDistance = true;
             ShotReport corrected = ShotReport.HitReportFor(shooter, verb, target);
             c.Check("another patch's distance and accuracy factors survive",
                 Read(corrected, "distance") == 11f && Read(corrected, "factorFromShooterAndDist") == 0.25f
@@ -141,7 +148,8 @@ public sealed class ShotDistanceScenario : Rwtf.Scenario
 
     private static void CorrectReport(ref ShotReport __result)
     {
-        AccessTools.StructFieldRefAccess<ShotReport, float>("distance")(ref __result) = 11f;
+        if (replaceDistance)
+            AccessTools.StructFieldRefAccess<ShotReport, float>("distance")(ref __result) = 11f;
         AccessTools.StructFieldRefAccess<ShotReport, float>("factorFromShooterAndDist")(ref __result) = 0.25f;
         AccessTools.StructFieldRefAccess<ShotReport, float>("factorFromEquipment")(ref __result) = 0.75f;
     }

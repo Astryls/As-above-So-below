@@ -11,13 +11,6 @@ namespace AsAboveSoBelow;
 public static class Patch_ShotReport_ABBandLocalDistance
 {
     private static readonly AccessTools.StructFieldRef<ShotReport, float> GasRef = MakeGasRef();
-    private static readonly AccessTools.StructFieldRef<ShotReport, float> DistanceRef =
-        AccessTools.StructFieldRefAccess<ShotReport, float>("distance");
-    private static readonly AccessTools.StructFieldRef<ShotReport, float> ShooterFactorRef =
-        AccessTools.StructFieldRefAccess<ShotReport, float>("factorFromShooterAndDist");
-    private static readonly AccessTools.StructFieldRef<ShotReport, float> EquipmentFactorRef =
-        AccessTools.StructFieldRefAccess<ShotReport, float>("factorFromEquipment");
-
     [ThreadStatic]
     private static Map scopeMap;
     private static bool armed;
@@ -58,7 +51,7 @@ public static class Patch_ShotReport_ABBandLocalDistance
         return aBBandMap.Translate(a, aBBandMap.BandOf(b)) - b;
     }
 
-    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
     {
         MethodInfo methodInfo = AccessTools.Method(typeof(IntVec3), "op_Subtraction", new Type[2] { typeof(IntVec3), typeof(IntVec3) });
         MethodInfo operand = AccessTools.Method(typeof(Patch_ShotReport_ABBandLocalDistance), "ShotDelta");
@@ -79,6 +72,29 @@ public static class Patch_ShotReport_ABBandLocalDistance
             Log.WarningOnce("[As above, So below] shot report: no distance subtraction found in ShotReport.HitReportFor; accuracy across levels will read the whole stack as range, and smoke along a cross-level shot is not re-walked.", 2822392);
         }
 
+        // Keep LengthHorizontal and its store adjacent for Extended Compatibility.
+        // Correct the stored value before vanilla derives either accuracy factor.
+        FieldInfo distance = AccessTools.Field(typeof(ShotReport), "distance");
+        int store = list.FindIndex(op => op.StoresField(distance));
+        if (armed && store >= 0)
+        {
+            foreach (LocalVariableInfo local in original.GetMethodBody().LocalVariables)
+            {
+                if (local.LocalType != typeof(ShotReport)) continue;
+                list.InsertRange(store + 1, new[]
+                {
+                    new CodeInstruction(OpCodes.Ldloca, local.LocalIndex),
+                    new CodeInstruction(OpCodes.Ldflda, distance),
+                    new CodeInstruction(OpCodes.Ldarg_0),
+                    new CodeInstruction(OpCodes.Ldarg_1),
+                    new CodeInstruction(OpCodes.Ldarg_2),
+                    CodeInstruction.Call(typeof(Patch_ShotReport_ABBandLocalDistance), nameof(CorrectDistance))
+                });
+                return list;
+            }
+        }
+        if (armed)
+            Log.Warning("[As above, So below] ShotReport distance store unavailable. Cross-floor accuracy will use flat distance.");
         return list;
     }
 
@@ -99,34 +115,31 @@ public static class Patch_ShotReport_ABBandLocalDistance
         }
     }
 
-    [HarmonyPriority(Priority.Last)]
+    private static void CorrectDistance(ref float distance, Thing caster, Verb verb, LocalTargetInfo target)
+    {
+        Map map = scopeMap;
+        if (map == null || !target.IsValid || (target.HasThing && target.Thing.Map != map)
+            || ABCECompat.VerbCE?.IsInstanceOfType(verb) == true) return;
+
+        ABBandMap bands = ABBands.CompOf(map);
+        IntVec3 root = caster.Position;
+        if (!ABShaft.IsCrossBandPair(map, bands, root, target.Cell)) return;
+
+        // Preserve a distance supplied by another transpiler.
+        if (distance == (bands.Translate(target.Cell, bands.BandOf(root)) - root).LengthHorizontal)
+            distance = ABShaft.CrossBandDistance(bands, root, target.Cell);
+    }
+
     private static void Postfix(Thing caster, Verb verb, LocalTargetInfo target, ref ShotReport __result)
     {
         try
         {
             Map map = scopeMap;
-            if (map != null && verb != null && target.IsValid)
+            if (map != null && verb != null && target.IsValid && GasRef != null && __result.ShootLine.Source.IsValid)
             {
                 ABBandMap aBBandMap = ABBands.CompOf(map);
                 IntVec3 position = caster.Position;
-                if ((!target.HasThing || target.Thing.Map == map)
-                    && ABShaft.IsCrossBandPair(map, aBBandMap, position, target.Cell)
-                    && ABCECompat.VerbCE?.IsInstanceOfType(verb) != true)
-                {
-                    float horizontal = (aBBandMap.Translate(target.Cell, aBBandMap.BandOf(position)) - position).LengthHorizontal;
-                    ref float distance = ref DistanceRef(ref __result);
-                    // A changed distance means another patch already owns this calculation.
-                    if (distance == horizontal)
-                    {
-                        distance = ABShaft.CrossBandDistance(aBBandMap, position, target.Cell);
-                        ShooterFactorRef(ref __result) = verb.verbProps.canGoWild
-                            ? ShotReport.HitFactorFromShooter(caster, distance) : 1f;
-                        EquipmentFactorRef(ref __result) = verb.verbProps.GetHitChanceFactor(verb.EquipmentSource, distance);
-                    }
-                }
-
-                if (GasRef != null && __result.ShootLine.Source.IsValid && aBBandMap != null
-                    && aBBandMap.BandOf(position) != aBBandMap.BandOf(target.Cell) && (verb.EquipmentSource == null || !verb.EquipmentSource.TryGetComp<CompUniqueWeapon>(out var comp) || !comp.IgnoreAccuracyMaluses) && ABCombatV2.TrySolve(verb, position, target, out var sol, out var source, out var dest))
+                if (aBBandMap != null && aBBandMap.BandOf(position) != aBBandMap.BandOf(target.Cell) && (verb.EquipmentSource == null || !verb.EquipmentSource.TryGetComp<CompUniqueWeapon>(out var comp) || !comp.IgnoreAccuracyMaluses) && ABCombatV2.TrySolve(verb, position, target, out var sol, out var source, out var dest))
                 {
                     bool flag = SolvedLineHasSmoke(map, aBBandMap, sol, source, dest);
                     smokeRewalks++;
@@ -136,7 +149,7 @@ public static class Patch_ShotReport_ABBandLocalDistance
         }
         catch (Exception e)
         {
-            ABGuard.Disable(ABGuard.Combat, e, "V2 shot report");
+            ABGuard.Disable(ABGuard.Combat, e, "V2 shot report smoke walk");
         }
     }
 
