@@ -446,20 +446,45 @@ internal static class ABNativePortals
         if (ABWormholePather.IsYieldPath(pawn, request.Target))
             return;
 
+        var avoided = pawn != null && (registered != null || network != null)
+            ? ABRegisteredPortals.AvoidedPortal(request) : null;
+        var links = EdgesFor(map, pawn, banded, registered, avoided);
+        var travel = pawn == null ? null : network?.Prepare(pawn, avoided);
+        if (links.Count == 0 && travel == null)
+            return;
+
+        pending[PathKey(ref job)] = new SearchContext
+        {
+            Slot = banded ? ABBands.CompOf(map).Slot : 0,
+            Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray()),
+            Travel = travel,
+            SavingsRatio = travel?.SavingsRatio ?? 0f
+        };
+    }
+
+    /// <summary>The crossings a path request for this pawn would get now, for a reachability
+    /// check that has to agree with it. Null travel when there is no travel network.</summary>
+    internal static Dictionary<int, List<Edge>> CrossingsFor(Map map, Pawn pawn, out TravelEdges travel)
+    {
+        bool registered = ABRegisteredPortals.Enabled;
+        travel = registered ? ABRegisteredPortals.NetworkFor(map)?.Prepare(pawn, null) : null;
+        return EdgesFor(map, pawn, UsesNativeRouting(map), registered ? ABRegisteredPortals.For(map) : null, null);
+    }
+
+    private static Dictionary<int, List<Edge>> EdgesFor(Map map, Pawn pawn, bool banded,
+        Dictionary<int, ABRegisteredPortals.Portal> registered, ABRegisteredPortals.Portal avoided)
+    {
         bool animated = ABMod.Settings?.transitAnim == true;
         var links = new Dictionary<int, List<Edge>>();
         // Every link end is asked the same two permission questions for this pawn; an elevator shaft is up to
         // 4 lanes x 42 level pairs, so each end is asked once for the request.
         var passable = new Dictionary<Building_Door, bool>();
-        int slot = banded ? ABBands.CompOf(map).Slot : 0;
         if (banded)
         {
             foreach (Link link in GraphFor(map).Links)
                 if (CanUseMouths(map, pawn, link, passable))
                     AddEdge(link.Entry, link.Exit, animated ? link.Delay : 0, 0);
         }
-        var avoided = pawn != null && (registered != null || network != null)
-            ? ABRegisteredPortals.AvoidedPortal(request) : null;
         if (registered != null && pawn != null)
             foreach (var portal in registered.Values)
             {
@@ -469,18 +494,7 @@ internal static class ABNativePortals
                 if (delay >= 0)
                     AddEdge(portal.Entry, portal.Exit, delay, portal.Id);
             }
-
-        var travel = pawn == null ? null : network?.Prepare(pawn, avoided);
-        if (links.Count == 0 && travel == null)
-            return;
-
-        pending[PathKey(ref job)] = new SearchContext
-        {
-            Slot = slot,
-            Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray()),
-            Travel = travel,
-            SavingsRatio = travel?.SavingsRatio ?? 0f
-        };
+        return links;
 
         void AddEdge(IntVec3 entry, IntVec3 exit, int delay, int portalId)
             => StoreEdge(map.cellIndices.CellToIndex(entry), new Edge(map.cellIndices.CellToIndex(exit), delay, portalId));
