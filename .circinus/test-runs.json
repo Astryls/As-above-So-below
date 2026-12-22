@@ -404,6 +404,13 @@
       "reason": "game-closed",
       "errorClasses": 3,
       "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46"
+    },
+    {
+      "startedAt": 1797920585112,
+      "endedAt": null,
+      "reason": null,
+      "errorClasses": 0,
+      "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46"
     }
   ]
 }

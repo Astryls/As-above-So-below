@@ -390,20 +390,17 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// The floor below holds something built that can raise ground over a vacuum map's
-        /// Space: a built roof, or a built roof holder (its wall top). Natural rock does not:
-        /// asteroid floors shrink floor by floor (ABAsteroidLayers) and their rings of Space
-        /// stay open.
+        /// The floor below holds a built roof, the one thing that raises ground over a vacuum
+        /// map's Space. Natural rock does not: asteroid floors shrink floor by floor
+        /// (ABAsteroidLayers) and their rings of Space stay open. Nor does an unroofed roof
+        /// holder: every link stair holds roofs (DoorBase), and a wall top written over a
+        /// new stair took its orbital landing (Building_ABStairs2 lays AB_OrbitalLanding only
+        /// on Space) and left the stair standing on impassable ground.
         /// </summary>
         private static bool BuiltSupport(Map map, IntVec3 below)
         {
             RoofDef roof = map.roofGrid.RoofAt(below);
-            if (roof != null && !roof.isNatural)
-            {
-                return true;
-            }
-            ThingDef ed = below.GetEdificeSafe(map)?.def;
-            return ed != null && ed.holdsRoof && !ed.mineable && ed.building?.isNaturalRock != true;
+            return roof != null && !roof.isNatural;
         }
 
         /// <param name="current">The derived layer now at the target, so a thin rock rooftop
