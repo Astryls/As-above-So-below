@@ -11,6 +11,13 @@ namespace AsAboveSoBelow;
 public static class Patch_ShotReport_ABBandLocalDistance
 {
     private static readonly AccessTools.StructFieldRef<ShotReport, float> GasRef = MakeGasRef();
+    private static readonly AccessTools.StructFieldRef<ShotReport, float> DistanceRef =
+        AccessTools.StructFieldRefAccess<ShotReport, float>("distance");
+    private static readonly AccessTools.StructFieldRef<ShotReport, float> ShooterFactorRef =
+        AccessTools.StructFieldRefAccess<ShotReport, float>("factorFromShooterAndDist");
+    private static readonly AccessTools.StructFieldRef<ShotReport, float> EquipmentFactorRef =
+        AccessTools.StructFieldRefAccess<ShotReport, float>("factorFromEquipment");
+
     [ThreadStatic]
     private static Map scopeMap;
     private static bool armed;
@@ -42,19 +49,13 @@ public static class Patch_ShotReport_ABBandLocalDistance
         }
 
         ABBandMap aBBandMap = ABBands.CompOf(map);
-        if (aBBandMap == null || !aBBandMap.Banded || !a.InBounds(map) || !b.InBounds(map))
-        {
-            return a - b;
-        }
-
-        int num = aBBandMap.BandOf(b);
-        if (aBBandMap.BandOf(a) == num || aBBandMap.InGutter(a) || aBBandMap.InGutter(b))
+        if (!ABShaft.IsCrossBandPair(map, aBBandMap, a, b))
         {
             return a - b;
         }
 
         localizedReports++;
-        return aBBandMap.Translate(a, num) - b;
+        return aBBandMap.Translate(a, aBBandMap.BandOf(b)) - b;
     }
 
     private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
@@ -98,16 +99,34 @@ public static class Patch_ShotReport_ABBandLocalDistance
         }
     }
 
+    [HarmonyPriority(Priority.Last)]
     private static void Postfix(Thing caster, Verb verb, LocalTargetInfo target, ref ShotReport __result)
     {
         try
         {
             Map map = scopeMap;
-            if (map != null && verb != null && target.IsValid && GasRef != null && __result.ShootLine.Source.IsValid)
+            if (map != null && verb != null && target.IsValid)
             {
                 ABBandMap aBBandMap = ABBands.CompOf(map);
                 IntVec3 position = caster.Position;
-                if (aBBandMap != null && aBBandMap.BandOf(position) != aBBandMap.BandOf(target.Cell) && (verb.EquipmentSource == null || !verb.EquipmentSource.TryGetComp<CompUniqueWeapon>(out var comp) || !comp.IgnoreAccuracyMaluses) && ABCombatV2.TrySolve(verb, position, target, out var sol, out var source, out var dest))
+                if ((!target.HasThing || target.Thing.Map == map)
+                    && ABShaft.IsCrossBandPair(map, aBBandMap, position, target.Cell)
+                    && ABCECompat.VerbCE?.IsInstanceOfType(verb) != true)
+                {
+                    float horizontal = (aBBandMap.Translate(target.Cell, aBBandMap.BandOf(position)) - position).LengthHorizontal;
+                    ref float distance = ref DistanceRef(ref __result);
+                    // A changed distance means another patch already owns this calculation.
+                    if (distance == horizontal)
+                    {
+                        distance = ABShaft.CrossBandDistance(aBBandMap, position, target.Cell);
+                        ShooterFactorRef(ref __result) = verb.verbProps.canGoWild
+                            ? ShotReport.HitFactorFromShooter(caster, distance) : 1f;
+                        EquipmentFactorRef(ref __result) = verb.verbProps.GetHitChanceFactor(verb.EquipmentSource, distance);
+                    }
+                }
+
+                if (GasRef != null && __result.ShootLine.Source.IsValid && aBBandMap != null
+                    && aBBandMap.BandOf(position) != aBBandMap.BandOf(target.Cell) && (verb.EquipmentSource == null || !verb.EquipmentSource.TryGetComp<CompUniqueWeapon>(out var comp) || !comp.IgnoreAccuracyMaluses) && ABCombatV2.TrySolve(verb, position, target, out var sol, out var source, out var dest))
                 {
                     bool flag = SolvedLineHasSmoke(map, aBBandMap, sol, source, dest);
                     smokeRewalks++;
@@ -117,7 +136,7 @@ public static class Patch_ShotReport_ABBandLocalDistance
         }
         catch (Exception e)
         {
-            ABGuard.Disable(ABGuard.Combat, e, "V2 shot report smoke walk");
+            ABGuard.Disable(ABGuard.Combat, e, "V2 shot report");
         }
     }
 
