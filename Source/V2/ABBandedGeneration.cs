@@ -280,6 +280,8 @@ namespace AsAboveSoBelow
                         ABStructureFit.RescueStraddlingStructures(__result, component);
                         RescueStrandedColonists(__result, component);
                         Carve(__result, component);
+                        // FinalizeInit ran before the map was banded, so its pass did nothing.
+                        ABSkySync.SyncVacuumRoofs(__result);
                         carveMs = stopwatch.Elapsed.TotalMilliseconds;
                     }
 
