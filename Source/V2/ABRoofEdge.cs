@@ -198,10 +198,10 @@ namespace AsAboveSoBelow
 
         /// <summary>
         /// True when the wall at <paramref name="n"/> shows as two storeys, its face rising
-        /// inside its own cell (TallBand): <paramref name="n"/> is a rim cell, a wall on this
-        /// floor standing on a wall of the floor below, or a see-through cell over a wall of the
-        /// floor below (an open wall, decision D31, so a run that leaves the roof keeps one
-        /// face), and that wall's face shows (RisesSouth). <paramref name="lower"/> is the wall
+        /// inside its own cell (TallBand), outside a rim (EmitRim asks RisesSouth itself):
+        /// <paramref name="n"/> is a wall on this floor standing on a wall of the floor below, or
+        /// a see-through cell over a wall of the floor below (an open wall, decision D31, so a
+        /// run that leaves the roof keeps one face), and that wall's face shows (RisesSouth). <paramref name="lower"/> is the wall
         /// below; <paramref name="upper"/> the wall on this floor, if any.
         /// </summary>
         internal static bool TryTallFace(Map map, ABBandMap bands, IntVec3 n, out Building lower, out Building upper)
@@ -211,11 +211,6 @@ namespace AsAboveSoBelow
             if (!n.InBounds(map) || bands.InGutter(n) || !DropAt(map, bands, n + IntVec3.South))
             {
                 return false;
-            }
-            if (TryEdge(map, bands, n, out Building rim, out _))
-            {
-                lower = rim;
-                return RisesSouth(map, bands, n, rim);
             }
             if (Mode == ABRoofEdgeMode.Off || !SectionLayer_ABMountainCap.CapOn)
             {

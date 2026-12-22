@@ -295,8 +295,11 @@ namespace AsAboveSoBelow
             LayerSubMesh lines = GetSubMesh(WallLineMat);
             Rect inner = ABRoofEdge.InnerRect(drops, tall);
             float w = WallLineWidth;
-            if ((drops & 1) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMax - w, inner.xMax, inner.yMax), lineY);
-            if ((drops & 4) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
+            // A rising wall open to the north too has no rooftop left between its strips: lines
+            // there would lie on the face as a black bar.
+            bool roofLeft = inner.height > w;
+            if ((drops & 1) != 0 && roofLeft) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMax - w, inner.xMax, inner.yMax), lineY);
+            if ((drops & 4) != 0 && roofLeft) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMax, inner.yMin + w), lineY);
             if ((drops & 2) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMax - w, inner.yMin, inner.xMax, inner.yMax), lineY);
             if ((drops & 8) != 0) AddRect(lines, cell, Rect.MinMaxRect(inner.xMin, inner.yMin, inner.xMin + w, inner.yMax), lineY);
             // A wall built on this floor beside the rim links to it and so draws no outline on
@@ -339,9 +342,14 @@ namespace AsAboveSoBelow
                         // meet there instead of leaving a w by w gap.
                         float x0 = dx > 0 ? notch.xMin - w : notch.xMin;
                         float x1 = dx > 0 ? notch.xMax : notch.xMax + w;
-                        AddRect(lines, cell, dz > 0
-                            ? Rect.MinMaxRect(x0, edgeZ - w, x1, edgeZ)
-                            : Rect.MinMaxRect(x0, edgeZ, x1, edgeZ + w), lineY);
+                        // Under a north notch on a rising wall the cell's own face reaches the
+                        // notch, so there is no rooftop for that line to edge.
+                        if (dz < 0 || !tall || (drops & 4) == 0)
+                        {
+                            AddRect(lines, cell, dz > 0
+                                ? Rect.MinMaxRect(x0, edgeZ - w, x1, edgeZ)
+                                : Rect.MinMaxRect(x0, edgeZ, x1, edgeZ + w), lineY);
+                        }
                         AddRect(lines, cell, dx > 0
                             ? Rect.MinMaxRect(edgeX - w, notch.yMin, edgeX, notch.yMax)
                             : Rect.MinMaxRect(edgeX, notch.yMin, edgeX + w, notch.yMax), lineY);

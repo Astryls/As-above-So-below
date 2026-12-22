@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 32,
+  "next": 33,
   "items": [
     {
       "n": 1,
@@ -868,6 +868,7 @@
       "earlier": []
     },
     {
+      "n": 28,
       "header": "Lower wall colour",
       "question": "In both screenshots the part of the floor below's wall drawn on the roof edge is brighter than the same wall seen through an opening, because the floor below is dimmed per level and the roof edge is not. Should I dim the roof edge and its hanging face by the same amount, so the whole wall below is one colour?",
       "options": [
@@ -897,10 +898,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 28
+      "earlier": []
     },
     {
+      "n": 29,
       "header": "Lower wall alignment",
       "question": "Where the roof edge's tall face meets a wall of the floor below that you see through an opening (no roof over it), the tall face reaches 0.4 cell lower than that wall's own face. Which way should they line up?",
       "options": [
@@ -934,8 +935,7 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 29
+      "earlier": []
     },
     {
       "n": 30,
@@ -976,6 +976,28 @@
         "choices": [],
         "text": "A: every lower wall hangs. Floor-below walls seen through openings get the same tall face hanging 0.4 cell into the cell south of them.",
         "at": 1797871899248,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 32,
+      "header": "Wall face grows upward",
+      "question": "Should the two-storey wall face hang down into the cell south of the wall (D21/D31), or grow upward?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797899947601,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Grow upward: the face hanging downward pushed walls down instead of giving height and clipped items, buildings and objects on the first floor. Replaces D21's downward stacking; D22/D26 one tall face and D31 open walls matching still apply.",
+        "at": 1797899947601,
         "how": "recorded",
         "heard": true
       },

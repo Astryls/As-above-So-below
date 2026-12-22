@@ -65,9 +65,12 @@ namespace AsAboveSoBelow
                                 solid = false;
                                 if (ABRoofEdge.Mode == ABRoofEdgeMode.Half)
                                 {
-                                    sub ??= GetSubMesh(ABStacked.SolidMat);
                                     Rect inner = ABRoofEdge.InnerRect(edgeDrops, ABRoofEdge.RisesSouth(map, bands, c, edgeWall));
-                                    AddQuad(sub, x + inner.xMin, z + inner.yMin, x + inner.xMax, z + inner.yMax, y);
+                                    if (inner.height > 0f)
+                                    {
+                                        sub ??= GetSubMesh(ABStacked.SolidMat);
+                                        AddQuad(sub, x + inner.xMin, z + inner.yMin, x + inner.xMax, z + inner.yMax, y);
+                                    }
                                 }
                             }
                             if (solid && bands.BandOf(c) > bands.surfaceBand)
