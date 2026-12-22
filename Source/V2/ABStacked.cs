@@ -60,11 +60,6 @@ namespace AsAboveSoBelow
         internal static bool ShowsLowerFloor(TerrainDef terrain) =>
             ABBands.ShowsBelow(terrain) || (terrain != null && terrain == TerrainDefOf.Space);
 
-        /// <summary><see cref="ShowsLowerFloor(TerrainDef)"/> for one cell: Space over a roof
-        /// is drawn as a rooftop (ABRoofEdge.RoofLook), so it hides the floor below.</summary>
-        internal static bool ShowsLowerFloor(Map map, ABBandMap bands, IntVec3 c) =>
-            ShowsLowerFloor(map.terrainGrid.TerrainAt(c)) && !ABRoofEdge.RoofLook(map, bands, c);
-
         /// <summary>Set while a lower floor's draw calls are issued. The view rect patch
         /// returns <see cref="PassRect"/> meanwhile.</summary>
         internal static bool InBandPass;

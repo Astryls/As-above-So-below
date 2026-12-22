@@ -1147,12 +1147,20 @@
       "status": "decided",
       "answer": {
         "choices": [],
-        "text": "Draw a roof look, not walkable. Gravship decks keep working by laying substructure on the floor above.",
-        "at": 1797918090437,
+        "text": "Make roofs in orbit walkable rooftops, like on the ground. Replaces D36/D37 (draw-only roof look).",
+        "at": 1797918217499,
         "how": "recorded",
         "heard": true
       },
-      "earlier": []
+      "earlier": [
+        {
+          "choices": [],
+          "text": "Draw a roof look, not walkable. Gravship decks keep working by laying substructure on the floor above.",
+          "at": 1797918090437,
+          "how": "recorded",
+          "heard": true
+        }
+      ]
     }
   ]
 }

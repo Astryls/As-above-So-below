@@ -79,7 +79,7 @@ namespace AsAboveSoBelow
                 foreach (IntVec3 cell in apron)
                 {
                     int band = cell.InBounds(map) ? bands.BandOf(cell) : 0;
-                    bool casts = band > 0 && !bands.InGutter(cell) && !ABStacked.ShowsLowerFloor(map, bands, cell);
+                    bool casts = band > 0 && !bands.InGutter(cell) && !ABStacked.ShowsLowerFloor(grid.TerrainAt(cell));
                     cast[(cell.x - apron.minX) * Side + (cell.z - apron.minZ)] = casts ? band : 0;
                     hasCaster |= casts;
                 }

@@ -91,13 +91,6 @@ namespace AsAboveSoBelow
                 {
                     SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, RoofReach).ClipInsideRect(band),
                         (ulong)ABDefOf.AB_StackedRoofEdge);
-                    // In vacuum a roof below changes no terrain above (ABRoofEdge.RoofLook), so
-                    // the drop shadow at the roof look's edge is not rebuilt by a terrain change.
-                    if ((dirtyFlags & (ulong)MapMeshFlagDefOf.Roofs) != 0 && ABOrbitRules.InVacuum(map))
-                    {
-                        SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, SectionLayer_ABStackedShade.Apron).ClipInsideRect(band),
-                            (ulong)ABDefOf.AB_StackedShade);
-                    }
                     // A wall built on the floor above links to the rim over this wall
                     // (Patch_Graphic_Linked_ABRoofEdgeLink), so it reprints when the rim comes or
                     // goes. Walls print in the things layer, the heaviest there is.

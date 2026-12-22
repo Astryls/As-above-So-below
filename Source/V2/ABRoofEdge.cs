@@ -26,8 +26,7 @@ namespace AsAboveSoBelow
     /// modded wall), with a see-through cell beside it on at least one side, or only on a
     /// diagonal: the wall at a building's inside corner, where the outline turns. Interior walls are
     /// not edges, by the operator's choice: the rim is the building's outline only. A door has
-    /// no linked art, so a door in the outer wall leaves a gap of rooftop in the rim. On an
-    /// orbital map a roof look (<see cref="RoofLook"/>) stands in for the rooftop.
+    /// no linked art, so a door in the outer wall leaves a gap of rooftop in the rim.
     ///
     /// Drops here are see-through cells only, not gutter rows: the end of a floor is not an
     /// edge a building could stand at. A laid floor on the rooftop is left alone: it shows as
@@ -108,30 +107,7 @@ namespace AsAboveSoBelow
         /// deck below there, so its rooftop edge shows the wall too.</summary>
         internal static bool DropAt(Map map, ABBandMap bands, IntVec3 n)
         {
-            return n.InBounds(map) && !bands.InGutter(n) && ABStacked.ShowsLowerFloor(map, bands, n);
-        }
-
-        /// <summary>
-        /// Space over a roof of the floor below, drawn as a rooftop that cannot be walked on
-        /// (decision D36). On an orbital map ABSkySync never writes a rooftop: the floors above
-        /// generate as Space, which it does not overwrite, and a substructure roof does not
-        /// project one in vacuum. Without this the floor above looked straight into every roofed
-        /// room. Space appears only on vacuum maps, so the terrain test alone keeps this off the
-        /// ground.
-        /// </summary>
-        internal static bool RoofLook(Map map, ABBandMap bands, IntVec3 c)
-        {
-            if (map.terrainGrid.TerrainAt(c) != TerrainDefOf.Space || bands.InGutter(c))
-            {
-                return false;
-            }
-            int band = bands.BandOf(c);
-            if (band <= 0)
-            {
-                return false;
-            }
-            IntVec3 below = bands.Translate(c, band - 1);
-            return below.InBounds(map) && ABSkySync.IsRooftopRoof(map.roofGrid.RoofAt(below));
+            return n.InBounds(map) && !bands.InGutter(n) && ABStacked.ShowsLowerFloor(map.terrainGrid.TerrainAt(n));
         }
 
         /// <summary>The see-through sides of <paramref name="c"/>: N 1, E 2, S 4, W 8, vanilla's
@@ -163,7 +139,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             // Cheapest test first: almost every cell a caller asks about is not a bare rooftop.
-            if (map.terrainGrid.TerrainAt(c) != ABDefOf.AB_RoofSurface && !RoofLook(map, bands, c))
+            if (map.terrainGrid.TerrainAt(c) != ABDefOf.AB_RoofSurface)
             {
                 return false;
             }
