@@ -23,10 +23,15 @@ using Verse.AI.Group;
 //                             basement pocket takes the ladder up and leaves the same way.
 //   aasb.floor-edges.dig      A raider walled into a rock ring on the ground floor digs out (vanilla's dig rule)
 //                             and leaves; a raider in a rock-roofed basement pocket with no open edge on its floor
-//                             digs to the ladder in the next pocket, climbs and leaves (dig to the stairs); a raider's
+//                             digs through to the ladder in the next pocket, climbs and leaves; a raider's
 //                             pack animal in a fully sealed basement pocket stays put without job spam;
 //                             wild and raider animals next to an open ladder can find the floor above. An opened x side keeps
 //                             vanilla's choice for a group standing beside it.
+//   aasb.floor-edges.dig-floors  Four floors. A raider sealed on the top floor digs through one wall on each floor, takes
+//                             two ladders down and leaves by the ground floor's gap, never going back up. Its dig
+//                             search agrees with FindPathNow on sampled cells. A raider on two floors joined only to
+//                             each other, and a visitor's pack animal beside an elevator it cannot ride, stay put
+//                             without errors or job spam.
 //   aasb.floor-edges.rooms    Roofed edge rooms on opposite floors stay separate through construction, rebuild and
 //                             reload. An enclosed bedroom stays indoors. Live edge switches refresh thermal samples
 //                             and preserve the room and its temperature. Edge flags match a full rebuild.
@@ -41,7 +46,8 @@ using Verse.AI.Group;
 //                             carry-overs: a raider's animal finds a walkable exit with or without canBash, a pawn walled
 //                             in on the sky ridge gets one, and a raider walled in next to the mouth digs out there.
 //   aasb.floor-edges.ground-only  The same routes in "Ground floor only": switching the mode re-flags the live map,
-//                             every entry is on the ground floor, a ridge visitor takes the ladder down to leave, and
+//                             every entry is on the ground floor, a ridge visitor takes the ladder down to leave, a
+//                             raider walled in beside the basement mouth digs out and climbs to the ground floor, and
 //                             a basement pawn whose only edge is the stack's x side (no stairs) gets no exit, without
 //                             errors or job spam.
 //   aasb.floor-edges.settings A mod config that still carries the removed keys loads without a warning; the setting
@@ -232,7 +238,7 @@ public sealed class FloorEdgesFixture : FixtureProvider
         }
     }
 
-    private static void Link(Context c, string defName, IntVec3 at)
+    internal static void Link(Context c, string defName, IntVec3 at)
     {
         var def = c.Def<ThingDef>(defName);
         var thing = ThingMaker.MakeThing(def, GenStuff.DefaultStuffFor(def));
@@ -901,7 +907,7 @@ public sealed class FloorEdgesDigScenario : FloorEdgesCase
                 c.Check("stair trip, " + label + ": reachable and offered the upper exit through the open ladder",
                     walk && digReach && pathFound && ours && ABBands.BandOf(Map, ourSpot) == 1, detail);
             }
-            c.Check("the sealed pack animal gets no exit spot in either mode, and no stair to dig to",
+            c.Check("the sealed pack animal gets no exit spot in either mode, and has no crossing to dig to",
                 !RCellFinder.TryFindBestExitSpot(sealedIn, out _, TraverseMode.PassAllDestroyableThings, false)
                 && !RCellFinder.TryFindBestExitSpot(sealedIn, out _, TraverseMode.ByPawn, false)
                 && !RCellFinder.TryFindRandomExitSpot(sealedIn, out _, TraverseMode.PassAllDestroyableThings));
@@ -921,9 +927,8 @@ public sealed class FloorEdgesDigScenario : FloorEdgesCase
         Until("the digger and the side group left", () => Left(digger) && sideGroup.All(Left), 12000);
         Do(StopVideo);
 
-        // Dig to the stairs: a raider in a roofed basement pocket one rock column east of the ladder pocket. The
-        // basement has no open edge, so there is no own-floor dig target; the ladder carries it, and the ground floor's
-        // gap is walk-reachable from the top. It digs through to the ladder, climbs and leaves.
+        // A raider in a roofed basement pocket one rock column east of the ladder pocket. The basement has no open
+        // edge, so its dig target is on the ground floor. It digs through to the ladder, climbs and leaves.
         Do(() =>
         {
             foreach (var cell in StairPocket)
@@ -944,11 +949,11 @@ public sealed class FloorEdgesDigScenario : FloorEdgesCase
             bool found = RCellFinder.TryFindBestExitSpot(stairDigger, out IntVec3 spot, TraverseMode.PassAllDestroyableThings, false);
             bool foundRandom = RCellFinder.TryFindRandomExitSpot(stairDigger, out IntVec3 spotRandom, TraverseMode.PassAllDestroyableThings);
             var detail = new { walk, ownFloor, found, spot = spot.ToString(), foundRandom, spotRandom = spotRandom.ToString(),
-                ladderPocket = FloorEdgesFixture.LadderPocket.Contains(spot) };
+                ground = ABBands.BandOf(Map, spot) == 1 && spot.OnEdge(Map) };
             c.Event("dig-to-stairs", detail);
             c.Check("dig to stairs, premise: the raider cannot walk out and has no dig target on its own floor", !walk && !ownFloor, detail);
-            c.Check("dig to stairs: both finders aim the dig at the ladder's mouth in the next pocket",
-                found && FloorEdgesFixture.LadderPocket.Contains(spot) && foundRandom && FloorEdgesFixture.LadderPocket.Contains(spotRandom), detail);
+            c.Check("dig to stairs: the best finder picks a ground-floor edge past the ladder; the random finder keeps to the basement and finds none",
+                found && detail.ground && !foundRandom, detail);
             LordMaker.MakeNewLord(hostile, new LordJob_ExitMapBest(LocomotionUrgency.Jog, canDig: true), Map, new[] { stairDigger });
         });
         View(new IntVec3(28, 0, 24), 11f);
@@ -990,6 +995,323 @@ public sealed class FloorEdgesDigScenario : FloorEdgesCase
             Describe(sealedIn));
         c.Check("the sealed basement pack animal did not spam jobs (under one start per 20 ticks)",
             jobs * 20 < watched, new { jobs, watched, sinceGroupsLeft = jobs - sealedJobsAtStart });
+    }
+}
+
+/// <summary>Digging out across floors, on four floors (basement, ground, two upper). A granite block stands on the
+/// ground floor and every floor above it, hollowed into pockets one rock column apart, with ladders staggered so each
+/// floor needs its own dig.</summary>
+public sealed class FloorEdgesDigFloorsScenario : FloorEdgesCase
+{
+    private const int Top = 3;
+    private static readonly CellRect Block = CellRect.FromLimits(157, 24, 175, 36);
+    private static readonly CellRect LoneBlock = CellRect.FromLimits(220, 24, 232, 36);
+    private const int LoneX = 226;
+    private static readonly IntVec3 ElevatorAt = new IntVec3(43, 0, 23);
+
+    private Pawn digger;
+    private Pawn stuck;
+    private Pawn packAnimal;
+    private readonly List<int> floors = new List<int>();
+    private readonly List<int> stuckFloors = new List<int>();
+    private readonly int[] rockBefore = new int[Top + 1];
+    private readonly int[] rockAfter = new int[Top + 1];
+    private int watchStart;
+    private int watchEnd;
+    private int stuckJobs;
+    private int animalJobs;
+
+    public override string Id => "aasb.floor-edges.dig-floors";
+    public override string Intent =>
+        "A raider sealed on the top floor digs floor by floor down to the ground floor's gap; pawns with no route to an offered edge stay put";
+    public override string[] RequiredDefs => new[] { "AB2_LadderUp", "AB2_Elevator", "Granite", "Muffalo" };
+    public override FixtureProvider Fixture => new FloorEdgesFixture(4);
+
+    private static int PocketX(int i) => 154 + 6 * i;
+
+    private static IntVec3 At(int band, int x, int z = 30) => new IntVec3(x, 0, band * 64 + z);
+
+    private static CellRect OnBand(CellRect r, int band) => CellRect.FromLimits(r.minX, r.minZ + band * 64, r.maxX, r.maxZ + band * 64);
+
+    private int Rock(int band) => OnBand(Block, band).Cells.Count(x => x.GetEdifice(Map)?.def.building?.isNaturalRock == true);
+
+    private static int Jobs(Pawn p) => JobStarts.TryGetValue(p.thingIDNumber, out int n) ? n : 0;
+
+    private void Note(Pawn p, List<int> into)
+    {
+        if (!p.Spawned)
+            return;
+        int band = ABBands.BandOf(Map, p.Position);
+        if (into.Count == 0 || into[into.Count - 1] != band)
+            into.Add(band);
+    }
+
+    private static IEnumerable<int> DigFloors(int own, int ground, int count) =>
+        (IEnumerable<int>)AccessTools.Method(typeof(ABFloorEdges), "DigFloors").Invoke(null, new object[] { own, ground, count });
+
+    private void Watch()
+    {
+        Note(digger, floors);
+        Note(stuck, stuckFloors);
+    }
+
+    private void Build(Context c)
+    {
+        var gravel = c.Def<TerrainDef>("Gravel");
+        var granite = c.Def<ThingDef>("Granite");
+        var openAir = c.Def<TerrainDef>("AB_OpenAir");
+        // Pocket i on floor b: the ladder up to floor i + 1 stands in pocket i of floors i and i + 1.
+        bool Hollow(int band, int x, int z)
+        {
+            if (z < 28 || z > 32)
+                return false;
+            if (Math.Abs(x - LoneX) <= 2)
+                return band == 2 || band == 3;
+            return (band > 1 && Math.Abs(x - PocketX(band - 1)) <= 2) || (Math.Abs(x - PocketX(band)) <= 2);
+        }
+        var roofSync = AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABSkySync"), "Suspended");
+        var prior = roofSync.GetValue(null);
+        roofSync.SetValue(null, true);
+        try
+        {
+            foreach (var cell in CellRect.FromLimits(0, 128, Map.Size.x - 1, 64 * 4 - 3))
+            {
+                if (ABBands.CompOf(Map).InGutter(cell))
+                    continue;
+                FloorEdgesFixture.Clear(Map, cell);
+                Map.terrainGrid.SetTerrain(cell, openAir);
+                Map.roofGrid.SetRoof(cell, null);
+            }
+            for (int band = 1; band <= Top; band++)
+            {
+                foreach (var cell in OnBand(Block, band).Cells.Concat(OnBand(LoneBlock, band).Cells))
+                {
+                    FloorEdgesFixture.Clear(Map, cell);
+                    Map.terrainGrid.SetTerrain(cell, gravel);
+                    Map.roofGrid.SetRoof(cell, RoofDefOf.RoofRockThick);
+                    Map.fogGrid.Unfog(cell);
+                    if (!Hollow(band, cell.x, cell.z - band * 64))
+                        GenSpawn.Spawn(granite, cell, Map);
+                }
+            }
+            // The basement pocket with the elevator: ringed by impassable terrain, so there is nothing to dig.
+            foreach (var cell in FloorEdgesFixture.SealedPocket.ExpandedBy(1).EdgeCells)
+            {
+                FloorEdgesFixture.Clear(Map, cell);
+                Map.roofGrid.SetRoof(cell, null);
+                Map.terrainGrid.SetTerrain(cell, openAir);
+            }
+        }
+        finally
+        {
+            roofSync.SetValue(null, prior);
+        }
+        Map.roofCollapseBuffer.Clear();
+        for (int i = 1; i < Top; i++)
+            FloorEdgesFixture.Link(c, "AB2_LadderUp", At(i, PocketX(i)));
+        FloorEdgesFixture.Link(c, "AB2_LadderUp", At(2, LoneX));
+        FloorEdgesFixture.Link(c, "AB2_Elevator", ElevatorAt);
+        Map.roofCollapseBuffer.Clear();
+    }
+
+    private bool WalksOut(Pawn p) =>
+        Map.reachability.CanReachMapEdge(p.Position, TraverseParms.For(p, Danger.Deadly, TraverseMode.ByPawn, false));
+
+    private static readonly System.Reflection.FieldInfo SearchField =
+        AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABDigExitPath"), "Current");
+
+    /// <summary>A dig-mode path request to <paramref name="cell"/>. With <paramref name="proved"/> it runs as the exit
+    /// job giver's own request does, with the cell recorded as the pawn's proved dig exit.</summary>
+    private PawnPath DigPath(Pawn pawn, IntVec3 cell, bool proved)
+    {
+        if (proved)
+        {
+            object search = Activator.CreateInstance(SearchField.FieldType, true);
+            AccessTools.Field(SearchField.FieldType, "Pawn").SetValue(search, pawn);
+            AccessTools.Field(SearchField.FieldType, "Spot").SetValue(search, cell);
+            SearchField.SetValue(null, search);
+        }
+        try
+        {
+            return Map.pathFinder.FindPathNow(pawn.Position, cell,
+                TraverseParms.For(pawn, Danger.Deadly, TraverseMode.PassAllDestroyableThings));
+        }
+        finally
+        {
+            if (proved)
+                SearchField.SetValue(null, null);
+        }
+    }
+
+    /// <summary>Compare one flood with the dig-mode path search on random walkable or diggable cells.</summary>
+    private void CheckAgreement(Context c, Pawn pawn, string label)
+    {
+        var wrong = new List<string>();
+        int inside = 0, outside = 0;
+        var type = AccessTools.TypeByName("AsAboveSoBelow.ABDigReach");
+        using (var reach = (IDisposable)AccessTools.Method(type, "From").Invoke(null,
+            new object[] { pawn, TraverseMode.PassAllDestroyableThings, Danger.Deadly, true }))
+        {
+            var contains = (Func<IntVec3, bool>)Delegate.CreateDelegate(typeof(Func<IntVec3, bool>), reach, AccessTools.Method(type, "Contains"));
+            for (int i = 0; i < 20000 && (inside < 40 || outside < 40); i++)
+            {
+                IntVec3 cell = CellFinder.RandomCell(Map);
+                if (i % 2 == 0)
+                    cell = OnBand(i % 4 == 0 ? Block : LoneBlock, Rand.RangeInclusive(1, Top)).RandomCell;
+                bool reached = contains(cell);
+                if (cell == pawn.Position || (!cell.Walkable(Map) && cell.GetEdifice(Map) == null) || (reached ? inside : outside) >= 40)
+                    continue;
+                if (reached)
+                    inside++;
+                else
+                    outside++;
+                using (var path = DigPath(pawn, cell, proved: true))
+                    if (path.Found != reached)
+                        wrong.Add(cell + (reached ? " flooded, no path" : " path, not flooded"));
+            }
+        }
+        c.Check("the dig search agrees with FindPathNow for " + label, wrong.Count == 0 && inside > 0 && outside > 0,
+            new { inside, outside, wrong });
+    }
+
+    protected override void Arrange(Context c)
+    {
+        Do(() =>
+        {
+            c.Check("dig floor order: own floor, toward the ground floor, then by distance from it",
+                DigFloors(4, 1, 5).SequenceEqual(new[] { 4, 3, 2, 1, 0 })
+                && DigFloors(2, 1, 5).SequenceEqual(new[] { 2, 1, 0, 3, 4 })
+                && DigFloors(0, 2, 6).SequenceEqual(new[] { 0, 1, 2, 3, 4, 5 })
+                && DigFloors(2, 2, 5).SequenceEqual(new[] { 2, 3, 1, 4, 0 }));
+            Build(c);
+            var hostile = Hostile();
+            digger = MakePawn(hostile, At(Top, PocketX(Top)));
+            // A pawn that cannot mine punches the rock for days. Vanilla allows both; the case needs a miner.
+            for (int i = 0; i < 30 && StatDefOf.MiningSpeed.Worker.IsDisabledFor(digger); i++)
+            {
+                FloorEdgesFixture.Retire(digger);
+                digger = MakePawn(hostile, At(Top, PocketX(Top)));
+            }
+            digger.skills.GetSkill(SkillDefOf.Mining).Level = 12;
+            stuck = MakePawn(hostile, At(2, LoneX - 1, 29));
+            packAnimal = MakePawn(Friendly(), ElevatorAt + new IntVec3(-2, 0, -2), c.Def<PawnKindDef>("Muffalo"));
+        });
+        Do(() =>
+        {
+            for (int band = 1; band <= Top; band++)
+                rockBefore[band] = Rock(band);
+            c.Check("premise: none of the three can walk to an edge", !WalksOut(digger) && !WalksOut(stuck) && !WalksOut(packAnimal),
+                new { digger = WalksOut(digger), stuck = WalksOut(stuck), packAnimal = WalksOut(packAnimal) });
+
+            IntVec3 gap = new IntVec3(102, 0, FloorEdgesFixture.GroundMinZ);
+            using (var path = DigPath(digger, gap, proved: true))
+            {
+                var bands = path.Found ? path.NodesReversed.Select(x => ABBands.BandOf(Map, x)).Reverse().ToList() : new List<int>();
+                var order = bands.Where((b, i) => i == 0 || bands[i - 1] != b).ToArray();
+                Thing block = path.FirstBlockingBuilding(out IntVec3 before, digger);
+                c.Check("a dig-mode path from the top floor crosses the ladders down to the gap",
+                    order.SequenceEqual(new[] { 3, 2, 1 }) && block != null && ABBands.BandOf(Map, block.Position) == Top,
+                    new { path.Found, order, block = block?.ToString(), before = before.ToString() });
+            }
+            foreach (var mode in new[] { ABEdgeMode.AllFloors, ABEdgeMode.GroundFloorOnly })
+            {
+                ABFloorEdges.ApplyMode(mode);
+                bool best = RCellFinder.TryFindBestExitSpot(digger, out IntVec3 spot, TraverseMode.PassAllDestroyableThings, false);
+                bool random = RCellFinder.TryFindRandomExitSpot(digger, out IntVec3 rs, TraverseMode.PassAllDestroyableThings);
+                c.Check(mode + ": the sealed raider's best exit is the ground floor's gap; its own floor offers the random finder nothing",
+                    best && OnGap(spot) && !random, new { best, spot = spot.ToString(), random, rs = rs.ToString() });
+            }
+            ABFloorEdges.ApplyMode(ABEdgeMode.AllFloors);
+
+            var portals = AccessTools.TypeByName("AsAboveSoBelow.ABNativePortals");
+            var car = ElevatorAt.GetEdifice(Map) as Building_ABStairs2;
+            var others = car?.Counterparts.Where(x => x != null && x.Spawned).ToList() ?? new List<Building_ABStairs2>();
+            c.Check("premise: the elevator links the pocket to other floors, but does not carry the visitor's pack animal",
+                others.Count > 0 && others.All(x => (bool)AccessTools.Method(portals, "Crossable", new[] { typeof(Building_Door), typeof(Building_Door) })
+                        .Invoke(null, new object[] { car, x })
+                    && !(bool)AccessTools.Method(portals, "CanCarry").Invoke(null, new object[] { packAnimal, car, x })),
+                new { others = others.Select(x => x.Position.ToString()) });
+            foreach (var p in new[] { stuck, packAnimal })
+                c.Check("no exit for " + p.kindDef.defName + " with no route to an offered edge",
+                    !RCellFinder.TryFindBestExitSpot(p, out _, TraverseMode.PassAllDestroyableThings, false)
+                    && !RCellFinder.TryFindRandomExitSpot(p, out _, TraverseMode.PassAllDestroyableThings));
+            CheckAgreement(c, digger, "the sealed raider");
+            CheckAgreement(c, stuck, "the raider on two joined floors");
+            CheckAgreement(c, packAnimal, "the pack animal");
+
+            // Only the exit job giver's own request to the exit it was given passes. Any other dig-mode request across
+            // floors, such as a sapper's, is refused as before (#23).
+            bool found = RCellFinder.TryFindBestExitSpot(digger, out IntVec3 exit, TraverseMode.PassAllDestroyableThings, false);
+            using (var path = DigPath(digger, exit, proved: false))
+                c.Check("a dig-mode path across floors outside the exit job giver is still refused, even right after the exit search",
+                    found && !path.Found && SearchField.GetValue(null) == null, new { found, exit = exit.ToString(), path.Found });
+            var giveJob = AccessTools.Method(typeof(JobGiver_ExitMap), "TryGiveJob");
+            bool threw = false;
+            try
+            {
+                giveJob.Invoke(new JobGiver_ExitMapBest(), new object[] { null });
+            }
+            catch (System.Reflection.TargetInvocationException)
+            {
+                threw = true;
+            }
+            c.Check("an exception in the exit job giver leaves no exit recorded", threw && SearchField.GetValue(null) == null, new { threw });
+            digger.mindState.duty = new PawnDuty(DutyDefOf.ExitMapBest) { canDig = true };
+            var dig = (Job)giveJob.Invoke(new JobGiver_ExitMapBest(), new object[] { digger });
+            c.Check("the exit job giver mines the first wall on the raider's own floor and leaves no exit recorded",
+                dig?.def == JobDefOf.Mine && ABBands.BandOf(Map, dig.targetA.Cell) == Top && SearchField.GetValue(null) == null,
+                new { job = dig?.ToString() });
+
+            foreach (var p in new[] { digger, stuck, packAnimal })
+                LordMaker.MakeNewLord(p.Faction, new LordJob_ExitMapBest(LocomotionUrgency.Jog, canDig: true), Map, new[] { p });
+            watchStart = c.Tick;
+        });
+        for (int band = Top; band >= 1; band--)
+        {
+            int b = band;
+            // Ladder pocket and the pocket the raider starts this floor in.
+            int centre = b == Top ? (PocketX(b) + PocketX(b - 1)) / 2 : b == 1 ? PocketX(1) - 3 : (PocketX(b) + PocketX(b - 1)) / 2;
+            View(At(b, centre), 9f);
+            Do(() => StartVideo("floor-" + (b - 1), 6));
+            if (b > 1)
+                Until("raider left floor +" + (b - 1), () => { Watch(); return digger.Spawned && ABBands.BandOf(Map, digger.Position) < b; }, 6000);
+            else
+                Until("raider broke out on the ground floor", () => { Watch(); return digger.Spawned && digger.Position.x < Block.minX; }, 6000);
+            Do(StopVideo);
+        }
+        View(new IntVec3(118, 0, 78), 22f);
+        Do(() => StartVideo("leaving", 6, ("seam gap", new IntVec3(102, 0, FloorEdgesFixture.GroundMinZ))));
+        Until("raider left", () => { Watch(); return Left(digger); }, 6000);
+        Do(StopVideo);
+        Do(() =>
+        {
+            for (int band = 1; band <= Top; band++)
+                rockAfter[band] = Rock(band);
+            watchEnd = c.Tick;
+            stuckJobs = Jobs(stuck);
+            animalJobs = Jobs(packAnimal);
+            c.Event("stuck", new { stuck = Describe(stuck), floors = stuckFloors, animal = Describe(packAnimal) });
+            Dismiss(new[] { digger, stuck, packAnimal });
+        });
+    }
+
+    protected override void Verify(Context c)
+    {
+        c.Check("the raider went down floor by floor and never back up", floors.SequenceEqual(new[] { 3, 2, 1 }), new { floors });
+        c.Check("the raider dug through rock on every floor it passed",
+            Enumerable.Range(1, Top).All(b => rockAfter[b] < rockBefore[b]), new { rockBefore, rockAfter });
+        c.Check("the raider left through the ground floor's gap", digger != null && Left(digger) && OnGap(Exits[digger.thingIDNumber].Cell),
+            Describe(digger));
+        c.Check("the raider did not churn through jobs (fewer than 60 job starts)", digger != null && Jobs(digger) < 60, Describe(digger));
+        int watched = Math.Max(1, watchEnd - watchStart);
+        c.Check("the raider on two joined floors did not leave, dig for nothing or go back and forth",
+            stuck != null && !Exits.ContainsKey(stuck.thingIDNumber) && stuckFloors.Count <= 1
+            && OnBand(LoneBlock, 2).Cells.Concat(OnBand(LoneBlock, 3).Cells).Count(x => x.GetEdifice(Map)?.def.defName == "Granite") == 2 * (13 * 13 - 25),
+            new { stuckFloors });
+        c.Check("the raider on two joined floors and the pack animal did not spam jobs (under one start per 20 ticks)",
+            stuckJobs * 20 < watched && animalJobs * 20 < watched, new { stuckJobs, animalJobs, watched });
+        c.Check("the pack animal never left its floor or the map", packAnimal != null && !Exits.ContainsKey(packAnimal.thingIDNumber),
+            Describe(packAnimal));
     }
 }
 
@@ -1829,6 +2151,7 @@ public sealed class FloorEdgesGroundOnlyScenario : FloorEdgesArrivalCase
 {
     private Pawn ridgeVisitor;
     private Pawn sideRoomPawn;
+    private Pawn digger;
     private int sideWatchStart;
     private readonly List<string> visitorTries = new List<string>();
     private List<Pawn> lastVisitors;
@@ -1900,6 +2223,17 @@ public sealed class FloorEdgesGroundOnlyScenario : FloorEdgesArrivalCase
         Do(StopVideo);
         Do(() =>
         {
+            // One rock column from the basement mouth, whose edge is open but not offered in this mode.
+            digger = MakePawn(Hostile(), new IntVec3(122, 0, 51));
+            bool dig = RCellFinder.TryFindBestExitSpot(digger, out IntVec3 ds, TraverseMode.PassAllDestroyableThings, false);
+            bool digRandom = RCellFinder.TryFindRandomExitSpot(digger, out IntVec3 dr, TraverseMode.PassAllDestroyableThings);
+            c.Check("ground floor only: a raider walled in beside the basement mouth digs for the ground floor's gap; the random finder has no own-floor edge",
+                dig && OnGap(ds) && !digRandom, new { dig, ds = ds.ToString(), digRandom, dr = dr.ToString() });
+            LordMaker.MakeNewLord(digger.Faction, new LordJob_ExitMapBest(LocomotionUrgency.Jog, canDig: true), Map, new[] { digger });
+        });
+        Until("walled-in raider left", () => Left(digger), 9000);
+        Do(() =>
+        {
             for (int i = 0; i < 3; i++)
             {
                 var group = Visitors(c, out IntVec3 spawn);
@@ -1921,7 +2255,7 @@ public sealed class FloorEdgesGroundOnlyScenario : FloorEdgesArrivalCase
         Hold(1500);
         Do(() =>
         {
-            Dismiss(new[] { sideRoomPawn, ridgeVisitor, colonist });
+            Dismiss(new[] { sideRoomPawn, ridgeVisitor, colonist, digger });
             int back = ABFloorEdges.ApplyMode(ABEdgeMode.AllFloors);
             c.Check("switching back to all floors re-flags the mouth again",
                 back > 0 && new IntVec3(114, 0, ArrivalRoutes.BasementTop).GetRegion(Map).touchesMapEdge, new { back });
@@ -1932,6 +2266,8 @@ public sealed class FloorEdgesGroundOnlyScenario : FloorEdgesArrivalCase
     {
         c.Check("ground floor only: the ridge visitor took the ladder down and left through the ground floor's gap",
             ridgeVisitor != null && Left(ridgeVisitor) && OnGap(Exits[ridgeVisitor.thingIDNumber].Cell), Describe(ridgeVisitor));
+        c.Check("ground floor only: the walled-in raider dug out and left through the ground floor's gap",
+            digger != null && Left(digger) && OnGap(Exits[digger.thingIDNumber].Cell), Describe(digger));
         c.Check("ground floor only: real visitor groups all arrived on the ground floor's gap",
             visitorTries.Count == 3 && visitorTries.All(x => x == "gap"), visitorTries);
         int jobs = sideRoomPawn != null && JobStarts.TryGetValue(sideRoomPawn.thingIDNumber, out int n) ? n : 0;
