@@ -75,7 +75,7 @@ namespace AsAboveSoBelow
         /// <summary>The dark outline row at the foot of a vanilla wall tile, in cells.</summary>
         internal const float FootRow = 0.05f;
 
-        internal static ABRoofEdgeMode Mode => ABMod.Settings?.roofEdgeMode ?? ABRoofEdgeMode.Full;
+        internal static ABRoofEdgeMode Mode => ABMod.Settings?.roofEdgeMode ?? ABRoofEdgeMode.Half;
 
         /// <summary>A roof holder whose art the rim can reuse: linked, so its atlas has a tile for
         /// every set of links. Rock is the cap's business, collapsed and raised rocks included;

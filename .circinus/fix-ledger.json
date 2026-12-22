@@ -1,6 +1,14 @@
 {
   "entries": [
     {
+      "symptom": "In game test of build 0144: two-storey wall face rising inside the wall's cell (D32), no clipping of floor 1 things, dimmed upper wall faces, Half and Full.",
+      "cause": "Build 0144 launched clean (run #2): only the known ramp mipmap warning, 377 of 535 patches as on earlier runs. Run is operator owned, so the upward wall face check waits on the operator's screenshots."
+    },
+    {
+      "symptom": "Two-storey wall face grows upward inside the wall's own cell instead of hanging into the cell south, so nothing on the floor below is clipped (operator reversal of D21/D31).",
+      "cause": "Build 0144: two-storey wall face rises inside the wall's own cell (D32), nothing drawn over floor 1's ground; upper wall faces dimmed to match the run. Reviewed, not yet seen in game."
+    },
+    {
       "symptom": "In game test of build 0141: lower wall dimmed like the floor below (D28) and open walls hanging the tall face (D31), Half and Full.",
       "cause": "Build 0141 checked in game, Full and Half: the lower wall face runs on one bottom line from roof edge into open walls, same colour; free-standing walls hang with single end slants. Only the known warnings logged."
     },
@@ -43,16 +51,6 @@
       "symptom": "Reviewing the ZadesSC/As-above-So-below fork (main) for a merge into the mod, with a rollback copy and a play test.",
       "cause": "ZadesSC fork merged whole on branch zades-merge (build 0114, 2.0.3), 1.6 kept frozen. Run #5 clean: stairs crossing, level +1 view, cross-level fire OK. Rollback: tag pre-zades-merge + zip.",
       "version": "3.0.0"
-    },
-    {
-      "symptom": "Showcase recording kit for the Workshop page: staged, captioned scenes of levels, stairs crossings, see-below and cross-level combat.",
-      "cause": "Showcase kit in (build 0109): six staged scenes (levels tour, see-below, stairs crossing, basement, rooftop, cross-level combat) behind the palette action AsAboveSoBelowII showcase: play all scenes. Not yet recorded.",
-      "version": "1.5.6"
-    },
-    {
-      "symptom": "1.7 perf pass 2: a specialised live-cell evaluator for the path cost grid, then the per-path clears, air cells in background effects, and pollution counting. Circinus median share 1.113% across 284 measured runs.",
-      "cause": "Build 0104: path grid air skip removed (warm vanilla JIT beat it, measured), pollution count cached (4.8 ms to 0.001 ms), open air unpollutable on 1.7. Below-level selection brackets fixed on 1.7, verified run #6.",
-      "version": "1.5.6"
     }
   ]
 }

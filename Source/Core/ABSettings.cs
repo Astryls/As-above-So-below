@@ -82,7 +82,7 @@ namespace AsAboveSoBelow
 
         /// <summary>How the outer walls of a roofed building show on the rooftop above
         /// (ABRoofEdge).</summary>
-        public ABRoofEdgeMode roofEdgeMode = ABRoofEdgeMode.Full;
+        public ABRoofEdgeMode roofEdgeMode = ABRoofEdgeMode.Half;
 
         /// <summary>Rooftops take the colour of the walls under them (SectionLayer_ABRoofEdge).</summary>
         public bool rooftopTint = true;
@@ -293,7 +293,7 @@ namespace AsAboveSoBelow
                 ABStacked.DefaultFalloff);
             Scribe_Values.Look(ref hazeBelow, "hazeBelow", 0f);
             Scribe_Values.Look(ref drainBelow, "drainBelow", 0f);
-            Scribe_Values.Look(ref roofEdgeMode, "roofEdgeMode", ABRoofEdgeMode.Full);
+            Scribe_Values.Look(ref roofEdgeMode, "roofEdgeMode", ABRoofEdgeMode.Half);
             Scribe_Values.Look(ref rooftopTint, "rooftopTint", true);
             Scribe_Values.Look(ref edgeOutline, "edgeOutline", true);
             Scribe_Values.Look(ref crownsOverEdges, "crownsOverEdges", true);
@@ -488,7 +488,7 @@ namespace AsAboveSoBelow
 
             list.Gap(10f);
             list.Label("AB_RoofEdges".Translate(), tooltip: "AB_RoofEdgesTip".Translate());
-            foreach (ABRoofEdgeMode mode in new[] { ABRoofEdgeMode.Full, ABRoofEdgeMode.Half, ABRoofEdgeMode.Off })
+            foreach (ABRoofEdgeMode mode in new[] { ABRoofEdgeMode.Half, ABRoofEdgeMode.Full, ABRoofEdgeMode.Off })
             {
                 if (list.RadioButton(("AB_RoofEdges_" + mode).Translate(), roofEdgeMode == mode, 12f))
                 {

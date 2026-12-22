@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 33,
+  "next": 34,
   "items": [
     {
       "n": 1,
@@ -998,6 +998,28 @@
         "choices": [],
         "text": "Grow upward: the face hanging downward pushed walls down instead of giving height and clipped items, buildings and objects on the first floor. Replaces D21's downward stacking; D22/D26 one tall face and D31 open walls matching still apply.",
         "at": 1797899947601,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "n": 33,
+      "header": "Default roof edge view",
+      "question": "Which roof edge view is the default, Half wall or Whole wall?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+        "chatTitle": "Can you look at how true levels does it roof displays and ma"
+      },
+      "askedAt": 1797909534821,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Half wall is the default before shipping (replaces D17's Full default); Whole wall and Off stay in settings.",
+        "at": 1797909534821,
         "how": "recorded",
         "heard": true
       },
