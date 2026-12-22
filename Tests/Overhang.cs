@@ -239,7 +239,7 @@ public sealed class OverhangScenario : Rwtf.Scenario
         Reset(); Size(pine, 4f);
         int end = b.RectOfBand(s0 + 1).maxZ, start = b.RectOfBand(s0 + 2).minZ;
         IntVec3 At(int dx, int z) => new IntVec3(mid.x + dx, 0, z);
-        var north = CellRect.FromLimits(mid.x - 4, end - 4, mid.x + 4, end); var south = CellRect.FromLimits(mid.x - 4, start, mid.x + 4, start + 6);
+        var north = CellRect.FromLimits(mid.x - 6, end - 4, mid.x + 6, end); var south = CellRect.FromLimits(mid.x - 6, start, mid.x + 6, start + 6);
         void Site(CellRect r, TerrainDef t)
         {
             foreach (var q in r)
@@ -250,18 +250,22 @@ public sealed class OverhangScenario : Rwtf.Scenario
             m.roofCollapseBuffer.Clear();
         }
         Site(north.MovedBy(0, -b.Slot), TerrainDefOf.Soil); Site(north, TerrainDefOf.WoodPlankFloor);
-        Site(south.MovedBy(0, -2 * b.Slot), TerrainDefOf.Soil); Site(south.MovedBy(0, -b.Slot), TerrainDefOf.WoodPlankFloor); Site(south, TerrainDefOf.WoodPlankFloor);
-        m.terrainGrid.SetTerrain(At(0, end), ABDefOf.AB_OpenAir);
-        Fill(CellRect.FromLimits(mid.x - 4, start, mid.x + 4, start), ABDefOf.AB_OpenAir);
-        var first = Tree(pine, At(0, end - b.Slot)); var second = Tree(pine, At(0, start - b.Slot));
+        Site(south.MovedBy(0, -2 * b.Slot), TerrainDefOf.Soil); Site(south.MovedBy(0, -b.Slot), TerrainDefOf.WoodPlankFloor); Site(south, TerrainDefOf.WoodPlankFloor); Site(south.MovedBy(0, b.Slot), TerrainDefOf.WoodPlankFloor);
+        m.terrainGrid.SetTerrain(At(-3, end), ABDefOf.AB_OpenAir); m.terrainGrid.SetTerrain(At(3, start), ABDefOf.AB_OpenAir); m.terrainGrid.SetTerrain(At(0, start + b.Slot), ABDefOf.AB_OpenAir);
+        var first = Tree(pine, At(-3, end - b.Slot)); var second = Tree(pine, At(3, start - b.Slot)); var third = Tree(pine, At(0, start), 0.5f);
         cam = At(0, start + 5).ToVector3Shifted(); size = 12; ABBandView.SetBand(m, s0 + 2, false); foreach (var w in Frames(20)) yield return w;
         c.Check("seam: one section holds copies on two floors", m.mapDrawer.SectionAt(At(0, end)) == m.mapDrawer.SectionAt(At(0, start)) && CopiesOf(first, 1) == 1 && CopiesOf(second, 1) == 1,
             new { end, start, first = CopiesOf(first, 1), second = CopiesOf(second, 1) });
         var layer = Layer(m.mapDrawer.SectionAt(At(0, start)));
         var masked = new HashSet<IntVec3>(((LayerSubMesh)AccessTools.Field(LayerType, "mask").GetValue(layer)).verts.Where((v, i) => i % 4 == 0).Select(v => v.ToIntVec3()));
         c.Check("seam: the mask lies on open cells only", masked.Count > 0 && masked.All(q => OpenAt(q)), new { masked = masked.Count, solid = masked.Count(q => !OpenAt(q)) });
-        float top = Pieces(At(0, start)).Where(p => p.levels > 0).SelectMany(p => p.sub.verts).Where(v => v.z < start - b.Slot - 1).Select(v => v.z).DefaultIfEmpty(-1f).Max();
-        c.Check("seam: a copy ends where its floor ends", top > 0f && top <= end - b.Slot + 1.001f, new { top, limit = end - b.Slot + 1 });
+        float TopOf(Thing t) => Pieces(t.Position + step).Where(p => p.levels == 1).SelectMany(p => p.sub.verts).Where(v => Mathf.Abs(v.x - t.DrawPos.x) < 2.2f && v.z > t.Position.z - 1).Select(v => v.z).DefaultIfEmpty(-1f).Max();
+        float firstTop = TopOf(first), secondTop = TopOf(second), limit = end - b.Slot + 1;
+        c.Check("seam: a copy ends where its floor ends", firstTop > limit - 0.01f && Pieces(first.Position + step).SelectMany(p => p.sub.verts).Where(v => Mathf.Abs(v.x - first.DrawPos.x) < 2.2f).All(v => v.z <= limit + 0.001f) && secondTop > start - b.Slot + 3f, new { firstTop, limit, secondTop });
+        // The section that holds the third tree starts with rows of the floor below it.
+        cam = At(0, start + 5 + b.Slot).ToVector3Shifted(); ABBandView.SetBand(m, s0 + 3, false); foreach (var w in Frames(20)) yield return w;
+        float small = TopOf(third); third.Growth = 1f; m.mapDrawer.SectionAt(third.Position).GetLayer(typeof(SectionLayer_ThingsGeneral)).Regenerate(); foreach (var w in Frames(4)) yield return w;
+        c.Check("seam: a reprint refreshes copies of both floors' things", small > 0f && TopOf(third) > small + 1f, new { small, after = TopOf(third) });
     }
 
     float Top(IntVec3 at) => Pieces(at).Where(p => p.levels > 0).SelectMany(p => p.sub.verts).Select(v => v.z).DefaultIfEmpty(-1f).Max();

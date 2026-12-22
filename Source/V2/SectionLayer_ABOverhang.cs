@@ -68,7 +68,7 @@ namespace AsAboveSoBelow
 
         private struct Vertex
         {
-            public Vector3 pos, uv, uv2;
+            public Vector3 pos, uv, uv2, normal;
             public Color color;
         }
 
@@ -372,7 +372,9 @@ namespace AsAboveSoBelow
                 return;
             }
             CellRect whole = CellsOf(print, Sway);
-            CellRect kept = whole.ClipInsideRect(bands.RectOfBand(band));
+            // ClipInsideRect changes the rect it is called on.
+            CellRect kept = whole;
+            kept.ClipInsideRect(bands.RectOfBand(band));
             CellRect swept = kept.MovedBy(0, dz);
             copies.Add(new Copy { cells = swept, row = cells.minZ + dz, floor = band + levels });
             bounds = bounds.Encapsulate(swept.ClipInsideMap(map));
@@ -662,13 +664,14 @@ namespace AsAboveSoBelow
             clipIn ??= new List<Vertex>();
             clipOut ??= new List<Vertex>();
             int n = from.verts.Count;
-            bool colors = from.colors.Count == n, uvs = from.uvs.Count == n, uvs2 = from.uvsChannelTwo.Count == n;
+            bool colors = from.colors.Count == n, uvs = from.uvs.Count == n, uvs2 = from.uvsChannelTwo.Count == n, normals = from.normals.Count == n;
             Vertex At(int i) => new Vertex
             {
                 pos = from.verts[i],
                 color = colors ? (Color)from.colors[i] : Color.white,
                 uv = uvs ? from.uvs[i] : Vector3.zero,
                 uv2 = uvs2 ? from.uvsChannelTwo[i] : Vector3.zero,
+                normal = normals ? from.normals[i] : Vector3.zero,
             };
             foreach (IntVec3 c in cells)
             {
@@ -689,6 +692,7 @@ namespace AsAboveSoBelow
                         if (colors) to.colors.Add(v.color);
                         if (uvs) to.uvs.Add(v.uv);
                         if (uvs2) to.uvsChannelTwo.Add(v.uv2);
+                        if (normals) to.normals.Add(v.normal);
                     }
                     for (int i = 2; i < clipIn.Count; i++)
                     {
@@ -722,6 +726,7 @@ namespace AsAboveSoBelow
                         color = Color.Lerp(p.color, q.color, t),
                         uv = Vector3.Lerp(p.uv, q.uv, t),
                         uv2 = Vector3.Lerp(p.uv2, q.uv2, t),
+                        normal = Vector3.Lerp(p.normal, q.normal, t),
                     });
                 }
             }
@@ -795,9 +800,11 @@ namespace AsAboveSoBelow
                 return;
             }
             CellRect rect = printed.CellRect;
-            for (int band = bands.BandOf(rect.Min); band <= bands.BandOf(rect.Max); band++)
+            int last = bands.BandOf(rect.Max);
+            for (int band = bands.BandOf(rect.Min); band <= last; band++)
             {
-                CellRect part = rect.ClipInsideRect(bands.RectOfBand(band));
+                CellRect part = rect;
+                part.ClipInsideRect(bands.RectOfBand(band));
                 if (part.Area == 0)
                 {
                     continue;
