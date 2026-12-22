@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 37,
+  "next": 38,
   "items": [
     {
       "n": 1,
@@ -1026,6 +1026,7 @@
       "earlier": []
     },
     {
+      "n": 34,
       "header": "Test the 3.0.2 merge",
       "question": "Zades' v3.0.2 is merged on the branch zades-302-merge and both DLLs build. May I launch an isolated test with SkipTech and Vehicle Framework loaded as companions, check the startup lines (ramps active, SkipTech routing on), walk colonists up stairs and an elevator, and look at a roof edge in Half mode?",
       "options": [
@@ -1059,10 +1060,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 34
+      "earlier": []
     },
     {
+      "n": 35,
       "header": "Roof edges facing Space",
       "question": "Zades now treats Space as an opening for the stacked view, so on a multi-deck gravship in orbit you see the lower deck through Space beside a deck. Our roof edges, tree crowns and edge lines still treat Space as solid, so a rooftop beside Space ends flat with no wall face. Make them treat Space like open air?",
       "options": [
@@ -1092,10 +1093,10 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 35
+      "earlier": []
     },
     {
+      "n": 36,
       "header": "Orbit roofs from above",
       "question": "On orbital maps, a roofed room seen from the floor above shows its dark interior because the mod puts no rooftop on Space. What should a roofed room look like from above in orbit?",
       "options": [
@@ -1129,8 +1130,29 @@
         "how": "operator",
         "heard": true
       },
-      "earlier": [],
-      "n": 36
+      "earlier": []
+    },
+    {
+      "n": 37,
+      "header": "Orbit roofs from above",
+      "question": "What should a roofed room look like from the floor above on an orbital map?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+        "chatTitle": "https://github.com/ZadesSC/As-above-So-below/releases/tag/v3"
+      },
+      "askedAt": 1797918090437,
+      "status": "decided",
+      "answer": {
+        "choices": [],
+        "text": "Draw a roof look, not walkable. Gravship decks keep working by laying substructure on the floor above.",
+        "at": 1797918090437,
+        "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
     }
   ]
 }

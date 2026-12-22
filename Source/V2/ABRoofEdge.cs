@@ -26,7 +26,8 @@ namespace AsAboveSoBelow
     /// modded wall), with a see-through cell beside it on at least one side, or only on a
     /// diagonal: the wall at a building's inside corner, where the outline turns. Interior walls are
     /// not edges, by the operator's choice: the rim is the building's outline only. A door has
-    /// no linked art, so a door in the outer wall leaves a gap of rooftop in the rim.
+    /// no linked art, so a door in the outer wall leaves a gap of rooftop in the rim. On an
+    /// orbital map a roof look (<see cref="RoofLook"/>) stands in for the rooftop.
     ///
     /// Drops here are see-through cells only, not gutter rows: the end of a floor is not an
     /// edge a building could stand at. A laid floor on the rooftop is left alone: it shows as
