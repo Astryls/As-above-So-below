@@ -18,9 +18,11 @@ waiting vehicle then goes.
 The fork bundles the 0.4.0 Ramp code and textures from RimWorld-Patches at
 `2aca85189069828ce5a54b48fae21f3f99f5f425`. The MIT notice and texture credit
 are in [the bundled license](../1.7/VehicleRamps/LICENSE). Vehicle support
-requires Vehicle Framework's PathFinderV2. The supported behavior is drafted
-ground vehicle movement. If a startup binding fails after a VF update, the
-ramp backend reports the failure and the buildings continue to serve pawns.
+requires Vehicle Framework's PathFinderV2. One ramp DLL supports the region
+search APIs in Vehicle Framework 1.7.2537 (stable) and 1.7.2571 (development).
+The supported behavior is drafted ground vehicle movement. If a startup
+binding fails after a VF update, the ramp backend reports the failure and the
+buildings continue to serve pawns.
 
 ## Existing colonies
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using AsAboveSoBelow;
@@ -32,8 +33,15 @@ public static class RegionPortalPatch
     private static readonly MethodInfo DequeueMethod =
         AccessTools.Method(typeof(Queue<VehicleRegion>), nameof(Queue<VehicleRegion>.Dequeue));
 
+    private delegate bool StableRegionReachable(ChunkSearch search, VehicleRegion region, in TraverseParms parms);
+    private delegate bool PublishingRegionReachable(ChunkSearch search, VehicleRegion region, in TraverseParms parms,
+        ref bool skippedUnpublishedRegion);
+
+    private static StableRegionReachable s_stableReachable;
+    private static PublishingRegionReachable s_publishingReachable;
+
     // Per-query state for the main thread. A query is one CanReach call, identified by its ChunkSearch and the
-    // search's reachedIndex, which VF increments in Prepare before every search.
+    // search's ReachedIndex, which VF increments in Prepare before every search.
     private static ChunkSearch s_search;
     private static uint s_index;
     private static bool s_active;
@@ -48,6 +56,95 @@ public static class RegionPortalPatch
     private static int[] s_slotNext = new int[0];
 
     public static MethodInfo Dequeue => DequeueMethod;
+
+    internal static void Resolve(MethodInfo searchMethod, List<CodeInstruction> codes)
+    {
+        var search = typeof(ChunkSearch);
+        MemberBinding.RequireProperty(search, nameof(ChunkSearch.ReachedIndex), typeof(uint), false);
+        var regionTests = codes.Select(code => code.operand).OfType<MethodInfo>()
+            .Where(method => method.DeclaringType == search && method.Name == "RegionReachable")
+            .Distinct().ToArray();
+        if (regionTests.Length != 1)
+        {
+            throw new InvalidOperationException("expected one RegionReachable overload in ChunkSearch.CanReach");
+        }
+
+        var test = regionTests[0];
+        var parameters = test.GetParameters();
+        if (test.IsStatic || test.ReturnType != typeof(bool) || parameters.Length < 2
+            || parameters[0].ParameterType != typeof(VehicleRegion)
+            || parameters[1].ParameterType != typeof(TraverseParms).MakeByRefType() || !parameters[1].IsIn)
+        {
+            throw new InvalidOperationException("unexpected ChunkSearch.RegionReachable signature");
+        }
+
+        var store = RequireAnchor(codes, searchMethod);
+        s_stableReachable = null;
+        s_publishingReachable = null;
+        if (parameters.Length == 2)
+        {
+            s_stableReachable = test.CreateDelegate<StableRegionReachable>();
+        }
+        else if (parameters.Length == 3 && parameters[2].ParameterType == typeof(bool).MakeByRefType()
+            && !parameters[2].IsIn && !parameters[2].IsOut)
+        {
+            var publication = MemberBinding.RequireProperty(typeof(VehicleRegion), "IsPublished", typeof(bool), false);
+            if (PatchProcessor.GetOriginalInstructions(test).Count(code => code.Calls(publication.GetMethod)) != 1)
+            {
+                throw new InvalidOperationException("expected one IsPublished check in ChunkSearch.RegionReachable");
+            }
+
+            FindPublicationLocal(codes, searchMethod, store, test);
+            s_publishingReachable = test.CreateDelegate<PublishingRegionReachable>();
+        }
+        else
+        {
+            throw new InvalidOperationException("unexpected ChunkSearch.RegionReachable signature");
+        }
+    }
+
+    private static int RequireAnchor(List<CodeInstruction> codes, MethodBase original)
+    {
+        var failure = FindAnchor(codes, out var store);
+        if (failure != null)
+        {
+            throw new InvalidOperationException(failure);
+        }
+
+        if (original.GetMethodBody().LocalVariables[codes[store].LocalIndex()].LocalType != typeof(VehicleRegion))
+        {
+            throw new InvalidOperationException("expected a VehicleRegion local after the region dequeue");
+        }
+
+        return store;
+    }
+
+    private static int FindPublicationLocal(List<CodeInstruction> codes, MethodBase original, int store,
+        MethodInfo regionTest)
+    {
+        var calls = Enumerable.Range(0, codes.Count).Where(i => codes[i].Calls(regionTest)).ToArray();
+        if (calls.Length != 2 || calls.Any(i => i <= store || (codes[i - 1].opcode != OpCodes.Ldloca
+            && codes[i - 1].opcode != OpCodes.Ldloca_S)))
+        {
+            throw new InvalidOperationException("expected two RegionReachable calls with a publication flag local");
+        }
+
+        var local = codes[calls[0] - 1].LocalIndex();
+        if (codes[calls[1] - 1].LocalIndex() != local
+            || original.GetMethodBody().LocalVariables[local].LocalType != typeof(bool))
+        {
+            throw new InvalidOperationException("RegionReachable calls do not share a bool publication flag local");
+        }
+
+        var writes = Enumerable.Range(0, codes.Count)
+            .Where(i => codes[i].IsStloc() && codes[i].LocalIndex() == local).ToArray();
+        if (writes.Length != 1 || writes[0] <= 0 || writes[0] >= store || !codes[writes[0] - 1].LoadsConstant(0L))
+        {
+            throw new InvalidOperationException("expected the publication flag to be initialized before the region loop");
+        }
+
+        return local;
+    }
 
     /// <summary>
     /// Exactly one <c>Queue&lt;VehicleRegion&gt;.Dequeue</c> call, immediately stored to a local outside every
@@ -73,7 +170,9 @@ public static class RegionPortalPatch
             return "expected 1 Queue<VehicleRegion>.Dequeue call in ChunkSearch.CanReach, found " + found;
         }
 
-        if (index + 1 >= codes.Count || !codes[index].IsStloc() || codes[index + 1].labels.Count != 0)
+        if (index + 1 >= codes.Count || !codes[index].IsStloc() || codes[index + 1].labels.Count != 0
+            || codes[index + 1].blocks.Count != 0 || !codes[index + 1].IsLdloc()
+            || codes[index + 1].LocalIndex() != codes[index].LocalIndex())
         {
             return "ChunkSearch.CanReach no longer stores the dequeued region in a local before using it";
         }
@@ -110,37 +209,49 @@ public static class RegionPortalPatch
     }
 
     public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions,
-        ILGenerator generator)
+        ILGenerator generator, MethodBase original)
     {
         var codes = new List<CodeInstruction>(instructions);
-        var failure = FindAnchor(codes, out var store);
-        if (failure != null)
-        {
-            throw new InvalidOperationException(failure);
-        }
+        var store = RequireAnchor(codes, original);
 
-        // After "region = openQueue.Dequeue()": if (LinkRamps(this, region, in data)) return true;
-        // FindAnchor proved the anchor is outside every exception block, so a plain ret is valid here.
+        // The insertion point is outside the link loop's try blocks, so a plain ret is valid here.
         var next = generator.DefineLabel();
-        codes[store + 1].labels.Add(next);
-        codes.InsertRange(store + 1, new[]
+        var inject = new List<CodeInstruction>
         {
             new CodeInstruction(OpCodes.Ldarg_0),
             CodeInstruction.LoadLocal(codes[store].LocalIndex()),
             new CodeInstruction(OpCodes.Ldarg_1),
-            new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(RegionPortalPatch), nameof(LinkRamps))),
-            new CodeInstruction(OpCodes.Brfalse, next),
-            new CodeInstruction(OpCodes.Ldc_I4_1),
-            new CodeInstruction(OpCodes.Ret),
-        });
+        };
+        var callback = nameof(LinkRampsStable);
+        if (s_publishingReachable != null)
+        {
+            // Pass the same flag VF uses for its native links and negative cache guard.
+            var local = FindPublicationLocal(codes, original, store, s_publishingReachable.Method);
+            inject.Add(CodeInstruction.LoadLocal(local, useAddress: true));
+            callback = nameof(LinkRamps);
+        }
+
+        codes[store + 1].labels.Add(next);
+        inject.Add(new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(RegionPortalPatch), callback)));
+        inject.Add(new CodeInstruction(OpCodes.Brfalse, next));
+        inject.Add(new CodeInstruction(OpCodes.Ldc_I4_1));
+        inject.Add(new CodeInstruction(OpCodes.Ret));
+        codes.InsertRange(store + 1, inject);
         return ReachCaches.RewriteWrites(codes, 1);
+    }
+
+    public static bool LinkRampsStable(ChunkSearch search, VehicleRegion region, in ChunkSearch.Data data)
+    {
+        var unused = false;
+        return LinkRamps(search, region, in data, ref unused);
     }
 
     /// <summary>
     /// Called for each region the search dequeues. Returns true when a crossing leads straight into a destination
     /// region; otherwise queues reachable exit regions through VF's <c>RegionReachable</c>.
     /// </summary>
-    public static bool LinkRamps(ChunkSearch search, VehicleRegion region, in ChunkSearch.Data data)
+    public static bool LinkRamps(ChunkSearch search, VehicleRegion region, in ChunkSearch.Data data,
+        ref bool skippedUnpublishedRegion)
     {
         RampDiagnostics.Add(ref RampDiagnostics.ReachRegionsVisited);
         if (!UnityData.IsInMainThread)
@@ -148,7 +259,7 @@ public static class RegionPortalPatch
             return false;
         }
 
-        if (!ReferenceEquals(search, s_search) || search.reachedIndex != s_index)
+        if (!ReferenceEquals(search, s_search) || search.ReachedIndex != s_index)
         {
             Begin(search, in data);
         }
@@ -161,7 +272,7 @@ public static class RegionPortalPatch
         var edges = s_crossings.Edges;
         for (; slot >= 0; slot = s_slotNext[slot])
         {
-            if (TryLink(search, in edges[slot], in data))
+            if (TryLink(search, in edges[slot], in data, ref skippedUnpublishedRegion))
             {
                 return true;
             }
@@ -182,10 +293,11 @@ public static class RegionPortalPatch
         s_firstSlot.Clear();
     }
 
-    private static bool TryLink(ChunkSearch search, in RampEdge edge, in ChunkSearch.Data data)
+    private static bool TryLink(ChunkSearch search, in RampEdge edge, in ChunkSearch.Data data,
+        ref bool skippedUnpublishedRegion)
     {
         var exitRegion = RegionAtMouth(search, s_grid, s_def, in edge, entry: false);
-        if (exitRegion == null || !exitRegion.valid)
+        if (exitRegion == null || (s_publishingReachable == null && !exitRegion.valid))
         {
             RampDiagnostics.Add(ref RampDiagnostics.ReachExitNoRegion);
             return false;
@@ -204,7 +316,10 @@ public static class RegionPortalPatch
         }
 
         RampDiagnostics.Add(ref RampDiagnostics.ReachPortalLinks);
-        return search.RegionReachable(exitRegion, in data.traverseParms);
+        // VF's publishing search rejects unpublished regions and records them in the native cache flag.
+        return s_publishingReachable != null
+            ? s_publishingReachable(search, exitRegion, in data.traverseParms, ref skippedUnpublishedRegion)
+            : s_stableReachable(search, exitRegion, in data.traverseParms);
     }
 
     private static VehicleRegion RegionAtMouth(ChunkSearch search, VehicleRegion[] grid, VehicleDef def,
@@ -231,13 +346,14 @@ public static class RegionPortalPatch
         }
 
         region = grid[map.cellIndices.CellToIndex(anchor)];
-        return region != null && region.valid && RampClearance.IsClear(map, def, extendedLane) ? region : null;
+        return region != null && (region.valid || (!entry && s_publishingReachable != null))
+            && RampClearance.IsClear(map, def, extendedLane) ? region : null;
     }
 
     private static void Begin(ChunkSearch search, in ChunkSearch.Data data)
     {
         s_search = search;
-        s_index = search.reachedIndex;
+        s_index = search.ReachedIndex;
         s_active = false;
         s_firstSlot.Clear();
         if (RampDiagnostics.ReachMode != ReachTestMode.Normal)
@@ -246,7 +362,7 @@ public static class RegionPortalPatch
         }
 
         var def = (data.traverseParms.pawn as VehiclePawn)?.VehicleDef
-            ?? PathPreviewReachPatch.SelectedDef(search) ?? search.regionGridManager.CreatedFor;
+            ?? PathPreviewReachPatch.SelectedDef(search) ?? search.createdFor;
         var crossings = RampRegistry.FreshTable(search.map).ForSize(def.size);
         if (crossings == null || crossings.Edges.IsEmpty)
         {
