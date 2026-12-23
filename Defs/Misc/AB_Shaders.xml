@@ -31,15 +31,33 @@
     </shaderProgram>
   </ShaderDef>
 
-  <!-- Stacked rendering: the drop shadow at a floor's edges, as alpha-blended black. -->
+  <!-- Stacked rendering: the drop shadow at a floor's edges, as alpha-blended black. Queue
+       2900 sorts by height, so it draws over the floor's terrain and under its things. -->
   <ShaderDef>
     <defName>AB_StackedShade</defName>
     <shaderProgram>
+      <vertexShaderFileName>AB_HeightOffset.vert.glsl</vertexShaderFileName>
       <fragmentShaderFileName>AB_StackedShade.frag.glsl</fragmentShaderFileName>
       <useTexture>false</useTexture>
       <transparent>true</transparent>
       <depthWrite>false</depthWrite>
-      <renderQueue>2950</renderQueue>
+      <renderQueue>2900</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+  <!-- Stacked rendering: a depth-only cover over openings that keeps the copies of what
+       stands below them on solid cells (SectionLayer_ABOverhang). -->
+  <ShaderDef>
+    <defName>AB_OverhangMask</defName>
+    <shaderProgram>
+      <vertexShaderFileName>AB_HeightOffset.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>AB_OverhangMask.frag.glsl</fragmentShaderFileName>
+      <useTexture>false</useTexture>
+      <transparent>true</transparent>
+      <depthWrite>true</depthWrite>
+      <colorWrite>false</colorWrite>
+      <cullMode>None</cullMode>
+      <renderQueue>2900</renderQueue>
     </shaderProgram>
   </ShaderDef>
 

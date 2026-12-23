@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "buildId": 111,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T20:11:41.006Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "The OnBegin addition only: LogVerbose cleared through PrefsData's field, Log.ResetMessageCount.",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "OnBegin's logVerbose field write does nothing: the kit already used the setter at line 177",
+      "detail": "Showcase.Begin() runs `Prefs.LogVerbose = false` (the setter) at ShowcaseKit.cs:177, before Guard(\"OnBegin\") at :187. So data.logVerbose is already false when ShowcaseScenes.cs:55 runs, and the field write never changes anything. The setter at :177 is the one that calls Prefs.Apply → PrefsData.Apply → set resolution, the flash the OnBegin comment says it avoids. Change kit:177 to the field write (`if (PrefsDataField?.GetValue(null) is PrefsData d) d.logVerbose = false; else Prefs.LogVerbose = false;`, the same as SetDevMode) and delete line 55 and its comment from OnBegin. The flash currently falls in the one-second wait before the start: line, so no clip has it; this is about correctness, not a visible bug.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseKit.cs:177"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Log.ResetMessageCount is generic and belongs in the kit's Begin, beside the verbose save",
+      "detail": "This is the change that works: once the game has hit 10000 messages it turns Unity logging off (Log.cs:265-270), and the begin/end lines would never be written. Nothing in it depends on this mod, though, and ShowcaseKit.cs is a template shared between mods (kit:47-50), so other mods using the kit don't get it. Moving the call to Begin() just after kit:177 gives every copy the fix and leaves OnBegin with only this mod's own state.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseKit.cs:174"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "RestorePrefs puts verbose back through the setter, so Apply runs again when the take ends",
+      "detail": "When the operator had verbose on, `Prefs.LogVerbose = savedLogVerbose` at kit:292 compares the saved true with the current false and calls Prefs.Apply. In Stop this happens after EndScene and before the stop: line, so no scene clip contains it. If a seamless tail matters, use the field write here too.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseKit.cs:292"
+      }
+    }
+  ],
+  "checked": [
+    "PrefsDataField binds: Prefs has `private static PrefsData data` (Prefs.cs:14) and the kit looks it up with BindingFlags.Static|NonPublic (ShowcaseKit.cs:426)",
+    "PrefsData.logVerbose is a public instance field (PrefsData.cs:140); the Prefs.LogVerbose setter only calls Apply when the value changes (Prefs.cs:447-461)",
+    "Log.ResetMessageCount is public, takes logLock, and turns Debug.unityLogger back on when the cap had been reached (Log.cs:94-106); the cap is 10000 (Log.cs:47, 265-270)",
+    "DeepProfiler.Start/End and ThreadLocalDeepProfiler both check Prefs.LogVerbose, so turning it off stops the trace dumps the comment describes (DeepProfiler.cs:31-42, ThreadLocalDeepProfiler.cs:79-91)",
+    "Turning verbose off from the caption window's Repaint leaves the profiler stack balanced: no DeepProfiler section opened in Root/WindowStack/UIRoot around window OnGUI",
+    "OnBegin runs inside Guard (kit:187), so a reflection failure becomes a warning, not an exception; the PrefsDataField null path does nothing",
+    "The kit saves verbose before OnBegin (kit:174) and restores it on both exits, Stop and Abandon (kit:292 through RestorePrefs), as the OnBegin comment says",
+    "The reset runs before LogStart's start: line (kit:343-346), so the cutter's lines are written after it",
+    "Roslyn reports no errors or warnings in ShowcaseScenes.cs or ShowcaseKit.cs; the changed C# declares no Harmony patch, so verify_patches and precedents do not apply"
+  ],
+  "unreviewed": [
+    "Source/Debug/ShowcaseScenes.cs"
+  ],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/Debug/ShowcaseKit.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandMap.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "Source/V2/ABBelowSelectionDraw.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABDevTools.V2SelectionProbe.cs",
+    "Source/V2/ABPollutionCount.cs",
+    "Source/V2/ABSeeBelowDirty.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "1.7/Patches/AB_OpenAirPollution.xml",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "About/Changelog.txt",
+    "Source/ModSource.csproj"
+  ],
+  "reviewed": [],
+  "parts": 1,
+  "buildCommit": "5b198256a0cc6b2d706a314d5f5954b14f26daa5",
+  "partial": false
+}

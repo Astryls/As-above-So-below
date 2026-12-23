@@ -1,0 +1,118 @@
+<style>
+  .sheet { display: flex; flex-direction: column; gap: 18px; padding: 12px; }
+  .opt { padding: 10px 12px 12px; }
+  .opt .rw-title { margin-bottom: 4px; }
+  .opt .rw-hint { max-width: 576px; margin: 0 0 8px; line-height: 1.35; }
+  .scene { position: relative; width: 576px; height: 384px; overflow: hidden;
+    background: radial-gradient(circle at 30% 80%, #45431f 0, transparent 40%),
+                radial-gradient(circle at 80% 95%, #3f3d1c 0, transparent 35%), #36351c; }
+  .scene > * { position: absolute; }
+  .roof { left: 64px; top: 0; width: 512px; height: 320px; background-color: #4a2511;
+    background-image: repeating-linear-gradient(to right, #391a0a 0 4px, transparent 4px 64px),
+                      repeating-linear-gradient(to bottom, #391a0a 0 4px, transparent 4px 64px);
+    background-position: -2px -2px; }
+  .face { background-color: #c96a2e;
+    background-image: repeating-linear-gradient(to bottom, transparent 0 7px, rgba(70,28,8,.75) 7px 8px),
+                      repeating-linear-gradient(to right, transparent 0 34px, rgba(70,28,8,.55) 34px 35px),
+                      linear-gradient(#d98244, #b85a22); }
+  .face.lower { filter: brightness(.72) saturate(.85); }
+  .vface { background-color: #c96a2e;
+    background-image: repeating-linear-gradient(to right, transparent 0 6px, rgba(70,28,8,.75) 6px 7px),
+                      linear-gradient(to right, #d98244, #b85a22); }
+  .top { background: #3e1e0e; }
+  .bevel { background: #e39a5c; }
+  .k { background: #000; }
+  .seam { background: rgba(40,14,4,.85); }
+  .tag { font: 11px var(--rw-font); color: #fff; background: rgba(0,0,0,.55); padding: 1px 5px; border-radius: 2px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { display: inline-block; width: 14px; height: 10px; border: 1px solid #000; }
+</style>
+
+<div class="sheet rw-modern">
+
+  <div class="opt rw-window">
+    <div class="rw-title">Now (build 0128), half mode, seen from floor 2</div>
+    <p class="rw-hint">The floor 2 wall at the bottom left stops the floor 1 strip with a black line and an end cap. The south strip is floor 1's own wall face, bevel and all, so it reads as a short wall standing on floor 1's grass.</p>
+    <div class="scene">
+      <div class="roof"></div>
+      <!-- west strip of the floor 1 wall -->
+      <div class="vface" style="left:64px;top:0;width:21px;height:256px"></div>
+      <div class="bevel" style="left:64px;top:250px;width:21px;height:6px"></div>
+      <div class="k" style="left:85px;top:0;width:3px;height:256px"></div>
+      <div class="k" style="left:64px;top:253px;width:24px;height:3px"></div>
+      <!-- floor 2 wall, its own art with its own outline -->
+      <div class="top" style="left:64px;top:256px;width:192px;height:64px"></div>
+      <div class="bevel" style="left:64px;top:290px;width:192px;height:4px"></div>
+      <div class="face" style="left:64px;top:294px;width:192px;height:26px"></div>
+      <div class="k" style="left:64px;top:256px;width:192px;height:3px"></div>
+      <div class="k" style="left:253px;top:256px;width:3px;height:64px"></div>
+      <!-- south strip: floor 1 face with its bevel -->
+      <div class="bevel" style="left:256px;top:291px;width:320px;height:4px"></div>
+      <div class="face" style="left:256px;top:295px;width:320px;height:25px"></div>
+      <div class="k" style="left:256px;top:288px;width:320px;height:3px"></div>
+      <div class="k" style="left:256px;top:288px;width:3px;height:32px"></div>
+      <!-- building outline -->
+      <div class="k" style="left:61px;top:0;width:3px;height:323px"></div>
+      <div class="k" style="left:61px;top:320px;width:515px;height:3px"></div>
+      <div class="tag" style="left:96px;top:262px">wall built on floor 2</div>
+      <div class="tag" style="left:330px;top:262px">floor 1 wall, half strip</div>
+      <div class="tag" style="left:8px;top:356px">floor 1 ground</div>
+    </div>
+  </div>
+
+  <div class="opt rw-window">
+    <div class="rw-title">A. Taller face inside the cell</div>
+    <p class="rw-hint">The edge cell shows floor 1's face at the bottom and floor 2's face rising on top of it, a darker board line between them. The rise covers the lower part of the rooftop cell. A wall built on floor 2 gets the same two-storey face, and the strip and the wall link with no line or end cap. Nothing is drawn over floor 1's ground. A third storey would add one more band, up to a full cell.</p>
+    <div class="scene">
+      <div class="roof"></div>
+      <div class="vface" style="left:64px;top:0;width:21px;height:278px"></div>
+      <div class="k" style="left:85px;top:0;width:3px;height:256px"></div>
+      <!-- floor 2 wall: dark top, then two storeys of face -->
+      <div class="top" style="left:85px;top:256px;width:171px;height:22px"></div>
+      <div class="k" style="left:85px;top:256px;width:171px;height:3px"></div>
+      <div class="k" style="left:253px;top:256px;width:3px;height:22px"></div>
+      <!-- one face band across the whole bottom row: wall and strip alike -->
+      <div class="face" style="left:64px;top:278px;width:512px;height:14px"></div>
+      <div class="seam" style="left:64px;top:292px;width:512px;height:2px"></div>
+      <div class="face lower" style="left:64px;top:294px;width:512px;height:26px"></div>
+      <div class="k" style="left:256px;top:275px;width:320px;height:3px"></div>
+      <div class="k" style="left:61px;top:0;width:3px;height:323px"></div>
+      <div class="k" style="left:61px;top:320px;width:515px;height:3px"></div>
+      <div class="tag" style="left:96px;top:226px">floor 2 wall</div>
+      <div class="tag" style="left:330px;top:246px">rooftop, lower part covered</div>
+      <div class="tag" style="left:340px;top:332px">floor 2 band on top of floor 1 band</div>
+    </div>
+  </div>
+
+  <div class="opt rw-window">
+    <div class="rw-title">B. Storeys stacked downward (chosen, D21 and D22: one continuous face)</div>
+    <p class="rw-hint">The edge cell shows floor 2's face only, where a wall's face normally sits. Floor 1's face hangs below it, over floor 1's ground in the next cell, so the wall reads as two storeys tall the way a building looks in the game's slanted view. The rooftop keeps more of its cell. A wall built on floor 2 links with the strip, and the hanging face runs under both. Each storey further down adds another band. Things standing right against the wall on floor 1 are partly hidden.</p>
+    <div class="scene">
+      <div class="roof"></div>
+      <div class="vface" style="left:64px;top:0;width:21px;height:294px"></div>
+      <div class="k" style="left:85px;top:0;width:3px;height:256px"></div>
+      <div class="top" style="left:85px;top:256px;width:171px;height:38px"></div>
+      <div class="k" style="left:85px;top:256px;width:171px;height:3px"></div>
+      <div class="k" style="left:253px;top:256px;width:3px;height:38px"></div>
+      <!-- floor 2 face, in the edge cell -->
+      <div class="face" style="left:64px;top:294px;width:512px;height:26px"></div>
+      <div class="k" style="left:256px;top:291px;width:320px;height:3px"></div>
+      <!-- floor 1 face hanging into the next cell, one face with floor 2's -->
+      <div class="face" style="left:64px;top:320px;width:512px;height:28px"></div>
+      <div class="k" style="left:61px;top:0;width:3px;height:351px"></div>
+      <div class="k" style="left:61px;top:348px;width:515px;height:3px"></div>
+      <div class="tag" style="left:96px;top:226px">floor 2 wall</div>
+      <div class="tag" style="left:330px;top:262px">rooftop</div>
+      <div class="tag" style="left:340px;top:357px">floor 1 face, over the ground below</div>
+    </div>
+  </div>
+
+  <div class="legend rw-hint">
+    <span><i style="background:#c96a2e"></i>floor 2 face</span>
+    <span><i style="background:#91522c"></i>floor 1 face (dimmed like the floor below)</span>
+    <span><i style="background:#3e1e0e"></i>wall top</span>
+    <span><i style="background:#4a2511"></i>rooftop</span>
+    <span><i style="background:#36351c"></i>floor 1 ground</span>
+  </div>
+</div>

@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "buildId": 41,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-25T04:29:50.752Z",
+  "conversationId": "01a0d417-a6ff-745b-afaa-f8adef829a58",
+  "focus": null,
+  "diffSource": "since the restore point taken before this chat began (2026-09-22T05:29:15Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 3,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "\"OFF (vanilla corners)\" overclaims: the LitAsOpenEdge lighting exemption stays on when the toggle is off",
+      "detail": "V2ToggleRockRootFill's summary says OFF shows vanilla's rock corners, and its message says \"OFF (vanilla corners)\". But SectionLayer_ABBelowLighting calls SectionLayer_ABRockRootFill.LitAsOpenEdge without checking Enabled, and bakes the result into the lighting mesh. The run #10 fix for dim squares under sky-level edge rock therefore stays active while the toggle reads OFF. The in-game A/B test card just filed relies on this toggle, so a screenshot stamped rockRootFill=False would be read as vanilla when it isn't. The single change: reword the <summary> and the OFF message at ABDevTools.V2.cs:113-121 to say OFF hides the ground fill and shade only, and that the lighting edge exemption is separate. That keeps the one-switch-per-failure bisect style this file already uses. If a fully vanilla A/B is wanted later, it needs an Enabled check inside LitAsOpenEdge and a rebake, which V2ApplyBisect already does.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABBelowLighting.cs:292"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Unroofed-only shade rule is a proxy for 'not a sky level', not for shadow coverage; A/B the surface before calling the run #10 squares fixed",
+      "detail": "The comment at SectionLayer_ABRockRootFill.cs:262-268 says a full-cell multiply is right only where the rock's own shadow covers its footprint, and that the sunlit side printed a hard square. Vanilla SectionLayer_SunShadows.Regenerate builds the same shadow for every edifice with staticSunShadowHeight > 0 and never tests the roof. So sunlit unroofed surface rock and unroofed walls, on every map, banded or not, have the same geometry as the roofed sky wall that showed the square. The roof test at :280-281 removes the square from sky levels only because ABSkyBandGen roofs every sky wall. Add one step to the in-game test card already filed: at noon on a sunlit surface mountain edge, with Shadow Fix absent, flip 'AB2: toggle rock root fill' and compare. If the square shows there, it comes from this half, not the roof flag, and the rule at :280-281 is the place to change.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Assembly-CSharp/Verse/SectionLayer_SunShadows.cs:48-156"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Class header still says the shade half shades roofed edge rock when Shadow Fix is loaded",
+      "detail": "Lines 43-46 say ours 'stands down on exactly those and keeps only the roofed edge rock it cannot see'. Since this change, :280-281 skip every roofed cell. `shadowFixCovers || roofed` reduces to `shadowFix || roofed`, so with Shadow Fix active the shade half emits nothing at all. This file uses its doc comments to record past regressions, and a paragraph that describes roofed shading as the design invites someone to re-add the build 0037-0040 behaviour that caused run #10. Rewrite the paragraph at :43-46 to say the shade half stands down entirely under Shadow Fix and never shades roofed casters.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:45"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "With Shadow Fix active, OFF does not bring back the lit strip on the surface",
+      "detail": "When Shadow Fix is active, Regenerate never builds the shade half, so on the surface the only shade is Shadow Fix's own and toggling OFF changes nothing there. The toggle's summary promises that OFF restores the lit strip under a sunlit rock face. StateSummary doesn't record whether Shadow Fix was active, so a stamped screenshot can't tell the two setups apart. Worth a clause in the same summary, or a shadowFix= field in the stamp.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:213"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "LitAsOpenEdge ties the lighting fix to the fill layer's broken flag",
+      "detail": "LitAsOpenEdge reads only the edifice, roof and band grids and none of the fill layer's materials. Even so, a throw in any fill section sets the static `broken`, and from then on sky edge corners go back to the dim squares, but only in sections whose lighting happens to regenerate later, which leaves a patchwork. The call also now runs under the lighting layer's catch, which trips ABGuard.Rendering (SectionLayer_ABBelowLighting.cs:145-148). The fill class header promises the opposite ('never trips ABGuard.Rendering'), though the throw risk is low because every read is bounds-checked. Dropping `broken ||` from :515 separates the two.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:515"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "IsExposedEdge now runs for every rock cell on every map but only the sky ground branch uses it",
+      "detail": "`edge` is computed at :243, before the cheap tests. After this change the shade half no longer reads it, and the ground branch needs it only when `banded && LevelOf(c) > 0 && TerrainAt(c) == mountainTop`. Moving the IsExposedEdge call into that condition, after those tests, skips an 8-neighbour scan per rock cell on non-banded maps and the surface. The work is small arithmetic, so this is tidiness, not a hotspot.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:243"
+      }
+    }
+  ],
+  "checked": [
+    "SectionLayer_ABRockRootFill.Enabled exists as internal static (SectionLayer_ABRockRootFill.cs:86) in namespace AsAboveSoBelow, the same as ABDevTools and ABV2Debug, so both new references resolve (bu…",
+    "Draw-time claim holds: DrawLayer returns on !Enabled before anything else (SectionLayer_ABRockRootFill.cs:317), and vanilla Section.DrawSection calls DrawLayer on every layer each frame",
+    "No other code in Source/ draws this layer's submeshes directly (only base.DrawLayer at :329), so the toggle hides the layer on every draw path",
+    "Re-enabling is clean: UpdateShade compares against lastShade and repaints the sun-shadow colour on the next draw",
+    "Below-layer report annotation is correct: Visible deliberately leaves Enabled out (SectionLayer_ABRockRootFill.cs:101-104), and the StartsWith(\"SectionLayer_AB\") filter includes this layer",
+    "StateSummary change: reading the layer's static field runs only trivial field initializers (no explicit static constructor) and is called only from main-thread debug actions",
+    "New DebugAction matches its sibling toggles (category \"As above\", AllowedGameStates.PlayingOnMap, private static void)",
+    "No Harmony patch in the diff, so verify_patches and precedents do not apply; none of the five lint rules applies to the changed code",
+    "Pyxis mod 1: 0 Circinus error classes attributed to this mod's code, so nothing recurs in the changed files",
+    "BuildColors exemption (SectionLayer_ABBelowLighting.cs:288-293) only changes thick-roofed mineable cells; thin-roofed and unroofed rock already failed vanilla's roofed test, and the centre-vertex pas…",
+    "LitAsOpenEdge runs on the SourceIndex-resolved cell, so a see-through view of a lower sky level lights that level's edge exactly as its own view does; surface (LevelOf <= 0) and gutter cells are excl…",
+    "8-way IsExposedEdge means every rock touching a lighting vertex that also touches an unroofed open cell is exempt, so no dim corner survives at an open vertex while interior vertices keep the roof fl…",
+    "Doc premise verified: GenStep_RocksFromGrid spawns rock from 0.7, thin roof from 0.728, thick from 0.798, so surface mountain edges are unroofed",
+    "Rebuild on edge-status change: Building.DeSpawn of a Full-fillage edifice, RoofGrid.SetRoof and GlowGrid.DirtyCell all dirty Roofs with adjacent cells, and the lighting layer listens to Roofs",
+    "LayerSubMesh.FinalizeMesh keeps the colors list, so UpdateShade's in-place recolour works; MapDrawLayer.FinalizeMesh skips empty submeshes, so cleared ground submeshes do not log 'Cannot cook Verts'",
+    "ABBandMap.BandOf/InGutter/LevelOf are integer arithmetic, so the extra per-vertex LitAsOpenEdge calls in BuildColors are cheap",
+    "verify_patches: SectionLayer_LightingOverlay.Visible postfix binds; the diff does not touch it",
+    "mod_source patchesType SectionLayer_LightingOverlay: BiomesTeam.BiomesCaverns (Regenerate) and SolarWeb.Stratum patch it; this diff doesn't change how they interact (vanilla's overlay is already supp…",
+    "pyxis_board: 0 Circinus error classes attribute to astryl.asabovesobelow2",
+    "Shadow Fix (Antisodium.shadowfix) source is not in the corpus; its unroofed-only rule is taken from the run #6 ledger observation, not verified in code"
+  ],
+  "unreviewed": [
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/SectionLayer_ABBelowLighting.cs",
+    "Source/V2/SectionLayer_ABRockRootFill.cs"
+  ],
+  "parts": 2
+}

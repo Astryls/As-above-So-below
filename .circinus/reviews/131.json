@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "buildId": 131,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T05:56:21.040Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "The new hanging two-storey wall face and upper-floor wall linking to roof edges (Graphic_Linked.ShouldLinkWith postfix, dirtying in ABStackedRimSignal)",
+  "diffSource": "since build 127 (2026-12-21T05:12:40Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Rooftop terrain change re-dirties Buildings one cell out, but wall-to-rim links depend on terrain two cells out",
+      "detail": "Whether an upper wall links to the rim at c depends on TryEdge(c), and that reads the drops in all 8 cells around c (ABRoofEdge.cs:130-131, DropMask and AnyDiagonalDrop). So the wall's link can change because of terrain two cells from the wall. The new call at ABStackedRimSignal.cs:126 dirties Buildings only for loc and its 8 neighbours. The foot cover in SectionLayer_ABRoofEdge, meanwhile, is rebuilt two cells out through the existing AB_StackedRim DirtyAround. Where those reaches fall in different sections, two things go stale until the next regen: the vanilla wall keeps its old link tile, and the foot strip printed over it shows the new one. Fix: replace the call at line 126 with DirtyAround(map, bands, loc, fromBand, (ulong)MapMeshFlagDefOf.Buildings). That reaches the same two cells (RimReach) and is already inside the sending guard.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedRimSignal.cs:126"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Wall-to-rim link is looser than rim-to-wall link, so in Half mode a wall can open onto bare rooftop with no outline",
+      "detail": "The postfix links the upper wall to any rim that shares link flags with it. The rim links back only when the wall below it also links toward the cell under the upper wall (ABRoofEdge.LinkMask, ABRoofEdge.cs:159). The new rooftop-edge lines in Half mode (SectionLayer_ABRoofEdge.cs:251-253) only draw when the rim links back. Where the lower wall ends just before an upper wall starts sideways, the upper wall drops its outline on that side, the rim cell shows plain rooftop there, and no line is drawn on either side. Fix: at line 45, set __result from the rim's own link bit toward parent (ABRoofEdge.LinkMask(map, bands, c, wall)) instead of the link-flag overlap. Then the two sides agree by construction. The cost is one LinkMask per upper wall next to a rim, and the recursion through the lower wall's ShouldLinkWith stops at the band count.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/Patch_Graphic_Linked_ABRoofEdgeLink.cs:45"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "If the Rendering kill switch trips, upper walls keep their rim links after the rims stop drawing",
+      "detail": "ABGuard.Disable only sets the switch off. Nothing re-dirties Buildings: WholeMapChanged appears only in ABMod and ABStacked. Upper walls already printed stay linked toward rooftop cells, but SectionLayer_ABRoofEdge is now invisible, so those walls show open sides until their sections rebuild. The postfix's own catch can trip the switch partway through a vanilla Buildings print, leaving that section half linked. Purely visual.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Core/ABGuard.cs:125"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "ReGrowth Core's ShouldLinkWith postfix sets the opposite result while printing snow",
+      "detail": "ReGrowth sets __result to false while printing snow when the cell has no wall on it, which is true of a rim cell. Both postfixes use the default priority, so which runs last depends on the order they were registered. With ReGrowth active, the snow cap on upper walls may or may not link into rims. It is cosmetic, and ReGrowth isn't in this load order (the Schematic shows 'Only you'). It is a popular mod, though.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "D:\\CircinusDevSuite\\WorkshopSource\\ModSource\\regrowth.botr.core@DECOMPILED\\ReGrowthCore\\ReGrowthCore\\Graphic_Linked_ShouldLinkWith_Patch.cs:9"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The new hook has never run in a game, and the Schematic doesn't list it",
+      "detail": "Schematic reach says Patch_Graphic_Linked_ABRoofEdgeLink was not applied in the last run, because that run predates build 131. verify_patches says the hook is not in the Schematic. Nobody has yet seen the two-storey face, the foot cover or the wall-to-rim links in game.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/Patch_Graphic_Linked_ABRoofEdgeLink.cs:14"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: Graphic_Linked.ShouldLinkWith binds to one overload; the postfix returns void and cannot skip the original or other mods' patches",
+    "precedents: a postfix matches the corpus (regrowth.botr.core also postfixes); oels.vehiclemapframework's prefix only rotates c and its reverse patch copies the unpatched original, so neither conflicts",
+    "Vanilla overrides: Graphic_LinkedTransmitter and Graphic_LinkedAsymmetric call base.ShouldLinkWith and fail the IsEdgeWall check; Graphic_LinkedCornerFiller.Print and LinkedDrawMatFrom go through the…",
+    "No recursion: postfix -> TryEdge -> IsEdgeCell never calls ShouldLinkWith",
+    "Null safety: every (Graphic_Linked) cast comes after IsEdgeWall -> LinkedAtlasFor, which needs Graphic is Graphic_Linked; parent.def.graphicData is already read by the vanilla body before the postfix…",
+    "Hot path: cheap checks first (__result, Building, Spawned, switch, south cell, InBounds, terrain test); ABBands.CompOf is memoised",
+    "ABStackedRimSignal: both new MapMeshDirty calls run with sending set, so the postfix returns early when they come back through it; the 4-arg MapMeshDirty adjacent-cell behaviour confirmed in vanilla",
+    "SendUp: a wall change below dirties Buildings around the cell above, which reaches every upper wall next to that rim",
+    "SectionLayer_ABRoofEdge rebuilds on Terrain, Buildings, FogOfWar, AB_StackedRim and AB_StackedRoofEdge changes, so the hanging face and foot cover reprint when their inputs change",
+    "EmitHangingFace, FaceLinkMask, TryHangingFace and EmitFootCover: material and cast safety, and the south-link exclusion matches the postfix",
+    "AddRect UV overload: the old signature still passes the same rect as UVs, so existing callers are unchanged",
+    "ABMod.WriteSettings adds the Buildings flag to WholeMapChanged, so wall links follow the roof edge mode setting",
+    "IsBuiltRoofHolder: ThingDef.IsSmoothed is building.unsmoothedThing != null, so smoothed stone still counts and raw mineable rock does not",
+    "pyxis_board: 0 Circinus error classes attributed to astryl.asabovesobelow2"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/V2/SectionLayer_ABCrowns.cs"
+  ],
+  "reviewed": [
+    "Source/Core/ABMod.cs",
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/ABStackedRimSignal.cs",
+    "Source/V2/Patch_Graphic_Linked_ABRoofEdgeLink.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "d4e4be01cf116498724fc77d9f63fbd7decf1903",
+  "partial": false
+}

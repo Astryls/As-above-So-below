@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "buildId": 39,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-25T04:14:15.559Z",
+  "conversationId": "01a0d417-a6ff-745b-afaa-f8adef829a58",
+  "focus": "Build 39: Enabled moved out of Visible into DrawLayer, and the toggle's log line",
+  "diffSource": "since the restore point taken before this chat began (2026-09-22T05:29:15Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Rock root fill is not in ABV2Debug.StateSummary, so later bisect stamps omit it",
+      "detail": "StateSummary's own comment (ABV2Debug.cs:141-144) says an unstamped rendering toggle a tester can leave flipped is how a later reading gets poisoned, and it stamps massFieldFade/massDepthCut for that reason. The new toggle logs its state only at the moment it flips; the next V2ApplyBisect line (ABDevTools.V2.cs:223, e.g. after toggling mass field fade) prints a full state without it, so a screenshot taken then reads as root-fill ON. Add `+ \" rockRootFill=\" + SectionLayer_ABRockRootFill.Enabled` to StateSummary, and have V2ToggleRockRootFill log `\" AB2 bisect: \" + ABV2Debug.StateSummary()`. Do not call V2ApplyBisect there: its RegenerateEverythingNow defeats the no-rebake point of this change.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABV2Debug.cs:145"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Below layer report prints only Visible, which now reads True while the toggle hides the layer",
+      "detail": "V2BelowLayerReport includes every SectionLayer_AB* layer and prints `visible=` + layer.Visible plus per-submesh finalized/disabled. With Enabled moved out of Visible, an OFF root fill reports visible=True with finalized, non-disabled submeshes while drawing nothing. The comment at :262-275 records this exact trap (a report that reads like proof). Print SectionLayer_ABRockRootFill.Enabled on that line when the layer is this type.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2.cs:282"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "groundClones.Clear() orphans live clones and grows each layer's submesh list",
+      "detail": "Past 512 entries the cache is cleared but the clones stay referenced by existing LayerSubMeshes and are never destroyed. The next Regenerate makes a fresh clone, GetSubMesh keys on material reference, so a new submesh is appended while the old empty one stays in subMeshes. The threshold makes this unlikely outside large terrain palettes. The key set is already bounded by terrain x colour x polluted, so dropping the Clear is the simpler fix.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:184"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Ground fill material ignores snow and sand depth that vanilla terrain keys on",
+      "detail": "The fill uses terrainGrid.GetMaterial(def, polluted, color). Vanilla's SectionLayer_Terrain picks its material through GetMaterialFor(CellTerrain), which also carries snow depth and sand depth, so a snowy or sandy neighbour may not match the square painted under the wall.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:251"
+      }
+    }
+  ],
+  "checked": [
+    "Premise of the Enabled move: Section.RegenerateAllLayers (Section.cs:126), RegenerateSingleLayer (:101) and RegenerateDirtyLayers (:155) skip !Visible layers; only TryUpdate ignores it, so the old Vi…",
+    "Visible (SectionLayer_ABRockRootFill.cs:102) still carries broken and ABGuard.Rendering, and Regenerate re-checks both itself",
+    "DrawLayer gate (SectionLayer_ABRockRootFill.cs:312) runs before UpdateShade; on re-enable the lastShade comparison refreshes stale vertex colours; base MapDrawLayer.DrawLayer skips unfinalized/disabl…",
+    "No other draw path bypasses Enabled: ABBelowForeignLayers only instantiates five named vanilla/VGE layer types (ABBelowForeignLayers.cs:64-71)",
+    "Draw-time gating has corpus precedent: Stratum RoofCoatingRenderer.DrawLayer gates on a play setting",
+    "Toggle log line matches the ABLog.Tag + \" AB2 bisect: \" format used by the other bisects (ABDevTools.V2.cs:203, 223, 509)",
+    "LayerSubMesh.Clear resets finalized but not disabled; shadeSub.disabled is rewritten every draw, so no stale disabled state",
+    "MatBases.SunShadow.color is written by SkyManager (SkyManager.cs:79), so CurrentShade tracks time of day",
+    "Section constructor instantiates every SectionLayer subclass after defs load; the constructor's MapMeshFlagDefOf/ABDefOf use is not the defof-in-mod-ctor case and matches the mod's other SectionLayer…",
+    "TryResolveVisibleFrom contract (ABBands.cs:380) returns an in-bounds, unfogged cell when requireUnfogged is true, so TerrainAt(nBelow) is safe",
+    "No Harmony patch in the changed C#, so verify_patches does not apply; lint rules prefix-returns-void, patch-success-always and tickerType-missing do not apply",
+    "Pyxis board: As above, So below 2 has 0 Circinus error classes attributed to its code"
+  ],
+  "unreviewed": [
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/SectionLayer_ABRockRootFill.cs"
+  ],
+  "parts": 1
+}

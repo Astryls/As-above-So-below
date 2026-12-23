@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "buildId": 141,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T16:59:00.006Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "Dimmed() material cache for roof edge tiles (D28) and the open-wall branch of TryHangingFace plus EmitOpenFace (D31): every floor-below wall seen through an opening gets the tall face.",
+  "diffSource": "since build 138 (2026-12-21T15:42:28Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Open-wall faces leave a seam inside the wall tile when haze or colour drain is on",
+      "detail": "The floor-below image is drawn with _Tint, _Haze and _Drain (ABStacked.DrawLayer), but Dimmed() only multiplies _Color by TintPerLevel. On an open wall (D31) the wall top above FaceTop comes from the hazed and drained image, while the face below FaceTop (EmitOpenFace) and the hanging part (EmitHangingFace) are drawn only dimmed. That is a visible seam inside one wall tile whenever hazeBelow or drainBelow is above 0. A colour multiply cannot add haze or remove saturation, so the cheapest fix is in the open branch of ABRoofEdge.TryHangingFace (line 237): return false when ABMod.Settings.hazeBelow or drainBelow is above 0. Open walls then fall back to the vanilla look, which is hazed and drained like the rest of the floor.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStacked.cs:736-739"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The hanging strip now covers floor-below content south of every open lower wall",
+      "detail": "With the open branch, EmitHangingFace draws local z 0.6..1.0 of the cell south of every lower wall seen through an opening. This floor's layer composites over the floor-below image, so pawns' heads and furniture against that wall on the floor below (beds, shelves, lamps) lose their top 0.4. Before D31 this only happened under rims and upper walls. Worth checking in game with a pawn and a bed against a wall under an opening before calling D31 done.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:399-401"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Unlinked ends of an open face may show the vanilla face underneath",
+      "detail": "EmitRim clears the floor-below image under its tiles (ClearMat when `clear`), but an open cell has nothing of its own to clear: the vanilla face is in the floor-below image. EmitOpenFace's stretched tile samples v 0.225..0.45 where vanilla shows v 0..0.45. Wherever the stretched tile is transparent at an unlinked end slant and the vanilla pixel is opaque, the vanilla face shows through. Not checked against the wall texture; look at the ends in the in-game test.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:441"
+      }
+    }
+  ],
+  "checked": [
+    "Dimmed() cache is bounded: keys are QueueClone's pooled per-atlas-tile clones (SectionLayer_ABMountainCap.cs:274-290)",
+    "Dimmed() destroy-on-tint-change is safe: TintPerLevel only changes in Dialog_ModSettings (forcePause), whose PreClose WriteSettings calls WholeMapChanged(AB_StackedRoofEdge) on every map (Source/Core…",
+    "TallFaceV piecewise mapping is continuous and monotone: v=0 at z=-0.40, 0.05 at the foot top (-0.35), 0.225 at z=0, 0.45 at FaceTop; EmitHangingFace quads (0.6/0.65/1.0 -> v 0/0.05/0.225) meet AddTil…",
+    "EmitOpenFace link bits N1 E2 S4 W8 match GenAdj.CardinalDirections order and LinkDirections; the south-link exit matches EmitHangingFace's ShouldLinkWith(South) exit",
+    "(Graphic_Linked) casts in EmitOpenFace are safe: IsEdgeWall requires LinkedAtlasFor, which requires Graphic is Graphic_Linked (SectionLayer_ABMountainCap.cs:208-215)",
+    "Open face (z 0..0.45) and a hanging face from the north (z 0.6..1.0) never overlap in one cell",
+    "TryHangingFace has no callers beyond EmitHangingFace, EmitOpenFace and FaceLinkMask (search_mod), so the wider check does not change the stacked solid pass or reach",
+    "The new fog read on the floor below stays up to date: FogGrid.UnfogWorker dirties FogOfWar|Things, and ABStackedRimSignal.SendUp counts Things on a roof-holding edifice as a wall change and marks AB_…",
+    "No Harmony patch in the diff, so verify_patches and precedents have nothing to check",
+    "Pyxis: 0 Circinus error classes attributed to astryl.asabovesobelow2"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "ffb59a14b0d70134b2c37af02eba02dedf7c2123",
+  "partial": false
+}

@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "buildId": 138,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T15:47:52.637Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "Tall two-storey face (D26) and the south join line queue",
+  "diffSource": "since build 133 (2026-12-21T06:04:13Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 0,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "note",
+      "title": "TallFaceV stretches the foot outline and bevel rows about 1.9x, so a two-storey wall's foot line is thicker than everything around it",
+      "detail": "TallFaceV maps z in [-FaceDepth, FaceTop] linearly onto v in [0, FaceTop], so every texel row of the face, the dark foot outline included, is drawn (FaceTop+FaceDepth)/FaceTop = 0.85/0.45 = 1.89 times as tall. The foot outline at the base of a two-storey wall comes out about 0.094 cells against 0.05 on one-storey walls and on the WallLineWidth (0.05) lines beside it, and the bevel row at the top grows by the same factor. If the operator wants the outline to match, the single change is in TallFaceV: map the bottom foot row (v 0..0.05, the old FootTrim) 1:1 at z -FaceDepth..-FaceDepth+0.05, and stretch only the plain middle of the face. Whether the thicker line is acceptable is the operator's call; D26 is cited in the code but not written down anywhere in the mod outside Source.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABRoofEdge.cs:61"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The tall-face redraw on an upper wall now covers 0.45 of the cell, in the wall's own queue, and has not been seen in game",
+      "detail": "EmitFootCover used to redraw only the 0.05 foot strip. It now redraws the whole face (0..FaceTop) over vanilla's print, using the wall's own material and queue, and relies on sitting 0.03 higher to win. The new south line was moved to wallQueue+1 because draw order within one queue is not trusted, so the redraw rests on the same assumption, now over nine times the area. If depth does not resolve it, vanilla's face (with its foot outline at z 0..0.05) shows through the stretched face. The ledger for build 0128 says the half-wall border check is still waiting on the operator to build the scene, so ask for a look at a two-storey wall with a wall built on the upper floor before calling D26 done.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:392"
+      }
+    }
+  ],
+  "checked": [
+    "No Harmony patch is declared or changed in the diff; Patch_Graphic_Linked_ABRoofEdgeLink's result depends only on Off vs on (TryEdge tests Mode != Off; LinkMask and ShowsWallAbove ignore the mode), s…",
+    "SectionLayer_ABStackedSolid's Half-only InnerRect still refreshes on a Half/Full switch: it listens to AB_StackedRoofEdge, which WriteSettings still sends",
+    "South join line: upperAtlas cannot be null (UpperWallJoins -> IsEdgeWall -> LinkedAtlasFor != null), so .renderQueue/.shader cannot throw a null reference and trip ABGuard.Disable(Rendering)",
+    "Queue 0-or-less fallback to shader.renderQueue matches how SectionLayer_ABMountainCap.MaxQ reads queues; WallLineMatAt's static cache only grows with the number of distinct wall queues",
+    "The new (Graphic_Linked)lower.Graphic cast in EmitHangingFace is safe: lower always passed IsEdgeWall, which requires Graphic is Graphic_Linked",
+    "ShouldLinkWith(lower.Position + South) cannot go out of bounds: vanilla returns the MapEdge flag off the map (Graphic_Linked.cs:66)",
+    "New InBounds guards before map.edificeGrid indexing on the south/east/west joins fix a possible out-of-range read where a rim links off the map edge",
+    "EmitRim's tall flag agrees with EmitHangingFace's new 'lower links south' suppression: with a south drop, mask&4 reduces to the same ShouldLinkWith call, and the postfix returns early for the south n…",
+    "TallFaceV continuity: the hanging face's top (TallFaceV(0) ~= 0.212) meets the bottom of the rim and foot cover, and both branches give FaceTop (0.45) at z = FaceTop",
+    "AddTileRect: the south strip is fully remapped, east/west strips split at FaceTop with the same mapping so corner overlaps match, the north strip is plain; notches and corner fillers on the south sid…",
+    "pyxis: 0 error classes attributed to astryl.asabovesobelow2 (mod 1)"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/Core/ABMod.cs",
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "e43a1dc97f7cb3ef9a8beae567277044ca794dca",
+  "partial": false
+}

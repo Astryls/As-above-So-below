@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "buildId": 82,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-30T01:55:29.081Z",
+  "conversationId": "01a0efe7-e2ff-7401-8352-628958781be4",
+  "focus": "the new prefix on JobGiver_ShamblerFight.MeleeAttackJob: a hostile shambler whose target is on another level was waiting forever; check the link-routing, blocker exclusion and target-drop logic",
+  "diffSource": "since build 56 (2026-09-26T03:28:36Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 5,
+    "note": 5
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Combat report now prints the shambler counters, but 'reset combat counters' never zeroes them",
+      "detail": "V2CombatReport prints ABShamblerCrossLevel.CounterReport() (sentAtTarget, sentAtBlocker, targetsDropped), but V2ResetCombatCounters leaves those three fields alone, and ABShamblerCrossLevel has no ResetCounters method. After a reset, the report shows totals carried over from before it, beside counters that really are fresh. That misleads anyone checking whether the new prefix fired during a test run. Fix: in V2ResetCombatCounters, set ABShamblerCrossLevel.sentAtTarget, sentAtBlocker and targetsDropped to 0, the same way the ABCEHuntCompat.huntDistancesLocalized line does.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABShamblerCrossLevel.cs:59"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Shot probe's new TrySolve call inflates the ABShaft counters it prints",
+      "detail": "ABCombatV2.TrySolve goes through SolveWithLeaning into ABShaft.TrySolve (ABCombatV2.cs:264), which increments solves, misses, cacheHits, fastHits and walks (ABShaft.cs:289 and nearby). With lean cells that is dozens of solves per cross-band candidate. The same block saves and restores the cover and Large Pawns counters so that 'a probe between a reset and a report does not pose as combat', but the 'shaft:' line of the combat report is still inflated by every probe. Fix: save and restore ABShaft's counters around the TrySolve call at V2Combat.cs:173, as is done for the cover counters a few lines below.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABShaft.cs:289"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Stuck-probe target list claims to restate AIGotoNearestHostile's filter but leaves out its non-combatant clause",
+      "detail": "Vanilla's filter also requires that a Pawn target IsCombatant() or, when ignoreNonCombatants is false, is in line of sight. It also applies humanlikesOnly and, for player pawns, skips fogged targets. The probe's 'reach' test checks only threatDisabled, autoTargetable and CanReach OnCell, so a colonist that isn't a combatant and is out of sight counts as usable while the giver skips it. That suppresses the '>> NO USABLE HOSTILE TARGET' verdict in exactly the stuck-raider case it was written for. Fix: in the reach expression, add `&& (!(t is Pawn tp) || tp.IsCombatant() || GenSight.LineOfSightToThing(pawn.Position, tp, map))` and print it as a column in each row.",
+      "evidence": {
+        "kind": "index",
+        "ref": "RimWorld/JobGiver_AIGotoNearestHostile.cs:32"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Clearing enemyTarget on drop re-arms Hediff_Shambler's alert, so the shambler groans, force-ends its job and wakes its neighbours every 15-30 s",
+      "detail": "Notify_DelayedAlert only arms when pawn.mindState.enemyTarget == null (Hediff_Shambler.cs:254). Hediff_Shambler.Tick runs FindShamblerTarget every 900-1800 ticks (line 22/128). FindShamblerTarget uses NeedReachable, and the banner says CanReach is true across the links, so it finds the same cross-level colonist again. After the alert delay it sets enemyTarget, calls EndCurrentJob(InterruptForced), plays Pawn_Shambler_Alert and calls ActivateNearbyShamblers, which alerts every same-faction shambler within 10 cells toward the same target (MutantUtility.cs:133-146). The prefix then drops the target again. Before this change the alert fired once and the shambler waited. That wait was the bug, but the new loop is audible and pulls the whole group into it. One change fixes it: in Patch_ShamblerFight_ABCrossLevelMelee's drop branch, keep pawn.mindState.enemyTarget and return only the null job. The Shambler think tree still falls through to JobGiver_ShamblerWander (Shambler.xml), and the alert stays gated.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse/Hediff_Shambler.cs:124-140"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "`walkable` never asks whether the link lets this pawn through, so a hostile animal shambler probably skips the drop branch the banner promises",
+      "detail": "TryGetTransit uses the pawn only for RespectsForbiddenDoors (ABWormhole.cs:533) and for probes that walk up to a link (Touch) and away from it (ABWormhole.cs:1388-1390). Neither probe goes through the link. ABWormhole.cs has no PawnCanOpen or CanPhysicallyPass check. So a hostile animal shambler that can walk to the stairwell probably gets walkable == true and an AttackMelee job on its target, not the drop that lines 47-49 of the banner describe. What the pather then does at a stairwell that refuses it (ABStairsPermission strips the hostile-open clause for animals) was not verified. One change fixes it: after the first TryGetTransit call, set walkable = false when near != null && !near.CanPhysicallyPass(pawn). That reuses the gate ABStairsPermission already patches (ABStairsPermission.cs:75-104), and the existing no-blocker path then drops the target as intended.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABWormhole.cs:520-533"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "For a shambler, the target list and the 'falls through to trashing, sapping, or wander' verdict describe a different giver",
+      "detail": "Shamblers pick targets with MutantUtility.FindShamblerTarget (NeedLOSToPawns | NeedReachable | NeedThreat, 20 cells, canBashDoors), and drop them with JobGiver_ShamblerFight.ShouldLoseTarget, not with AIGotoNearestHostile. The enemyTarget reach line already uses the shambler's own test (Touch, Deadly, PassAllDestroyable), which is good. The verdict line printed under it will still be read as an explanation for a #1047 shambler. Fix: when pawn.mutant != null, word the verdict line as 'assault-giver census, not the shambler's acquisition'.",
+      "evidence": {
+        "kind": "index",
+        "ref": "RimWorld/MutantUtility.cs:124"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "MeleeJob() copies JobGiver_AIFightEnemy.MeleeAttackJob instead of calling it, so ZombieLand's postfix on that method never runs for these jobs",
+      "detail": "Vanilla ShamblerFight builds its job through base.MeleeAttackJob. ZombieLand postfixes that method and calls ZombieSymbiantCombat.PrepareMeleeJob when the target is a ZombieSymbiant. Cross-level hostile shamblers now get a job built by ABShamblerCrossLevel.MeleeJob, so that postfix is skipped for them. This only matters with ZombieLand installed and a symbiant as the target. GD3's prefix on the same method only affects flying mechs.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "JobGiver_AIFightEnemy.MeleeAttackJob"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "IsLinkEnd removes the blocker but does not look past it, so a wall behind a second link end on the path is never found",
+      "detail": "PawnPathUtility.FirstBlockingBuilding returns only the first blocking edifice from the start. For a hostile shambler a Building_ABStairs2 counts as blocking (FreePassage false and PawnCanOpen false). If the path to `near` crosses a different link end before a real wall, the blocker is thrown away as a link end. When walkable is false the target is then dropped, even though a wall the shambler could bash lies further along that path. This is an edge case. Scanning the nodes past a link-end blocker would close it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse.AI/PawnPathUtility.cs:8-56"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A target on the same level but on another island still gets vanilla's endless Wait",
+      "detail": "TryAnswer hands every same-band pair back to vanilla. CrossBand only rejects paths between bands (ABPathBandScope.cs:212-216), so vanilla's FindPathNow runs normally. Two plateaus on one sky level are separate islands that only links join (ABWormhole.cs:538-551, the §34 case), so the path is not found and vanilla returns Wait. That is the #1047 symptom in a sibling case. Testing the islands (ABBandComponents.KnownDifferentComponents) instead of ABBands.SameBand in the early-out would cover it, if it is in scope.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABWormhole.cs:538-551"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The fallback TryGetTransit call is the pawnless form, which the mod's own §59 comment reserves for diagnostics",
+      "detail": "ABWormhole.cs:489-493 says every movement decision must pass the real pawn. The fallback call does this on purpose, to find the link a pawn that could open doors would pick. Hostile shamblers probably don't respect forbidden doors, so the answer is likely the same. With no pawn it also always runs the exact (real-path) planner, on every shambler re-think that reaches the fallback.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABWormhole.cs:489-493"
+      }
+    }
+  ],
+  "checked": [
+    "Source/V2/ABDevTools.V2Combat.cs: every newly referenced member exists with the expected shape (ABCombatV2.leanSolves, ABCombatCover.localized/pointBlankSkipped/ResetCounters/CounterReport, LargePawn…",
+    "ABCEHuntCompat reset: huntDistancesLocalized is its only counter, so zeroing the field is a complete reset",
+    "Cover read in the shot probe: CalculateOverallBlockChance goes through Patch_CoverUtility_ABCrossBandBlockChance's prefix and finalizer (ABCombatCover.cs:270), so the cross-level scope is released, a…",
+    "leanSolves is incremented only in the shoot-line patch (ABCombatV2.cs:484), so the probe's TrySolve does not inflate it",
+    "Source/V2/ABDevTools.V2PathProbe.cs StuckProbeAISection: the whole section is inside try/catch, and the caller guarantees map is non-null (the pawn.Map null check returns early)",
+    "The vanilla APIs the AI section calls match their signatures: GetPotentialTargetsFor, IAttackTarget.ThreatDisabled, AttackTargetFinder.IsAutoTargetable, the CanReach overload with TraverseMode",
+    "The enemyTarget reachability line uses the same test as JobGiver_ShamblerFight.ShouldLoseTarget (Touch, Deadly, PassAllDestroyablePlayerOwnedThings)",
+    "The transit line calls ABWormhole.TryGetTransit with the pawn and destTarget, which is the 'ask the router what the pather asks' overload",
+    "The leap trace (ABBandLeapAI.Explain) restores scans, leaps and noLanding and skips Charge (so no cooldown is written) while tracing; escapesClamped and vanillaGiverRepairs are incremented only by ot…",
+    "The mod has no Harmony patch on Reachability, so the probe's many CanReach calls change no mod state",
+    "The changed files declare no Harmony patches, so verify_patches and precedents do not apply",
+    "Pyxis board: 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "verify_patches: the prefix binds to JobGiver_ShamblerFight.MeleeAttackJob, which that type declares (protected override); parameter names pawn, enemyTarget and __result match the original",
+    "precedents: no corpus mod patches JobGiver_ShamblerFight.MeleeAttackJob, so returning false conflicts with no mod in the corpus",
+    "MeleeJob matches JobGiver_AIFightEnemy.MeleeAttackJob field for field, with ShamblerFight's ExpiryInterval_Melee (CheckForBetterTargetInterval 240-540)",
+    "The private static field 'tuning' exists on JobGiver_ShamblerFight, and PathFinderCostTuning is a struct in this version (FindPathNow takes PathFinderCostTuning?), so GetValue(null) and the pattern m…",
+    "FindPathNow(IntVec3, LocalTargetInfo, TraverseParms, PathFinderCostTuning?, PathEndMode) argument order matches the overload; the PawnPath is disposed with using, and the NotFound singleton contract …",
+    "Player-faction exclusion mirrors vanilla's early base call; same-map and banded guards fall through to vanilla",
+    "A null job falls through the Shambler ThinkTreeDef to Shambler_PreWander and JobGiver_ShamblerWander",
+    "The catch block sets broken and returns true, so vanilla runs; no exception can escape the prefix",
+    "Lint prefix-returns-void: this prefix has to skip the original, so the bool return is justified",
+    "build_history: card #1047 has builds 0081 (red) and 0082 (green), in no release tag yet",
+    "Not checked: pyxis_mod_errors and the board, because the tool budget ran out"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/GeologicalLandformsBiomeSync.cs",
+    "Source/Compat/GeologicalLandformsCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandBiome.cs",
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABBandFieldCentre.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABWaterV2.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/About.xml",
+    "About/Changelog.txt"
+  ],
+  "reviewed": [
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABShamblerCrossLevel.cs"
+  ],
+  "parts": 2,
+  "buildCommit": "8728b626b8125cb4b69f037a3cbc46d04b21d216",
+  "partial": false
+}

@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "buildId": 103,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T18:32:52.298Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "Build 0103: shambler drop on the non-walkable branch + dropCache reset, pollution building-event filter, LocalVariableInfo, Calc catch to ABGuard, drag probe removal.",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 8
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Island-based routing drops shamblers that vanilla would send to bash a player wall",
+      "detail": "ABBandComponents floods the path grid with PathGrid.WalkableFast (ABBandComponents.cs:35, :537, :568), so player walls split islands and doors do not. On a level that is already split (fragmented), a colonist sealed behind walls is 'KnownDifferentComponents'. TryAnswer then takes the case from vanilla, both TryGetTransit calls find no stairs, and the `near == null` branch Drops, so the shambler wanders. Vanilla's same-level FindPathNow(PassAllDestroyablePlayerOwnedThings) would have found the wall and bashed it. The same applies across levels when the stairs stand on an island the shambler can only reach through walls: the fallback planner checks walk-ins with TraverseMode.PassDoors (ABWormhole.cs:1391-1393), so the non-walkable branch can bash doors but never walls. One change at the `near == null` Drop: when SameBand(pawn, target), run the same PassAllDestroyablePlayerOwnedThings FindPathNow the method already runs, aimed at enemyTarget, and melee its FirstBlockingBuilding when found. Drop only when that path is not found (the air-gapped plateau case this file is for).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABBandComponents.cs:35"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Large Pawns' bool prefix on DrawSelectionBracketFor bypasses the transpiled body, so large pawns seen through the floor keep off-screen brackets",
+      "detail": "neku.largepawns returns false for large pawns and calls SelectionDrawerUtility.CalculateSelectionBracketPositionsWorld<object> itself (also TabulaRasa, Fortified building mover). The transpiler only rewrites vanilla's body, so Calc never runs for those things. This is not a regression on 1.7, where the old generic prefix never fired either. If it matters, route that one call in SelectionDrawer_DrawSelectionBracketFor_SmoothPatch.Prefix through Patch_SelectionBrackets_ABBelow.Calc from the existing Large Pawns bridge.",
+      "evidence": {
+        "kind": "index",
+        "ref": "D:/CircinusDevSuite/WorkshopSource/ModSource/neku.largepawns@DECOMPILED/LargePawns/LargePawns.Patches/SelectionDrawer_DrawSelectionBracketFor_SmoothPatch.cs:61"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "LocalIndex's `operand is int` branch never matches what Harmony emits",
+      "detail": "When Harmony has no LocalVariableInfo for a ldloc.s/ldloc it leaves the raw index as a byte/ushort, not an int, so this line is dead and the pivot would resolve to -1. The outcome is safe: the 'expected 2' warning fires and the corners are still lifted. Convert.ToInt32 on a byte/ushort operand would cover that case. This is my reading of Harmony's MethodBodyReader, which is not in the corpus.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/ABBelowSelectionDraw.cs:143"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "TotalPollutionPercent prefix returns bool and skips the original",
+      "detail": "Skipping the LINQ scan is the purpose, and no mod among the 1533 scanned trees patches PollutionGrid.get_TotalPollutionPercent, so nothing else is skipped today. On error it falls back to vanilla for the session. Recorded against the lint rule, not as a defect.",
+      "evidence": {
+        "kind": "lint",
+        "ref": "prefix-returns-void"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Bool prefix on JobGiver_ShamblerFight.MeleeAttackJob skips the original; the brief says no patch is declared",
+      "detail": "Patch_ShamblerFight_ABCrossLevelMelee (L268) returns false whenever TryAnswer answers. verify_patches binds it, and no corpus mod (1533 trees) patches this method, so nothing is skipped today. The corpus is silent on the approach. Section 2 of the brief says the changed C# declares no Harmony patch, which is wrong. A postfix that swaps a cross-level Wait in __result would leave the original and any future prefixes running, if someone else ever patches this method.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "JobGiver_ShamblerFight.MeleeAttackJob"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Non-walkable branch ignores TryGetTransit's return and can act on a rejected candidate",
+      "detail": "The second TryGetTransit call (pawn null) is used only through `near != null`. TryPlanFirstHop sets near/far each verify round and returns false when bestNi < 0 without clearing them (ABWormhole.cs:1124-1129), so after a round that rejects every candidate, `near` is the last one the planner itself refused. The shambler then paths to it and bashes toward it. This is rare, because the null-pawn check uses PassDoors inside one island, but the behaviour depends on stale out values. Capture the bool and treat false as near = null, or comment that the stale candidate is intended.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABWormhole.cs:1124"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A link end as the first blocker hides any later blocker on the leg",
+      "detail": "PawnPathUtility.FirstBlockingBuilding returns only the first blocking edifice. When that is a stairwell the path passes through (a hostile cannot PawnCanOpen it, and FreePassage is false), `blocker != null && !IsLinkEnd(blocker)` treats the leg as clear. In the non-walkable branch that Drops, even if a bashable door lies further along.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Verse.AI/PawnPathUtility.cs:8"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Kill switch is a private flag, not an ABGuard switch",
+      "detail": "ABGuard documents per-subsystem kill switches that log once, fail open and feed the settings panel's status readout, and ABGameComp.FinalizeInit resets them per game. `ABShamblerCrossLevel.broken` does the same job outside that system: it is invisible in the readout and stays set across loads in the same session. That matches its own comment, but it differs from the mod's convention, and the brief mentions moving another catch to ABGuard in this build.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Core/ABGuard.cs:37"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Shambler cross-level path is unreleased and not run in game",
+      "detail": "Card #1047's builds are 0081-0083, and no release tag contains them. The ledger records build 0083 as not run in game, so the Drop, sentAtTarget and sentAtBlocker branches have no runtime evidence. 'AB2: combat report' prints the counters that would show them firing.",
+      "evidence": {
+        "kind": "pyxis",
+        "ref": "1047"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: SelectionDrawer.DrawSelectionBracketFor (transpiler), OverlayDrawer.DrawAllOverlays (postfix) and PollutionGrid.get_TotalPollutionPercent (prefix) all resolve",
+    "Calc's parameter list matches CalculateSelectionBracketPositionsWorld<object> exactly, so the swapped call keeps the stack shape; opcode/operand are mutated in place so labels are kept",
+    "Pivot detection against the 1.7 DrawSelectionBracketFor source: the first Vector3 subtraction after the last bracket call is preceded by ldloc carryDrawPos, which is read exactly twice there; the Lif…",
+    "Every branch that reaches the draw loop calls Calc first, so liftDelta is always fresh; TryLocalizeToView only shifts z (ABBelowOverlays.cs:73), so the pivot lift adds no y error",
+    "Corpus transpilers on DrawSelectionBracketFor (VMF stloc.s 9/18, Clean Pathfinding stloc.2/3, Smart Farming Zone.Cells) do not match the swapped call; Adaptive Storage's prefix on the generic method …",
+    "Calc catch -> ABGuard.Disable acts only once and TryLocalizeToView stops when the guard is off: no log spam",
+    "Selection probe restores the draw-path counters in finally; selectTimes uses TryGetValue so an empty dictionary is safe",
+    "ABPollutionCount: ChangesCount equals vanilla's PollutionGrid.EverPollutable edifice rule (ThingDef.EverPollutable => !building.isNaturalRock), IsEdifice guards the null building so the event handler…",
+    "MapEvents.BuildingSpawned/BuildingDespawned fire at the end of Building.SpawnSetup/DeSpawn; TerrainChanged signature Action<IntVec3>; gravship terrain wipe invalidates via ABSeeBelowDirty",
+    "PollutionGrid has private field `map` (FieldRefAccess valid); TotalPollution == grid.TrueCount; a zero count gives NaN exactly as vanilla",
+    "ConditionalWeakTable entry and the closures do not hold the Map key: no leak",
+    "pyxis_board: 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "verify_patches: the Prefix at ABShamblerCrossLevel.cs:268 binds to JobGiver_ShamblerFight.MeleeAttackJob; parameter names pawn/enemyTarget and the ref Job __result match the vanilla override",
+    "A null __result is safe: JobGiver_AIFightEnemy.TryGiveJob returns MeleeAttackJob's result directly, so null falls through the think tree",
+    "MeleeJob reproduces JobGiver_AIFightEnemy.MeleeAttackJob with ShamblerFight's CheckForBetterTargetInterval (240-540)",
+    "AccessTools.Field(JobGiver_ShamblerFight, \"tuning\") names a real private static PathFinderCostTuning, and a null fallback is handled",
+    "FindPathNow(IntVec3, LocalTargetInfo, TraverseParms, PathFinderCostTuning?, PathEndMode) overload exists; PawnPath is disposed in a using; FirstBlockingBuilding(out IntVec3, Pawn) signature matches",
+    "[ABGameReset] ResetForNewGame is a parameterless static void, discovered by ABGameHooks and run from ABGameComp.FinalizeInit on new and loaded games, so dropCache is cleared between saves",
+    "LetsThrough agrees with Patch_BuildingDoor_ABStairsHostileClause: only animals lose the hostile open-door clause, so humanlike shamblers pass and animal shamblers Drop",
+    "TryGetTransit clears near/far on entry; with pawn null the walk-in check is exact (PassDoors)",
+    "Exception path fails open (return true, vanilla runs) and logs once, because broken gates every later call",
+    "Lint prefix-returns-void (a void prefix assigning __result) does not apply to this bool prefix; defof-in-mod-ctor, patch-success-always, tickerType-missing and wrong-target-framework do not apply to …",
+    "pyxis_mod_errors modId 1: 0 Circinus error classes attributed to this mod"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandMap.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABSeeBelowDirty.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "1.7/Patches/AB_OpenAirPollution.xml",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "About/Changelog.txt",
+    "Source/ModSource.csproj"
+  ],
+  "reviewed": [
+    "Source/V2/ABBelowSelectionDraw.cs",
+    "Source/V2/ABDevTools.V2SelectionProbe.cs",
+    "Source/V2/ABPollutionCount.cs",
+    "Source/V2/ABShamblerCrossLevel.cs"
+  ],
+  "parts": 2,
+  "buildCommit": "bbf25e0e3f163b880237fd599de1310455fea253",
+  "partial": false
+}

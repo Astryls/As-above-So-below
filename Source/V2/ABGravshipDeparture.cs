@@ -57,6 +57,10 @@ internal sealed class ABGravshipDeparture
             if (above.GetEdifice(map) != null || above.Roofed(map) || map.terrainGrid.FoundationAt(above) != null)
                 return true;
             var terrain = above.GetTerrain(map);
+            // A building on the rooftop holds that rooftop up once the ship's roof leaves
+            // (ABSkySync defers the trim under an occupant), and nothing would trim it later.
+            if (ABBands.IsRooftop(terrain) && map.thingGrid.ThingAt(above, ThingCategory.Building) != null)
+                return true;
             if (terrain == ABDefOf.AB_OpenAir || terrain == TerrainDefOf.Space || terrain == ABDefOf.AB_WallTop
                 || ABBands.IsRooftop(terrain)) return false;
             // A thick roof travels with its own deck. Its bare top represents the same roof.

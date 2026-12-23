@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "takes": [
+    {
+      "id": "tmvctnbgrlcj0",
+      "file": "tmvctnbgrlcj0.webm",
+      "createdAt": 1792267253451,
+      "durationMs": 74598,
+      "startedAt": 1792267178683,
+      "width": 1832,
+      "height": 610,
+      "hwnd": 10625746,
+      "windowTitle": "RimWorld by Ludeon Studios",
+      "name": "Take 1",
+      "bytes": 68248481,
+      "poster": "tmvctnbgrlcj0.poster.png"
+    }
+  ],
+  "cuts": [],
+  "exports": []
+}

@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "buildId": 152,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T05:53:21.473Z",
+  "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+  "focus": "ABSkySync: Space on floors above the surface of a vacuum map is now derived (rooftops written over it), substructure projects rooftops in vacuum, open air maps to Space there, and SyncVacuumRoofs runs on Map.FinalizeInit. Check gravship departure/landing and multi-deck interactions.",
+  "diffSource": "since build 148 (2026-12-22T04:51:01Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "SyncVacuumRoofs fills the shrinking rings of asteroid floors with rooftops and wall tops",
+      "detail": "On asteroid maps (vanilla GenStep_Asteroid.cs:105-107 puts RoofRockThin over the rock mass), ABAsteroidLayers.Grow (Source/V2/ABAsteroidLayers.cs:34-44) shrinks each floor's outline by 8-11 cells, fills it with Vacstone walls and leaves Space around it. The new FinalizeInit pass now runs on every new asteroid map and every loaded asteroid save, and treats that Space as derived. Rock-roofed surface cells under the ring get a thin-rock rooftop on the floor above (Resolve: RoofRockThin and Vacstone ground counts as support). Every upper Vacstone wall (holdsRoof, no roof) writes AB_WallTop into the next floor's ring through UnroofedTerrain. So with 2+ upper floors, each floor's Space ring turns into wall tops. Live sync does the same with thin roofs: mining surface asteroid rock under the ring raises a rooftop through the DeRegister sync. Decision D37 is about roofed rooms. The single change: in SyncVacuumRoofs (Source/V2/ABSkySync.cs, the `RoofAt(c) != null || ...holdsRoof` test), skip natural roofs (`roof.isNatural`) and natural-rock edifices (`def.building.isNaturalRock`). Put the same non-natural guard on the Space case so live sync agrees.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABAsteroidLayers.cs:34"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Removing or laying surface-deck substructure in orbit no longer updates the rooftop above",
+      "detail": "Substructure now holds up the floor above in vacuum (ProjectsUpperLevel returns true for substructure), so whether a roofed cell has a rooftop above it depends on that substructure. ABGravshipDeckRemoval.Postfix returns for LevelOf(c) <= 0, and also returns when oldFoundation is null. So removing substructure under a roof that stays up leaves a walkable AB_RoofSurface over a roof above Space. Laying substructure under an existing orbit roof raises nothing. Both stay wrong until the next roof change or reload (SyncVacuumRoofs). Single change at that postfix: when ABOrbitRules.InVacuum(map) and the foundation changed to or from substructure, also call ABSkySync.SyncAbove(___map, c).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABGravshipConstruction.cs:92"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "D37 makes orbit rooftops walkable; the open D36 cards say drawn only, not walkable",
+      "detail": "Cards #1274/#1275 record D36 as 'roofed rooms on orbital maps drawn as a rooftop from the floor above, not walkable'. This build writes AB_RoofSurface, which is Standable, pathCost 1, 'Sturdy enough to walk on and build on' (Defs/Terrain/AB_Terrain.xml:43-52), and gravship substructure can be placed on it. If the operator replaced D36 with D37, close or update those cards. If not, this goes against the recorded decision.",
+      "evidence": {
+        "kind": "pyxis",
+        "ref": "1275"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Releasing an orbital stair landing writes Space without updating the cell",
+      "detail": "TryReleaseLanding sets AB_OrbitalLanding back to Space directly. If a roof was built under that cell after the stairs went up, the cell should now be AB_RoofSurface. It stays Space until the next roof change or load. Calling ABSkySync.SyncAbove on the cell one band below after the write would make it match D37.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABPlannedLanding.cs:548"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Generator and live sync write different open air in vacuum",
+      "detail": "ABSkyBandGen still writes AB_OpenAir over non-supported roofed cells and unroofed cells on vacuum maps (Source/V2/ABSkyBandGen.cs:233, 240). Live sync now writes Space, and the test locks in both ('generated roof' expects AB_OpenAir, 'synced roof' expects Space). SyncVacuumRoofs only reaches roofed cells, so these maps keep a mix. Space-tile maps skip ABSkyBandGen, so this only affects the vacuum-biome path that the test fixture uses. Roof edges (D35) only face Space, so the two kinds of opening render differently.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/LinkLanding.cs:180"
+      }
+    }
+  ],
+  "checked": [
+    "every [HarmonyPatch] in Source/V2/ABSkySync.cs binds (verify_patches: 8 of 8 resolved)",
+    "FinalizeInit prefix order: FlushDeferred then SyncVacuumRoofs. It runs after the band carve (carve is in the GenerateContentsIntoMap postfix) and Suspended is restored in finally (ABBandedGeneration.…",
+    "Map.FinalizeInit body: the prefix runs before regions are enabled and before PostMapInit/RegenerateEverythingNow, the same place FlushDeferred already wrote terrain",
+    "gravship landing order in GravshipPlacementUtility.PlaceGravshipInMap: foundations, terrain, things, pawns, roofs last. Upper-deck cells are protected because DerivedLayerAt returns the substructure;…",
+    "gravship departure in GravshipUtility.GenerateGravship: DeSpawn of things comes before RemoveGravshipTerrainUnsafe/RemoveRoofUnsafe. ABGravshipTransport Departure postfix sets roofed cells and upper-…",
+    "multi-deck built in orbit: upper deck laid on AB_RoofSurface is reset to Space on departure by the local.y>0 sync. ABGravshipDeckRemoval on an upper deck now also sets revealed Space correctly",
+    "landing validation: ABGravshipLanding.Contact maps AB_OpenAir to Space; vanilla's GravshipMustBeConnectedToLand (Designator_MoveGravship.cs:85) now counts orbit rooftops as land, as on ground maps",
+    "WriteDerived strips the floor before writing, and RooftopOccupant still defers, for the Space target (IsOpenAir)",
+    "DebugSyncInfo mirrors the new VacuumSky/OpenAirIn gates of SyncOrDefer",
+    "ProjectsUpperLevel bridge case unchanged for non-substructure foundations; Tests/LinkLanding.cs case table matches it",
+    "VacuumSky excludes the surface band, so the orbit's own Space is never rewritten; gutter cells are still rejected",
+    "Circinus: 0 error classes attributed to astryl.asabovesobelow2 (pyxis_board)"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "reviewed": [
+    "Source/V2/ABSkySync.cs",
+    "Tests/LinkLanding.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "aadb9ac942f631b765c20779a480533b225a65d2",
+  "partial": false
+}

@@ -1,0 +1,786 @@
+8a9ad07 2026-12-20 Merge pull request #309 from ZadesSC/integration/289-gravships-v2
+7b99c24 2026-12-20 Exercise the stationary upper stair warning and single-end basement flight separately
+932afb6 2026-12-20 Keep both linked stair ends when Odyssey packs the pair
+a4d5731 2026-12-20 Require a level-zero engine to launch while allowing upper controls
+95fcc8f 2026-12-20 Merge pull request #306 from ZadesSC/phase/289-journey
+473c6fc 2026-12-20 Isolate the repeat-flight equipment assertions from random landing damage
+461034c 2026-12-20 Merge remote-tracking branch 'origin/integration/289-gravships-v2' into phase/289-journey
+c7d7f0d 2026-12-20 Exercise a second stacked flight through the upstairs pilot job and launch ritual
+b00a870 2026-12-20 Merge pull request #305 from ZadesSC/phase/289-cargo
+f1dc0ae 2026-12-20 Keep packed wall attachments in place beyond an upper hull
+21f1197 2026-12-20 Merge remote-tracking branch 'origin/integration/289-gravships-v2' into phase/289-cargo
+670746c 2026-12-20 Exercise native cargo, exclusions and clipped zones on stacked landings
+b41297e 2026-12-20 Merge pull request #304 from ZadesSC/phase/289-propulsion
+1a42c0d 2026-12-20 Keep the passenger warning and immediate haul checkpoint when flying on upper equipment
+3095868 2026-12-20 Merge remote-tracking branch 'origin/integration/289-gravships-v2' into phase/289-propulsion
+3b26865 2026-12-20 Exercise native upper equipment through gravship launch and rotated landing
+87b339d 2026-12-20 Merge pull request #303 from ZadesSC/phase/289-passengers
+680adc9 2026-12-20 Merge remote-tracking branch 'origin/integration/289-gravships-v2' into phase/289-passengers
+bb2a1ab 2026-12-20 Merge pull request #302 from ZadesSC/phase/289-facilities
+27577c9 2026-12-20 Project both ends of a selected gravship link across floor switches
+b31dca3 2026-12-20 Exercise native gravship passenger registration and allowed areas across decks
+ad2f826 2026-12-20 Merge remote-tracking branch 'origin/integration/289-gravships-v2' into phase/289-facilities
+63d9a51 2026-12-20 Project gravship equipment links and range checks across decks
+9724764 2026-12-20 Merge pull request #301 from ZadesSC/phase/289-departure
+9f65016 2026-12-20 Merge remote-tracking branch 'origin/integration/289-gravships-v2' into phase/289-departure
+c1a179d 2026-12-20 Leave obstructed and disconnected decks behind at gravship launch
+3d00490 2026-12-20 Merge pull request #300 from ZadesSC/phase/289-composite
+52e6bf9 2026-12-20 Compare stacked ship captures against native deck pixels under the actual lighting
+06bb48b 2026-12-20 Merge remote-tracking branch 'origin/integration/289-gravships-v2' into phase/289-composite
+c0dfc99 2026-12-20 Merge pull request #299 from ZadesSC/phase/289-room-clearance
+71fdfd2 2026-12-20 Compose Odyssey cutscene captures from the highest travelling deck in each column
+3c6fffb 2026-12-20 Validate unanchored arrivals at Odyssey’s ship-sized open-space destination
+759dcbf 2026-12-20 Merge remote-tracking branch 'origin/integration/289-gravships-v2' into phase/289-room-clearance
+61f7e38 2026-12-20 Merge pull request #298 from ZadesSC/phase/289-flight
+14ea069 2026-12-20 Enable room updates for deferred gravship rock clearance and restore the generation state
+dca9310 2026-12-20 Remove the bootstrap map for the rendered flat flight control
+2beeaa9 2026-12-20 Follow the grav engine floor at takeoff and honor native camera locks
+1faf0df 2026-12-20 Merge pull request #297 from ZadesSC/phase/289-landing
+1259922 2026-12-20 Keep Odyssey landing clearance on the deck that generated each lump
+f1e9578 2026-12-20 Land stacked gravships at a single surface marker and enforce destination floors
+676de4e 2026-12-20 Merge pull request #295 from ZadesSC/phase/289-transport
+c84bc83 2026-12-20 Keep deck levels in native gravship offsets through reload and rotation
+446efa8 2026-12-20 Merge pull request #294 from ZadesSC/phase/289-membership
+fc6bc76 2026-12-20 Respect rejected terrain coordinates and verify cutoff ordering and landed roofs
+3bc5d54 2026-12-20 Extend Odyssey gravship membership and footprint overlays across bands
+e7c24f1 2026-12-20 Merge pull request #293 from ZadesSC/phase/289-construction
+8cf8f91 2026-12-20 Prototype gravship substructure construction across supported upper floors (#289)
+5ecf80c 2026-12-20 Merge pull request #292 from ZadesSC/cleanup/289-retire-gravship-v1
+c7285f2 2026-12-20 Retire experimental gravship decks and let Odyssey carry surface stairs
+ba8142a 2026-12-20 Merge pull request #284 from ZadesSC/docs/vanilla-is-the-spec
+6a1a728 2026-12-20 Clarify that the vanilla test covers behaviour, not floor plumbing
+9f8ba07 2026-12-20 Add 'Vanilla is the spec' section to AGENTS.md
+15ba445 2026-12-19 Merge pull request #270 from ZadesSC/integration/53-gravships
+35006a7 2026-12-19 Merge pull request #271 from ZadesSC/fix/gravship-hauling-shelf-links
+8d810ce 2026-12-19 Preserve packed workbench bill links on gravship flights
+cb46f4e 2026-12-19 Preserve multideck gravship cargo and linked storage
+94b6a27 2026-12-19 Merge pull request #269 from ZadesSC/phase/53-reconcile-weather
+a492f64 2026-12-19 Merge main's weather changes while retaining orbital deck support saves
+d1bed07 2026-12-19 Merge pull request #268 from ZadesSC/t3/multideck-orbital-travel
+000564a 2026-12-19 Enable experimental multideck gravships in orbit
+796f605 2026-12-19 Merge pull request #267 from ZadesSC/t3/53-upper-decks
+4f67137 2026-12-19 Guard gravship landing abort with new-map floor limit
+11f8782 2026-12-19 Resolve fixture roof debris before building the test ship
+2244ca7 2026-12-19 Clear generated deck filth in gravship test fixtures
+13cba82 2026-12-19 Expose the shared extra-floor opt-in during play
+f343fce 2026-12-19 Focus multideck landing placement on the surface
+cd88f12 2026-12-19 Preserve surface stockpile destinations for upper-deck bills
+b4726c8 2026-12-19 Carry gravship upper decks to the map floor limit
+d891dce 2026-12-19 Merge pull request #264 from ZadesSC/t3/ground-multideck-transfer
+3731f1b 2026-12-19 Preserve multideck gravship area and bill assignments
+a890ff9 2026-12-19 Merge pull request #262 from ZadesSC/integration/243-weather
+245740c 2026-12-19 Finalize the manually banded return fixture
+70ca63c 2026-12-19 Check return-ladder reachability at the saved landing
+696f629 2026-12-19 Verify return departure clearance and rejection details
+d91561d 2026-12-19 Confirm settlement warnings in the round-trip fixture
+cf53568 2026-12-19 Keep the test anchor clear of the independent roof
+086c8cf 2026-12-19 Use a retained map for the flight checkpoint
+6ee2e2d 2026-12-19 Verify launch fuel in the flight-held tanks
+3b52e0e 2026-12-19 Add experimental two-deck gravship travel on ground maps
+dec6a72 2026-12-19 Merge pull request #261 from ZadesSC/phase/243-5-simplefx
+065b0a9 2026-12-19 Delegate cold glow to SimpleFX Vapor
+5c1d1b9 2026-12-19 Merge pull request #260 from ZadesSC/phase/243-4-settings
+da7f7cf 2026-12-19 Remove obsolete altitude temperature settings
+c622113 2026-12-19 Merge pull request #259 from ZadesSC/phase/243-3-precipitation
+dc77ce7 2026-12-19 Use native precipitation and melt on banded maps
+9db5958 2026-12-19 Merge pull request #258 from ZadesSC/phase/243-2-temperature
+048330e 2026-12-19 Restore startup registration of SimpleFX splash and vapor hooks
+feaf790 2026-12-19 Use vanilla temperatures on every floor
+caa854b 2026-12-19 Merge pull request #257 from ZadesSC/phase/243-1-baseline
+6b66db8 2026-12-19 Test the legacy altitude weather baseline
+b25c955 2026-12-19 Merge pull request #255 from ZadesSC/integration/vanilla-terrain
+9c7a1c6 2026-12-19 Merge pull request #254 from ZadesSC/terrain/06-regressions
+6b6196b 2026-12-19 Exercise same-frame material switches at both orbital link ends
+f3e02a9 2026-12-19 Merge pull request #253 from ZadesSC/terrain/04-roofs
+ce3c675 2026-12-19 Keep rooftop projection in sky generation and sync, separate from link placement
+1d485ba 2026-12-19 Merge pull request #252 from ZadesSC/terrain/03-destination
+08a186b 2026-12-19 Check orbital support against each adopted endpoint’s material
+bf12737 2026-12-19 Keep generated station test pawns independent of unsaved relatives
+655b8f8 2026-12-19 Check orbital landings against the counterpart's terrain and material requirements
+472e463 2026-12-19 Merge pull request #251 from ZadesSC/terrain/02-origin
+5a4c5ce 2026-12-19 Use vanilla terrain requirements for orbital link origins
+ad82375 2026-12-19 Merge pull request #248 from ZadesSC/terrain/01-baseline
+3d630dc 2026-12-19 Compare orbital link support with vanilla terrain checks on a live station
+4f712b6 2026-12-19 Merge pull request #245 from ZadesSC/integration/92-orbital-colonies
+3e773b0 2026-12-19 Merge pull request #244 from ZadesSC/t3/orbital-temperature-ui-bounds
+13dead3 2026-12-19 Keep vanilla temperature readouts on vacuum maps (#92)
+27b1426 2026-12-19 Merge pull request #242 from ZadesSC/t3/phase-4-environment-rendering
+ecd77a3 2026-12-19 Keep Odyssey outdoor temperatures on orbital floors and exercise sealed cabins
+5366d37 2026-12-19 Merge pull request #241 from ZadesSC/t3/orbital-colony-construction
+2ff9fac 2026-12-19 Keep occupied orbital landing cells walkable until pawns leave
+8138bf4 2026-12-19 Support orbital stairs and ladders with removable footprint landings
+a8b7b17 2026-12-19 Merge pull request #240 from ZadesSC/t3/orbital-asteroid-terrain
+d1b4a4a 2026-12-19 Taper mineable vacstone above and below new asteroid surfaces
+a6b9f9e 2026-12-19 Merge pull request #239 from ZadesSC/t3/orbital-generation
+9319815 2026-12-19 Generate selected floors for Odyssey arrivals and Orbital Relay (#92)
+e94162b 2026-12-19 Merge pull request #238 from ZadesSC/t3/orbital-destination-floors
+0cb7b16 2026-12-19 Choose ground floors at gravship confirmation and save them with the trip
+5031a80 2026-12-19 Merge pull request #237 from ZadesSC/t3/caravan-floor-selector
+492e7bd 2026-12-19 Choose floors for a new ground settlement from a caravan
+e27b453 2026-12-19 Merge pull request #236 from ZadesSC/issue-106-build-from-source
+d9a8cc5 2026-12-19 Build both mod assemblies from source in CI
+78f75ad 2026-12-19 Merge pull request #235 from ZadesSC/issue-234-isorimz
+c23a492 2026-12-19 Mark IsoRimZ as incompatible with AASB (#234)
+cde0db9 2026-12-18 Merge pull request #226 from ZadesSC/integration/issue-163
+0fc27fe 2026-12-18 Merge pull request #232 from ZadesSC/t3/163-final-cleanup
+3f01b6e 2026-12-18 Keep forced drops in their column and preserve ordinary Royalty outcomes
+1bfcb1c 2026-12-18 Merge pull request #231 from ZadesSC/t3/163-native-member-retry
+edd47ad 2026-12-18 Let Royalty retry obstructed cluster members on physical ground
+99dd28e 2026-12-18 Merge pull request #230 from ZadesSC/t3/163-forced-separator
+09e4156 2026-12-18 Distinguish forced separator impacts from ordinary target selection
+0a63a3f 2026-12-18 Merge pull request #229 from ZadesSC/t3/163-late-roof
+a96a9ba 2026-12-18 Let vanilla check the new landing roof when a pod loses its floor
+b042461 2026-12-18 Merge pull request #228 from ZadesSC/t3/163-cluster-members
+849f69a 2026-12-18 Keep vanilla mech retries within the sketch floor at map seams
+71627c5 2026-12-18 Let vanilla rank mech cluster sites and place members without a second search
+ba0f613 2026-12-18 Merge pull request #227 from ZadesSC/t3/163-pod-commitment
+fe6b0d0 2026-12-18 Keep committed pods in their column and let vanilla resolve blocked impacts
+83a9d03 2026-12-18 Merge pull request #225 from ZadesSC/t3/163-scenario-reliability
+86bee25 2026-12-18 Isolate raid passengers and observe native ladder completion in #163 scenarios
+8a5acb2 2026-12-18 Merge pull request #224 from ZadesSC/t3/163-group-landings
+0d2ffd3 2026-12-18 Validate group fallback draws on the physical landing floor
+9c06a5b 2026-12-18 Merge pull request #223 from ZadesSC/t3/163-pod-flight
+1a59812 2026-12-18 Synchronize pod visibility with roof crossings and leave final impact to vanilla
+91b91f7 2026-12-18 Merge pull request #222 from ZadesSC/t3/163-physical-placement
+ecff055 2026-12-18 Respect the initial north-facing shuttle spawn bounds before passenger transfer
+6dc853e 2026-12-18 Anchor travelling pod scatter at the physical endpoint of the sky aim
+5695d21 2026-12-18 Keep physical pod endpoints and fit split shuttle arrivals before transfer
+2a7dcd7 2026-12-18 Merge pull request #221 from ZadesSC/t3/163-sky-coordinates
+7685a4a 2026-12-18 Require successful physical landings as well as original-centre failures
+597b5c5 2026-12-18 Keep vanilla drop origins and project nearby candidates through one floor
+4032f76 2026-12-18 Record the vanilla-first architecture and delivery plan for #163
+b23e3e6 2026-12-18 Merge pull request #219 from ZadesSC/t3/163-pod-permission
+8545229 2026-12-18 Carry each drop pod's roof permission from the branch that chose its cell
+976858b 2026-12-18 Merge pull request #218 from ZadesSC/t3/163-direct-skyfallers
+db096b9 2026-12-18 Keep forced open-air skyfallers; settle shuttle arrivals before transfer
+61c2b0f 2026-12-18 Move direct skyfallers only to their column's fall end
+310a43e 2026-12-18 Merge pull request #217 from ZadesSC/t3/163-raid-centre
+9e41e22 2026-12-18 Draw raid-centre square candidates in the anchor floor's rows
+3b51adc 2026-12-18 Land raid-centre candidates inside vanilla's close search
+480016b 2026-12-18 Merge pull request #216 from ZadesSC/t3/163-skyfaller-search
+31c3ff4 2026-12-18 Search skyfaller cells by landed columns inside vanilla's search
+773bbbb 2026-12-18 Merge pull request #215 from ZadesSC/t3/163-delivery-reach
+6b6a4b5 2026-12-18 Keep each delivery caller's own drop search
+fec425c 2026-12-18 Merge pull request #214 from ZadesSC/t3/163-arrival-selection
+bd160a1 2026-12-18 Draw random drops from landed columns inside vanilla's search
+3a7953c 2026-12-18 Merge pull request #213 from ZadesSC/t3/163-vertical-geometry
+640d1a7 2026-12-18 Block falls on uncrossable roofs with no rooftop over them
+9d5ba31 2026-12-18 Keep forced skyfallers where asked on blocked columns
+d283fe2 2026-12-18 Trace falling things through one shared vertical geometry
+a17bf4e 2026-12-17 Merge pull request #211 from ZadesSC/docs/random-number-guidance
+9bea44c 2026-12-17 Merge remote-tracking branch 'origin/main' into docs/random-number-guidance
+380450c 2026-12-17 Merge pull request #210 from ZadesSC/integration/101-generation
+77fecce 2026-12-17 Use the map generation random stream for basement tunnels and terrain
+662dd09 2026-12-17 Clarify that new implementations may consume extra random numbers
+5fc520c 2026-12-17 Merge pull request #209 from ZadesSC/feature/101-native-basements
+9c09984 2026-12-17 Merge pull request #208 from ZadesSC/feature/101-shared-geysers
+c33908e 2026-12-17 Merge revised shared geysers (#208) and clarify cave basement settings
+11bb8ac 2026-12-17 Take the shared geyser count at its call site and keep step state clean
+7b7442f 2026-12-17 Dig stock basements with vanilla's underground cave tunnels
+d395a69 2026-12-17 Share one steam geyser count across a stacked colony
+49ef25f 2026-12-17 Merge pull request #206 from ZadesSC/perf/102-biome
+06436ab 2026-12-17 Merge latest main and rebuild with Combat Extended fixes
+b0df79b 2026-12-17 Merge pull request #207 from ZadesSC/t3/separate-indirect-flight-targeting
+0aa012f 2026-12-17 Fly CE no-line-of-sight rounds physically across floors
+4d21893 2026-12-17 Classify biome lookups by surface bounds and reuse slot geometry (#102)
+8676570 2026-12-17 Merge pull request #205 from ZadesSC/fix/150-shared-water
+286b064 2026-12-17 Restore water ripples on lower stacked floors
+6208223 2026-12-17 Merge pull request #204 from ZadesSC/test/141-patch-lifetime
+95131f9 2026-12-17 Clear generated wildlife from the CE firing range before placing test pawns
+d414096 2026-12-17 Keep CE observers scoped to the scenario and verify restored patches
+0489030 2026-12-17 Merge pull request #203 from ZadesSC/fix/89-vanilla-floors
+f786c1d 2026-12-17 Group floor controls beside their labels and remove the internal divider
+f458db8 2026-12-17 Stack floor controls vertically and align the counts and override
+0dea3a9 2026-12-17 Preserve hidden ground basement preferences across Gravship floor changes
+e131f4c 2026-12-17 Fit floor totals and override on one row and migrate remaining test fixtures
+9e82049 2026-12-17 Keep vanilla colony sizes and configure floors independently
+d6f8919 2026-12-17 Merge pull request #201 from ZadesSC/fix/49-projectile-boundaries
+0b8eb9b 2026-12-17 Keep projectile scatter and flight within floor boundaries
+fba3186 2026-12-17 Merge pull request #200 from ZadesSC/integration/48-cross-floor-beams
+3f0e1d1 2026-12-17 Keep single-floor CE laser misses aimed across floors inside their band
+a6d442e 2026-12-17 Merge pull request #199 from ZadesSC/feat/48-ce-beam-graphics
+1fde1bb 2026-12-17 Draw every floor segment of cross-floor CE laser beams
+5d85dfb 2026-12-17 Merge pull request #198 from ZadesSC/feat/48-ce-ray-collisions
+99926d0 2026-12-17 Sample cross-floor CE laser rays along the whole 3D path
+6105f7c 2026-12-17 Merge pull request #197 from ZadesSC/feat/48-vanilla-beam-segments
+fa3997a 2026-12-17 Draw every floor segment of instant cross-floor beams
+faeff03 2026-12-17 Merge pull request #196 from ZadesSC/fix/165-wall-corners
+2bc47f6 2026-12-16 Render the lower floor through exposed rock wall corners
+0ecac88 2026-12-16 Merge pull request #195 from ZadesSC/fix/10-stair-pocket
+95a4ed1 2026-12-16 Require a reachable stair entrance before releasing a construction pocket
+7ed52b3 2026-12-16 Merge pull request #194 from ZadesSC/fix/73-independent-targets
+c80b64f 2026-12-16 Isolate both three-level direct hit checks from earlier cast injuries
+75fc57b 2026-12-16 Merge pull request #193 from ZadesSC/fix/185-zone-selection
+2a43687 2026-12-16 Preserve vanilla cell order for mixed-floor plan drags
+ed8cb4a 2026-12-16 Include visible lower zones and plans in vanilla group selection
+7b05ed8 2026-12-16 Select visible lower-floor zones and plans through openings
+b6e54bb 2026-12-16 Merge pull request #192 from ZadesSC/fix/upper-mountain-fog
+41601dc 2026-12-16 Place upper mountain ore before fog and verify generation order
+884c1df 2026-12-16 Hide enclosed upper-floor mountain rock until exposed
+8eef365 2026-12-16 Document trunk-based development for agents
+9aa23fe 2026-12-16 Bump As Above So Below to 2.0.3
+ee94922 2026-12-15 Merge pull request #179 from ZadesSC/stacked-render
+aeff4c9 2026-12-15 Merge pull request #188 from ZadesSC/t3/reject-walltop-placement
+940c8bb 2026-12-15 Refresh assembly fingerprints for the wall-top placement guard
+df54207 2026-12-15 Rebuild the assembly for the wall-top placement guard
+955d301 2026-12-15 Refuse new construction on exposed wall tops
+978bc30 2026-12-14 Merge pull request #184 from ZadesSC/test/stacked-selection-visibility
+83016a4 2026-12-14 Compare reopened selections directly with the original visible frame
+2eb700d 2026-12-14 Reject cell substitutions and truncated selection outlines in rendered tests
+39e427b 2026-12-14 Check all four selection bracket corners and reject fragments under cover
+d6a90ce 2026-12-14 Test stacked-floor selection visibility in both retention modes
+eb52f31 2026-12-14 Merge pull request #183 from ZadesSC/t3/phase2-reliability-fix
+d5cdc92 2026-12-14 Reject obscured and blank frames in the shade fallback test
+94da675 2026-12-14 Latch viewed target failures before cleanup and diagnostics
+740a848 2026-12-14 Stop stacked rendering on uncertain target ownership
+d479ac9 2026-12-14 Isolate renderer teardown and bound startup notice delivery
+874bec1 2026-12-14 Make stacked renderer setup and map cleanup resilient
+fab19bf 2026-12-14 Merge pull request #182 from ZadesSC/fix/179-progress-renderer-worker
+c682a87 2026-12-14 Compose selected-floor scene grabs in stacked PNG exports
+8ae1358 2026-12-14 Correct stacked export coverage, edge crops and worker ownership
+6ad5fc5 2026-12-14 Isolate stacked export startup and preserve ordinary capture recovery
+07cf373 2026-12-14 Roll back tile publication before starting ordinary exports
+49861f0 2026-12-14 Cover scheduled stacked exports and mixed-home fallback
+c1b96d6 2026-12-14 Keep ordinary exports available when stacking is unavailable
+4109883 2026-12-14 Record stacked Progress Renderer exports in the capture worker
+4a93965 2026-12-14 Merge pull request #181 from ZadesSC/stacked/179-final-slice
+2b63d97 2026-12-14 Clip the final lower-floor slice after scene grabs
+9ab68be 2026-12-14 Merge pull request #180 from ZadesSC/t3/gate-approved-memory-optimization
+1c780c7 2026-12-14 Exercise lower scene color reuse and retirement in rendered tests
+3205076 2026-12-14 Share stacked floor scene copies across floors and slots
+5ea93cf 2026-12-13 Restore transit poses, isolate shadows and scene reads, and repair rendering recovery and tests
+b7a8365 2026-12-13 Merge pull request #178 from ZadesSC/fix/153-map-lifetime
+9269287 2026-12-13 Bound generation and pipe references and unwind nested draw state
+11a62e8 2026-12-13 Release map references at generation, draw and game teardown boundaries
+9ae7e9d 2026-12-13 Merge pull request #177 from ZadesSC/test/stacked-reference-modes
+288f138 2026-12-13 Match stacked reference frames and report paired controls, pacing and cache recovery
+bd0e833 2026-12-13 Measure frozen stacked rendering against a verified viewed-floor control
+43035df 2026-12-12 Merge pull request #176 from ZadesSC/fix/160-terrain-reload
+6047db3 2026-12-12 Generate supported wall tops and replay late upper-floor dressing changes
+521082d 2026-12-12 Merge pull request #175 from ZadesSC/fix/145-stacked-camera-culling
+e17c7ea 2026-12-12 Cull lower dynamic draws against the translated camera before testing openings
+82493f4 2026-12-12 Merge pull request #174 from ZadesSC/stacked/draw-ownership
+03475af 2026-12-12 Stop retries after nested draw interruptions and reconcile pending floor removals
+35002c8 2026-12-12 Exercise nested walks, cleanup, refusal streaks and live TempJob lifetime in the rendered adapter
+c4daf58 2026-12-12 Preserve lower draw ownership and stop unsafe or repeated failures
+01d1cb7 2026-12-12 Merge pull request #173 from ZadesSC/stacked/atomic-frame
+11b501c 2026-12-11 Exercise exact-frame fallback and recovery in the rendered adapter
+79d2b66 2026-12-11 Redirect the map only after this capture’s required lower passes finish
+0b6b9ff 2026-12-11 Merge pull request #172 from ZadesSC/stacked/171-visible-cull
+a641a9a 2026-12-11 Refresh assembly fingerprints for the #172 review round 2 fixes
+b77a15a 2026-12-11 Rebuild the assembly for the #172 review round 2 fixes
+8715156 2026-12-11 Test culling: shadows-only sections and despawns while vanilla draws (#172)
+a466dd6 2026-12-11 Leave the list vanilla is drawing alone when a thing despawns mid-call (#172)
+cd17ac5 2026-12-11 Rebuild shadows-only sections before the lower pass too (#172)
+f2cbd81 2026-12-11 Refresh assembly fingerprints for the #172 review round 1 fixes
+6c805d0 2026-12-11 Rebuild the assembly for the #172 review round 1 fixes
+67298c1 2026-12-11 Test culling: edge section rebuilt with real gates, despawn mid-pass, map switch, mods (#172)
+77874e8 2026-12-11 Count the reach masks in the stacked pass's cost (#172)
+e33be83 2026-12-11 Measure a section's extent again only after a thing or building change (#172)
+6bb17bc 2026-12-11 Hold no culling state past its frame or map; no draw for a thing despawned mid-pass (#172)
+57effb0 2026-12-11 Rebuild every section a lower pass draws whole before hiding the UI gates (#172)
+13bfd25 2026-12-10 Refresh assembly fingerprints for visible-area culling (#171)
+f150f69 2026-12-10 Rebuild the assembly for visible-area culling (#171)
+1e42fdc 2026-12-10 Record which cells show the floor below in the culling scene shots (#171)
+de35a01 2026-12-10 Test culling: large sprites, changes, stale floors, busy scene (#171)
+716d1c4 2026-12-10 Draw only what the openings show on lower floors (#171)
+96e4178 2026-12-10 Keep each lower floor's reached cells for culling (#171)
+01f7679 2026-12-10 Merge pull request #170 from ZadesSC/stacked/169-ui-layers
+71b2d74 2026-12-10 Refresh assembly fingerprints for the #170 review round 1 fixes
+4088355 2026-12-10 Rebuild the assembly for the #170 review round 1 fixes
+76eb0ba 2026-12-10 uilayers: stale marks, the landing outline, stricter layer counts, hook cleanup (#170 review)
+a3efeb9 2026-12-10 Drop Rimefeller's sewage overlay from the carrier hide's normal-view layers
+0e99e3e 2026-12-10 Turn stacked rendering off before cleaning up after an error, and tag the placement line inside the try
+a5e06b8 2026-12-10 Keep Odyssey's landing outline out of lower floors' images (#169)
+1b43257 2026-12-10 Rebuild a lower floor's dirty sections before hiding the UI gates (#169)
+c2f2c32 2026-12-10 Look up the UI gate fields on first use, and turn the rule off if one is missing
+028786d 2026-12-10 Refresh assembly fingerprints for #169
+85041ab 2026-12-10 Rebuild the assembly for #169
+2e1a34b 2026-12-10 Add the uilayers stacked render check (#169)
+a563d65 2026-12-10 Mark SectionLayer_ABMountainCap StaticConstructorOnStartup
+2f19e88 2026-12-10 Keep the placement line out of lower floors' images (#169)
+3a0a7e6 2026-12-10 Hide UI section layers from lower floors' images (#169)
+8584b24 2026-12-10 Merge pull request #168 from ZadesSC/stacked/155-lower-floor-designations
+b1aebe0 2026-12-10 Refresh assembly fingerprints for the #168 review round 2 fixes
+ab39ba3 2026-12-10 Rebuild the assembly for the #168 review round 2 fixes
+f13a936 2026-12-10 Add the uiseam stacked render check (#155)
+7f1c3c6 2026-12-10 Call TryLocalizeToView directly and drop stale forbidden-marker comments (#155)
+fa1ba03 2026-12-10 Keep individual designations to the viewed floor's rows (#155)
+b87d386 2026-12-10 Refresh assembly fingerprints for the #168 review round 1 fixes
+180fccd 2026-12-10 Rebuild the assembly for the #168 review round 1 fixes
+aa939ae 2026-12-10 Cover the forbidden X, vacuum warning and burning wick in uimarks (#155)
+d7040f2 2026-12-10 Tag Odyssey's vacuum warning, keep the burning wick visible from above (#155)
+88ce78e 2026-12-10 Remove the forbidden-X redraw for things below (#155)
+fdd3fce 2026-12-10 Refresh assembly fingerprints for #155
+e6a706d 2026-12-10 Rebuild the assembly for #155
+13db748 2026-12-10 Add the uimarks stacked render check (#155)
+5da4076 2026-12-10 Keep designations, thing overlays and cell overlays to the viewed floor (#155)
+c181e7b 2026-12-10 Merge pull request #167 from ZadesSC/stacked/162-old-save-cleanup
+dcfa558 2026-12-10 Refresh assembly fingerprints for the #167 review round 1 fixes
+fb3bcc9 2026-12-10 Rebuild the assembly for the #167 review round 1 fixes
+f232540 2026-12-10 Harden aasb.cap-lookup-fail and put the hot-reload header back
+9371913 2026-12-10 Say the cap is off in the dev diagnostic; drop a redundant check
+13620a5 2026-12-10 Remove the ladder teardown rule for a shared end
+5d72959 2026-12-10 Drop the shared-ladder subcase and old-save wording from the link tests
+6ea4079 2026-12-10 Refresh assembly fingerprints for #162
+7c0a27e 2026-12-10 Rebuild the assembly for #162
+fe0a340 2026-12-10 Look up the cap's vanilla graphic fields on first use
+d43a6d1 2026-12-10 Remove the old-save tests and add a new-game smoke test
+19a4ec2 2026-12-10 Describe the planned-landing reconcile in general terms
+5697b56 2026-12-10 Remove the ladder shared-end log and the pre-elevator load guard
+bde1324 2026-12-10 Remove the column's old-save roof cleanup
+9d909c6 2026-12-10 Merge pull request #166 from ZadesSC/stacked/p2e-clear-corners
+81fadee 2026-12-10 Refresh assembly fingerprints for the #166 review round 2 fixes
+cb2c646 2026-12-10 Rebuild the assembly for the #166 review round 2 fixes
+be4ff55 2026-12-10 Check the seam rim's reach instead of pixels on the gutter side
+8e4553c 2026-12-10 Remove ABStackedReach.Slow, which nothing calls
+6fd7590 2026-12-10 Stop the solid pass listening to AB_StackedRim
+217a1ab 2026-12-09 Refresh assembly fingerprints for the #166 review round 1 fixes
+a189cd2 2026-12-09 Rebuild the assembly for the #166 review round 1 fixes
+bf80f8c 2026-12-09 Test the round 1 fixes for the see-through rim corners
+e4e65a1 2026-12-09 Carry the drop shadow over cleared rim corners
+dcc81ba 2026-12-09 Send changes below on their own flag, heard only by the root fill
+86559ff 2026-12-09 Draw the floor below under rim cells on the edge of the view
+eed3b8a 2026-12-09 Decide atlas rim cells in one place for the cap, the solid pass and reach
+dd97c0b 2026-12-09 Refresh assembly fingerprints for the see-through rim corners
+0342e96 2026-12-09 Rebuild the assembly for the see-through rim corners
+60ab6ac 2026-12-09 Test the clear squares: placement, solid pass, live refresh and rendered corners
+70220be 2026-12-09 Remove the root fill's copied ground under rim corners
+506fcee 2026-12-09 Clear atlas rim cells under their edge tiles so the corners show the floor below
+8752779 2026-12-09 Add the AB_ClearCorner shader for clearing rim cells under their tiles
+3bd5564 2026-12-09 Merge pull request #164 from ZadesSC/stacked/p2bc-rim
+382b43a 2026-12-09 Rebuild the test rock's graphics after the hot-reload look check
+e8c24d0 2026-12-09 Compare rebuilt tops with the test tint and shader, and run the two-rock blend check on equal precedence
+2f078e2 2026-12-09 Check wall tops beside a ground rim and make the two-rock and rock-look tests able to fail
+8c0d8fe 2026-12-09 Stop ground fading onto wall tops beside a ground rim
+6c4f901 2026-12-09 Refresh assembly fingerprints for round 2 of the upper-floor rim review
+179782b 2026-12-09 Rebuild the assembly for round 2 of the upper-floor rim review
+c1ab7e8 2026-12-09 Use granite as the second rock in the two-rock check when the map's rock is marble
+33b2bc2 2026-12-09 Check open air beside upper-floor edges and tighten the two-rock blend check
+828783b 2026-12-09 Copy a rock's tint def and custom shader to its tops
+6e835ca 2026-12-09 Stop terrain fading past upper-floor edges onto open air
+60e7c16 2026-12-09 Use vanilla's shaders and textures in the rim layers without checks
+90f22e5 2026-12-09 Refresh assembly fingerprints for round 1 of the upper-floor rim review
+5aa3369 2026-12-09 Rebuild the assembly for round 1 of the upper-floor rim review
+edf0426 2026-12-09 Time vanilla's terrain layer in edge-look's regeneration timings
+b7db658 2026-12-09 Cache drop cells once per cap regeneration
+6dc8426 2026-12-09 Check the vanilla-drawn tops in edge-look and the rock-top scenarios
+89e1d36 2026-12-09 Fill rock wall corners from the ledge beside the wall
+4925b02 2026-12-09 Draw only the rims in the mountain cap
+ea61538 2026-12-09 Give mountain tops and thin rock rooftops their rock's rough stone look
+ceca113 2026-12-09 Refresh assembly fingerprints for the final upper-floor rim look
+47a408b 2026-12-09 Rebuild the assembly for the final upper-floor rim look
+d314176 2026-12-09 Port aasb.edge-look and the #124 rim checks to stacked rendering
+9bb1449 2026-12-09 Draw the upper-floor rim in its final look (#122, #124) on stacked rendering
+418029f 2026-12-09 Send the rim signal across section edges on the changed cell's own floor
+dbe83b1 2026-12-09 Share one solid-cell test between the stacked coverage, the drop shadow and the rim art
+3a82a8f 2026-12-09 Merge pull request #161 from ZadesSC/stacked/oldsave-removal
+0a738eb 2026-12-09 Refresh assembly fingerprints for the old-save code removal
+72f3947 2026-12-09 Rebuild the assembly for the old-save code removal
+731e0b2 2026-12-09 Describe what the planned-landing load reconcile is for
+a10f95c 2026-12-09 Correct two comments that blamed old saves
+1d9bc09 2026-12-09 Remove the pre-elevator stair counterpart migration
+9039895 2026-12-09 Remove the stranded-wall repair from sky sync
+9aedf9c 2026-12-09 Merge pull request #159 from ZadesSC/stacked/p2a-generation
+9335999 2026-12-09 Correct why the hot reload finishes before the save in the test header
+ae21d1a 2026-12-09 Run the hot reload before the test's save so the save after hot reload is covered
+9526a29 2026-12-09 Refresh assembly fingerprints for the camera clamp fix
+e92fc7b 2026-12-09 Rebuild the assembly for the camera clamp fix
+550936e 2026-12-08 Skip the camera band clamp on a map disposed by a save load
+89ac330 2026-12-08 Refresh assembly fingerprints for the #159 review round 2 fix
+3d153e1 2026-12-08 Rebuild the assembly for the #159 review round 2 fix
+9f2f4ad 2026-12-08 Test that per-rock tops keep their short hashes across a dev hot reload and the next save loads
+bb3eb27 2026-12-08 Report the rooftop swap under a structure in the sync diagnostic
+d3d8d02 2026-12-08 Keep a per-rock top's short hash, index and debug id when hot reload rebuilds it
+be6f52c 2026-12-08 Refresh assembly fingerprints for the #159 review round 1 fixes
+daa5d0c 2026-12-08 Rebuild the assembly for the #159 review round 1 fixes
+468a856 2026-12-08 Test per-rock tops against a fixed plot of known rocks, the generic template and an XML patch
+9414125 2026-12-08 Test a thin rock roof collapsed and rebuilt as a constructed roof under an upper wall and roof
+18b015a 2026-12-08 Copy every field of the generic top into the per-rock tops
+10f767c 2026-12-08 Let a rooftop under a structure follow the roof below when it changes kind
+70a0814 2026-12-08 Refresh assembly fingerprints for per-rock tops and the #88/#68 ports
+5b05ac6 2026-12-08 Rebuild the assembly for per-rock tops and the #88/#68 ports
+13d4f7d 2026-12-08 Clear roofs before walls in the stacked-render bug layouts
+877a697 2026-12-08 Test the rim dressing, rooftop kinds and per-rock tops
+e31753d 2026-12-08 Patch the per-rock def generator from the mod constructor
+9abb891 2026-12-08 Remove dead mountain cap probes and the render-time rock fallback
+b2cfeda 2026-12-08 Make mountain tops and thin rock rooftops per-rock
+29a10fe 2026-12-08 Give the floor above a thin rock roof its own rooftop terrain (#68)
+1b862b4 2026-12-08 Keep band dressing off the upper-floor mountain rim (#88 part 1)
+73be6d0 2026-12-08 Remove the sky-sync load repair
+52bac1a 2026-12-08 Merge pull request #156 from ZadesSC/stacked/p1c-lighting
+6a23e99 2026-12-08 Refresh assembly fingerprints for the PR 156 round 1 fixes
+b56d274 2026-12-08 Rebuild the assembly for the PR 156 round 1 fixes
+6b998d3 2026-12-08 Test captured draws, the refresh deadline and the overlapping bake exactly
+58feb9c 2026-12-08 Give each lower-floor draw its own texture, rectangle and tint
+5c72914 2026-12-08 Correct stale comments and drop unused image fields
+9339a81 2026-12-08 Refresh assembly fingerprints for per-floor lighting
+ae13edb 2026-12-08 Rebuild the assembly for per-floor lighting (#149, #147)
+5a94d81 2026-12-08 Keep the kept-picture probes and the pan check clear of the map around them
+6b09d4c 2026-12-08 Test per-floor lighting, scene grabs, resizing and invisibility; tighten the #154 checks
+6210637 2026-12-08 Drop the dead refresh deadline write after a live record (#154)
+a33bdfb 2026-12-08 Light each floor by its own lighting under stacked rendering (#149, #147)
+abb768e 2026-12-08 Merge pull request #151 from ZadesSC/stacked/p1b-remove
+e119d17 2026-12-08 Refresh assembly fingerprints for the PR 151 round 5 fixes
+1345e00 2026-12-08 Rebuild the assembly for the PR 151 round 5 fixes
+c62b977 2026-12-08 Test the refresh deadline on the picture, short returns, panning and re-enabling
+82c7ce1 2026-12-08 Drop the cache at once when it is turned off with no lower floor in view
+8b300dd 2026-12-08 Never draw a kept section from a recording older than the refresh period
+582dbbe 2026-12-08 Refresh assembly fingerprints for the PR 151 round 4 changes
+7370b3d 2026-12-08 Rebuild the assembly for the PR 151 round 4 changes
+dba1d03 2026-12-08 Test the rotating refresh and the cache settings; drop the retired checks' tests
+7e2a3c2 2026-12-08 Replace the accuracy-only cache checks with a rotating refresh
+2f1bd75 2026-12-08 Add the Cache lower floors setting and the lower-floor refresh period
+af5bbdc 2026-12-07 Refresh assembly fingerprints for the PR 151 review round 3 fixes
+b189c31 2026-12-07 Rebuild the assembly for the PR 151 review round 3 fixes
+a9768c2 2026-12-07 Test array shaders, scene-grab queues, live-layer submesh release and the renderer statics on a map change
+8fcbfb3 2026-12-07 Refresh bindings whose shaders read arrays, compare scene-grab queues and release recorded submeshes of live layers
+14e576e 2026-12-07 Refresh assembly fingerprints for the PR 151 review round 2 fixes
+9893227 2026-12-07 Rebuild the assembly for the PR 151 review round 2 fixes
+58d80bb 2026-12-07 Test kept see-through order inputs, removed submeshes, late-patch timing and the real load's reset
+d5fbba4 2026-12-07 Validate kept see-through order inputs, release removed submeshes and take game resets on the main thread
+b115d8b 2026-12-07 Refresh assembly fingerprints for the PR 151 review fixes
+dc9145c 2026-12-07 Rebuild the assembly for the PR 151 review fixes
+a0c3ec7 2026-12-07 Test the kept-item fixes from review
+b3ee5fb 2026-12-07 Remove the empty stair ghost pass and fix comments that named removed code
+3c5c19f 2026-12-07 Close the kept-item gaps found in review
+ed9e5f5 2026-12-07 Refresh assembly fingerprints for stacked rendering phase 1b
+9b643fd 2026-12-07 Rebuild the assembly for stacked rendering phase 1b
+2553044 2026-12-07 Test retention and the single rendering path
+34af59a 2026-12-07 Fix combat relay comments that named the removed below-pawn pass
+5bf8e5d 2026-12-07 Keep lower floors' section draw items across frames
+2748501 2026-12-07 Cut the rim art down to what it needs without the copy layers
+a592200 2026-12-07 Remove the old copy system now that stacked rendering is the only path
+2dfa6f3 2026-12-07 Merge pull request #146 from ZadesSC/stacked/p1a-core
+8c8d902 2026-12-07 Refresh assembly fingerprints for the PR 146 review round 3 fix
+7071567 2026-12-07 Rebuild the assembly for the PR 146 review round 3 fix
+3de4233 2026-12-07 Test switching modes and back with frames drawn in between
+51b1174 2026-12-07 Keep the mode checkbox's choice pending until the settings are saved
+41a1c93 2026-12-07 Refresh assembly fingerprints for the PR 146 review round 2 fixes
+161575d 2026-12-07 Rebuild the assembly for the PR 146 review round 2 fixes
+1e7c476 2026-12-07 Add tests for the PR 146 review round 2 fixes
+3075500 2026-12-07 Clip the rim-art signal to the floor it is sent on
+72b1918 2026-12-07 Reset the stacked-pass stats when the frame draws no lower floors
+b452153 2026-12-07 Rebuild only banded maps, and only when the saved mode really changed
+4ec5a7a 2026-12-07 Composite lower-floor images with an opaque shader that ignores alpha
+65f8b05 2026-12-07 Refresh assembly fingerprints for the PR 146 review fixes
+fa90560 2026-12-07 Rebuild the assembly for the PR 146 review fixes
+08f7fb2 2026-12-07 Use standing lamps for the night glow scene
+f6b38ae 2026-12-07 Add tests for the PR 146 review fixes
+c4d6cb2 2026-12-07 Fix glow below, external captures and mode-switch lighting
+fc3290e 2026-12-07 Signal rim art on every floor that can see a change below
+65df3f4 2026-12-07 Rebuild every map when the rendering mode changes in settings
+74291a6 2026-12-07 Keep the startup check able to report a missing renderer type
+9ba5be0 2026-12-07 Refresh assembly fingerprints for stacked rendering phase 1a
+6cf6ab2 2026-12-07 Rebuild the assembly for stacked rendering phase 1a
+2701c53 2026-12-07 Add the stacked rendering tests
+e0ed97b 2026-12-07 Keep the copy layers off while stacked rendering is on
+bc3a481 2026-12-07 Add the drop shadow at upper-floor edges
+f4e2b02 2026-12-07 Draw lower floors as the game draws them
+31e53f7 2026-12-07 Add the Waylith render feature and its startup check
+458989a 2026-12-07 Reference the Waylith host and Vulkan assemblies
+2261409 2026-12-07 Add the stacked rendering setting and the dimming labels
+ad156aa 2026-12-04 Merge pull request #118 from ZadesSC/fix/110-cross-floor-link-lines
+8264d4d 2026-12-04 Tighten link line review notes from #118
+c7f4eec 2026-12-04 Merge pull request #117 from ZadesSC/fix/110-p2-link-lines
+64996e1 2026-12-04 Refresh assembly fingerprints for the link line texture change
+d3ba704 2026-12-04 Test half-hidden and two-floor see-through lines, and compare line alpha
+2927276 2026-12-04 Draw the cross-floor link with vanilla's line texture, tinted cyan
+f204e2c 2026-12-04 Refresh assembly fingerprints for the phase 2 link lines
+d3d0f8b 2026-12-04 Test the phase 2 link lines and the tags' draw order
+7c5a83b 2026-12-04 Keep the remaining cross-floor link lines on the viewed floor
+238c379 2026-12-04 Merge pull request #116 from ZadesSC/fix/110-p1-link-lines
+0882619 2026-12-04 Refresh assembly fingerprints for the link line review fixes
+979b54d 2026-12-04 Test link lines from a third floor, under the HUD and with the guard off
+3cefe80 2026-12-04 Make cross-floor link lines easier to see and keep tags under the HUD
+0b8f76f 2026-12-04 Refresh assembly fingerprints for cross-floor link lines
+0ae486d 2026-12-04 Test cross-floor selection link lines
+9f06062 2026-12-04 Keep selection link lines to another floor on the viewed floor
+7ab446b 2026-12-04 Merge pull request #114 from ZadesSC/fix/113-12-map-preview
+b064b81 2026-12-04 Refresh assembly fingerprints for non-square Map Preview stacks
+4d05144 2026-12-04 Test non-square Map Preview stacks against real colonies
+e2fc4f5 2026-12-04 Give the Map Preview stack the real colony map's shape
+cfce4c3 2026-12-04 Refresh assembly fingerprints for the Map Preview cap change
+bc1760f 2026-12-04 Test fresh Map Preview windows when the texture can't grow
+0b7ca0b 2026-12-04 Raise Map Preview's cap only when the window texture can grow
+0e63b60 2026-12-04 Allow for generated structures in the Map Preview terrain match
+1ec5af5 2026-12-04 Refresh assembly fingerprints for the Map Preview size lookup
+121866e 2026-12-04 Check the Map Preview crop against real colony maps
+c6877eb 2026-12-04 Bind the Map Preview window size lookup to exact signatures
+daf66fc 2026-12-04 Refresh assembly fingerprints for the Map Preview fixes
+83f8506 2026-12-04 Test Map Preview on stacked and ordinary maps
+f3ad4da 2026-12-04 Grow Map Preview's size cap to fit stacks taller than 1,024 rows
+3d2fb46 2026-12-04 Keep the Map Preview tooltip cell on the hovered map
+ade0262 2026-12-04 Merge pull request #112 from ZadesSC/fix/14-column-edge-requires-column
+f893f90 2026-12-04 Refresh assembly fingerprints for the column-edge changes
+bb9b068 2026-12-04 Test column edges with Rimatomics, Rimefeller and Eccentric
+edf3285 2026-12-04 Read Eccentric partner networks from the host's cell grid
+8abfb68 2026-12-04 Destroy every VE pipe net a column edge rebuild absorbs
+0f4a275 2026-12-03 Rebuild VE pipe nets from both ends when column carriers despawn
+0b96343 2026-12-03 Report what stands on each probed pipe cell in column edge tests
+1796887 2026-12-03 Require an enabled lower column for each cross-floor network edge
+940a206 2026-12-03 Remove outdated Workshop publishing docs
+c5d209a 2026-12-03 Merge pull request #109 from ZadesSC/dev
+4809619 2026-12-03 Merge pull request #108 from ZadesSC/chore/version-2.0.2
+d624858 2026-12-03 Set mod version to 2.0.2
+bbbf9a5 2026-12-03 Merge pull request #107 from ZadesSC/ci/release-workflows
+f8c19ba 2026-12-03 Pin the shared tooling to the reviewed SemVer commit
+2d3c2f7 2026-12-03 Add tag-driven release and dev package workflows
+9eb5324 2026-12-03 Merge pull request #105 from ZadesSC/dev
+73c17df 2026-12-03 Merge pull request #104 from ZadesSC/chore/version-2.0.1
+94cb9d2 2026-12-03 Set mod version to 2.0.1
+3f935e5 2026-12-03 Merge pull request #103 from ZadesSC/dev
+0b79145 2026-12-03 Merge pull request #99 from ZadesSC/t3/issue-67-ground-generation
+ad32693 2026-12-03 Merge pull request #100 from ZadesSC/t3/resolve-basement-cave-biome
+65f88ec 2026-12-03 Protect straddling objects before rock chunk clearing
+3121371 2026-12-03 Reject off-floor rock terrain before decoration clears it
+f625e4d 2026-12-03 Resolve basement biomes before fill and confine floor dressing
+f089b38 2026-12-03 Preserve patched random cell picks during floor searches
+1ba0317 2026-12-03 Sample scoped retries directly from the generation rectangle
+b5e0056 2026-12-03 Scope colony generation placement to one floor
+b33998e 2026-12-03 Merge pull request #96 from ZadesSC/t3/preserve-native-portal-path
+4c4ed6d 2026-12-03 Merge pull request #95 from ZadesSC/t3/fix-landing-mouth-pathing
+d6b7c87 2026-12-03 Clear despawned crossings and validate landing steps
+871686c 2026-12-03 Defer held route recovery until the banded map loads
+4472ba5 2026-12-03 Preserve native pawn paths through portal crossings
+70bf7f4 2026-12-03 Allow a stair yield when the mouth satisfies a touch target
+bc8a316 2026-12-03 Yield locally when opposed stair crossings block each other
+590506b 2026-12-03 Honor vanilla pawn collisions at native stair exits
+86fe782 2026-12-03 Keep portal delay and ramp integration assertions on active crossings
+5d0739d 2026-12-03 Verify native roping and replacement orders
+9b47bbe 2026-12-03 Align crossing comments with mouth landings
+a9c43a4 2026-12-03 Land native crossings on the planned connector mouth
+05dce90 2026-12-03 Merge pull request #93 from ZadesSC/t3/royalty-vpe-cross-floor
+84ea785 2026-12-03 Merge dev into core cross-floor psycast support
+6eb65cf 2026-12-03 Merge pull request #94 from ZadesSC/t3/remove-column-roof-placement
+e9b7331 2026-12-03 Stop utility columns and wall risers from placing roofs
+bc628f2 2026-12-03 Require VEF approach casts to arrive on the target floor
+97e660c 2026-12-03 Preserve native behavior for foreign-map psycast targets
+60de17b 2026-12-03 Keep psycast area effects and follow-ups on the intended floor
+003bc76 2026-12-03 Support cross-floor VPE manual targeting and Transmutation
+7dd791e 2026-12-03 Merge pull request #91 from ZadesSC/t3/banded-gutter-regions
+73e73a6 2026-12-03 Keep floor-gutter air out of room regions
+304778e 2026-12-03 Merge pull request #90 from ZadesSC/t3/integrate-random-floors-issues
+ff0880f 2026-12-02 Reject unreachable quest drop spots
+1cb3646 2026-12-02 Reject unfitted mech clusters and bound safe landing searches
+7283199 2026-12-02 Check that an incoming pod crosses a punchable bare roof
+fc4a3c5 2026-12-02 Integrate sky arrival selection with pod roof breaching
+62f300d 2026-12-02 Measure raid centre against colony positions at launch
+7a2df3b 2026-12-01 Isolate all landing bands in the raid radius fixture
+eaf12a3 2026-12-01 Check mech placements in place and bound raid drop radius
+06ed065 2026-12-01 Track the wide cluster's landed structures in the fixture
+fb25f6d 2026-12-01 Keep sky arrivals near their targets and on one floor (#66)
+d90e10b 2026-12-01 Tests: allow the drop search's radius for the open-sky pod (#66)
+276776f 2026-12-01 Leave the drop finders alone during map generation (#66)
+d748123 2026-12-01 Land sky arrivals by ray cast from the top floor down (#66, part 1)
+cc48601 2026-12-02 Pick random cells on every floor, with a ground-floor-only setting (#65)
+624ace3 2026-12-02 Merge pull request #85 from ZadesSC/t3/cross-floor-psycast-targeting
+689ea72 2026-12-02 Merge dev and rebuild the psycast integration assembly
+7ccde1c 2026-12-02 Merge pull request #86 from ZadesSC/t3/upward-lean-return-fire
+cda6a22 2026-12-02 Invalidate forward lean when its focus relocates
+238fa9a 2026-12-02 Account for a lethal first round in the downward lean test
+a83858d 2026-12-02 Clear committed lean exposure when a pawn relocates
+9ac81d7 2026-12-02 Allow upward return fire against committed forward leans
+3ce1c67 2026-12-02 Preserve substituted VEF lean sight methods
+256a2f0 2026-12-02 Preserve native targeting for foreign maps and altered VEF sight flow
+aa7118d 2026-12-02 Support shared cross-floor psycast targeting
+54aa3b8 2026-12-02 Merge pull request #82 from ZadesSC/t3/pod-roof-breach
+663b16c 2026-12-02 Preserve pod landing permission and trace top-storey roofs
+9b631b6 2026-12-02 Breach bare roofs along incoming drop pod paths (#81)
+4574ad4 2026-12-02 Merge pull request #80 from ZadesSC/fix/two-row-floor-gutters
+4408bd5 2026-12-02 Merge dev and rebuild the combined mod assembly
+477c249 2026-12-02 Merge pull request #79 from ZadesSC/t3/cross-floor-fire-rays
+acf034b 2026-12-02 Stop cross-floor beams at receiving-cell obstructions
+e2b4671 2026-12-02 Preserve side leans and resolve beams across floor boundaries
+79e8081 2026-12-02 Use two-row floor gutters and preserve see-below terrain phase
+d2aec3b 2026-12-02 Resolve cross-floor fire at exact floor intersections
+9f9de19 2026-12-02 Merge pull request #78 from ZadesSC/fix/open-connectors-and-search-distance
+5eee675 2026-12-02 Expect travellers to use reachable north edges across floors
+7ed3272 2026-12-02 Open floor connectors and simplify reachable target ranking
+effbe37 2026-12-02 Merge pull request #75 from ZadesSC/fix/dubs-central-heating-risers
+10630e1 2026-12-02 Connect Dubs Central Heating across climate risers
+f9062e7 2026-12-02 Merge pull request #62 from ZadesSC/feat/per-floor-edges
+ae857e2 2026-12-02 Simplify About metadata and use GitHub for project history
+3a2e754 2026-12-02 Merge pull request #64 from ZadesSC/fix/stale-routing-tests
+543b19f 2026-12-01 Retire the segmented-planner tests and check native routing with an elevator (#61)
+cd32478 2026-12-01 Merge pull request #60 from ZadesSC/feat/per-floor-edges-p3
+c7b0264 2026-12-01 Fix the edge-room known issue's advice and the Ground-only title (#44)
+28509a8 2026-12-01 Document the per-floor edge limits and tidy the PR2 nits (#44)
+08460b0 2026-12-01 Merge pull request #59 from ZadesSC/feat/per-floor-edges-p2
+d4c4b62 2026-12-01 Tests: drop dangling relations to unsaved pawns before the runner's reload (#44)
+9db5e88 2026-12-01 Give every floor an exit border and a no-build strip (#44)
+812a9e4 2026-12-01 Merge pull request #58 from ZadesSC/feat/per-floor-edges-p1b
+0973206 2026-12-01 Let groups arrive on every floor's edge, with one map-edge setting (#44)
+4a2d769 2026-12-01 Merge pull request #55 from ZadesSC/feat/per-floor-edges-p1a
+9d7de3e 2026-12-01 Make every floor's edge a map edge for leaving pawns (#44)
+a205c64 2026-11-30 Merge pull request #50 from ZadesSC/dev
+45cea25 2026-11-30 Merge pull request #47 from ZadesSC/feat/cross-floor-ballistics
+38e9b84 2026-11-30 Merge pull request #46 from ZadesSC/feat/cross-floor-ballistics-p5
+ce97ab6 2026-11-30 Note that other mods' CE collision-hook shields see the whole crossing step
+31a66d7 2026-11-30 Down a fresh pawn for the downed-target check
+99995df 2026-11-30 Pick the ShotHeights overload the ring test means
+669fc59 2026-11-30 Keep the real shield shot clear of the crossing tick
+cf69fb4 2026-11-30 Skip cells by where an up-crossing enters them and clip shields at the plane
+182434b 2026-11-30 Merge pull request #45 from ZadesSC/feat/cross-floor-ballistics-p4
+dbc298f 2026-11-30 Sweep the part of a CE up-crossing tick past the plane in the band above
+e97cbd6 2026-11-30 Keep the watched shot and the three-level ground clear of chance
+4bd6cc9 2026-11-30 Describe cross-floor combat and its limits in the known issues
+aad23d2 2026-11-30 Photograph a two-level shot and a shield stop
+f470ee4 2026-11-30 Mark and smoke-walk each floor of multi-level shots and test three levels
+9acf5dd 2026-11-30 Solve CE legality at the firing stance and close the CE review follow-ups
+16a5b5a 2026-11-30 Give cross-floor vanilla rounds vanilla's flight time and harden launch
+b1a97b8 2026-11-30 Merge pull request #43 from ZadesSC/feat/cross-floor-ballistics-p3
+d078529 2026-11-30 Describe the on-screen tick rate rule
+b35b942 2026-11-30 Split the crossing tick's intercept at the right floor and test it
+f57f48c 2026-11-30 Fly vanilla rounds across floors from the real shooter
+5937a5e 2026-11-30 Merge pull request #42 from ZadesSC/feat/cross-floor-ballistics-p2
+7cea281 2026-11-30 Sweep the crossing tick and solve legality at real CE heights
+27dbc3d 2026-11-30 Fly CE rounds across floors on their own ballistics
+188bfca 2026-11-30 Merge pull request #41 from ZadesSC/feat/cross-floor-ballistics-p1
+bad0ba1 2026-11-30 Solve each launch from its spawn cell; fix slack ordering
+f1c1af1 2026-11-30 Cross floors where the shot line does, solved per round
+b3afe5b 2026-11-30 Merge pull request #40 from ZadesSC/feat/footprint-only-landings
+d19be8d 2026-11-30 Merge pull request #39 from ZadesSC/chore/remove-segmented-planner
+25b67e9 2026-11-30 Merge pull request #38 from ZadesSC/feat/native-routing-only
+358745c 2026-11-30 Merge pull request #36 from ZadesSC/fix/landing-fallback
+25fd92d 2026-11-30 Merge pull request #34 from ZadesSC/fix/stair-landings
+d9f0101 2026-11-30 ramps.enclosed-far-end: drive through the C clearing (B2 reaches down but not back up)
+345317c 2026-11-29 Vehicle ramps footprint-only too: no apron for any link (#37)
+cb37a8d 2026-11-29 landing.yield-overflow: leave a 3x3 block free for the random-rotation dig (a spot clear at all four rotations)
+854bb14 2026-11-29 Excavation yield never lands on any link's tile
+394a291 2026-11-29 Excavation check covers every rotation a random-rotation yield may spawn at
+517b061 2026-11-29 Excavation: one rotation for the placement and its check; every occupied cell checked (review)
+764236d 2026-11-29 Excavation never places yield over a thing it would wipe; steel measured as a quantity delta (review)
+1d7c54e 2026-11-29 landing.matrix / landing.construction: count the excavation yield by identity (or vanilla's 12.9 reach), all placed, on the link levels, off the link tiles
+eb7bc6e 2026-11-29 Excavation yield placed as vanilla mining places it (review)
+e2caf4f 2026-11-29 Excavate last resort: empty link tile, else absorb up to the stack limit, else vanilla placement from either link
+e790fbe 2026-11-29 Excavate last resort: never spawn onto another item; merge a later stack into a same-kind stack
+dc3c082 2026-11-29 Excavate never loses yield; dig-out checks each crossed miner's return; grand-stair walker without bad health (review)
+97a8950 2026-11-29 routing.shambler-forbidden-link: spawn the stand-in in the step that asks, inside the basement band; record the early-exit inputs
+0256fcd 2026-11-29 routing.portal-delay: assert the delay stored on each directed graph edge (near -> far), and the override's reverse edge (review)
+e26e6a9 2026-11-29 landing.matrix: deterministic rock-chunk check (drop chance forced to 1, one chunk per dug cell); count yields up to 5 cells from the near link
+3381bdc 2026-11-29 Shambler probe carries the shambler; path probe verdict from the pawn's own search (review)
+59f10e8 2026-11-29 Excavate: keep the yield beside the dig or beside the near link
+09a6fbf 2026-11-29 Remove the segmented crossing planner (#37)
+fd10b48 2026-11-29 landing.construction: the steel vein runs through the first ladder's landing cell (footprint-only); shambler test as on #39
+4d02d2a 2026-11-29 landing.dig-out: a miner landed on and mined from each footprint; draft the walk home
+a2463e8 2026-11-29 Footprint-only landings; vehicle ramps keep their apron (#37)
+73b186d 2026-11-29 One portal delay for the search and the hold; routing.portal-delay; benchmark asserts its pairs (review)
+b6428b7 2026-11-29 aasb.grand-stair-routing: the walk home crosses the ladder's top end (AB2_LadderDown)
+3f39e30 2026-11-29 Native routing is the only crossing; elevators unusable pending rework (#37)
+52643d6 2026-11-29 landing.fallback: wait for both Goto orders to succeed before the return orders (review)
+c262caf 2026-11-29 landing.fallback: check each arrival separately; B lands on another footprint cell while A holds the mouth (review)
+36af133 2026-11-29 Land on a link's own footprint when it has no exit
+277a089 2026-11-29 Comment: EstablishEnd no longer cancels far-footprint blueprints
+4bafabc 2026-11-29 Unpinned-rotation guard only when a far end must be spawned (review)
+be0dd84 2026-11-29 Refuse to establish a rolling far end when the rotation pin is missing (review)
+6da51f6 2026-11-29 landing.plans: the pin seed rolls East without the pin
+25f3725 2026-11-29 Forced link spawn: no abort path; far-end exemption and rotation pin scoped to the instance (review)
+3016a76 2026-11-29 Forced link spawn: refuse over an uncancellable plan, strict transpiler match; far end keeps its validated rotation (review)
+68cb790 2026-11-29 aasb.cross-version: clear the sky plot on the dev side; report which shared-ladder route fails
+ba960d2 2026-11-29 Cancel a forced link's plans right before vanilla's wipe; far frames of buildings always refused (review)
+fd60376 2026-11-29 A forced link spawn cancels building plans in its footprint instead of keeping them (review)
+cf53343 2026-11-29 landing.plans: rename the kept frame
+3b0f40f 2026-11-29 landing.plans: forced spawn onto a frame on the link's own floor
+d2f7f0d 2026-11-29 A link spawned onto a frame keeps the frame; drop IsCancellablePlan (review)
+523c62b 2026-11-29 landing.markers: a link onto a planned landing may be refused by either rule
+2be57bb 2026-11-29 LinkLanding: landing.plans; the matrix's player-plan case now expects a refusal
+983ce4a 2026-11-29 Refuse a link over existing plans on its landing, apron or own footprint (playtest)
+7e9db6d 2026-11-29 LinkLanding: forced size fallback draws one ghost; wrongly rotated 2x2 fixed on load; drag over the wholly fogged landing
+ef8d382 2026-11-29 Planned landings: one fallback ghost, rotation-exact reconcile, cheaper fog check (re-review)
+eae3464 2026-11-29 LinkLanding: partly fogged landing drawn and cancel-safe, per-cell reload, size lookup, east 1x2 and real drag/select-all
+e33ae7d 2026-11-29 Planned landings: draw when any cell is explored, fog-aware area Cancel, replace per-cell markers, size lookup misses (review)
+c21de72 2026-11-29 CrossVersionSave: one marker per far end
+10afdd6 2026-11-29 LinkLanding: landing.marker-select; marker counts for one marker per far end
+ff8bb6d 2026-11-29 One planned-landing marker per far end, selected like a blueprint (playtest)
+b8597a6 2026-11-28 Tests: refusal of an already-forbidden frame; dev-to-PR cross-version save check
+dcc8e4c 2026-11-28 Refusing a frame the player already forbade does not take it over
+3bacdca 2026-11-28 Tests: allow-then-forbid regression; thin-roof checks report terrain, roof and map on failure
+8ba9a71 2026-11-28 Allowing a refused frame hands it back to the player at once; drop the transit stub
+1f09986 2026-11-28 LinkLanding: deep-saved carried frame, lost plans leave no trace, old transit keys, player-forbidden frame
+78d6427 2026-11-28 Keep in-transit and refusal state on the plan itself (transit re-review)
+6950f30 2026-11-28 LinkLanding: a refused frame in transit across save/reload
+c7eeaa5 2026-11-28 Keep a refused frame's tracking across a save while it is in transit (marker re-review)
+684f495 2026-11-28 LinkLanding: collapse, reconcile, move and area-cancel cases for planned landings
+03457e9 2026-11-28 Planned landings: survive collapses, follow moves, area Cancel, cache on the map (marker review)
+7c8bcc0 2026-11-28 LinkLanding: invalidate the placement cache after changing the map mid-frame
+8e0f4aa 2026-11-28 Placement cache: always fresh while handling a click
+daa9bb6 2026-11-28 LinkLanding: landing.markers; gate checks replaced by forbid checks
+2a41a9a 2026-11-28 Planned landings replace the construction gate (performance review of #34)
+8d1e0cb 2026-11-28 LinkLanding: factionless orphan vs player ladder; two factionless ends connect
+e909078 2026-11-28 Adopt only an end with the same owner (eighth review of #34)
+e69231a 2026-11-28 LinkLanding: another faction's orphan end is not adopted
+50cc109 2026-11-28 One ownership rule for every landing branch (seventh review of #34)
+fe3a94b 2026-11-28 LinkLanding: owned rock on a landing and in an apron
+6189c1e 2026-11-28 Never dig out owned rock (sixth review of #34)
+ac7b465 2026-11-28 LinkLanding: band-edge footprints and a top-level elevator in vacuum
+e36eb8b 2026-11-28 One preflight for placement, gate, frame completion and spawn (fifth review of #34)
+6c756b6 2026-11-28 LinkLanding: geyser under a spawned ladder, elevator all-or-nothing in vacuum; restore vacuum flags in finally
+c50abbc 2026-11-28 Direct spawn and Retry check the origin geyser; a shaft without platform reaches no level (fourth review of #34)
+96f17cf 2026-11-28 LinkLanding: vacuum seam through InVacuum's inputs; unexplored-rock spot on the prepared plot
+08818e2 2026-11-28 LinkLanding: quest-tagged orphan and conduit plan; hidden platform vs vacuum
+5c42cca 2026-11-28 Quest tags protect everything the link would touch; fog never decides the vacuum platform check (third review of #34)
+b5a394d 2026-11-28 LinkLanding: cases for a quest-tagged player plan and a fogged approach cell
+14ecc4e 2026-11-28 Protect quest-tagged player plans; fog never decides a link's approach (re-review of #34)
+1a5b5ce 2026-11-28 LinkLanding: cases for quest veins, foreign plans and a fogged near geyser
+a9a810a 2026-11-28 Protect quest-tagged mineables and other factions' plans; respect fog for near geysers (review of #34)
+1fa4dd3 2026-11-28 LinkLanding: clear the selection between screenshots
+c98bb56 2026-11-28 Add rwtf scenarios for link landings (#28, #31)
+d63d830 2026-11-28 Keep stair landings from destroying buildings; one link per landing (#28, #31)
+eefeaa8 2026-11-28 Merge pull request #27 from ZadesSC/fix/stacked-wall-draw
+7c774b1 2026-11-27 Dirty exactly the sections a multi-cell thing covers (#21)
+5db3e0c 2026-11-27 Rebuild neighbouring sections when a multi-cell print anchor can move (#21)
+0a7915c 2026-11-27 Only roof-holding buildings give a wall top; fogged print anchors (#21)
+66d27bd 2026-11-27 Address recheck of stacked-wall fix (#21)
+ac17ff9 2026-11-27 Address review of stacked-wall fix (#21)
+b1d3d37 2026-11-27 Draw and point at walls stacked on lower-floor walls (#21)
+d87ced8 2026-11-27 Merge pull request #24 from ZadesSC/fix/vehicle-ramp-deadlock
+01c0cb9 2026-11-27 Keep the ramp queue fair for vehicles already in a mouth area
+1677760 2026-11-27 Hold vehicles already in a mouth area and cover round-trip appends
+5ed4994 2026-11-26 Recheck paths by last node and claims by current traffic key
+d63e512 2026-11-26 Close traffic gaps found in review
+9951976 2026-11-26 Let vehicles take turns at a ramp instead of jamming it
+eab5a83 2026-11-26 Merge pull request #17 from ZadesSC/fix/thin-rock-roof-support
+59fbfaf 2026-11-26 Integrate thin rock roof support and smaller stair landings
+428ba3a 2026-11-26 Merge pull request #16 from ZadesSC/feat/vehicle-ramps
+f290898 2026-11-26 Bundle optional Vehicle Framework ramps
+53d8cc4 2026-11-26 Merge pull request #15 from ZadesSC/fix/aasb-grand-stairs
+97c9373 2026-11-26 Remove retired Circinus and Modmixer files
+13edfed 2026-11-26 Route grand stairs through native portals and pause elevator construction
+1607507 2026-11-26 Retire RimWorld 1.6 support
+a23c678 2026-11-26 Merge pull request #2 from ZadesSC/fix/aasb-landing-safety
+cc5e49d 2026-11-26 Merge pull request #3 from ZadesSC/fix/aasb-dbh-air
+e109e12 2026-11-26 Merge pull request #4 from ZadesSC/fix/aasb-dbh-plumbing
+21c547b 2026-11-26 Merge pull request #5 from ZadesSC/fix/aasb-rimefeller-oil
+9d60e66 2026-11-26 Merge pull request #6 from ZadesSC/fix/aasb-rimatomics-pipes
+dc2f361 2026-11-26 Merge pull request #7 from ZadesSC/feat/aasb-native-portals
+47d81dd 2026-11-26 Merge pull request #1 from ZadesSC/steam-parity
+6c1d412 2026-11-26 Use vanilla whole-map path job inputs in RimWorld 1.7
+d3a286a 2026-11-26 Resume legacy construction movement with the active work target
+a35c73f 2026-11-26 Resume saved portal routes and replan displaced holds
+617be48 2026-11-26 Keep the active order through native crossing holds and reloads
+4a307da 2026-11-26 Run ordinary portals inside the RimWorld 1.7 path search
+7889cb9 2026-11-26 Merge approved Steam parity into native portal branch
+7945fe0 2026-11-26 Keep diagonal dining chairs at the combined radius boundary
+2ae3893 2026-11-26 Apply one budget to cross-floor dining chair searches
+03e3d94 2026-11-19 Honor pawn passage and replacement orders at portals
+b7e970e 2026-11-19 Search native paths across ordinary stair and ladder portals
+c5b5005 2026-11-19 Preserve Rimatomics closed valve state for native despawn
+cc10449 2026-11-19 Keep Rimatomics riser networks consistent across all layers
+62fc124 2026-11-19 Repair Rimefeller oil riser topology and grid IDs
+d086cbb 2026-11-19 Keep Dubs plumbing and heating riser grids coherent
+2be8879 2026-11-19 Skip duplicate saved utility carriers before they spawn
+e526aa8 2026-11-19 Remove duplicate registrations before Dubwise grids rebuild
+e663410 2026-11-19 Restore utility carriers before host components rebuild
+d623000 2026-11-19 Restore pipe carriers once after map loading
+75e2d2a 2026-11-19 Only repoint components belonging to the losing pipe network
+30b7302 2026-11-19 Keep Dubs Air riser networks and pipe grid in sync
+61ea2b1 2026-11-19 Allow escape through pass-through cells beside a landing
+6cac168 2026-11-19 Require a connected and standable landing exit
+dacba1a 2026-11-19 Keep stair and ladder landings on the reachable exit side
+b6a1c3d 2026-11-18 Integrate Workshop parity code into the existing source layout
+5804f18 2026-11-18 Keep roped animals with their handler through crossings
+8eadf68 2026-11-18 Preserve cancelled transit orders and harden Workshop load fixes
+678f2b5 2026-11-18 Port Workshop gameplay, rendering, and compatibility changes
+6fe8b2d 2026-11-18 Reconcile non-destroyable carriers across all saved columns
+5df8133 2026-11-18 Port Workshop version targets and standalone parity fixes

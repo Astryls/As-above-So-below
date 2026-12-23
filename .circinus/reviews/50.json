@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "buildId": 50,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-25T23:36:25.060Z",
+  "conversationId": "01a0d417-a6ff-745b-afaa-f8adef829a58",
+  "focus": null,
+  "diffSource": "since the restore point taken before this chat began (2026-09-22T05:09:02Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "LitAsOpenEdge is re-evaluated for every corner cell even after the vertex is already roofed",
+      "detail": "In BuildColors, each corner vertex looks at 4 cells. For every thick-roofed mineable cell the new clause calls LitAsOpenEdge, which runs IsExposedEdge over 8 neighbours (BandOf, InGutter, edifice, roof per neighbour). Interior sky rock is thick-roofed and mineable almost everywhere, so a sky section's lighting rebuild now does about 18x18x4 of these 8-neighbour scans instead of vanilla's plain grid reads. The clause's only effect is to set roofed = true, and once that is true for the vertex, testing the other corners changes nothing. Prepend `!roofed &&` to the if at this line: output is the same, and on interior rock the cost drops about 4x. The corpus is silent (no mod patches or reimplements this overlay).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABBelowLighting.cs:288"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The shade filter catches Cooler and Vent, not only rock and walls as its comment says",
+      "detail": "The shade test is staticSunShadowHeight > 0, Fillage Full and not a door. Vanilla Cooler (fillPercent 1, staticSunShadowHeight 1.0) and Vent (same) both pass it. So an unroofed cooler or vent gets a full-cell sun-shadow multiply under its sprite, and any transparent pixels in those textures show as a dark square. Harmless if the textures fill the cell. Otherwise, narrowing the test to mineable/isNaturalRock or a linked (wall-like) graphic matches what the comment already claims.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Defs/Core/ThingDefs_Buildings/Buildings_Temperature.xml:288"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The shade reads def.staticSunShadowHeight, which VFE Security changes for submerged buildings",
+      "detail": "VFE Security transpiles SectionLayer_SunShadows.Regenerate so a submerged CompSubmersible building uses submergedStaticSunShadowHeight instead of the def's value, so no shadow is cast while it is down. The shade half reads b.def.staticSunShadowHeight directly, so a submerged building that is also Full-fillage would keep a shade square with no shadow above it. I could not confirm that any Full-fillage submersible def exists (its XML is not indexed), so this is a seam to know about, not a proven bug.",
+      "evidence": {
+        "kind": "index",
+        "ref": "D:/CircinusDevSuite/WorkshopSource/ModSource/vanillaexpanded.vfesecurity@DECOMPILED/VFESecurity/VFESecurity/Patch_SectionLayer_SunShadows.cs:34"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The claim that Shadow Fix uses the same rule (unroofed casters only) is unverified",
+      "detail": "The stand-down is conservative: with Shadow Fix active this layer draws no shade at all, so a double multiply cannot happen. If Shadow Fix's rule is narrower than ours, walls it skips simply get no shade. Its source is not in the corpus (never fetched) and it is installed but inactive here, so the header's statement about its rule rests on its description only.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "mod_source Antisodium.shadowfix: no fetched source"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches on SectionLayer_ABBelowLighting.cs: the SectionLayer_LightingOverlay.get_Visible postfix binds (1 of 1); no corpus mod patches that target",
+    "LitAsOpenEdge is throw-free under the lighting catch that trips ABGuard.Rendering: bands is null-checked, the caller filters idx < 0, and neighbours are InBounds-checked before grid reads",
+    "Regenerate failure posture: the catch sets broken, clears submeshes, nulls shadeSub and logs once; no error spam",
+    "LayerSubMesh lifecycle against vanilla: ClearSubMeshes resets finalized, MapDrawLayer.FinalizeMesh only finalizes submeshes with verts, and colors survive FinalizeMesh, so UpdateShade's SetColors is …",
+    "relevantChangeTypes (Buildings, Terrain, Roofs, FogOfWar, AB_BelowThings) cover every input the three halves read, the same pattern as the other AB below layers",
+    "Render-queue ordering: ground at AB_MountainTop+1 sits under the cap's lowQueue+1 ledge tiles and under cutout; shade at cutout-1",
+    "IsPolluted and GetMaterial use matches vanilla SectionLayer_Terrain (called unconditionally)",
+    "Water is excluded from every terrain clone path, consistent with the cap's IsMeadowGround rule",
+    "Shadow Fix packageId Antisodium.shadowfix matches the installed Workshop item",
+    "Cap helpers called from the new layer (LedgeInteriorTileFor, AddInteriorTileWithFillers, Linked, EdgeShadowed) exist with matching signatures and run under this layer's own catch",
+    "ABV2Debug.cs additions reference existing statics only",
+    "pyxis_board: As above, So below 2 has 0 Circinus error classes attributed to its code",
+    "Lint rules prefix-returns-void, defof-in-mod-ctor, patch-success-always, tickerType-missing, wrong-target-framework: none apply to these files (no prefixes, the DefOf use is in a SectionLayer ctor at…"
+  ],
+  "unreviewed": [
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2RockEdge.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/SectionLayer_ABMountainCap.cs",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/SectionLayer_ABBelowLighting.cs",
+    "Source/V2/SectionLayer_ABRockRootFill.cs"
+  ],
+  "parts": 1
+}

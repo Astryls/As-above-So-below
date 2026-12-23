@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "buildId": 136,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T15:37:03.478Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "The tall two-storey face (D26): TallFaceV mapping, AddTileRect split at FaceTop, hanging face UVs, EmitFootCover redrawing the upper wall's face",
+  "diffSource": "since build 133 (2026-12-21T06:04:13Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 1
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "South join line is drawn in a queue below the wall it is meant to sit on",
+      "detail": "Line 257 moves the south UpperWallJoins line onto the upper wall's top edge (cell + South, local z 1-w..1) at FootCoverAltitude. It still uses WallLineMat, whose queue is MatBases.Snow.renderQueue - 1 (line 55; 2400 by the mod's own note). The upper wall prints with vanilla's Cutout shader: the Wall def has no shaderType (Core Buildings_Structure.xml:219-231), and the mod's queue notes put Cutout above snow (SectionLayer_ABMountainCap.cs:85-90). So the wall draws after the line and covers it at the wall's opaque top edge. Altitude cannot lift a lower queue over a higher one. Line 371 says the same about EmitFootCover ('it has to draw in the wall's queue'). Draw just this line with a cached copy of WallLineMat whose renderQueue is the upper wall material's queue, as EmitFootCover does for the face. Check it in game on a half-mode rim that runs into a wall built on the floor above.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:257"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "FaceTop is tied to the half-mode south strip depth",
+      "detail": "FaceTop = SouthDepth, so changing SouthDepth later to adjust the half-rim look also moves where every two-storey face is split and stretched (TallFaceV, AddTileRect, the hanging face UVs and EmitFootCover). The comment documents this. It is still worth a separate constant if the two are ever tuned on their own.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABRoofEdge.cs:52"
+      }
+    }
+  ],
+  "checked": [
+    "TallFaceV: continuous at FaceTop (0.45 maps to 0.45), 0 at -FaceDepth; TallFaceV(0)=0.2118 is used for both the hanging face's top UV and the tall rim's bottom UV, so the seam between cells matches e…",
+    "AddTileRect: split at FaceTop is correct; no zero-height quad when r.yMax == FaceTop (south strip); north strip (yMin 0.85) unchanged; east/west strips get the same mapping as the south strip where t…",
+    "tall in EmitRim matches EmitHangingFace's new south-link early return: under a south drop, mask&4 reduces to ShouldLinkWith(south) because ShowsWallAbove is true for a drop, so a rim is stretched onl…",
+    "New (Graphic_Linked) cast in EmitHangingFace is safe: TryHangingFace requires IsEdgeWall, and LinkedAtlasFor returns null unless Graphic is Graphic_Linked (SectionLayer_ABMountainCap.cs:210)",
+    "InBounds guards before UpperWallJoins (unguarded edificeGrid indexer) are correct. Without them a rim on the map's west edge at z=0 reads index -1 (IndexOutOfRange caught by ABGuard.Disable(Rendering…",
+    "lower.Position + South in EmitHangingFace stays in the same band (n and the drop cell are both outside the gutter and next to each other); vanilla ShouldLinkWith handles out-of-bounds cells itself",
+    "Inside-corner notches: HasNotch rules out a south drop on the notch cell, and that cell's tile links toward both neighbouring rims, so the notch shows wall top, not face; plain mapping is right there",
+    "EmitFootCover redraw (Building + 0.03) stays under vanilla damage overlays (Building + 15/82, SectionLayer_BuildingsDamage.cs:297), so scratches still show over the 45% of the wall it now covers",
+    "Geometry drawn into a neighbouring cell (south line into cell+South, foot cover into n) is rebuilt when that cell changes: Building.SpawnSetup dirties only its own cell (Building.cs:139), but ABStack…",
+    "No Harmony patch in the diff, so no verify_patches or precedents needed; Pyxis shows 0 Circinus error classes attributed to astryl.asabovesobelow2"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Core/ABMod.cs"
+  ],
+  "reviewed": [
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "9e82cc7ec6b7123ecc1e7e78b052c16dd39b04e8",
+  "partial": false
+}

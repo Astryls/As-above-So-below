@@ -28,10 +28,11 @@
     <defName>AB_StackedRoofEdge</defName>
   </MapMeshFlagDef>
 
-  <!-- A plant change on the floor below an opening. Sent by
-       Patch_MapDrawer_ABStackedRimSignal; only SectionLayer_ABCrowns listens. -->
+  <!-- Something that may overhang a floor's edge changed: a thing below an opening, terrain
+       near an edge, or a thing in front of an overhang. Only SectionLayer_ABOverhang sends
+       it and listens to it. -->
   <MapMeshFlagDef>
-    <defName>AB_StackedCrown</defName>
+    <defName>AB_StackedOverhang</defName>
   </MapMeshFlagDef>
 
 </Defs>

@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "buildId": 93,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T17:22:56.323Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "Is ABPathGridFastEval.EvaluateLive exactly vanilla PathGridJob.Execute/CellIsPassable/DestroyableBuilding/CostForCell (order, float arithmetic, index-to-cell for targetBuildable)? Is the pollution count cache exact, and is the canBePolluted change safe?",
+  "diffSource": "since build 56 (2026-09-26T03:28:36Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 3,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "canBePolluted=false leaves already-polluted open-air cells in TrueCount: old saves overstate tile pollution, possibly above 1.0",
+      "detail": "Defs/Terrain/AB_Terrain.xml:26. Before this build, open air was pollutable, so map generation could pollute air cells. Generation (GenStep_Pollution.cs:17 -> PollutionUtility.PolluteMapToPercent, PollutionUtility.cs:257) grows pollution from AllPollutableCells. On an existing save those cells keep their bit in PollutionGrid.grid. TotalPollutionPercent is grid.TrueCount over the pollutable count, and the pollutable count now leaves air out. The polluted air cells stay in the top of the fraction but not the bottom, so PollutionTick writes an overstated value to the world tile, above 1.0 when the air share is large. The overstated number is then read back as the current value in PolluteMapToPercent's clean-up branch, where (current - target) * Count can go past Count. No pawn can reach open air to clean them. One change: when a banded map finishes loading, unpollute every AB_OpenAir cell once with SetPolluted(c, false, silent: true).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Verse/PollutionGrid.cs:40"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Dead-run fill overrules a foreign PathGridJob patch that the fast-evaluator check already found",
+      "detail": "When ABPathGridFastEval finds a Harmony patch on Execute, CellIsPassable, DestroyableBuilding or CostForCell, only the fast evaluator stands down. PlanFor (ABPathGridAirSkip.cs:296) still returns the plan whenever at least 10% of cells are dead, and AirSkipGridJob writes 10000 into those runs (ABPathGridAirSkip.cs:463) without calling the patched Execute. That contradicts the 'A MOD THAT PATCHES THE VANILLA JOB IS NOT OVERRULED' header. The corpus has no readable mod patching PathGridJob (99 compiled mods unread), so nothing breaks today. One change: at line 296, return null when the foreign-patch check is positive. Expose foreignPatched for this rather than using Usable, which also folds in the dev toggle.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABPathGridAirSkip.cs:296"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Open-air cells polluted before this build stay in the numerator after leaving the denominator",
+      "detail": "Line 93 divides grid.TrueCount (every polluted cell, as vanilla does) by the EverPollutable count, which now leaves out AB_OpenAir. Banded maps saved before this build can have polluted open air: before, it was pollutable, GenStep_Pollution picked glob roots from AllPollutableCells and GrowPollutionAt spread into any CanPollute cell. Those cells now inflate TotalPollutionPercent. PollutionTick writes it to the world tile without clamping, so the inspector can show more than 100%. PolluteWorldAtTile -> PolluteMapToPercent (PollutionUtility.cs:266-275) then thinks the map is more polluted than the tile and unpollutes real ground cells to compensate. Nothing in Source/ clears them (no SetPolluted/Unpollute call). One change: when the Entry is first created for a banded map (ABPollutionCount.cs:47-53), run one pass that, if TotalPollution > 0, calls grid.SetPolluted(c, false, silent: true) on every cell where IsPolluted && !EverPollutable. IsPolluted is false without Biotech, so CheckBiotech is never reached. The same pass in the band map component's FinalizeInit would also work if you'd rather not change state from inside a getter.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABPollutionCount.cs:93"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The foreign-patch check on PathGridJob runs once, the first time Usable is read",
+      "detail": "checkedForeign latches on the first grid job scheduled on a banded map. A mod that adds a PathGridJob patch later in the session (a lazy or settings-driven PatchAll) is not seen, and its live cells keep going through the copied evaluator. Harmless today, since no corpus mod patches the type.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABPathGridFastEval.cs:46"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The gravship terrain wipe is covered only because buildings despawn first",
+      "detail": "TerrainGrid.RemoveGravshipTerrainUnsafe writes all four terrain layers and raises no TerrainChanged. The cache still goes stale because GenerateGravship despawns the ship's buildings (DeSpawn(WillReplace) raises BuildingDespawned) before the terrain loop, and the recount waits for the next read. That holds today but depends on vanilla's order. The mod already postfixes this method (Patch_TerrainGrid_ABSeeBelowDirtyGravship, ABSeeBelowDirty.cs:39). Marking the pollution entry stale there would make the coverage explicit. That needs a small internal Invalidate(Map) on ABPollutionCount, since entries are private.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Assembly-CSharp/RimWorld/GravshipUtility.cs:383-405"
+      }
+    }
+  ],
+  "checked": [
+    "Index is the 1.7 decompile (Assembly-CSharp sources reference UnityStubs and Waylith), so the comparison is against what the mod runs on",
+    "EvaluateLive DestroyableBuilding matches vanilla PathGridJob.DestroyableBuilding branch for branch: direct<10000, bashable fence, building and destroyable bits, player-owned mode, then passAllDestroy…",
+    "EvaluateLive CellIsPassable matches the four vanilla checks in order: direct>=10000 and not destroyable, custom>=10000, no-water modes, fence-blocked without bashing",
+    "EvaluateLive CostForCell term order and arithmetic match: costBlockedWallExtraPerHitPoint and costBlockedDoorPerHitPoint are float and costWater is int (PathFinderCostTuning.cs:26/32/38); same (float…",
+    "targetBuildable cell: x=index%sizeX, z=index/sizeX matches CellIndicesUtility.IndexToCell; inclusive bounds match CellRect.Contains; the incremental x/z wrap from start%sizeX is correct across rows; …",
+    "Hoisting passAllDestroyableThings and passWater is safe: vanilla Execute recomputes them from traverseParams alone on every call",
+    "Dead rule is sound: with no building or fence bit, DestroyableBuilding is false, so vanilla writes 10000 for any direct>=10000 cell whatever the custom, water or mode",
+    "Mask stays in step with the job's snapshot: CostSource, BuildingSource and FenceSource UpdateIncrementally only touch delta cells; Notify_CellDelta rejects out-of-bounds cells; rects are clamped in M…",
+    "ParameterizeGridJob only hands the job normalCost or fenceBlockedCost, buildings.Buildings and fences.Data (flyingCost never), so ReadsTheMaskedSources matches vanilla jobs and falls back for swapped…",
+    "verify_patches: GatherData prefix and postfix and the ScheduleGridJob transpiler, 3 of 3 bind",
+    "ScheduleGridJob transpiler pushes this after the four call arguments and keeps labels and blocks on the replaced call; precedents: no corpus mod patches PathFinder.ScheduleGridJob or PathFinderMapDat…",
+    "mod_source: no readable mod patches PathGridJob",
+    "canBePolluted is a real TerrainDef field (TerrainDef.cs:272); its only reader is PollutionGrid.EverPollutable (PollutionGrid.cs:80); every spreader goes through CanPollute, so new pollution cannot la…",
+    "ThingDef.EverPollutable only excludes natural rock (ThingDef.cs:458), so leaving AB_WallTop pollutable matches vanilla walls",
+    "verify_patches: the PollutionGrid.TotalPollutionPercent getter prefix binds (1 of 1 resolved)",
+    "precedents: no corpus mod patches PollutionGrid.get_TotalPollutionPercent, so the skipping prefix disables no other mod's prefix; postfixes still see __result",
+    "Arithmetic matches vanilla PollutionGrid.cs:40: TotalPollution is grid.TrueCount, the count uses vanilla EverPollutable over map.AllCells (same as AllPollutableCells.Count), same float casts, same Na…",
+    "Skipping the original loses no side effect: the private allPollutableCells list is read only by the AllPollutableCells getter, which clears it first",
+    "Terrain events: SetTerrain, RemoveTopLayer, SetFoundation, RemoveFoundation, SetTempTerrain, RemoveTempTerrain and SetTerrainColor reach DoTerrainChangedEffects -> Notify_TerrainChanged; SetUnderTerr…",
+    "Building events: Building.SpawnSetup (Building.cs:168) and Building.DeSpawn (Building.cs:273) notify on every path; ThingDef.EverPollutable is !building.isNaturalRock, fixed per def",
+    "The recount waits for the next read, so the order of events against edifice registration doesn't matter",
+    "The mod writes no TerrainGrid arrays directly (no topGrid/underGrid/foundationGrid/tempGrid writes in Source/)",
+    "Callers of the getter: PollutionTick (dirty ticks only), PolluteMapToPercent (GenStep_Pollution, PolluteWorldAtTile) and a debug action, all on a single thread",
+    "ConditionalWeakTable keyed by Map, with handlers stored on map.events: nothing outlives the map, and a loaded game gets a new Map and entry",
+    "Exception path: sets broken, logs one warning, falls back to vanilla for the session",
+    "The canBePolluted change for new pollution: CanPollute and GrowPollutionAt's adjacency check both go through EverPollutable, and I found no path that throws",
+    "The ABPathGridAirSkip bench compares the cached count against vanilla's scan at runtime (MATCH/MISMATCH)",
+    "pyxis_board: 0 error classes attributed to astryl.asabovesobelow2"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/GeologicalLandformsBiomeSync.cs",
+    "Source/Compat/GeologicalLandformsCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandBiome.cs",
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABBandFieldCentre.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABDevTools.V2Perf.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABWaterV2.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "About/Changelog.txt",
+    "Source/ModSource.csproj"
+  ],
+  "reviewed": [
+    "Source/V2/ABPathGridAirSkip.cs",
+    "Source/V2/ABPathGridFastEval.cs",
+    "Source/V2/ABPollutionCount.cs",
+    "Defs/Terrain/AB_Terrain.xml"
+  ],
+  "parts": 2,
+  "buildCommit": "86981fb53a0630a5db9b11f15a2535721d1fe58e",
+  "partial": false
+}

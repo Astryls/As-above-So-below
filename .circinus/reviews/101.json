@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "buildId": 101,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T18:15:09.144Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "The new pivot lift in the DrawSelectionBracketFor transpiler (finding carryDrawPos by IL shape), the 1.7-only canBePolluted patch, and whatever in the combat files would break on 1.7.",
+  "diffSource": "since build 56 (2026-09-26T03:28:36Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 3,
+    "note": 8
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Pivot lift is applied even when the site count is wrong, and IsLdloc also matches ldloca",
+      "detail": "In the pivot block, LiftPivot is inserted after every IsLdloc of the pivot local before the count is checked; the pivotsLifted != 2 check only logs a warning afterwards. With one site lifted the corners come out (b0-p)*num+p, i.e. back at the real off-screen position, or lifted by d*(1+num), which is worse than no lift at all. Harmony's IsLdloc() also returns true for Ldloca/Ldloca_S, and a call LiftPivot(Vector3) after an address load is invalid IL. Vanilla has neither problem today (two by-value loads after the last call, SelectionDrawer.cs:110-118), so this only bites after an IL change or another transpiler. The one change: gather the indices of value loads only (exclude Ldloca/Ldloca_S) into a list, and insert the calls only when the list has exactly 2 entries; otherwise warn and leave the pivot alone.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABBelowSelectionDraw.cs:103-122"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Roof changes do not re-derive the ring around a built column, so it drifts until the next reload",
+      "detail": "SyncRectFor now widens edifice events by one cell because PregenRoofOver reads each 8-neighbour (ABSkyBandGen.cs:750: `roofs.RoofAt(n) != null && BuiltBelow(map, n)`). The roof half of that predicate has no matching widening: Patch_RoofGrid_ABSyncAbove.Postfix still calls SyncAbove(map, c) for the single cell. Removing the constructed roof over a vault wall (or a roof collapse over it) changes the answer for the ring columns beside it, but they keep AB_RoofSurface for the session. On the first reload the full sweep hands them back to AB_MountainTop, under any pawn or building standing there: OccupiedAbove only guards the open-air transition. One change: in that postfix, sync CellRect.CenteredOn(c, 1) instead of c. Built floors (BuiltBelow also reads the terrain) have the same gap if a terrain hook is ever added.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:599"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Selection probe's 'direct calls reached the lift' line always says yes, and its direct calls overwrite the draw-path readout",
+      "detail": "V2SelectionDrawProbe calls Patch_SelectionBrackets_ABBelow.Calc itself for each selected thing (line 76), and Calc increments `calls` unconditionally (ABBelowSelectionDraw.cs:154). So `calls > before` (lines 84-85) is yes whenever any spawned thing is selected and NO only when nothing is. It cannot show the 1.7 failure the probe exists for, where the drawer never reaches the lift. The same calls also bump `localized` and overwrite lastIn/lastOut, so the next probe's 'bracket prefix' line reports the probe's own call and not the draw loop's. One change at the loop: save calls/localized/lastIn/lastOut before it and restore them after. Report the draw path's `calls` delta since the previous probe as the reached-the-lift answer.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2SelectionProbe.cs:76"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Large Pawns draws its own brackets and skips this transpiler, so big pawns seen through the floor keep off-view brackets",
+      "detail": "neku.largepawns (active, load order #306) prefixes DrawSelectionBracketFor, returns false for large pawns, and calls CalculateSelectionBracketPositionsWorld<object> itself. Moving off the generic method means that path is no longer lifted. On 1.7 the old generic prefix was not reached anyway, per the new comment, and Large Pawns declares 1.6 only, so this is a known gap rather than a regression. A lift for its call would belong in LargePawnsCompat if it gets a 1.7 build.",
+      "evidence": {
+        "kind": "index",
+        "ref": "neku.largepawns@DECOMPILED/LargePawns/LargePawns.Patches/SelectionDrawer_DrawSelectionBracketFor_SmoothPatch.cs:61"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "DragBox probe prefix builds a long string on every OnGUI event while a drag is active, in shipped builds",
+      "detail": "Patch_DragBox_ABProbe is unconditional. While dragging it formats about 15 values per OnGUI event (several events per frame). That includes two extra UI.MouseMapPosition calls, which go through Patch_UI_ABMouseMapPositionDescend (ABMouseDescend.cs:227), so the 'mouse descend: applied=' count the same probe prints is inflated by the probe itself. Gating the `last = ...` build on Prefs.DevMode (or an armed flag set by the debug action) removes both costs. It does not break anything.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2SelectionProbe.cs:40"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Point-blank transpiler reports NOT ARMED when it matched more than once, although the rule then applies everywhere",
+      "detail": "pointBlankRuleArmed is `swapped == 1`, so with 2+ matches every read is rewritten (the warning says so correctly) but the combat report prints '[from-below rule NOT ARMED]'. Today vanilla has exactly one LengthHorizontal read in TryFindAdjustedCoverInCell, so this only matters if 1.7 or another transpiler adds one. `swapped >= 1` for the flag would keep the report honest.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABCombatCover.cs:331"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "ClearAirPollution also clears pollution under natural rock, not just open air and gutters",
+      "detail": "The method unpollutes every polluted cell where `grid.EverPollutable(c)` is false. That test is false for open air, and also for any cell whose edifice is natural rock (`ThingDef.EverPollutable => !building.isNaturalRock`). So if a ledge or sky-sync rock spawns on polluted ground, its cell is cleaned on every load, and mining the rock later uncovers clean ground where vanilla would keep the pollution. The effect is small, but it is wider than the doc comment says. To match the comment, change the test in ClearAirPollution (Source/V2/ABPollutionCount.cs, the `!grid.EverPollutable(c)` line) to `!c.GetTerrain(map).canBePolluted`.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Assembly-CSharp/Verse/ThingDef.cs:458"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Band-local distance also feeds vanilla's posture and execution factors",
+      "detail": "ShotReport.FactorFromExecution gives 7.5x accuracy against a downed pawn at distance <= 3.9, and FactorFromPosture halves accuracy against a downed pawn at >= 4.5. Both read the `distance` field the transpiler now localizes. So a downed pawn on another level, within 4 horizontal cells of the shooter, gets the execution bonus through an opening. That follows the 'as if on one floor' parity the banner and ABShaft describe, so it is probably intended. Worth a line in the banner so it isn't later taken for a bug.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Assembly-CSharp/Verse/ShotReport.cs:46"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "If the scope prefix is skipped, the finalizer writes null over an outer scope",
+      "detail": "When an earlier prefix stops the original from running, Harmony may skip this prefix; I didn't confirm whether it does for this one. In that case `__state` stays at its default of null, and the Finalizer sets `scopeMap = null`, overwriting any scope that an enclosing HitReportFor call had parked. Today only a nested report inside another report could notice, and no corpus prefix on this method returns false in practice (donald.vcr's always returns true). Adding `bool __runOriginal` to the prefix and leaving scopeMap alone when it is false would make the restore exact. This is my opinion, not a verified fault.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/ABCombatGeometry.cs:277"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Stand-still loop warning uses one fixed WarningOnce key, so only the first looping driver is ever named",
+      "detail": "StandStillLoopTrips logs with the constant key 0x2B10F5. The comment says the warning exists so the driver it names can get a bridge like ABCEHuntCompat. With one key, a second driver with the same loop shape in the same session (after CE's has been reported) is refused silently. Mixing the driver type into the key at this call (for example 0x2B10F5 ^ curDriver.GetType().GetHashCode()) names each distinct driver once.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABCombatPosition.cs:331"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Combat AI 5000's own cast-position scoring still reads the target's real cell on cross-level fights",
+      "detail": "CAI's TryFindCastPosition prefix gates on caster.Position.DistanceToSquared(target.Position) and keeps targetPosition = target.Position for its FloodCellRect range term. That code is in CAI's assembly, so RewritePositionReads cannot reach it. Cross-level, CAI's extra preference field is measured against a target a Slot away. Nothing breaks: CAI's transpiler only inserts a call and leaves the req.target.Position reads intact, so the arm check still holds. Worth knowing if CAI users report odd cross-level positioning. The corpus copy is UNMATCHED against the installed build.",
+      "evidence": {
+        "kind": "index",
+        "ref": "D:\\CircinusDevSuite\\WorkshopSource\\ModSource\\krkr.rule56@default-UNMATCHED\\Source\\Rule56\\Patches\\CastPositionFinder_Patch.cs:56"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: SelectionDrawer.DrawSelectionBracketFor (transpiler) and OverlayDrawer.DrawAllOverlays bind; AttackTargetFinder.BestAttackTarget binds (indexed signature cut short, so parameter names…",
+    "Calc matches the generic CalculateSelectionBracketPositionsWorld<object> stack shape (8 args, Dictionary<object,float>) and calls the original (SelectionDrawerUtility.cs:30)",
+    "Pivot detection on the vanilla body: no Vector3 subtraction between the last bracket call and the draw loop; carryDrawPos is loaded by value exactly twice after it; every branch that reaches the loop…",
+    "liftDelta only shifts z (ABBelowOverlays.cs:72), so bracket altitude is unchanged; the customRect and Building_Enterable branches pivot on thing.DrawPos but get the same uniform shift",
+    "Coexistence with the other transpilers on DrawSelectionBracketFor: VMF finds stloc.s 9/18 by LocalIndex, CleanPathfinding uses stloc.2/3, SmartFarming uses Zone.Cells; none touch the bracket call or …",
+    "No other code in Source/ still patches CalculateSelectionBracketPositionsWorld",
+    "BestAttackTarget postfix parameter names match vanilla's signature (AttackTargetFinder.cs:32)",
+    "PassesFlags order and semantics match vanilla innerValidator: lord veto, thick roof, gas at both ends, ThreatDisabled only under NeedThreat/NeedAutoTargetable, IsAutoTargetable, active threat, EMP vs…",
+    "IgnoreNonCombatants handling matches ShouldIgnoreNoncombatant (AttackTargetFinder.cs:250-269)",
+    "ShootingScore terms match GetShootingTargetScore and NonCombatantScore (AttackTargetFinder.cs:439-484); the friendly-fire cone term is left out on purpose",
+    "PickByScore matches vanilla's below-1 best pick and 30-point weighted window",
+    "FriendlyFireBlastRadiusTargetScoreOffset reflection signature matches the index (AttackTargetFinder.cs:486); a failed lookup degrades to null",
+    "InAggroMentalState early-out matches vanilla's ranged-branch gate",
+    "Thread-static candidate lists are created lazily and cleared; copying the shared cache list guards the GetPotentialTargetsFor refill",
+    "TerrainDef.canBePolluted exists (TerrainDef.cs:272) and PollutionGrid.EverPollutable reads it (PollutionGrid.cs:80)",
+    "AB_OpenAir does not already set canBePolluted (Defs/Terrain/AB_Terrain.xml:4-11), so PatchOperationAdd will not duplicate a node",
+    "LoadFolders.xml loads 1.7 after the root for v1.7 only, so the XML patch stays off the frozen 1.6 assembly as its comment intends",
+    "ABPollutionCount.ClearAirPollution exists and runs at map init (ABBandMap.cs:422); the cached count uses EverPollutable, so the new flag removes open air from both counts",
+    "pyxis_mod_errors not called: pyxis_board reports 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "verify_patches on Source/V2/ABCombatCover.cs: 5 of 5 targets bind (two prefixes, two finalizers, one transpiler)",
+    "Prefix parameters (LocalTargetInfo target, ref IntVec3 shooterLoc, Map map) match vanilla CalculateCoverGiverSet and CalculateOverallBlockChance by name and type",
+    "Both CoverUtility prefixes return void (prefix-returns-void) and cannot skip the original; Priority.First ref rewrite is seen by the neku.largepawns and vanillaexpanded.vfesecurity postfixes (read bo…",
+    "Large Pawns' nested CalculateOverallBlockChance call goes through the same-band branch and inherits fromBelow; TryCrossShooter matches its carried shooterLoc; Snapshot is taken before the try and the…",
+    "Transpiler: vanilla TryFindAdjustedCoverInCell has exactly one IntVec3.get_LengthHorizontal read (the two angle reads are AngleFlat); the ldloca receiver fits PointBlankDistance(ref IntVec3); Prepare…",
+    "No corpus mod patches CoverUtility.TryFindAdjustedCoverInCell (precedents across 1533 trees)",
+    "1.7 runtime: all three CoverUtility targets are non-generic statics, so the generic-sharing failure recorded at ABBelowSelectionDraw.cs:40 does not apply",
+    "SyncRectFor ExpandedBy(1) at map edges: z=-1 translates into band 0's gutter and returns, out-of-range x fails target.InBounds, PregenRoofOver InBounds-guards every read; no out-of-range grid access",
+    "Resolve's new PregenRoofOver clause agrees with the generator's gating (generator skips vacuum maps, sync requires ProjectsUpperLevel); the generated summit is non-derived and never rewritten",
+    "DragBox members the probe reads (active, start, IsValid, ScreenRect) are public in vanilla; CalculateSelectionBracketPositionsWorld uses TryGetValue, so the probe's empty selectTimes dictionary is sa…",
+    "Probe's leftover liftDelta cannot leak into a real draw: every branch of SelectionDrawer.DrawSelectionBracketFor calls Calc (which resets it) before the draw loop",
+    "Pyxis board: 0 error classes attributed to this mod's stack frames",
+    "verify_patches: all 7 targets in ABCombatGeometry.cs and the 1 target in ABPollutionCount.cs bind",
+    "The indexed game source is 1.7 (Waylith namespaces); ShotReport.HitReportFor's first IntVec3.op_Subtraction is the distance line, so the transpiler arms on 1.7 and logs WarningOnce if a future build …",
+    "ShotDelta(a, b) takes the same arguments in the same order and returns the same type as op_Subtraction (target cell minus caster.Position); it falls back to vanilla off-scope, on flat maps, on one ba…",
+    "donald.vcr's HitReportFor transpiler only hooks GetHitChanceFactor and CurWeatherAccuracyMultiplier, so it doesn't collide with the op_Subtraction swap; its prefix always returns true",
+    "No prefix in either file can skip HitReportFor; the postfix gates on scopeMap, a valid ShootLine and the vanilla CompUniqueWeapon.IgnoreAccuracyMaluses exemption",
+    "GasRef targets factorFromCoveringGas, which exists in the 1.7 ShotReport struct; ShotReport.ShootLine is public",
+    "The scope prefix, postfix and finalizer run in the right order (the postfix reads scopeMap before the finalizer restores it); scopeMap is ThreadStatic",
+    "PawnRenderUtility.DrawEquipmentAndApparelExtras is reached from main-thread draw paths only (PawnRenderer.RenderPawnAt, PawnRenderNodeWorker_Carried.PostDraw), so the static focusTarg swap can't race…",
+    "GenDraw.DrawAimPie on 1.7 still branches on target.Thing vs target.Cell, so making the target a cell still gives the band-local bearing",
+    "The PollutionGrid.TotalPollutionPercent getter prefix: no other corpus mod patches it (precedents), so skipping vanilla costs nobody; the formula matches vanilla, divide-by-zero included",
+    "The cache's staleness events fire: Building.SpawnSetup raises map.events.Notify_BuildingSpawned (natural rock included) and TerrainGrid.DoTerrainChangedEffects raises Notify_TerrainChanged",
+    "The ConditionalWeakTable values and the event lambdas hold no reference back to the Map key, so nothing leaks",
+    "ClearAirPollution's SetPolluted calls are safe during FinalizeInit (MapDrawer.MapMeshDirty returns early unless Playing and sections exist); the method is guarded by TotalPollution == 0 and a try/cat…",
+    "Pyxis/Circinus: 0 error classes attributed to astryl.asabovesobelow2",
+    "verify_patches on Source/V2/ABCombatPosition.cs: 6 of 6 targets resolve (TryFindCastPosition prefix/postfix/finalizer/transpiler, EvaluateCell, CastPositionPreference)",
+    "Prefix on CastPositionFinder.TryFindCastPosition returns void and cannot skip the original (lint prefix-returns-void); it matches the corpus majority (7 non-skipping prefixes, from precedents)",
+    "Prefix parameter name newReq and Postfix ref IntVec3 dest on the out parameter match the 1.7 signature TryFindCastPosition(CastPositionRequest newReq, out IntVec3 dest)",
+    "RewritePositionReads will arm on 1.7: the indexed 1.7 CastPositionFinder reads req.target.Position (static struct field then ldfld target) in all three methods (CastPositionFinder.cs:70, :203, CastPo…",
+    "callvirt to call swap is stack-safe: Thing.Position getter is non-virtual and returns positionInt; null behaviour is unchanged",
+    "The carried target landing on the caster's own cell cannot throw: CellLine.Between uses a 1e8 slope when x is equal",
+    "Finalizer restores the scope when a skipping prefix (kit.updraft, oels.vehiclemapframework) suppresses the body, and after an exception in the prefix's debug log once Enter has run",
+    "Large Pawns patches on EvaluateCell (cell filter only) and TryFindCastPosition (widens maxRangeFromTarget) are compatible with the rewrite",
+    "Fallback path (not armed): validator narrowed to the caster's band and gutter excluded; substitute search honours maxRangeFromTarget band-local; SearchRadius 12 is within GenRadial's pattern",
+    "1.7 runtime APIs used in the combat file (Time.frameCount, UnityData.IsInMainThread, Log.WarningOnce) are already used in code that ran clean in 1.7 runs #1-#2; build 101 compiled against 1.7 assembl…",
+    "ABSkyBandGen pass 1b and ABSkySync.Resolve agree: same PregenRoofOver predicate, both skip vacuum (ProjectsUpperLevel is !InVacuum || PlatformGround), and IsDerived excludes AB_MountainTop so a playe…",
+    "ABSkyBandGen pregenRoof indexing (z*w+x) is the same band-local index in pass 1b and pass 2; cells taken out of solid fall through to the outside-mass branch",
+    "Pyxis: 0 error classes attributed to As above, So below 2 (modId 1)"
+  ],
+  "unreviewed": [
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/V2/ABWaterV2.cs",
+    "Source/ModSource.csproj"
+  ],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/GeologicalLandformsBiomeSync.cs",
+    "Source/Compat/GeologicalLandformsCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandBiome.cs",
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABBandFieldCentre.cs",
+    "Source/V2/ABBandMap.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABSeeBelowDirty.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "About/Changelog.txt"
+  ],
+  "reviewed": [
+    "Source/V2/ABBelowSelectionDraw.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABDevTools.V2SelectionProbe.cs",
+    "Source/V2/ABPollutionCount.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "1.7/Patches/AB_OpenAirPollution.xml"
+  ],
+  "parts": 4,
+  "buildCommit": "3d3b15013a958fa92aacd73660c38677a0385f8f",
+  "partial": false
+}

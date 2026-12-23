@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "buildId": 78,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-30T01:03:03.344Z",
+  "conversationId": "01a0e643-3d26-7463-843e-7267dcb8bb37",
+  "focus": "The CE hunt loop fix: Source/Compat/CombatExtendedHuntCompat.cs (shape-located lambda transpiler, ldarg.0 insertion) and the stand-still loop guard + fallback range check in Source/V2/ABCombatPosition.cs",
+  "diffSource": "since build 56 (2026-09-26T03:28:36Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 4
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Loop-guard refusal can be re-issued in the same tick, ending in vanilla's 10-jobs-per-tick error rather than a clean end",
+      "detail": "CE's GotoCastPosition calls EndCurrentJob(JobCondition.Incompletable, true) on a false answer. startNewJob=true looks for a new job in the same tick, and WorkGiver_HunterHunt can hand back the same hunt. StandStillLoopTrips is keyed on pawn+target+frame+tick and its count is already past 4, so it refuses at once. That repeats until Pawn_JobTracker's jobsGivenThisTick>10 check logs 'started 10 jobs in one tick' and starts an error-recover job, and the cycle can come back after recovery while the designation stands. This only happens when the guard is the only fix in play (ABCEHuntCompat not armed, or another driver of the same shape). It is still far better than the stack overflow. Exercise it once with ABCEHuntCompat disarmed, and correct the guard's doc comment and warning (which say the job simply ends as Incompletable) to match what happens.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse.AI/Pawn_JobTracker.cs:267"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "The 'cast position not armed' WarningOnce keys 0x2B10F0-0x2B10F2 collide with other warnings in this mod",
+      "detail": "RewritePositionReads logs with key 0x2B10F0 + slot. 0x2B10F0 is also used at SmarterDeconstructionCompat.cs:162 and ImmersiveOpeningCompat.cs:153, 0x2B10F1 at ImmersiveOpeningCompat.cs:178, SmarterDeconstructionCompat.cs:172 and ABBelowFlecks.cs:196 (ErrorOnce), and 0x2B10F2 at SmarterDeconstructionCompat.cs:317. Verse.Log keeps one shared usedKeys set, so whichever logs first silences the others, and this warning is the only log signal that cross-level cover search has fallen back. Give the three slots keys of their own.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABCombatPosition.cs:223"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Runtime target never confirmed against the installed CE 16.7.3",
+      "detail": "verify_patches can only report this patch's target as runtime-chosen, and the CE source in the corpus is marked REF DOES NOT MATCH THE INSTALLED BUILD, so the lambda's shape is only known from the agent's search of the installed assembly. The ledger also records the CE cross-level pass (0071) as 'Not run in game'. Before calling #1045 fixed, do one CE run with a hunter on a different level from its prey and check that 'AB2: combat report' shows the CE hunt line with no NOT ARMED / NOT FOUND flag and rangeChecksLocalized above 0.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedHuntCompat.cs:303"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "One method with no body in any scanned type ends the whole lambda search",
+      "detail": "FindRangeLambda calls PatchProcessor.ReadMethodBody on every instance method that takes no parameters and returns bool, in the driver and in the types nested inside it, with no guard per method. As I recall, Harmony's body reader throws on a method that has no IL body (an extern method, or a runtime-implemented delegate Invoke). That throw would escape to Resolve's catch, and the fix would stand down for the session with a warning even if the real lambda is still there. Nothing in the current CE driver has that shape, so this only protects against future CE versions. A 'continue' when m.GetMethodBody() == null, placed before the ReadMethodBody call, is enough. The claim about Harmony's reader is from memory, not checked against the corpus.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/Compat/CombatExtendedHuntCompat.cs:156"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Loop-guard statics keep a Pawn and Thing alive across game loads",
+      "detail": "loopPawn and loopTarget are plain statics that are only replaced by the next cross-band stand-still answer (the reset branch nulls loopPawn only, never loopTarget). After a save is unloaded they pin the old map's object graph. Null both in ResetCounters or on game load.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABCombatPosition.cs:254"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "With Combat AI 5000, cross-level cast positions still get a range term against the real target cell",
+      "detail": "rule56 captures targetPosition = target.Position in its own TryFindCastPosition prefix, and FloodCellRect scores range against it. PositionOf only rewrites CastPositionFinder's own methods, so this term measures to the target's real cell a Slot away. It is scoring only, not an error. The corpus copy is UNMATCHED to the installed build.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "D:/CircinusDevSuite/WorkshopSource/ModSource/krkr.rule56@default-UNMATCHED/Source/Rule56/Patches/CastPositionFinder_Patch.cs:81"
+      }
+    }
+  ],
+  "checked": [
+    "Transpiler IL: ldarg.0 inserted after both IntVec3 arguments matches HuntDistance(IntVec3, IntVec3, object); callvirt is turned into call for the static helper; a label on the call moves to the inser…",
+    "HuntDistance is public static, and its name has one overload, so BandLocalLine resolves uniquely",
+    "Lambda search filters: skips static and abstract methods, needs a bool return and no parameters, and needs calls to both GetOptimalHuntRange(Pawn, Pawn) and IntVec3Utility.DistanceTo(IntVec3, IntVec3…",
+    "The iterator's MoveNext (bool, no parameters) is not a false match: the lambdas are only referenced through ldftn, which the Call/Callvirt filter does not count",
+    "IntVec3Utility.DistanceTo is (a - b).LengthHorizontal, so HuntDistance gives the same answer for same-level pairs, unbanded maps and every fallback",
+    "HuntDistance measures the same way as ABCombatPosition's range test (target moved onto the caster's level with bands.Translate, horizontal length), so CE's check and the finder agree (ABCombatPositio…",
+    "DriverOf handles both compiled forms: the lambda as a method on the driver (closure is JobDriver) and on a closure class (first field of JobDriver type, cached per type)",
+    "Degrades safely: Prepare returns false when CE or the lambda is missing; resolution errors are caught and logged with WarningOnce; a throw inside HuntDistance flips 'broken' and falls back to the str…",
+    "HarmonyBoot runs from [StaticConstructorOnStartup] and patches each class in its own try/catch, so CE's assembly is loaded by then and a failure here cannot take other patches down (Source/Core/Harmo…",
+    "No CE type appears in any signature; nothing warns when CE is absent",
+    "No other installed mod patches CE's hunt driver: the corpus hits (Hauler's Dream, Yayo's Combat 3) patch vanilla RimWorld.JobDriver_Hunt.MakeNewToils, which CE's driver replaces",
+    "Lint rules: no prefix (prefix-returns-void does not apply); 'armed' and the dev log are set only when a call was actually swapped (patch-success-always); nothing touches DefOf (defof-in-mod-ctor)",
+    "Circinus / Pyxis: 0 error classes attributed to this mod; card #1045 appears only in build 0078, with no release tag yet",
+    "Roslyn: no errors or warnings in this file",
+    "verify_patches: all 6 targets in ABCombatPosition.cs bind (TryFindCastPosition prefix/postfix/finalizer/transpiler, EvaluateCell and CastPositionPreference transpilers)",
+    "Prefix is void and cannot skip the original (prefix-returns-void lint); matches the corpus majority of non-skipping prefixes on TryFindCastPosition (precedents)",
+    "__state is shared across prefix, postfix and finalizer; the void finalizer restores the scope and rethrows, so a throw cannot leave scopeTarget set",
+    "Vanilla TryFindCastPosition, EvaluateCell and CastPositionPreference all read req.target.Position as ldfld target -> callvirt get_Position, so the arming check arms all three on an unmodified game; t…",
+    "patch-success-always lint: armedMethods reflects real finds per slot, re-evaluated on every Harmony re-run",
+    "Fallback range test uses the same bounds as vanilla EvaluateCell (0.01 < sq < 250000, reject when greater) and measures to the same carried cell as ABCEHuntCompat.HuntDistance, consistent with CE Job…",
+    "Stand-still guard runs only on cross-band paths (entered or fallback), is keyed on frame and tick so paused orders are handled, and turns the answer into false, which CE handles with EndCurrentJob in…",
+    "Postfix code outside the try (StandStillLoopTrips) has no realistic throw path",
+    "WarningOnce key 0x2B10F5 for the loop guard is unique in the mod",
+    "ABDevTools.V2Combat.cs: the probe restores every public ABCombatCover counter plus LargePawnsCompat.crossAnswered; leanSolves is incremented in the shoot-line prefix, not TrySolve, so the probe does …",
+    "pyxis: 0 Circinus error classes attributed to astryl.asabovesobelow2"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/GeologicalLandformsBiomeSync.cs",
+    "Source/Compat/GeologicalLandformsCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandBiome.cs",
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABBandFieldCentre.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABWaterV2.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/About.xml",
+    "About/Changelog.txt"
+  ],
+  "reviewed": [
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABDevTools.V2Combat.cs"
+  ],
+  "parts": 2,
+  "buildCommit": "5ffcc1fad518ab9fc0382bcef5eb672011fd7044",
+  "partial": false
+}

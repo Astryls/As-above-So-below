@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "buildId": 45,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-25T22:17:17.551Z",
+  "conversationId": "01a0d417-a6ff-745b-afaa-f8adef829a58",
+  "focus": "Option 3 ledge rock tile: SectionLayer_ABMountainCap.LedgeRockTile (field skipped, mask-15 tile emitted in-band and in EmitMassSilhouetteAt), SectionLayer_ABRockRootFill ledge half (TryPickLedgeGround, DropTone) and wall half now laying the ledge's mask-15 atlas tile (TileClone/AddUvQuad) under wall corners facing a ledge.",
+  "diffSource": "since the restore point taken before this chat began (2026-09-22T05:09:02Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 7,
+    "note": 5
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Option 3 also tiles mined sky-level floors, so a mined room's interior draws the same tile as solid rock",
+      "detail": "tileAll at SectionLayer_ABMountainCap.cs:812 is true for every open mass cell, and the loop admits mined floors as mass (`minedFloor`, :742). Inside a mined area every cardinal neighbour is a wall or more mined floor, so the mask is 15. Those floor cells now wear the fully linked rock atlas tile, which is what the centre of a block of unmined rock shows. Before this change they showed the rough-stone field. The cap's own comment at :752 calls the wall/floor distinction load-bearing gameplay information. The ledge-rim mockup and run #4 were about AB_MountainTop ledges only. One change: add `&& !minedFloor` (or `&& t == cap`) to tileAll at :812. The root fill's IsOpenLedge also accepts mined floors (SectionLayer_ABRockRootFill.cs:470, other reviewer's file), so its ledge half and TryPickGround would need the same test to match.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:812"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "LedgeInteriorTileFor hands out the bare fully linked tile, but the cap always adds corner fillers to it",
+      "detail": "The doc says this is 'the fully linked atlas tile the cap draws on ledge cell <ledge>'. In the cap's own band that tile always comes with up to four corner fillers, because 'every tile in the rock atlas has its four corners ROUNDED AWAY' (:1595; the 'pale pillows separated by dark diamonds' regression). The root fill lays the returned material as a full-cell 0..1 UV quad (AddUvQuad, SectionLayer_ABRockRootFill.cs:312/715), so its corners are transparent. Those corners fall on the wall cell's corners, which are exactly where the wall sprite's rounded corner is transparent. AB_MountainTop should still show through there as a smaller notch. Not seen in game yet. One change at :362: give the root fill a way to draw the tile together with its fillers, e.g. an internal helper that emits tile plus AddCornerFiller for a cell, instead of just the Material.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:1595"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Rock edge probe reports cap output on cells the cap skips",
+      "detail": "The cap block only asks IsMassCell. The cap's loop also skips every cell on the surface or basement bands (`bands.BandOf(c) <= surfaceBand`, SectionLayer_ABMountainCap.cs:730) and every fogged cell (:775). IsMassCell is true for mined floors on any band, so clicking a mined floor on the surface prints 'cap: open mass cell, ... atlas tile N' where the cap draws nothing. The tool exists to say what is drawing a square, so this is a wrong answer. Under option 3 it also prints 'atlas tile' without checking tileAll's linked-graphic and atlas conditions. One change: before the `else` branch that computes capMask, add a branch that reports 'cap: not drawn here' when !banded, BandOf(c) <= surfaceBand, or the cell is fogged.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2RockEdge.cs:96"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "See-below path for fogged mass still skips interior cells, bringing back the run #4 seam from two levels up",
+      "detail": "EmitMassSilhouetteAt now respects LedgeRockTile. EmitMassRepresentationAt is what draws sky mass when drop > slot and the column is fogged (SectionLayer_ABBelowV2.cs:198-201), and when the silhouette declines. It still returns early on `mask == 15 && fieldDrawn` (:1609), so interior cells there are field alone beside rim tiles. That is the seam pattern option 3 removes. The LedgeRockTile doc says a ledge looks the same from the levels above, which does not hold on this path. One change: make the :1609 skip `mask == 15 && fieldDrawn && !LedgeRockTile`, and decide whether the field under it should go too.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:1609"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Ground fill clones water materials onto mountain cells, where they render nothing",
+      "detail": "TryGroundSeenThrough accepts any drawable terrain from the level below, water included (tb at line 644, tq at line 662). Both the new ledge half (line 288) and the wall half then pass it through GroundClone into GroundQueue at a mountain cell. This mod's own ABWaterV2.cs:22-24 records that 1.6 water is screen-space: 'printing the water material somewhere the depth pass never wrote produces nothing at all', and SectionLayer_ABBelowWatergen writes depth only at see-through cells. The cap separately forbids cloning water into foreign queues (SectionLayer_ABMountainCap.cs:944-946). A ledge or wall edge above a lake or river keeps the black corners this change exists to remove, and gains a pointless water clone. Add `&& !tb.IsWater` at line 644 and `&& !tq.IsWater` at line 662, so another neighbour or the fallback answers instead.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:644"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Ledge half does not check whether the cap actually tiled the ledge (variant mode / Better Mountains)",
+      "detail": "The cap only tiles a ledge with the rock atlas when the rock graphic is Graphic_Linked and has an atlas (tileAll, SectionLayer_ABMountainCap.cs:812-813). Otherwise it keeps the eroded rough-stone field and draws variant sprites. The ledge half's gate at line 275 only checks LedgeRockTile, so in variant mode it still paints the drop's ground at DropTone under every rim cell. That contradicts its own doc, which says the cap 'now tiles every open mass cell ... and draws no field under it'. Better Mountains is active on this machine (load order #672). Add `&& SectionLayer_ABMountainCap.LedgeInteriorTileFor(map, bands, c) != null` as the last term of that gate. It uses the same rock lookup and the same Graphic_Linked + atlas test as the cap. Putting it last keeps the extra GroundRockAt call off cells that have no unlinked neighbour.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:275"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Fully linked tile under a wall has no corner fillers, so its own corner gaps sit exactly under the wall's rounded corner",
+      "detail": "Vanilla's fully linked atlas tile leaves a gap at each corner. Graphic_LinkedCornerFiller.Print covers it with a 0.5x0.5 CornerFillUVs quad whenever the three cells around that corner link. The cap does the same for its own ledge tiles (AddCornerFiller when sw0&&s0&&w0 etc.). The wall half lays the mask-15 tile alone (AddUvQuad, line 312). A wall's transparent rounded corner is exactly where that unfilled gap is, so AB_MountainTop can still show there. After the AddUvQuad at line 312, add the corner-filler quad for each corner facing the ledge, as the cap does.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:312"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "'Rock root fill OFF' no longer means 'pre-fix corners' while option 3 is on",
+      "detail": "With LedgeRockTile on, the cap draws no field under ledge tiles (:817), so turning the root fill off shows AB_MountainTop behind every rim tile's transparent edge. That is worse than the pre-fix state, not the pre-fix state. The toggle's doc and its message 'OFF (pre-fix corners)' (ABDevTools.V2.cs:132-138) will mislead an A/B session. StateSummary logs both flags, so a screenshot can still be matched to the state it was taken in.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2.cs:132"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Band-edge ledge cells facing the gutter may lose what sat under their transparent edge",
+      "detail": "Linked() has no gutter test, and TryPickLedgeGround skips gutter neighbours. If gutter terrain is not a mass or meadow cell, a ledge on a band edge draws an unlinked edge toward the gutter, and nothing fills it now that the field is gone. I did not verify what terrain the gutter holds; worth one probe click on a band edge.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs Linked()"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Under-wall ledge tile is always full brightness; the cap dims cliff-face ledge tiles",
+      "detail": "The cap draws ledge tiles with shadeS/shadeN from FaceShade, which goes down to FaceDarkest 0.42 on the two-cell cliff face (SectionLayer_ABMountainCap.cs:1287-1298). The wall half lays the neighbour's tile at White (line 312). A wall picking a face ledge (only when S is not usable first) gets a brighter corner than the tile next to it. Passing the neighbour's face shade instead of White at line 312 would match. The cap would need to expose FaceDepthAt/FaceShade.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:1292"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Wall half paints drop ground at White; the ledge half uses DropTone beside the same drop fan",
+      "detail": "The cap's drop fan starts at 195 against any mass neighbour, rock walls included (MassNeighbor -> IsMassCell, SectionLayer_ABMountainCap.cs:1143-1145). DropTone's own doc (line ~460) explains that full-tone ground there leaves a lit sliver. The wall half's see-through branch still draws at White (AddQuad after GroundClone, ~line 326), so a wall's corner and a ledge's corner at the same drop now differ in tone. This may be intended, since option A aims to match vanilla's surface look. If it is not, use DropTone when the pick came through TryGroundSeenThrough.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:465"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "DropTone copies the cap's EdgeShadowed value as a separate literal",
+      "detail": "DropTone (195,195,195) exists to match the cap's EdgeShadowed (SectionLayer_ABMountainCap.cs:1108), but it is a second hard-coded copy. If either is retuned, the drop shadow will no longer run on unbroken. Making EdgeShadowed internal and reading it here keeps them the same.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:1108"
+      }
+    }
+  ],
+  "checked": [
+    "No changed file declares a [HarmonyPatch], so there is nothing to bind and verify_patches does not apply",
+    "Pyxis board: As above, So below 2 (modId 1) has 0 Circinus error classes attributed to its code",
+    "Moving LiveGraphicFor(rock) above the mask-15 test is safe: LiveGraphicFor and AtlasBaseFor are null-safe and cached per def (SectionLayer_ABMountainCap.cs:171-231)",
+    "Plateau fades still draw above the tile: FadeClone queue lowQueue+2+spread against QueueClone lowQueue+1 (:292-313, :981-1010)",
+    "The root fill's ground quad sorts under the cap tile: GroundQueue = AB_MountainTop queue + 1, which is at most the cap's lowQueue (SectionLayer_ABRockRootFill.cs:146, cap :60-85)",
+    "No ore atlas can reach a ledge: GroundRockAt accepts host stone only (:1343-1391)",
+    "LedgeInteriorTileFor picks its rock the same way the cap does (c - Slot), and GroundRockAt checks bounds",
+    "EmitMassSilhouetteAt's mask-15 path emits the tile plus corner fillers exactly as the cap does in its own band",
+    "QueueClone cache stays bounded: the mask-15 submaterial adds at most one entry per rock",
+    "Probe: TryPickGround and TryPickLedgeGround set non-null outputs whenever they return true; Graphic_Linked.ShouldLinkWith handles out-of-bounds cells; Log.Warning fires only on an explicit click",
+    "The ledge rock tile toggle goes through V2ApplyBisect, which calls RegenerateEverythingNow, so the cap, root fill and see-below layers all rebake",
+    "ABV2Debug.StateSummary: ShadowFixActive is cached and cheap",
+    "Layer report: the enabled= suffix for the root fill layer is correct, because Visible leaves the toggle out",
+    "No [HarmonyPatch] in SectionLayer_ABRockRootFill.cs (brief section 2), so verify_patches and precedents do not apply",
+    "Render-queue order: GroundQueue (AB_MountainTop+1, capped at cutout-2) <= cap lowQueue (max of terrain queues incl. AB_MountainTop and EdgeShadow, +1) < cap tile lowQueue+1, so the ledge fill stays u…",
+    "AddUvQuad vertex/uv order matches the verts (0,0)/(0,1)/(1,1)/(1,0); LayerSubMesh.FinalizeMesh uploads uvs only when present, and uv and non-uv quads never share a submesh (separate tileClones/ground…",
+    "Every GetSubMesh call is followed by a quad, so FinalizeMesh never hits the 'Cannot cook Verts' error path",
+    "LedgeInteriorTileFor's rock lookup (GroundRockAt(c - Slot) ?? FallbackRock) matches the cap's in-band lookup (SectionLayer_ABMountainCap.cs:707-714, 785)",
+    "Ledge-half cell selection (!rockEdifice, IsOpenLedge, LevelOf>0, unfogged) mirrors the cap's IsMassCell / edifice skip / band / fog gates",
+    "TryPickLedgeGround only considers unlinked neighbours via the cap's own Linked(), including diagonals for inside-corner gaps; in-bounds/gutter/band checks run before Linked",
+    "New code runs inside Regenerate's try/catch: a throw sets `broken` and logs once, without tripping ABGuard.Rendering",
+    "The only external caller of the changed TryPickGround signature (ABDevTools.V2RockEdge.cs:125) takes the new Material out; the layer checks gTile before touching gDef",
+    "relevantChangeTypes (Buildings, Terrain, Roofs, FogOfWar, AB_BelowThings) covers every grid the ledge half reads",
+    "pyxis_mod_errors for workshop 3776015553: 0 error classes attributed to this mod"
+  ],
+  "unreviewed": [
+    "Source/V2/SectionLayer_ABBelowLighting.cs",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2RockEdge.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/SectionLayer_ABMountainCap.cs",
+    "Source/V2/SectionLayer_ABRockRootFill.cs"
+  ],
+  "parts": 2
+}
