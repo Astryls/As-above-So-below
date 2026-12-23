@@ -24,7 +24,8 @@ public sealed class GravshipDeparture : Rwtf.Scenario
     private Map home;
     private int frame;
     private IntVec3 root, bridge, spur, blocked;
-    private int kept, left, barrier, count;
+    private int kept, left, barrier, count, column, riser;
+    private IntVec3 post, mount;
 
     private static void Configure(Context c) => c.ConfigureEnvironment(new EnvironmentPolicy
     {
@@ -173,6 +174,62 @@ public sealed class GravshipDeparture : Rwtf.Scenario
         home.terrainGrid.SetTerrain(Up(mountain, 2), ABDefOf.AB_OpenAir);
         home.roofGrid.SetRoof(mountain, null);
         home.terrainGrid.SetTerrain(Up(mountain), ABDefOf.AB_OpenAir);
+
+        // A column's connector on the rooftop leaves with the column. A real building there stays.
+        post = root + new IntVec3(5, 0, 5);
+        mount = root + new IntVec3(5, 0, 3);
+        var rooftop = Up(post);
+        var electricity = c.Def<ResearchProjectDef>("Electricity");
+        if (!electricity.IsFinished) Find.ResearchManager.FinishProject(electricity, false, null, false);
+        Thing Build(string def, IntVec3 cell, Rot4 rot = default)
+        {
+            var thing = GenSpawn.Spawn(ThingMaker.MakeThing(c.Def<ThingDef>(def), c.Def<ThingDef>(def).MadeFromStuff ? ThingDefOf.Steel : null), cell, home, rot);
+            thing.SetFaction(Faction.OfPlayer);
+            return thing;
+        }
+        bool RiserConnector(IntVec3 cell) => Up(cell).GetThingList(home).Any(t => ABColumnNetworks.IsCarrier(t.def));
+        bool Connector() => rooftop.GetThingList(home).Any(t => ABColumnNetworks.IsCarrier(t.def));
+        var support = Build("Column", post + IntVec3.West * 2);
+        home.roofGrid.SetRoof(post, RoofDefOf.RoofConstructed);
+        c.Check("roofed deck raises a rooftop", ABBands.IsRooftop(rooftop.GetTerrain(home)));
+
+        // A riser goes where its wall goes.
+        var hull = mount + IntVec3.East;
+        foreach (var cell in new[] { mount, hull }) home.roofGrid.SetRoof(cell, RoofDefOf.RoofConstructed);
+        Build("Wall", hull);
+        riser = Build("AB_WallRiserPower", mount, Rot4.East).thingIDNumber;
+        c.Check("riser connector on rooftop", RiserConnector(mount));
+        Snapshot("riser travels with its hull wall", () => engine.ValidSubstructureAt(mount) && engine.ValidSubstructureAt(hull));
+        var topping = Build("PowerConduit", Up(hull));
+        Snapshot("riser stays with its blocked wall", () => !engine.ValidSubstructureAt(hull) && !engine.ValidSubstructureAt(mount));
+        topping.Destroy();
+        var edge = root + new IntVec3(6, 0, 1);
+        home.roofGrid.SetRoof(edge, RoofDefOf.RoofConstructed);
+        var ashore = Build("Wall", edge + IntVec3.East);
+        var stranded = Build("AB_WallRiserPower", edge, Rot4.East);
+        c.Check("stranded riser connector on rooftop", RiserConnector(edge));
+        Snapshot("riser stays with a wall off the ship", () => !engine.ValidSubstructureAt(edge) && engine.ValidSubstructureAt(mount));
+        stranded.Destroy();
+        ashore.Destroy();
+        home.roofGrid.SetRoof(edge, null);
+
+        var conduit = Build("PowerConduit", rooftop);
+        c.Check("conduit without connector", !Connector());
+        Snapshot("rooftop conduit blocks", () => !engine.ValidSubstructureAt(post));
+        conduit.Destroy();
+        var utility = Build("AB_ColumnPower", post);
+        column = utility.thingIDNumber;
+        c.Check("column connector on rooftop", Connector());
+        Snapshot("power column travels", () => engine.ValidSubstructureAt(post));
+        // Build the conduit second: a new connector replaces a conduit already in its cell.
+        conduit = Build("PowerConduit", rooftop);
+        c.Check("conduit beside connector", Connector() && conduit.Spawned);
+        Snapshot("conduit beside connector blocks", () => !engine.ValidSubstructureAt(post));
+        conduit.Destroy();
+        c.Check("connector outlives conduit", Connector());
+        // The power column stays aboard for the flight and holds its own roof.
+        support.Destroy();
+        c.Check("column holds its rooftop", ABBands.IsRooftop(rooftop.GetTerrain(home)));
 
         void Invalid(string label, params IntVec3[] positions)
         {
@@ -327,10 +384,19 @@ public sealed class GravshipDeparture : Rwtf.Scenario
         c.Check(stage + " retained", c.Map.terrainGrid.FoundationAt(spur) == TerrainDefOf.Substructure
             && c.Map.terrainGrid.FoundationAt(blocked) == TerrainDefOf.Substructure
             && bridge.GetEdifice(c.Map)?.thingIDNumber == barrier && spur.GetThingList(c.Map).Any(t => t.thingIDNumber == left));
+        foreach (var cell in new[] { post, mount })
+        {
+            var rooftop = ABBands.CompOf(c.Map).Translate(cell, 1);
+            c.Check(stage + (cell == post ? " column" : " riser") + " leaves nothing behind", c.Map.terrainGrid.FoundationAt(cell) == null
+                && !cell.GetThingList(c.Map).Any(t => t.def.category == ThingCategory.Building)
+                && !rooftop.GetThingList(c.Map).Any(t => t.def.category == ThingCategory.Building)
+                && rooftop.GetTerrain(c.Map) == ABDefOf.AB_OpenAir);
+        }
         c.Check(stage + " in flight", ship.Spawned && ship.destinationTile == destination
             && ship.Foundations.Count == count - 2 && !ship.Foundations.ContainsKey(local)
             && !ship.Foundations.ContainsKey(spur - root) && ship.Foundations.ContainsKey(top)
-            && ship.Things.Any(t => t.thingIDNumber == kept) && !ship.Things.Any(t => t.thingIDNumber == left));
+            && ship.Things.Any(t => t.thingIDNumber == kept) && ship.Things.Any(t => t.thingIDNumber == column)
+            && ship.Things.Any(t => t.thingIDNumber == riser) && !ship.Things.Any(t => t.thingIDNumber == left));
     }
 
     public override void Assert(Context c) => Verify(c, "travel");

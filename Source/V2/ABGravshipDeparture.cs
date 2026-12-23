@@ -32,19 +32,22 @@ internal sealed class ABGravshipDeparture
         var bands = ABBands.CompOf(map);
         capped = new(engine.ValidSubstructure);
         var clear = new HashSet<IntVec3>(capped);
-        foreach (var cell in capped)
-        {
-            for (int i = bands.BandOf(cell) + 1; i < bands.bandCount; i++)
-            {
-                var above = bands.Translate(cell, i);
-                if (capped.Contains(above) || !Stationary(above, i)) continue;
-                obstacles.Add(above);
-                clear.Remove(cell);
-            }
-        }
         remaining = capped;
-        if (obstacles.Count != 0)
+        // A wall that stays keeps its risers, so look again whenever the ship shrinks.
+        while (true)
         {
+            int found = obstacles.Count;
+            foreach (var cell in remaining)
+            {
+                for (int i = bands.BandOf(cell) + 1; i < bands.bandCount; i++)
+                {
+                    var above = bands.Translate(cell, i);
+                    if (capped.Contains(above) || !Stationary(above, i)) continue;
+                    obstacles.Add(above);
+                    clear.Remove(cell);
+                }
+            }
+            if (found == obstacles.Count) break;
             remaining = new();
             ABGravshipMembership.Traverse(map, bands, engine.Position, clear.Contains,
                 c => !remaining.Add(c), int.MaxValue);
@@ -59,7 +62,10 @@ internal sealed class ABGravshipDeparture
             var terrain = above.GetTerrain(map);
             // A building on the rooftop holds that rooftop up once the ship's roof leaves
             // (ABSkySync defers the trim under an occupant), and nothing would trim it later.
-            if (ABBands.IsRooftop(terrain) && map.thingGrid.ThingAt(above, ThingCategory.Building) != null)
+            // A connector leaves with its column, or with the wall that holds its riser.
+            if (ABBands.IsRooftop(terrain) && above.GetThingList(map).Any(t =>
+                    ABColumnNetworks.IsCarrier(t.def) ? RiserStays(bands.Translate(above, band - 1))
+                        : t.def.category == ThingCategory.Building))
                 return true;
             if (terrain == ABDefOf.AB_OpenAir || terrain == TerrainDefOf.Space || terrain == ABDefOf.AB_WallTop
                 || ABBands.IsRooftop(terrain)) return false;
@@ -68,6 +74,11 @@ internal sealed class ABGravshipDeparture
             return !(ABRockTops.IsMountainTop(terrain) && capped.Contains(below)
                 && map.roofGrid.RoofAt(below)?.isThickRoof == true);
         }
+
+        // Odyssey takes an attachment only along with its wall.
+        bool RiserStays(IntVec3 cell) => cell.GetThingList(map).Any(t =>
+            t is Building_ABColumn && t.def.building.isAttachment
+            && (GenConstruct.GetWallAttachedTo(t) is not { } wall || !remaining.Contains(wall.Position)));
     }
 
     // The picker and confirmation windows retain the callbacks. No override
