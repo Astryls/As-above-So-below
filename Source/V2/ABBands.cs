@@ -261,6 +261,26 @@ namespace AsAboveSoBelow
             return t != null && (t == ABDefOf.AB_OpenAir || t == ABDefOf.AB_WallTop);
         }
 
+        /// <summary>A thing can pass through this tile: AB_OpenAir, or Space in orbit. Space is null
+        /// without Odyssey, so a null terrain is never open.</summary>
+        public static bool PassesThrough(TerrainDef t)
+        {
+            return t != null && (t == ABDefOf.AB_OpenAir || t == RimWorld.TerrainDefOf.Space);
+        }
+
+        /// <summary>You can see through this tile: <see cref="PassesThrough"/> or a wall top.</summary>
+        public static bool SeesThrough(TerrainDef t)
+        {
+            return PassesThrough(t) || (t != null && t == ABDefOf.AB_WallTop);
+        }
+
+        /// <summary><see cref="PassesThrough"/> for a cell on <paramref name="band"/>. Space on the ground
+        /// floor or below is vanilla's own, so it doesn't count there.</summary>
+        internal static bool OpenOnFloor(ABBandMap bands, int band, TerrainDef t)
+        {
+            return band > bands.surfaceBand ? PassesThrough(t) : t != null && t == ABDefOf.AB_OpenAir;
+        }
+
         /// <summary>A solid cell of a banded map: not a gutter row, and not see-through
         /// (<see cref="ShowsBelow"/>). Mass, rooftops, plateau ground and laid floors all
         /// count. Used for rim art and weather cover.</summary>
