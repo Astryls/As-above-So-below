@@ -191,29 +191,40 @@ namespace AsAboveSoBelow
                 || cat == ThingCategory.Plant;
         }
 
-        /// <summary>True when ANY cell of the footprint is open air.
+        /// <summary>Whether vanilla lets this building, frame or reinstalled building be placed over the terrain
+        /// at <paramref name="loc"/>. In Space those are wall attachments, which need no terrain affordance.
+        /// Terrain frames and all blueprints are Ethereal, so they never reach this.</summary>
+        private static bool VanillaPlacesHere(Map map, IntVec3 loc, Rot4 rot, Thing t)
+        {
+            return t.def.category == ThingCategory.Building
+                && GenConstruct.BuiltDefOf(t.def) is ThingDef built
+                && (built.blueprintDef != null || built.installBlueprintDef != null || built.building?.isAttachment == true)
+                && GenConstruct.CanBuildOnTerrain(built, loc, map, rot, t, t.Stuff);
+        }
+
+        /// <summary>True when ANY cell of the footprint is open air. On floors above the ground that
+        /// includes Space, except while Odyssey places a gravship or where vanilla allows the building.
         ///
         /// "Any" rather than "all" because a 2x4 wreck half on a rooftop and half over the
         /// void is exactly as wrong as one entirely over the void, and reads worse.</summary>
         internal static bool Floating(Map map, IntVec3 loc, Rot4 rot, Thing t)
         {
-            TerrainDef air = ABDefOf.AB_OpenAir;
-            if (air == null)
-            {
-                return false;
-            }
+            ABBandMap bands = ABBands.CompOf(map);
+            bool space = false;
             foreach (IntVec3 c in GenAdj.OccupiedRect(loc, rot, t.def.Size))
             {
                 if (!c.InBounds(map))
                 {
                     continue; // out of bounds is ABBandSafety's problem, not ours
                 }
-                if (map.terrainGrid.TerrainAt(c) == air)
+                TerrainDef terrain = map.terrainGrid.TerrainAt(c);
+                if (terrain == ABDefOf.AB_OpenAir)
                 {
                     return true;
                 }
+                space |= ABBands.OpenOnFloor(bands, bands.BandOf(c), terrain);
             }
-            return false;
+            return space && !GravshipPlacementUtility.placingGravship && !VanillaPlacesHere(map, loc, rot, t);
         }
 
         /// <summary>Every cell of the footprint is standable and not open air.</summary>

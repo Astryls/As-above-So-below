@@ -37,8 +37,13 @@ namespace AsAboveSoBelow
 
         private static bool HasLandingSurface(Map map, ABBandMap bands, IntVec3 c)
         {
-            return c.InBounds(map) && !bands.InGutter(c) && bands.BandOf(c) >= bands.surfaceBand
-                && c.GetTerrain(map) != ABDefOf.AB_OpenAir && c.GetTerrain(map) != ABDefOf.AB_WallTop;
+            if (!c.InBounds(map) || bands.InGutter(c))
+            {
+                return false;
+            }
+            int band = bands.BandOf(c);
+            TerrainDef terrain = c.GetTerrain(map);
+            return band >= bands.surfaceBand && !ABBands.OpenOnFloor(bands, band, terrain) && terrain != ABDefOf.AB_WallTop;
         }
 
         private static bool LandingFits(Map map, ABBandMap bands, IntVec3 center, Rot4 rot, IntVec2 size,

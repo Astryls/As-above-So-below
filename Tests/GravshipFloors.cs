@@ -1576,6 +1576,8 @@ public class GravshipFloors : Rwtf.Scenario
         CheckTerrain("destination space", up, far, false, LandingBlock.None);
         var elevator = c.Def<ThingDef>("AB2_Elevator");
         c.Check("clear shaft", Allowed(elevator));
+        // Rock over bare Space would be moved to the ground floor, so lay its terrain first as asteroid generation does.
+        grid.SetTerrain(far, ThingDefOf.Vacstone.building.naturalTerrain);
         var obstruction = GenSpawn.Spawn(ThingDefOf.Vacstone, far, map);
         map.fogGrid.Refog(CellRect.SingleCell(far));
         c.Check("hidden obstruction", Allowed(up, false) && !Allowed(up) && !Allowed(elevator) && far.Fogged(map));

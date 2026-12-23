@@ -96,7 +96,7 @@ namespace AsAboveSoBelow
                 // Open air and a wall top stay non-surfaces even with a pawn on them; only a
                 // rooftop is held up by something standing on it.
                 TerrainDef terrain = above.GetTerrain(map);
-                if (terrain != ABDefOf.AB_OpenAir && terrain != ABDefOf.AB_WallTop
+                if (!ABBands.SeesThrough(terrain)
                     && (!ABBands.IsRooftop(terrain) || ABSkySync.RooftopOccupant(map, above) != null))
                 {
                     return ABSkyLayer.Surface;

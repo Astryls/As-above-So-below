@@ -58,7 +58,7 @@ namespace AsAboveSoBelow
         // Vanilla draws Space with the shadow mask, leaving the scene behind it visible.
         // Treat that void as an opening only when compositing floors.
         internal static bool ShowsLowerFloor(TerrainDef terrain) =>
-            ABBands.ShowsBelow(terrain) || (terrain != null && terrain == TerrainDefOf.Space);
+            ABBands.SeesThrough(terrain);
 
         /// <summary>Set while a lower floor's draw calls are issued. The view rect patch
         /// returns <see cref="PassRect"/> meanwhile.</summary>
