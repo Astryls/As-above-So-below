@@ -131,6 +131,9 @@ namespace AsAboveSoBelow
         /// <summary>The cap's clear square under atlas rim tiles (SectionLayer_ABMountainCap).</summary>
         public const string ClearCornerMaterialName = "ABClearCorner";
 
+        /// <summary>The cut in a rooftop over the walls below (SectionLayer_ABRoofEdge).</summary>
+        public const string RoofCutMaterialName = "ABRoofCut";
+
         private static bool TryCoverageBlend(MaterialBinding material, BlendState blend, out BlendState coverage)
         {
             if (material?.DebugName == SolidMaterialName)
@@ -140,7 +143,7 @@ namespace AsAboveSoBelow
                     BlendFactor.One, BlendFactor.Zero, BlendOp.Add);
                 return true;
             }
-            if (material?.DebugName == ClearCornerMaterialName)
+            if (material?.DebugName == ClearCornerMaterialName || material?.DebugName == RoofCutMaterialName)
             {
                 coverage = new BlendState(true, BlendFactor.One, BlendFactor.Zero, BlendOp.Add,
                     BlendFactor.One, BlendFactor.Zero, BlendOp.Add);
