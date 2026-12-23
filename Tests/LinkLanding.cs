@@ -1348,7 +1348,8 @@ public sealed class LandingMatrix : LandingCase
             int shaftPairs = stitched.Count(p => members.Contains(p.Key as Building_ABStairs2) && members.Contains(p.Value as Building_ABStairs2));
             c.Check("elevator: every pair of cars is stitched and crossable, and each car names the levels it reaches",
                 shaftPairs == 3
-                && stitched.Where(p => members.Contains(p.Key as Building_ABStairs2)).All(p => ABNativePortals.Crossable(p.Key, p.Value))
+                && stitched.Where(p => members.Contains(p.Key as Building_ABStairs2)).All(p => (bool)AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABNativePortals"), "Crossable",
+                    new[] { typeof(Building_Door), typeof(Building_Door) }).Invoke(null, new object[] { p.Key, p.Value }))
                 && members.All(m => m.GetInspectString().Contains("Connects to levels")),
                 new { shaftPairs, inspect = members.FirstOrDefault()?.GetInspectString() });
 
