@@ -424,9 +424,7 @@ namespace AsAboveSoBelow
         /// The floor below holds a built roof, the one thing that raises ground over a vacuum
         /// map's Space. Natural rock does not: asteroid floors shrink floor by floor
         /// (ABAsteroidLayers) and their rings of Space stay open. Nor does an unroofed roof
-        /// holder: every link stair holds roofs (DoorBase), and a wall top written over a
-        /// new stair took its orbital landing (Building_ABStairs2 lays AB_OrbitalLanding only
-        /// on Space) and left the stair standing on impassable ground.
+        /// holder.
         /// </summary>
         private static bool BuiltSupport(Map map, IntVec3 below)
         {
