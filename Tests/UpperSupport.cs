@@ -256,6 +256,9 @@ public abstract class UpperSupport : Rwtf.Scenario
         Roof(deck1, false);
         Grid.RemoveFoundation(deck1, false);
         c.Check("a foundation removed under a pawn leaves the opening", IsOpen(deck1), Layers(deck1));
+        Walk(keeper, strip[3]); // ends with the move to the next walkable cell
+        foreach (var w in Ticks(5)) yield return w;
+        c.Check("the pawn is moved to the rooftop beside it", keeper.Position == strip[0], new { at = keeper.Position.ToString() });
         Walk(keeper, strip[3]);
         foreach (var w in Until(() => keeper.Position == strip[3])) yield return w;
         c.Check("and the pawn can walk off", keeper.Spawned && keeper.Position == strip[3], new { at = keeper.Position.ToString() });
