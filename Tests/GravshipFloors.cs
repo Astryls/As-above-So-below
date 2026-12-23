@@ -61,8 +61,12 @@ public class GravshipFloors : Rwtf.Scenario
     private int stairId, oldEndId, newEndId;
 
     private string target;
+    private bool renderOrbit;
+    private bool renderDebris;
+    private int orbitRenderFrame, orbitReachRebuilds, orbitTerrainUpdates;
+    private float orbitOpenEdgeLight, orbitCoveredEdgeLight;
     private bool Layers => !SaveInFlight && !SurfaceOnly && !LandDecks && target is ("asteroid" or "basic");
-    private int InitialAbove => ShipStairs || transport || construction ? 2 : Layers ? 3 : 1;
+    private int InitialAbove => ShipStairs || transport || construction || renderDebris ? 2 : Layers ? 3 : 1;
     private int InitialBelow => !construction && Layers && target == "asteroid" ? 2 : 1;
     private readonly Dictionary<int, int> counts = new();
     private readonly HashSet<IntVec3> mined = new();
@@ -88,6 +92,8 @@ public class GravshipFloors : Rwtf.Scenario
 
     public override void Teardown(Context c)
     {
+        if (debrisProbe != null) debrisProbe.disabled = false;
+        if (debrisStrayLogging is bool previousLogging) ABStackedWaylith.LogStrayNames = previousLogging;
         passengers = null;
         press = null;
         hover = null;
@@ -183,6 +189,8 @@ public class GravshipFloors : Rwtf.Scenario
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
         construction = c.Parameter("LINK", "") != "";
         target = c.Parameter("TO", "ground");
+        renderOrbit = LandDecks && target == "open" && c.Parameter("renderOrbit", "false") == "true";
+        renderDebris = target == "station" && c.Parameter("renderDebris", "false") == "true";
         occupied = construction && target == "station" && c.Parameter("OCCUPIED", "") == "true";
         environment = construction && !occupied && target == "station" && c.Parameter("ENV", "") == "true";
         if (environment)
@@ -773,6 +781,10 @@ public class GravshipFloors : Rwtf.Scenario
             return false;
         }
         if (Current.Game.Gravship != null || !engine.Spawned)
+            return false;
+        if (renderOrbit && CheckOrbitalRendering(c, map))
+            return false;
+        if (renderDebris && CheckOrbitalDebris(c, map))
             return false;
         if ((propulsion || manifest != null) && passengers == null && pictureFrames < 10)
         {
@@ -2015,6 +2027,307 @@ public class GravshipFloors : Rwtf.Scenario
         }
     }
 
+    private static readonly (string name, int level, int pan, float zoom, bool deck)[] DebrisViews =
+    {
+        ("surface", 0, 0, 13f, false),
+        ("upper", 1, 0, 13f, false),
+        ("returned", 0, 0, 13f, false),
+        ("panned-surface", 0, 5, 13f, false),
+        ("panned-upper", 1, 5, 13f, false),
+        ("zoomed-surface", 0, 5, 19f, false),
+        ("zoomed-upper", 1, 5, 19f, false),
+        ("covered", 1, 0, 13f, true),
+        ("uncovered", 1, 0, 13f, false),
+    };
+    private int debrisFrame, debrisMapId;
+    private LayerSubMesh debrisProbe;
+    private Vector3 debrisPoint;
+    private float debrisParallax;
+    private IntVec3 debrisCamera;
+    private CellRect debrisDeck;
+    private Vector3[] debrisVertices;
+    private Color32[] debrisVisiblePixels;
+    private HashSet<int> debrisMask;
+    private HashSet<int> movedDebrisMask;
+    private bool? debrisStrayLogging;
+
+    private static Dictionary<LayerSubMesh, float> DebrisPieces(Map map) =>
+        Traverse.Create(map.mapDrawer.GetGlobalLayer<MapDrawLayer_OrbitalDebris>())
+            .Field("parallaxPer10CellLookup").GetValue<Dictionary<LayerSubMesh, float>>();
+
+    private bool CheckOrbitalDebris(Context c, Map map)
+    {
+        const int framesPerView = 20;
+        int step = debrisFrame / framesPerView;
+        var bands = ABBands.CompOf(map);
+        if (step == (bands.Banded ? DebrisViews.Length : 1))
+        {
+            if (debrisStrayLogging is bool previousLogging)
+            {
+                var replayed = DebrisPieces(map).Keys.Select(mesh => mesh.material.engineMaterial.DebugName)
+                    .Where(ABStackedWaylith.StrayNames.Contains).ToArray();
+                c.Check("lower floor captures exclude orbital debris", replayed.Length == 0, new { replayed });
+                ABStackedWaylith.LogStrayNames = previousLogging;
+                debrisStrayLogging = null;
+            }
+            return false;
+        }
+
+        Current.Game.CurrentMap = map;
+        int surface = bands.surfaceBand, slot = bands.Banded ? bands.Slot : 0;
+        var rect = bands.RectOfBand(surface);
+        if (debrisFrame == 0)
+        {
+            c.Check("station debris fixture", map.Parent is Site && map.generatorDef.renderWorld
+                && map.OrbitalDebris != null && (SurfaceOnly ? !bands.Banded : bands.BandExists(surface + 1)));
+            if (bands.Banded)
+            {
+                debrisStrayLogging = ABStackedWaylith.LogStrayNames;
+                ABStackedWaylith.LogStrayNames = true;
+                ABStackedWaylith.StrayNames.Clear();
+            }
+            debrisMapId = map.uniqueID;
+            var pieces = DebrisPieces(map);
+            debrisVertices = pieces.Keys.SelectMany(mesh => mesh.verts).ToArray();
+            foreach (var (mesh, parallax) in pieces.OrderBy(entry => entry.Value))
+            {
+                if (!mesh.finalized || mesh.disabled || mesh.verts.Count != 4)
+                    continue;
+                var centroid = mesh.verts.Aggregate(Vector3.zero, (sum, v) => sum + v) / mesh.verts.Count;
+                var center = rect.CenterCell.ToVector3();
+                var offset = centroid - center;
+                offset.y = 0;
+                var camera = (center + offset / (1f - parallax / 10f)).ToIntVec3();
+                var deck = CellRect.CenteredOn(camera, 3);
+                if (!rect.ContractedBy(3).Contains(camera) || !deck.Cells.All(cell =>
+                    cell.GetTerrain(map) == TerrainDefOf.Space && (!bands.Banded ||
+                        (cell + IntVec3.North * slot).GetTerrain(map) == TerrainDefOf.Space)))
+                    continue;
+                (debrisProbe, debrisPoint, debrisParallax, debrisCamera, debrisDeck) = (mesh, centroid, parallax, camera, deck);
+                break;
+            }
+            c.Check("finalized debris over clear space", debrisProbe != null,
+                new { pieces = pieces.Count, camera = debrisCamera.ToString(), debrisParallax });
+            if (debrisProbe == null)
+                throw new InvalidOperationException("No finalized debris over clear space at the station");
+            foreach (var cell in debrisDeck)
+            {
+                map.fogGrid.Unfog(cell);
+                if (bands.Banded) map.fogGrid.Unfog(cell + IntVec3.North * slot);
+            }
+        }
+
+        var (name, level, pan, zoom, deckPlaced) = DebrisViews[step];
+        int phase = debrisFrame++ % framesPerView;
+        if (phase == 0)
+        {
+            if (bands.Banded) ABBandView.SetBand(map, surface + level, false);
+            if (step >= 7)
+                foreach (var cell in debrisDeck)
+                    map.terrainGrid.SetTerrain(cell, deckPlaced ? TerrainDefOf.MetalTile : TerrainDefOf.Space);
+        }
+        var root = (debrisCamera + IntVec3.East * pan + IntVec3.North * (level * slot)).ToVector3Shifted();
+        Find.CameraDriver.SetRootPosAndSize(root, zoom);
+        Vector3 localCamera = Find.Camera.transform.position - rect.CenterCell.ToVector3();
+        localCamera.y = 0;
+        localCamera.z -= level * slot;
+        var point = debrisPoint + localCamera * (debrisParallax / 10f) + Vector3.forward * (level * slot);
+        string path = System.IO.Path.Combine(c.Output, $"debris-{name}");
+        if (phase == 5) ScreenCapture.CaptureScreenshot(path + ".png");
+        if (phase == 10)
+        {
+            debrisVisiblePixels = DebrisSample(path + ".png", point);
+            debrisProbe.disabled = true;
+        }
+        if (phase == 14) ScreenCapture.CaptureScreenshot(path + "-masked.png");
+        if (phase == framesPerView - 1)
+        {
+            var masked = DebrisSample(path + "-masked.png", point);
+            debrisProbe.disabled = false;
+            var changed = Enumerable.Range(0, masked.Length)
+                .Where(i => ColorDistance(debrisVisiblePixels[i], masked[i]) >= 24).ToHashSet();
+            if (step == 0) debrisMask = changed;
+            int overlap = changed.Count(debrisMask.Contains);
+            if (step is 3 or 5) movedDebrisMask = changed;
+            Vector3 screen = Find.Camera.WorldToScreenPoint(point);
+            c.Event("debris-view", new { name, level, pan, zoom, pixels = changed.Count, overlap,
+                screenX = screen.x, screenY = screen.y, root = root.ToString(), ABStacked.LastFloors });
+            c.Check("debris view " + name, ABBandView.CurrentLevel(map) == level);
+            if (deckPlaced)
+                c.Check("exposed lower deck occludes orbital debris", ABStacked.LastFloors > 0
+                    && ABStackedReach.AnyReached(surface, debrisDeck) && overlap * 10 <= debrisMask.Count);
+            else if (step is 0 or 1 or 2 or 8)
+                c.Check("debris silhouette " + name, debrisMask.Count >= 25 && overlap >= debrisMask.Count * 0.8f);
+            else
+                c.Check("debris parallax " + name, movedDebrisMask.Count >= 25
+                    && changed.Count(movedDebrisMask.Contains) >= movedDebrisMask.Count * 0.8f);
+        }
+        return true;
+    }
+
+    private static int ColorDistance(Color32 a, Color32 b) =>
+        Math.Abs(a.r - b.r) + Math.Abs(a.g - b.g) + Math.Abs(a.b - b.b);
+
+    private static Color32[] DebrisSample(string path, Vector3 point)
+    {
+        var image = new Texture2D(2, 2);
+        try
+        {
+            if (!image.LoadImage(System.IO.File.ReadAllBytes(path)))
+                throw new InvalidOperationException("Could not read " + path);
+            var pixel = Find.Camera.WorldToScreenPoint(point);
+            int x = Mathf.RoundToInt(pixel.x), y = Mathf.RoundToInt(pixel.y);
+            return image.GetPixels(x - 12, y - 12, 25, 25).Select(color => (Color32)color).ToArray();
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(image);
+        }
+    }
+
+    private bool CheckOrbitalRendering(Context c, Map map)
+    {
+        const int framesPerView = 18;
+        int step = orbitRenderFrame / framesPerView;
+        if (step == 5)
+            return false;
+
+        Current.Game.CurrentMap = map;
+        var bands = ABBands.CompOf(map);
+        int band = bands.surfaceBand + (step == 0 ? 0 : 1);
+        var center = bands.Translate(engine.Position, band);
+        var tank = engine.Position + IntVec3.West * 4;
+        var upper = bands.Translate(tank, bands.surfaceBand + 1);
+        var cover = CellRect.CenteredOn(upper, 2);
+        var fog = CellRect.CenteredOn(tank, 2);
+        Vector3 edgeSample = upper.ToVector3Shifted() + Vector3.forward * 2.8f;
+        Vector3 controlSample = upper.ToVector3Shifted() + Vector3.forward * 5.25f;
+        int phase = orbitRenderFrame++ % framesPerView;
+        if (phase == 0)
+        {
+            ABBandView.SetBand(map, band, false);
+            switch (step)
+            {
+                case 0:
+                    c.Check("orbital render fixture", map.generatorDef.renderWorld
+                        && tank.GetTerrain(map) == TerrainDefOf.MetalTile
+                        && cover.Cells.All(p => p.GetTerrain(map) == TerrainDefOf.Space && !p.Fogged(map))
+                        && fog.Cells.All(p => !p.Fogged(map)));
+                    c.Check("orbital edge-shadow fixture", new[] { edgeSample, controlSample }.All(sample =>
+                    {
+                        var cell = sample.ToIntVec3();
+                        var lower = bands.Translate(cell, bands.surfaceBand);
+                        return !cover.Contains(cell) && cell.GetTerrain(map) == TerrainDefOf.Space
+                            && !cell.Fogged(map) && lower.GetTerrain(map) == TerrainDefOf.MetalTile
+                            && !lower.Fogged(map) && lower.GetEdifice(map) == null;
+                    }));
+                    break;
+                case 1:
+                    orbitReachRebuilds = ABStackedReach.Rebuilds;
+                    ABStackedReach.Forget(map);
+                    break;
+                case 2:
+                case 3:
+                    orbitReachRebuilds = ABStackedReach.Rebuilds;
+                    orbitTerrainUpdates = ABStackedReach.CellUpdates;
+                    foreach (var cell in cover)
+                        map.terrainGrid.SetTerrain(cell, step == 2 ? TerrainDefOf.MetalTile : TerrainDefOf.Space);
+                    break;
+                case 4:
+                    map.fogGrid.Refog(fog);
+                    break;
+            }
+        }
+        Find.CameraDriver.SetRootPosAndSize(center.ToVector3Shifted(), 13f);
+        string path = System.IO.Path.Combine(c.Output, $"orbital-render-{step}.png");
+        if (phase == 12)
+            ScreenCapture.CaptureScreenshot(path);
+        if (phase != framesPerView - 1)
+            return true;
+
+        bool reached = ABStackedReach.AnyReached(bands.surfaceBand, CellRect.SingleCell(tank));
+        c.Check("orbital view and reach " + step, ABBandView.CurrentBand(map) == band
+            && (step == 0 || (ABStacked.LastFloors > 0 && reached == (step != 2))),
+            new { reached, ABStacked.LastFloors });
+        if (step == 1)
+            c.Check("orbital reach rebuilt", ABStackedReach.Rebuilds > orbitReachRebuilds);
+        if (step == 2 || step == 3)
+            c.Check("orbital incremental reach " + step, ABStackedReach.Rebuilds == orbitReachRebuilds
+                && ABStackedReach.CellUpdates >= orbitTerrainUpdates + cover.Area);
+
+        var image = new Texture2D(2, 2);
+        try
+        {
+            if (!image.LoadImage(System.IO.File.ReadAllBytes(path)))
+                throw new InvalidOperationException("Could not read " + path);
+
+            // The red tank disappears under decking or fog.
+            bool red = OrbitalTankVisible(image, bands.Translate(tank, band));
+            c.Check("orbital rendered tank " + step, red == (step == 0 || step == 1 || step == 3));
+            if (step >= 1 && step <= 3)
+                CheckOrbitalEdgeShadow(c, step, image, edgeSample, controlSample);
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(image);
+        }
+        if (step == 4)
+            foreach (var cell in fog)
+                map.fogGrid.Unfog(cell);
+        return true;
+    }
+
+    private void CheckOrbitalEdgeShadow(Context c, int step, Texture2D image, Vector3 edge, Vector3 control)
+    {
+        float edgeLight = OrbitalLightAt(image, edge);
+        float controlLight = OrbitalLightAt(image, control);
+        float relativeLight = edgeLight / controlLight;
+        var sample = new { step, edgeLight, controlLight, relativeLight, orbitOpenEdgeLight, orbitCoveredEdgeLight };
+        if (step == 1)
+        {
+            c.Check("orbital edge and control are visible", edgeLight > 0f && controlLight > 0f, sample);
+            orbitOpenEdgeLight = relativeLight;
+        }
+        else if (step == 2)
+        {
+            orbitCoveredEdgeLight = relativeLight;
+            c.Check("orbital edge darkens after decking placement", relativeLight <= orbitOpenEdgeLight * 0.92f, sample);
+        }
+        else
+        {
+            c.Check("orbital edge clears after decking removal", relativeLight >= orbitCoveredEdgeLight * 1.08f
+                && Mathf.Abs(relativeLight / orbitOpenEdgeLight - 1f) <= 0.04f, sample);
+        }
+    }
+
+    private static float OrbitalLightAt(Texture2D image, Vector3 point)
+    {
+        var center = Find.Camera.WorldToScreenPoint(point);
+        float light = 0f;
+        for (int dz = -3; dz <= 3; dz++)
+            for (int dx = -3; dx <= 3; dx++)
+            {
+                Color32 pixel = image.GetPixel(Mathf.RoundToInt(center.x) + dx, Mathf.RoundToInt(center.y) + dz);
+                light += pixel.r + pixel.g + pixel.b;
+            }
+        return light / (49f * 3f);
+    }
+
+    private static bool OrbitalTankVisible(Texture2D image, IntVec3 tank)
+    {
+        var center = Find.Camera.WorldToScreenPoint(tank.ToVector3Shifted());
+        int red = 0;
+        for (int dz = -3; dz <= 3; dz++)
+            for (int dx = -3; dx <= 3; dx++)
+            {
+                Color32 pixel = image.GetPixel(Mathf.RoundToInt(center.x) + dx, Mathf.RoundToInt(center.y) + dz);
+                // Orbital lighting can bring blue up to red on the tank, while green stays lower.
+                if (pixel.r > pixel.g * 1.12f && pixel.g <= pixel.b + 1)
+                    red++;
+            }
+        return red >= 25;
+    }
+
     private void VerifyLanding(Context c, Map map, Building_GravEngine landed, string stage)
     {
         var bands = ABBands.CompOf(map);
@@ -2716,5 +3029,14 @@ public class GravshipFloors : Rwtf.Scenario
     }
 
     public override void Assert(Context c) => Verify(c, SaveInFlight ? "travel" : "landed");
-    public override void AfterReload(Context c) => Verify(c, "reload");
+    public override void AfterReload(Context c)
+    {
+        Verify(c, "reload");
+        if (renderDebris)
+        {
+            var map = Current.Game.FindMap(destination);
+            c.Check("station debris regenerates on reload", map.uniqueID == debrisMapId
+                && debrisVertices.SequenceEqual(DebrisPieces(map).Keys.SelectMany(mesh => mesh.verts)));
+        }
+    }
 }

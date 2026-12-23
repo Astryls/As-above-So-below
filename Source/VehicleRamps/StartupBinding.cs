@@ -290,11 +290,7 @@ public static class StartupBinding
         var data = typeof(ChunkSearch.Data);
         t.RegionSearch = MemberBinding.RequireMethod(search, "CanReach", new[] { data.MakeByRefType() }, typeof(bool));
         var codes = PatchProcessor.GetOriginalInstructions(t.RegionSearch).ToList();
-        var anchor = RegionPortalPatch.FindAnchor(codes, out _);
-        if (anchor != null)
-        {
-            throw new InvalidOperationException(anchor);
-        }
+        RegionPortalPatch.Resolve(t.RegionSearch, codes);
 
         ReachCaches.RequireWrites(codes, 1);
         t.FloodSearch = MemberBinding.RequireMethod(search, "CanReachByCell", new[] { data }, typeof(bool));
@@ -305,13 +301,11 @@ public static class StartupBinding
             new[] { data.MakeByRefType(), typeof(bool).MakeByRefType() }, typeof(bool));
         t.ReachCacheRead = ReachCaches.ResolveReadTarget(cacheLookup);
 
-        MemberBinding.RequireMethod(search, "RegionReachable",
-            new[] { typeof(VehicleRegion), typeof(TraverseParms).MakeByRefType() }, typeof(bool));
         MemberBinding.RequireField(search, "map", typeof(Map));
         MemberBinding.RequireField(search, "createdFor", typeof(VehicleDef));
         MemberBinding.RequireField(search, "regionGridManager", typeof(VehicleRegionGridManager));
-        MemberBinding.RequireField(search, "reachedIndex", typeof(uint));
         MemberBinding.RequireField(data, "traverseParms", typeof(TraverseParms));
+        MemberBinding.RequireProperty(typeof(VehicleRegionGridManager), "CreatedFor", typeof(VehicleDef), false);
         MemberBinding.RequireMethod(typeof(VehicleRegionGridManager), "GetGridType", new[] { typeof(TraverseParms) },
             typeof(RegionGridType));
         MemberBinding.RequireMethod(typeof(VehicleRegionGridManager), "get_Item", new[] { typeof(RegionGridType) },

@@ -1,0 +1,35 @@
+name: Create release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'vMAJOR.MINOR.PATCH, or with -alpha.N/-beta.N/-rc.N for a prerelease; must match About.xml modVersion'
+        type: string
+        required: true
+      channel:
+        description: 'Stable releases require main; prereleases may also use dev'
+        type: choice
+        options: [stable, prerelease]
+        default: stable
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: create-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Only this repo runs CI; the workflows stay in shared history with upstream.
+    if: github.repository == 'ZadesSC/As-above-So-below'
+    permissions:
+      contents: write
+    uses: ZadesSC/HighDensityHydroponics/.github/workflows/rimworld-release.yml@b805b1d0e796e50de53d026b25a714bd6be9045b
+    with:
+      channel: ${{ github.event_name == 'push' && (contains(github.ref_name, '-') && 'prerelease' || 'stable') || inputs.channel }}
+      version: ${{ inputs.version || '' }}
+      tooling-ref: b805b1d0e796e50de53d026b25a714bd6be9045b

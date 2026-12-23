@@ -1,94 +1,94 @@
+using System.Collections.Generic;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
+using UnityEngine;
 using Verse;
 
 namespace AsAboveSoBelow;
+
 internal static class ABOrbitalDebrisBands
 {
-    private enum Mode
+    internal static MapDrawLayer_OrbitalDebris VisibleLayer(Map map)
     {
-        None,
-        SpreadAcrossBands,
-        ViewedBand
+        var drawer = map?.mapDrawer;
+        return drawer?.GlobalLayers != null
+            && drawer.GetGlobalLayer<MapDrawLayer_OrbitalDebris>() is { Visible: true } layer ? layer : null;
     }
 
-    [HarmonyPatch(typeof(MapDrawLayer_OrbitalDebris), "Regenerate")]
-    public static class Patch_OrbitalDebris_ABRegenerateScope
+    private static CellRect GenerationBounds(Map map, int contractedBy)
     {
-        private static void Prefix(MapDrawLayer_OrbitalDebris __instance)
+        var bands = ABBands.CompOf(map);
+        return bands is { Banded: true }
+            ? bands.RectOfBand(bands.surfaceBand).ContractedBy(contractedBy)
+            : map.BoundsRect(contractedBy);
+    }
+
+    private static IntVec3 SurfaceCenter(Map map)
+    {
+        var bands = ABBands.CompOf(map);
+        return bands is { Banded: true } ? bands.RectOfBand(bands.surfaceBand).CenterCell : map.Center;
+    }
+
+    private static IntVec3 ViewCenter(Map map)
+    {
+        var bands = ABBands.CompOf(map);
+        return bands is { Banded: true } ? bands.RectOfBand(ABBandView.RenderBand(map)).CenterCell : map.Center;
+    }
+
+    private static readonly AccessTools.FieldRef<MapDrawLayer, Map> LayerMap =
+        AccessTools.FieldRefAccess<MapDrawLayer, Map>("map");
+
+    private static Matrix4x4 TranslateToView(Vector3 parallax, MapDrawLayer layer)
+    {
+        var map = LayerMap(layer);
+        var bands = ABBands.CompOf(map);
+        if (bands is { Banded: true })
         {
-            try
+            parallax.z += (ABBandView.RenderBand(map) - bands.surfaceBand) * bands.Slot;
+        }
+        return Matrix4x4.Translate(parallax);
+    }
+
+    [HarmonyPatch(typeof(MapDrawLayer_OrbitalDebris), nameof(MapDrawLayer_OrbitalDebris.Regenerate))]
+    private static class RegeneratePatch
+    {
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            instructions.MethodReplacer(
+                AccessTools.Method(typeof(GenGrid), nameof(GenGrid.BoundsRect), new[] { typeof(Map), typeof(int) }),
+                AccessTools.Method(typeof(ABOrbitalDebrisBands), nameof(GenerationBounds)));
+    }
+
+    [HarmonyPatch(typeof(MapDrawLayer_OrbitalDebris), "TryGetGroupCenter")]
+    private static class PlacementPatch
+    {
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            instructions.MethodReplacer(
+                AccessTools.PropertyGetter(typeof(Map), nameof(Map.Center)),
+                AccessTools.Method(typeof(ABOrbitalDebrisBands), nameof(SurfaceCenter)));
+    }
+
+    [HarmonyPatch(typeof(MapDrawLayer_OrbitalDebris), nameof(MapDrawLayer_OrbitalDebris.DrawLayer))]
+    private static class DrawPatch
+    {
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var translate = AccessTools.Method(typeof(Matrix4x4), nameof(Matrix4x4.Translate), new[] { typeof(Vector3) });
+            var toView = AccessTools.Method(typeof(ABOrbitalDebrisBands), nameof(TranslateToView));
+            var withViewCenter = instructions.MethodReplacer(
+                AccessTools.PropertyGetter(typeof(Map), nameof(Map.Center)),
+                AccessTools.Method(typeof(ABOrbitalDebrisBands), nameof(ViewCenter)));
+            foreach (var instruction in withViewCenter)
             {
-                Enter(__instance, Mode.SpreadAcrossBands);
-            }
-            catch
-            {
-                Leave();
-            }
-        }
-
-        private static void Finalizer()
-        {
-            Leave();
-        }
-    }
-
-    [HarmonyPatch(typeof(MapDrawLayer_OrbitalDebris), "DrawLayer")]
-    public static class Patch_OrbitalDebris_ABDrawScope
-    {
-        private static void Prefix(MapDrawLayer_OrbitalDebris __instance)
-        {
-            try
-            {
-                Enter(__instance, Mode.ViewedBand);
-            }
-            catch
-            {
-                Leave();
+                if (instruction.Calls(translate))
+                {
+                    // Vanilla measures the camera offset from the viewed center. Move the surface mesh with it.
+                    yield return new CodeInstruction(OpCodes.Ldarg_0)
+                        .MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
+                    instruction.operand = toView;
+                }
+                yield return instruction;
             }
         }
-
-        private static void Finalizer()
-        {
-            Leave();
-        }
-    }
-
-    private static Mode mode;
-    private static Map scopedMap;
-    private static readonly AccessTools.FieldRef<MapDrawLayer, Map> LayerMap = AccessTools.FieldRefAccess<MapDrawLayer, Map>("map");
-    internal static bool TryOverride(Map map, out IntVec3 centre)
-    {
-        centre = default;
-        if (mode == Mode.None || map != scopedMap)
-        {
-            return false;
-        }
-
-        ABBandMap aBBandMap = ABBands.CompOf(map);
-        if (aBBandMap == null || !aBBandMap.Banded)
-        {
-            return false;
-        }
-
-        int band = ((mode == Mode.SpreadAcrossBands) ? Rand.Range(0, aBBandMap.bandCount) : ABBandView.CurrentBand(map));
-        centre = aBBandMap.RectOfBand(band).CenterCell;
-        return true;
-    }
-
-    private static void Enter(MapDrawLayer layer, Mode m)
-    {
-        Map map = ((layer != null) ? LayerMap(layer) : null);
-        if (map != null && ABBands.Banded(map))
-        {
-            scopedMap = map;
-            mode = m;
-        }
-    }
-
-    private static void Leave()
-    {
-        mode = Mode.None;
-        scopedMap = null;
     }
 }

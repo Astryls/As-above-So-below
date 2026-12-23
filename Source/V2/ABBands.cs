@@ -263,7 +263,7 @@ namespace AsAboveSoBelow
 
         /// <summary>A solid cell of a banded map: not a gutter row, and not see-through
         /// (<see cref="ShowsBelow"/>). Mass, rooftops, plateau ground and laid floors all
-        /// count. The rim art, the stacked coverage and the drop shadow share this test.</summary>
+        /// count. Used for rim art and weather cover.</summary>
         public static bool IsSolid(ABBandMap bands, TerrainGrid grid, IntVec3 c)
         {
             return !bands.InGutter(c) && !ShowsBelow(grid.TerrainAt(c));

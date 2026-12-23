@@ -10,7 +10,7 @@ namespace AsAboveSoBelow
     /// draws leave, and terrain drawn with blending off writes whatever alpha its texture and
     /// colour give, which can be under 1. This layer sets the alpha to 1 over every cell that
     /// does not show the floor below, and leaves the colour alone (AB_StackedSolid). Gutter
-    /// cells and cells whose terrain shows the floor below (ABBands.ShowsBelow) get nothing,
+    /// cells and cells whose terrain shows the floor below (ABStacked.ShowsLowerFloor) get nothing,
     /// so what overhangs them keeps its own coverage. Nor do the cells the mountain cap clears
     /// under its atlas edge tiles (SectionLayer_ABMountainCap.IsAtlasRimCell): their tiles'
     /// corners show the floor below. Natural rock walls keep coverage only on the
@@ -58,7 +58,7 @@ namespace AsAboveSoBelow
                         if (x <= rect.maxX)
                         {
                             IntVec3 c = new IntVec3(x, 0, z);
-                            solid = ABBands.IsSolid(bands, grid, c)
+                            solid = !bands.InGutter(c) && !ABStacked.ShowsLowerFloor(grid.TerrainAt(c))
                                 && !SectionLayer_ABMountainCap.IsAtlasRimCell(map, bands, c);
                             if (solid && ABRoofEdge.TryEdge(map, bands, c, out Building edgeWall, out int edgeDrops))
                             {

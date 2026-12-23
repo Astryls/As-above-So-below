@@ -1,0 +1,78 @@
+name: Build dev package
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Only this repo runs CI; the workflows stay in shared history with upstream.
+    if: github.repository == 'ZadesSC/As-above-So-below'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RIMWORLD_TOOLING_REF: b805b1d0e796e50de53d026b25a714bd6be9045b
+      DOTNET_VERSION: '10.0.402'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ZadesSC/HighDensityHydroponics
+          ref: ${{ env.RIMWORLD_TOOLING_REF }}
+          path: .rimworld-ci
+          persist-credentials: false
+          sparse-checkout: tools/ci
+      - name: Check shared build contract
+        run: python3 -m unittest discover -s .rimworld-ci/tools/ci -p 'test_*.py'
+      - name: Select build identity
+        id: identity
+        run: python3 .rimworld-ci/tools/ci/rimworld_build.py select-version --channel dev
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Cache Vehicle Framework compile references
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .rimworld-ci/vehicle-framework/
+          key: vf-refs-${{ runner.os }}-${{ runner.arch }}-${{ env.DOTNET_VERSION }}-${{ hashFiles('Tools/build_vehicle_ramps.py') }}
+      - name: Validate, build, and package
+        env:
+          RIMWORLD_BUILD_VERSION: ${{ steps.identity.outputs.version }}
+        run: python3 .rimworld-ci/tools/ci/rimworld_build.py build --channel dev --version "$RIMWORLD_BUILD_VERSION"
+      - name: Preserve package and checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.identity.outputs.artifact }}
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+            release-notes.txt
+          if-no-files-found: error
+          retention-days: 30
+      - name: Summarize download
+        env:
+          ARTIFACT: ${{ steps.identity.outputs.artifact }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          info = json.load(open('.rimworld-ci/build-info.json'))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write(f"### {os.environ['ARTIFACT']}\n\nChannel: dev\n\n")
+              summary.write(f"RimWorld: {', '.join(info['supportedVersions'])}\n\nCommit: `{info['commit']}`\n\n")
+              summary.write(f"Assembly mode: `{info['assemblyMode']}`\n\nSHA256: `{info['packageSha256']}`\n")
+              summary.write('\n<details><summary>Build details</summary>\n\n```json\n')
+              summary.write(json.dumps(info, indent=2) + '\n```\n\n</details>\n')
+          PY
