@@ -55,8 +55,8 @@ namespace AsAboveSoBelow
         /// <summary>Draw the drop shadow at upper-floor edges (SectionLayer_ABStackedShade).</summary>
         public static bool DropShadow = true;
 
-        // Vanilla draws Space with the shadow mask, leaving the scene behind it visible.
-        // Treat that void as an opening only when compositing floors.
+        // The floor below shows through these tiles. Vanilla doesn't draw Space, so it is an
+        // opening too.
         internal static bool ShowsLowerFloor(TerrainDef terrain) =>
             ABBands.SeesThrough(terrain);
 
