@@ -252,7 +252,7 @@ namespace AsAboveSoBelow
     /// Per map: the planned-landing markers indexed by their source, and the link frames whose
     /// completion was refused (and which this mod therefore forbade). Those few frames are re-checked
     /// every 250 ticks and released once their landing is clear. Occupied orbital landing cells
-    /// are tracked separately until the last pawn leaves.
+    /// are tracked separately until the last pawn leaves, and so are rooftops whose roof has gone.
     /// </summary>
     public class ABPlannedLandings : MapComponent
     {
@@ -569,9 +569,38 @@ namespace AsAboveSoBelow
                     occupiedLandings.RemoveAt(i);
         }
 
+        // Upper cells that lost their support while something stood on them. Saved: on a ground map
+        // nothing else comes back to them after a load.
+        private HashSet<IntVec3> unsupported = new HashSet<IntVec3>();
+
+        private HashSet<IntVec3> retrying = new HashSet<IntVec3>();
+
+        internal void RetrySync(IntVec3 cell) => unsupported.Add(cell);
+
+        /// <summary>Sync the waiting cells again. One that is still occupied puts itself back.</summary>
+        private void RetryUnsupported()
+        {
+            (unsupported, retrying) = (retrying, unsupported);
+            ABBandMap bands = ABBands.CompOf(map);
+            try
+            {
+                foreach (IntVec3 cell in retrying)
+                    ABSkySync.SyncAbove(map, bands.Translate(cell, bands.BandOf(cell) - 1));
+            }
+            catch (System.Exception e)
+            {
+                ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky sync of vacated rooftops");
+            }
+            retrying.Clear();
+        }
+
         public override void MapComponentTick()
         {
             ReleaseVacatedLandings();
+            if (unsupported.Count > 0 && Find.TickManager.TicksGame % 30 == 0)
+            {
+                RetryUnsupported();
+            }
 
             if (refused.Count == 0 || Find.TickManager.TicksGame % 250 != 0)
             {
@@ -620,6 +649,8 @@ namespace AsAboveSoBelow
             base.ExposeData();
             Scribe_Collections.Look(ref occupiedLandings, "AB_occupiedLandings", LookMode.Value);
             occupiedLandings ??= new List<IntVec3>();
+            Scribe_Collections.Look(ref unsupported, "AB_unsupportedCells", LookMode.Value);
+            unsupported ??= new HashSet<IntVec3>();
             Scribe_Collections.Look(ref refused, "AB_refusedLinkFrames", LookMode.Reference);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
