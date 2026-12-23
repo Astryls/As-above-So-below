@@ -195,7 +195,7 @@ public class OrbitalFalls : Rwtf.Scenario
         var thick = At(-17, -8);
         foreach (var x in CellRect.CenteredOn(thick, 1).Cells)
         {
-            GenSpawn.Spawn(ThingDefOf.Vacstone, x, map);
+            if (x != thick) GenSpawn.Spawn(ThingDefOf.Vacstone, x, map); // no rock in the cell the trace uses
             map.roofGrid.SetRoof(x, RoofDefOf.RoofRockThick);
         }
         for (int i = 0; i < 5; i++) yield return false;
@@ -238,7 +238,7 @@ public class OrbitalFalls : Rwtf.Scenario
         var raw = SkyfallerMaker.SpawnSkyfaller(ThingDefOf.ShipChunkIncoming, ThingMaker.MakeThing(ThingDefOf.ShipChunk), Up(open, 2), map);
         c.Check("a raw ship chunk spawn in upper Space is kept, as on AB_OpenAir", raw.Position == Up(open, 2), new { at = raw.Position.ToString() });
         raw.Destroy();
-        c.Check("a shuttle sent to upper Space arrives on the ground floor", ABSkyLanding.FallEnd(map, bands, Up(open, 2), true) == open);
+        c.Check("a clear fall through upper Space ends on the ground floor", ABSkyLanding.FallEnd(map, bands, Up(open, 2), true) == open);
 
         foreach (var name in new[] { "ShipChunkDrop", "MeteoriteImpact" })
         {

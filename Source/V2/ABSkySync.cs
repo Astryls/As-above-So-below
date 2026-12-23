@@ -57,14 +57,17 @@ namespace AsAboveSoBelow
             return t == ABDefOf.AB_OpenAir || t == TerrainDefOf.Space;
         }
 
-        // A gravship foundation supports its own finish. Recompute what lies
-        // beneath it when the foundation is removed.
+        /// <summary>What holds this cell up: its foundation, else the ground under any finish.</summary>
         internal static TerrainDef DerivedLayerAt(TerrainGrid grid, IntVec3 c)
         {
-            var foundation = grid.FoundationAt(c);
-            if (foundation?.IsSubstructure == true)
-                return foundation;
-            return grid.UnderTerrainAt(c) ?? grid.TerrainAt(c);
+            return grid.FoundationAt(c) ?? grid.UnderTerrainAt(c) ?? grid.TerrainAt(c);
+        }
+
+        /// <summary>The layer sync rewrites. Under a foundation that is the hidden terrain, which vanilla
+        /// reads to decide whether the foundation can be removed and shows once it is.</summary>
+        private static TerrainDef SyncedLayerAt(TerrainGrid grid, IntVec3 c)
+        {
+            return grid.FoundationAt(c) != null ? grid.BaseTerrainAt(c) : DerivedLayerAt(grid, c);
         }
 
         /// <summary>
@@ -83,13 +86,28 @@ namespace AsAboveSoBelow
         /// ⚠ ORDER IS LOAD-BEARING. `SetTerrain` with a non-layerable terrain nulls the under
         /// grid outright, so calling it FIRST would destroy the floor with no leavings and no
         /// trace. Strip, then write.
+        ///
+        /// A foundation holds up itself and its finish, so there only the layer beneath changes.
         /// </summary>
         private static void WriteDerived(Map map, IntVec3 target, TerrainDef want)
         {
             TerrainGrid grid = map.terrainGrid;
+            bool foundation = grid.FoundationAt(target) != null;
+            if (foundation)
+            {
+                map.mapDrawer.MapMeshDirty(target, MapMeshFlagDefOf.Terrain, regenAdjacentCells: true, regenAdjacentSections: false);
+                if (grid.UnderTerrainAt(target) == null)
+                {
+                    // SetTerrain would clear the filth and snow lying on the foundation.
+                    grid.topGrid[map.cellIndices.CellToIndex(target)] = want;
+                    ABGravshipMembership.Dirty(map, target);
+                    map.events.Notify_TerrainChanged(target);
+                    return;
+                }
+            }
             if (grid.UnderTerrainAt(target) != null)
             {
-                if (!IsOpenAir(want))
+                if (foundation || !IsOpenAir(want))
                 {
                     grid.SetUnderTerrain(target, want);
                     return;
@@ -102,11 +120,13 @@ namespace AsAboveSoBelow
         /// <summary>True when the sky cell carries structure of its OWN, so re-deriving it
         /// from the level below would pull the ground out from under something.
         ///
-        /// A roof or edifice protects the cell, including a stair footprint.
+        /// A roof or edifice protects the cell, including a stair footprint. An edifice on a
+        /// foundation stands on that instead.
         /// SyncAbove still permits a walkable rooftop to change kind under a structure.</summary>
         private static bool CarriesOwnStructure(Map map, IntVec3 target)
         {
-            return map.roofGrid.RoofAt(target) != null || target.GetEdifice(map) != null;
+            return map.roofGrid.RoofAt(target) != null
+                || (target.GetEdifice(map) != null && map.terrainGrid.FoundationAt(target) == null);
         }
 
         // ⚠ THE PROTECTED LANDING APRON IS GONE. THIRD AND FINAL SHRINK, AND THE REASON
@@ -276,7 +296,7 @@ namespace AsAboveSoBelow
             }
 
             TerrainGrid grid = map.terrainGrid;
-            TerrainDef current = DerivedLayerAt(grid, target);
+            TerrainDef current = SyncedLayerAt(grid, target);
             bool vacuumSky = VacuumSky(map, bands, above);
             if (!IsDerived(current, vacuumSky) || (current == TerrainDefOf.Space && !BuiltSupport(map, below)))
             {
@@ -289,14 +309,23 @@ namespace AsAboveSoBelow
                 // One exception: a rooftop under a structure follows the roof below when that
                 // roof changes kind (a collapsed thin rock roof rebuilt as a constructed roof),
                 // since both kinds are walkable ground. Not on a link footprint.
-                if (!ABBands.IsRooftop(current) || target.GetEdifice(map) is Building_ABStairs2)
+                if (!ABBands.IsRooftop(current))
                 {
                     return;
                 }
                 want = Resolve(map, below, current);
-                if (ABBands.IsRooftop(want) && want != current)
+                if (want == current)
+                {
+                    return;
+                }
+                if (ABBands.IsRooftop(want) && !(target.GetEdifice(map) is Building_ABStairs2))
                 {
                     WriteDerived(map, target, want);
+                }
+                else if (map.roofGrid.RoofAt(target) == null)
+                {
+                    // Not under its own ceiling: that room keeps its floor (#371).
+                    ABPlannedLandings.Of(map)?.RetrySync(target);
                 }
                 return;
             }
@@ -305,12 +334,11 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            if (IsOpenAir(want) && RooftopOccupant(map, target) != null)
+            if (IsOpenAir(want) && grid.FoundationAt(target) == null && RooftopOccupant(map, target) != null)
             {
                 // Ground is never dissolved out from under a standing pawn or building
-                // (§45). This holds the platform for THIS PASS only - a later roof or
-                // edifice event on the column re-derives once the cell is clear, so it
-                // defers the trim rather than refusing it forever.
+                // (§45). It goes once the cell is empty.
+                ABPlannedLandings.Of(map)?.RetrySync(target);
                 return;
             }
             WriteDerived(map, target, want);
@@ -537,7 +565,7 @@ namespace AsAboveSoBelow
             }
             TerrainDef top = map.terrainGrid.TerrainAt(target);
             TerrainDef floorOnTop = map.terrainGrid.UnderTerrainAt(target) != null ? top : null;
-            TerrainDef current = DerivedLayerAt(map.terrainGrid, target);
+            TerrainDef current = SyncedLayerAt(map.terrainGrid, target);
             sb.Append(" targetTerrain=").Append(current != null ? current.defName : "null");
             if (floorOnTop != null)
             {
@@ -579,10 +607,10 @@ namespace AsAboveSoBelow
             {
                 return sb.Append(" -> no change needed (already correct)").ToString();
             }
-            if (IsOpenAir(want) && RooftopOccupant(map, target) != null)
+            if (IsOpenAir(want) && map.terrainGrid.FoundationAt(target) == null && RooftopOccupant(map, target) != null)
             {
                 return sb.Append(" -> STOP: a pawn or building stands on the target"
-                    + " (deferred, not refused - trim again once it moves)").ToString();
+                    + " (retried until it has gone)").ToString();
             }
             return sb.Append(" -> WOULD WRITE ").Append(want.defName).ToString();
         }

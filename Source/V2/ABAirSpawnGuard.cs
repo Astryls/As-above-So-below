@@ -39,7 +39,9 @@ namespace AsAboveSoBelow
     /// apart keeps each rationale readable, and Harmony runs both prefixes happily.
     ///
     /// THE INVARIANT, stated once so future work can lean on it: a Thing that rests on the
-    /// ground may not occupy a cell whose terrain is `AB_OpenAir`. That is a property of
+    /// ground may not occupy a cell whose terrain is `AB_OpenAir`, or `Space` on a floor above
+    /// the ground floor. Exceptions over `Space`: gravship placement, and buildings whose
+    /// terrain needs vanilla finds met there, such as wall attachments. That is a property of
     /// the MAP, not of any one mod, so enforcing it here fixes every present and future
     /// scatterer that reaches the normal spawn API - which is the same argument
     /// ABBandedGeneration makes for carving after the gensteps rather than constraining
@@ -191,10 +193,10 @@ namespace AsAboveSoBelow
                 || cat == ThingCategory.Plant;
         }
 
-        /// <summary>Whether vanilla lets this building, frame or reinstalled building be placed over the terrain
-        /// at <paramref name="loc"/>. In Space those are wall attachments, which need no terrain affordance.
-        /// Terrain frames and all blueprints are Ethereal, so they never reach this.</summary>
-        private static bool VanillaPlacesHere(Map map, IntVec3 loc, Rot4 rot, Thing t)
+        /// <summary>Whether vanilla's terrain check alone passes for this building, frame or reinstalled building
+        /// at <paramref name="loc"/>. Other placement rules are not checked. In Space it passes for wall attachments,
+        /// which need no terrain affordance. Terrain frames and all blueprints are Ethereal, so they never reach this.</summary>
+        private static bool VanillaTerrainAllows(Map map, IntVec3 loc, Rot4 rot, Thing t)
         {
             return t.def.category == ThingCategory.Building
                 && GenConstruct.BuiltDefOf(t.def) is ThingDef built
@@ -224,7 +226,7 @@ namespace AsAboveSoBelow
                 }
                 space |= ABBands.OpenOnFloor(bands, bands.BandOf(c), terrain);
             }
-            return space && !GravshipPlacementUtility.placingGravship && !VanillaPlacesHere(map, loc, rot, t);
+            return space && !GravshipPlacementUtility.placingGravship && !VanillaTerrainAllows(map, loc, rot, t);
         }
 
         /// <summary>Every cell of the footprint is standable and not open air.</summary>
