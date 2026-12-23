@@ -37,8 +37,7 @@ namespace AsAboveSoBelow
 
         public SectionLayer_ABStackedShade(Section section) : base(section)
         {
-            relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)ABDefOf.AB_StackedShade
-                | (ulong)ABDefOf.AB_StackedRoofEdge;
+            relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)ABDefOf.AB_StackedShade;
         }
 
         public override bool Visible => ABStacked.On && !ABStackedWaylith.RestartRequired &&
@@ -58,7 +57,7 @@ namespace AsAboveSoBelow
         /// stays at its own height there and darkens it, and any overhang behind it. Roof edges
         /// draw nothing there since #355: their cut shows the real wall below, in the floor
         /// below's image, and the cut writes no depth (AB_ClearCorner).</summary>
-        private static bool ArtInOpening(Map map, ABBandMap bands, IntVec3 cell, bool space)
+        private static bool ArtInOpening(Map map, IntVec3 cell, bool space)
         {
             return space && (HasSpaceEdge(map, cell + IntVec3.North) || HasSpaceEdge(map, cell + IntVec3.North * 2));
         }
@@ -175,7 +174,7 @@ namespace AsAboveSoBelow
                         sub = sub ?? GetSubMesh(ABStacked.ShadeMat);
                         ABNineFan.AddFan(sub, cell.x, cell.z, y, colors);
                         // AB_HeightOffset moves the vertices by this.
-                        var offset = new Vector3(ArtInOpening(map, bands, cell, space) ? 0f : Depth - y, 0f, 0f);
+                        var offset = new Vector3(ArtInOpening(map, cell, space) ? 0f : Depth - y, 0f, 0f);
                         for (int v = 0; v < 9; v++)
                         {
                             sub.uvs.Add(offset);
