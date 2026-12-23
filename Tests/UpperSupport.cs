@@ -248,6 +248,17 @@ public abstract class UpperSupport : Rwtf.Scenario
         var strip = Enumerable.Range(0, 7).Select(i => At(-20 + i, 6, 1)).ToList();
         foreach (var x in strip) Roof(x, true);
         var keeper = Keeper;
+        // Vanilla moves a pawn off an unwalkable cell when it next walks.
+        var deck1 = strip[0] + IntVec3.West;
+        Roof(deck1, true);
+        Grid.SetFoundation(deck1, kinds[2]);
+        Place(keeper, deck1);
+        Roof(deck1, false);
+        Grid.RemoveFoundation(deck1, false);
+        c.Check("a foundation removed under a pawn leaves the opening", IsOpen(deck1), Layers(deck1));
+        Walk(keeper, strip[3]);
+        foreach (var w in Until(() => keeper.Position == strip[3])) yield return w;
+        c.Check("and the pawn can walk off", keeper.Spawned && keeper.Position == strip[3], new { at = keeper.Position.ToString() });
         Place(keeper, strip[0]);
         c.Check("a player's roof removal is still refused under a pawn", blocker.Invoke(null, new object[] { map, Below(strip[0]) }) != null);
         Roof(strip[0], false);
@@ -395,14 +406,17 @@ public sealed class UpperSupportFilm : UpperSupport
         Place(keeper, stand);
         foreach (var w in Shot("1-roofs", centre)) yield return w;
         foreach (var x in bridge.Cells) Roof(x, false);
-        foreach (var x in shelf.Cells.Where(x => x.x < shelf.minX + 3)) Roof(x, false);
-        Walk(keeper, new IntVec3(shelf.maxX, 0, stand.z));
-        foreach (var w in Ticks(30)) yield return w;
-        foreach (var w in Until(() => !keeper.pather.Moving, 4000)) yield return w;
+        // The pawn's own cell goes first, and its way out once it has walked it.
+        var end = new IntVec3(shelf.maxX, 0, stand.z);
+        var gone = shelf.Cells.Where(x => x.x < shelf.minX + 3).ToList();
+        foreach (var x in gone.Where(x => x == stand || x.z != stand.z)) Roof(x, false);
+        Walk(keeper, end);
+        foreach (var w in Until(() => keeper.Position == end, 4000)) yield return w;
+        foreach (var x in gone.Where(x => x != stand && x.z == stand.z)) Roof(x, false);
         foreach (var w in Ticks(60)) yield return w;
         foreach (var w in Shot("2-roofs-gone", centre)) yield return w;
         c.Check("the carpet stays", bridge.Cells.All(x => Grid.TerrainAt(x).defName == "CarpetRed"));
-        c.Check("the cell the pawn left is open", IsOpen(stand));
+        c.Check("the cell the pawn left is open", keeper.Position == end && IsOpen(stand));
     }
 
     public override void AfterReload(Context ctx) { }
