@@ -10,12 +10,12 @@ namespace AsAboveSoBelow
     /// draws leave, and terrain drawn with blending off writes whatever alpha its texture and
     /// colour give, which can be under 1. This layer sets the alpha to 1 over every cell that
     /// does not show the floor below, and leaves the colour alone (AB_StackedSolid). Gutter
-    /// cells and cells whose terrain shows the floor below (ABBands.ShowsBelow) get nothing,
+    /// cells and cells whose terrain shows the floor below (ABStacked.ShowsLowerFloor) get nothing,
     /// so what overhangs them keeps its own coverage. Nor do the cells the mountain cap clears
     /// under its atlas edge tiles (SectionLayer_ABMountainCap.IsAtlasRimCell): their tiles'
     /// corners show the floor below. Natural rock walls keep coverage only on the
     /// portions the rock root fill leaves opaque. A roof edge (ABRoofEdge) keeps coverage
-    /// only on the rooftop it leaves: none in Full mode, the inner rect in Half.
+    /// only on the rooftop it leaves (ABRoofEdge.RoofLeft).
     ///
     /// One quad per run of solid cells in a row. Built from this floor only.
     /// </summary>
@@ -58,19 +58,18 @@ namespace AsAboveSoBelow
                         if (x <= rect.maxX)
                         {
                             IntVec3 c = new IntVec3(x, 0, z);
-                            solid = ABBands.IsSolid(bands, grid, c)
+                            solid = !bands.InGutter(c) && !ABStacked.ShowsLowerFloor(grid.TerrainAt(c))
                                 && !SectionLayer_ABMountainCap.IsAtlasRimCell(map, bands, c);
-                            if (solid && ABRoofEdge.TryEdge(map, bands, c, out Building edgeWall, out int edgeDrops))
+                            if (solid && ABRoofEdge.TryEdge(map, bands, c, out int edgeDrops))
                             {
                                 solid = false;
-                                if (ABRoofEdge.Mode == ABRoofEdgeMode.Half)
+                                ABRoofEdge.RoofParts roof = ABRoofEdge.RoofLeft(map, bands, c, edgeDrops);
+                                if (roof.Any)
                                 {
-                                    Rect inner = ABRoofEdge.InnerRect(edgeDrops, ABRoofEdge.RisesSouth(map, bands, c, edgeWall));
-                                    if (inner.height > 0f)
-                                    {
-                                        sub ??= GetSubMesh(ABStacked.SolidMat);
-                                        AddQuad(sub, x + inner.xMin, z + inner.yMin, x + inner.xMax, z + inner.yMax, y);
-                                    }
+                                    sub ??= GetSubMesh(ABStacked.SolidMat);
+                                    AddPart(sub, x, z, roof.south, y);
+                                    AddPart(sub, x, z, roof.middle, y);
+                                    AddPart(sub, x, z, roof.north, y);
                                 }
                             }
                             if (solid && bands.BandOf(c) > bands.surfaceBand)
@@ -107,6 +106,14 @@ namespace AsAboveSoBelow
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.Rendering, e, "stacked solid coverage layer");
+            }
+        }
+
+        private static void AddPart(LayerSubMesh sub, int x, int z, Rect r, float y)
+        {
+            if (r.height > 0f)
+            {
+                AddQuad(sub, x + r.xMin, z + r.yMin, x + r.xMax, z + r.yMax, y);
             }
         }
 

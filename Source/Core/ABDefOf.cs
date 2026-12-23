@@ -59,9 +59,9 @@ namespace AsAboveSoBelow
         /// listen to it.</summary>
         public static MapMeshFlagDef AB_StackedRoofEdge;
 
-        /// <summary>A plant change on the floor below an opening
-        /// (Patch_MapDrawer_ABStackedRimSignal). Only the tree crown layer listens to it.</summary>
-        public static MapMeshFlagDef AB_StackedCrown;
+        /// <summary>Something that may overhang a floor's edge changed. Only
+        /// SectionLayer_ABOverhang sends it and listens to it.</summary>
+        public static MapMeshFlagDef AB_StackedOverhang;
 
         static ABDefOf()
         {

@@ -121,12 +121,10 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Vanilla's StartingTicksToImpact, from the round's current fields.</summary>
-        internal static float StartingTicks(Projectile p)
-        {
-            float t = (OriginRef(p) - DestinationRef(p)).magnitude / p.def.projectile.SpeedTilesPerTick;
-            return t <= 0f ? 0.001f : t;
-        }
+        // Use the same clock as Projectile.ExactPosition, including projectile speed patches.
+        private static readonly Func<Projectile, float> StartingTicks =
+            AccessTools.PropertyGetter(typeof(Projectile), "StartingTicksToImpact")
+                .CreateDelegate<Func<Projectile, float>>();
 
         /// <summary>The round's position at a covered fraction of its flight (vanilla's
         /// ExactPosition formula).</summary>

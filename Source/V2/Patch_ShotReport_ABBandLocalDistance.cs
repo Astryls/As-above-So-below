@@ -42,22 +42,16 @@ public static class Patch_ShotReport_ABBandLocalDistance
         }
 
         ABBandMap aBBandMap = ABBands.CompOf(map);
-        if (aBBandMap == null || !aBBandMap.Banded || !a.InBounds(map) || !b.InBounds(map))
-        {
-            return a - b;
-        }
-
-        int num = aBBandMap.BandOf(b);
-        if (aBBandMap.BandOf(a) == num || aBBandMap.InGutter(a) || aBBandMap.InGutter(b))
+        if (!ABShaft.IsCrossBandPair(map, aBBandMap, a, b))
         {
             return a - b;
         }
 
         localizedReports++;
-        return aBBandMap.Translate(a, num) - b;
+        return aBBandMap.Translate(a, aBBandMap.BandOf(b)) - b;
     }
 
-    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
     {
         MethodInfo methodInfo = AccessTools.Method(typeof(IntVec3), "op_Subtraction", new Type[2] { typeof(IntVec3), typeof(IntVec3) });
         MethodInfo operand = AccessTools.Method(typeof(Patch_ShotReport_ABBandLocalDistance), "ShotDelta");
@@ -78,6 +72,29 @@ public static class Patch_ShotReport_ABBandLocalDistance
             Log.WarningOnce("[As above, So below] shot report: no distance subtraction found in ShotReport.HitReportFor; accuracy across levels will read the whole stack as range, and smoke along a cross-level shot is not re-walked.", 2822392);
         }
 
+        // Keep LengthHorizontal and its store adjacent for Extended Compatibility.
+        // Correct the stored value before vanilla derives either accuracy factor.
+        FieldInfo distance = AccessTools.Field(typeof(ShotReport), "distance");
+        int store = list.FindIndex(op => op.StoresField(distance));
+        if (armed && store >= 0)
+        {
+            foreach (LocalVariableInfo local in original.GetMethodBody().LocalVariables)
+            {
+                if (local.LocalType != typeof(ShotReport)) continue;
+                list.InsertRange(store + 1, new[]
+                {
+                    new CodeInstruction(OpCodes.Ldloca, local.LocalIndex),
+                    new CodeInstruction(OpCodes.Ldflda, distance),
+                    new CodeInstruction(OpCodes.Ldarg_0),
+                    new CodeInstruction(OpCodes.Ldarg_1),
+                    new CodeInstruction(OpCodes.Ldarg_2),
+                    CodeInstruction.Call(typeof(Patch_ShotReport_ABBandLocalDistance), nameof(CorrectDistance))
+                });
+                return list;
+            }
+        }
+        if (armed)
+            Log.Warning("[As above, So below] ShotReport distance store unavailable. Cross-floor accuracy will use flat distance.");
         return list;
     }
 
@@ -96,6 +113,21 @@ public static class Patch_ShotReport_ABBandLocalDistance
         {
             ABGuard.Disable(ABGuard.Combat, e, "V2 shot report scope");
         }
+    }
+
+    private static void CorrectDistance(ref float distance, Thing caster, Verb verb, LocalTargetInfo target)
+    {
+        Map map = scopeMap;
+        if (map == null || !target.IsValid || (target.HasThing && target.Thing.Map != map)
+            || ABCECompat.VerbCE?.IsInstanceOfType(verb) == true) return;
+
+        ABBandMap bands = ABBands.CompOf(map);
+        IntVec3 root = caster.Position;
+        if (!ABShaft.IsCrossBandPair(map, bands, root, target.Cell)) return;
+
+        // Preserve a distance supplied by another transpiler.
+        if (distance == (bands.Translate(target.Cell, bands.BandOf(root)) - root).LengthHorizontal)
+            distance = ABShaft.CrossBandDistance(bands, root, target.Cell);
     }
 
     private static void Postfix(Thing caster, Verb verb, LocalTargetInfo target, ref ShotReport __result)

@@ -131,6 +131,13 @@ namespace AsAboveSoBelow
         /// <summary>The cap's clear square under atlas rim tiles (SectionLayer_ABMountainCap).</summary>
         public const string ClearCornerMaterialName = "ABClearCorner";
 
+        /// <summary>The cut in a rooftop over the walls below (SectionLayer_ABRoofEdge).</summary>
+        public const string RoofCutMaterialName = "ABRoofCut";
+
+        /// <summary>The clear over the overhang shapes (SectionLayer_ABOverhang). Apart from the
+        /// corner's name because an export paints that one as shade.</summary>
+        public const string ClearShapesMaterialName = "ABClearShapes";
+
         private static bool TryCoverageBlend(MaterialBinding material, BlendState blend, out BlendState coverage)
         {
             if (material?.DebugName == SolidMaterialName)
@@ -140,7 +147,7 @@ namespace AsAboveSoBelow
                     BlendFactor.One, BlendFactor.Zero, BlendOp.Add);
                 return true;
             }
-            if (material?.DebugName == ClearCornerMaterialName)
+            if (material?.DebugName is ClearCornerMaterialName or ClearShapesMaterialName or RoofCutMaterialName)
             {
                 coverage = new BlendState(true, BlendFactor.One, BlendFactor.Zero, BlendOp.Add,
                     BlendFactor.One, BlendFactor.Zero, BlendOp.Add);
@@ -443,6 +450,20 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
+                // The viewed image is drawn over the lower decks. Move the debris to the
+                // composite only after committing the redirect, so the native fallback still has it.
+                if (p.debrisMeshIds != null)
+                {
+                    for (int i = map.Draws.Count - 1; i >= 0; i--)
+                    {
+                        FinalDrawItem draw = map.Draws[i];
+                        if (Array.IndexOf(p.debrisMeshIds, draw.Mesh.MeshId) >= 0)
+                        {
+                            map.Draws.RemoveAt(i);
+                            p.frame.Draws.Add(draw);
+                        }
+                    }
+                }
                 __state = new MapState
                 {
                     map = map,
@@ -531,6 +552,7 @@ namespace AsAboveSoBelow
         private sealed class ViewPayload : IDisposable
         {
             public MeshDrawFrame frame;
+            public int[] debrisMeshIds;
             // Borrowed until retirement. Only Waylith disposes the lower feature's payload.
             public Payload lower;
             public bool backdrop;
@@ -730,7 +752,6 @@ namespace AsAboveSoBelow
                             // The engine can allocate native storage before publishing its wrapper.
                             bool firstStop = !provisioned && LatchStop(ex);
                             Exception release = null;
-                            // New slots have never been submitted.
                             Cleanup(ref release, () => DiscardImages(ref release));
                             if (provisioned && release != null) firstStop = LatchStop(ex);
                             if (firstStop) DescribeStop(ex, release);
@@ -802,14 +823,37 @@ namespace AsAboveSoBelow
                         || depth[i].IsNull())
                         throw new InvalidOperationException("incomplete viewed target slot " + i);
                 }
+                // The shader binds every slot before some have had their first map pass.
+                gd.ExecuteOneShot(cmd =>
+                {
+                    Span<VkImageMemoryBarrier> barriers = stackalloc VkImageMemoryBarrier[slots];
+                    for (int i = 0; i < slots; i++)
+                    {
+                        barriers[i] = new VkImageMemoryBarrier
+                        {
+                            OldLayout = VkImageLayout.Undefined,
+                            NewLayout = VkImageLayout.ShaderReadOnlyOptimal,
+                            SrcQueueFamilyIndex = -1,
+                            DstQueueFamilyIndex = -1,
+                            DstAccessMask = VkAccessFlags.ShaderReadBit,
+                            Image = mine.Current(i).Color.Image,
+                            SubresourceRange = new VkImageSubresourceRange
+                            {
+                                AspectMask = VkImageAspectFlags.ColorBit,
+                                LevelCount = 1,
+                                LayerCount = 1,
+                            },
+                        };
+                    }
+                    cmd.PipelineBarrier(VkPipelineStageFlags.TopOfPipeBit, VkPipelineStageFlags.FragmentShaderBit,
+                        VkDependencyFlags.None, default, default, barriers);
+                });
                 for (int i = 0; i < slots; i++)
                 {
                     Waylith.Rendering.RenderTexture t = mine.Current(i);
                     textures[i].width = t.Width;
                     textures[i].height = t.Height;
                     textures[i].GpuResource = t.Color;
-                    // The map pass leaves the image ready to sample; the renderer falls back to
-                    // a white texture for an image whose noted layout is still undefined.
                     t.Color.CurrentLayout = VkImageLayout.ShaderReadOnlyOptimal;
                 }
             }
@@ -910,6 +954,24 @@ namespace AsAboveSoBelow
                 return null;
             }
 
+            private static int[] OrbitalDebrisMeshIds()
+            {
+                var debris = ABOrbitalDebrisBands.VisibleLayer(Find.CurrentMap);
+                if (debris == null)
+                {
+                    return null;
+                }
+                var ids = new List<int>(debris.subMeshes.Count);
+                foreach (var subMesh in debris.subMeshes)
+                {
+                    if (subMesh.finalized && !subMesh.disabled && subMesh.mesh.EngineMesh is { } mesh)
+                    {
+                        ids.Add(mesh.Id);
+                    }
+                }
+                return ids.ToArray();
+            }
+
             public object CaptureFrame(in FrameTiming timing)
             {
                 if (!installed) return null;
@@ -966,6 +1028,7 @@ namespace AsAboveSoBelow
                     var p = new ViewPayload
                     {
                         frame = pending,
+                        debrisMeshIds = OrbitalDebrisMeshIds(),
                         lower = lower,
                         clear = ABStacked.CompositeBackground,
                     };

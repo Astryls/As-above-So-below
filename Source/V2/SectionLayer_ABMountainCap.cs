@@ -202,18 +202,6 @@ namespace AsAboveSoBelow
             return mat;
         }
 
-        /// <summary>The atlas behind a built thing's linked graphic, in its own colour (stuff or
-        /// paint), as vanilla's Graphic_Linked.LinkedDrawMatFrom reads it. Null while the cap is
-        /// off or the thing's graphic is not linked.</summary>
-        internal static Material LinkedAtlasFor(Thing t)
-        {
-            if (!CapOn || !(t?.Graphic is Graphic_Linked linked))
-            {
-                return null;
-            }
-            return subGraphicRef(linked)?.MatSingleFor(t);
-        }
-
         /// <summary>Variant materials for rocks whose graphic is not a linked atlas (Better
         /// Mountains' Graphic_Random). Same live-graphic check as the atlas cache.</summary>
         private static readonly Dictionary<ThingDef, (Graphic graphic, Material[] mats)> variantMats =
@@ -1225,7 +1213,7 @@ namespace AsAboveSoBelow
         /// stretched 0.09 further south on a south corner so it meets the lip. Off-map diagonals
         /// shift the quad a full cell outward at five times the size, vanilla's map-edge rule, so
         /// no rounding shows against the off-map surround. Inside the map it stays in its cell.</summary>
-        internal static void AddCornerFiller(LayerSubMesh sub, Map map, IntVec3 c, int dx, int dz, float y)
+        private static void AddCornerFiller(LayerSubMesh sub, Map map, IntVec3 c, int dx, int dz, float y)
         {
             float cx = c.x + 0.5f + dx * 0.25f;
             float cz = c.z + 0.5f + dz * 0.25f + 0.09f;

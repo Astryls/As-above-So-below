@@ -66,7 +66,7 @@ namespace AsAboveSoBelow
             }
             ulong bit = 1UL << (c.x & 63);
             int i = row * words + (c.x >> 6);
-            if (ABBands.ShowsBelow(m.terrainGrid.TerrainAt(c)))
+            if (ABStacked.ShowsLowerFloor(m.terrainGrid.TerrainAt(c)))
             {
                 open[b][i] |= bit;
             }
@@ -113,7 +113,7 @@ namespace AsAboveSoBelow
                     int cz = r.minZ + z;
                     for (int x = r.minX; x <= r.maxX; x++)
                     {
-                        if (ABBands.ShowsBelow(grid.TerrainAt(new IntVec3(x, 0, cz))))
+                        if (ABStacked.ShowsLowerFloor(grid.TerrainAt(new IntVec3(x, 0, cz))))
                         {
                             o[z * words + (x >> 6)] |= 1UL << (x & 63);
                         }
@@ -266,7 +266,7 @@ namespace AsAboveSoBelow
         /// Atlas rim cells clear their tiles' corners to the floor below
         /// (SectionLayer_ABMountainCap.IsAtlasRimCell), so the floor below must be drawn under
         /// them. The rock root fill similarly clears the drop-facing portions of wall corners,
-        /// and a roof edge (ABRoofEdge) the parts of a rooftop its wall tile covers.
+        /// and a roof edge (ABRoofEdge) the parts of a rooftop it cuts away.
         /// A rim or wall cell inside the view with its drop inside the view and the band is
         /// reached through that drop's bit. The others lie on the edge of the clipped view: their
         /// drop is a gutter row (a seam) or outside the view. Only those edge cells are tested.
@@ -296,7 +296,7 @@ namespace AsAboveSoBelow
             IntVec3 cell = new IntVec3(x, 0, bandMinZ + z);
             if (SectionLayer_ABMountainCap.IsAtlasRimCell(m, bands, cell)
                 || SectionLayer_ABRockRootFill.ClearedSectors(m, bands, cell) != 0
-                || ABRoofEdge.TryEdge(m, bands, cell, out _, out _))
+                || ABRoofEdge.TryEdge(m, bands, cell, out _))
             {
                 cur[z * words + (x >> 6)] |= 1UL << (x & 63);
                 RimSeeds++;

@@ -6,15 +6,8 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// Stacked rendering's drop shadow: the floor's solid cells darken the open-air cells
-    /// beside them, so the lower floor seen through an opening reads as lying under the
-    /// edge. Ported from the drop-shadow part of the depth shade layer on edges-stack (#123);
-    /// dimming is done by the image tint instead.
-    ///
-    /// One 9-vertex fan per open-air cell within <see cref="Reach"/> of a solid cell of the
-    /// same floor, drawn as alpha-blended black (AB_StackedShade): it counts as this floor's
-    /// coverage, so the floors layered behind it come out darker. Wall tops and gutter rows
-    /// get nothing. Built from this floor's own terrain only.
+    /// Solid terrain darkens adjacent open air and space so the lower floor reads as
+    /// lying under the edge. Wall tops and gutter rows are excluded.
     /// </summary>
     public class SectionLayer_ABStackedShade : SectionLayer
     {
@@ -30,7 +23,7 @@ namespace AsAboveSoBelow
         private const int Side = Section.Size + 2 * Apron;
 
         [ThreadStatic]
-        private static bool[] casters;
+        private static int[] casterBands;
 
         [ThreadStatic]
         private static Color32[] fan;
@@ -53,6 +46,27 @@ namespace AsAboveSoBelow
         /// <summary>Over the floor below's image and this floor's terrain, under its things.</summary>
         internal static float Altitude => AltitudeLayer.Floor.AltitudeFor();
 
+        /// <summary>The depth the shadow is tested at: under everything, the shapes of what
+        /// overhangs included (SectionLayer_ABOverhang), so it skips them. In an open cell only
+        /// the art of <see cref="ArtInOpening"/> writes depth between here and
+        /// <see cref="Altitude"/>.</summary>
+        internal const float Depth = -0.2f;
+
+        /// <summary>Whether this floor draws art that writes depth under the shadow in an open
+        /// cell: vanilla's rock edge on a space map, which hangs up to two cells down. The shadow
+        /// stays at its own height there and darkens it, and any overhang behind it. Roof edges
+        /// draw nothing there since #355: their cut shows the real wall below, in the floor
+        /// below's image, and the cut writes no depth (AB_ClearCorner).</summary>
+        private static bool ArtInOpening(Map map, IntVec3 cell, bool space)
+        {
+            return space && (HasSpaceEdge(map, cell + IntVec3.North) || HasSpaceEdge(map, cell + IntVec3.North * 2));
+        }
+
+        private static bool HasSpaceEdge(Map map, IntVec3 c)
+        {
+            return c.InBounds(map) && map.terrainGrid.BaseTerrainAt(c)?.spaceEdgeGraphicData != null;
+        }
+
         internal static float ShadowAt(float distance)
         {
             if (distance >= Reach)
@@ -61,11 +75,6 @@ namespace AsAboveSoBelow
             }
             float t = 1f - distance / Reach;
             return 1f - ShadowStrength * t * t;
-        }
-
-        private static bool Casts(Map map, ABBandMap bands, TerrainGrid grid, IntVec3 c, int band)
-        {
-            return c.InBounds(map) && bands.BandOf(c) == band && ABBands.IsSolid(bands, grid, c);
         }
 
         public override void Regenerate()
@@ -85,34 +94,55 @@ namespace AsAboveSoBelow
                 }
                 CellRect rect = section.CellRect;
                 TerrainGrid grid = map.terrainGrid;
-                bool[] cast = casters ?? (casters = new bool[Side * Side]);
+                int[] cast = casterBands ?? (casterBands = new int[Side * Side]);
+                CellRect apron = rect.ExpandedBy(Apron);
+                bool hasCaster = false;
+                foreach (IntVec3 cell in apron)
+                {
+                    int band = cell.InBounds(map) ? bands.BandOf(cell) : 0;
+                    bool casts = band > 0 && !bands.InGutter(cell) && !ABStacked.ShowsLowerFloor(grid.TerrainAt(cell));
+                    cast[(cell.x - apron.minX) * Side + (cell.z - apron.minZ)] = casts ? band : 0;
+                    hasCaster |= casts;
+                }
+                if (!hasCaster)
+                {
+                    return;
+                }
+
                 Color32[] colors = fan ?? (fan = new Color32[9]);
-                int originX = rect.minX - Apron, originZ = rect.minZ - Apron;
                 LayerSubMesh sub = null;
                 float y = Altitude;
+                bool space = !map.Tile.Valid || map.Tile.LayerDef.isSpace;
                 foreach (IntVec3 cell in rect)
                 {
                     int band = bands.BandOf(cell);
-                    if (band <= 0 || bands.InGutter(cell) || grid.TerrainAt(cell) != ABDefOf.AB_OpenAir)
+                    if (band <= 0 || bands.InGutter(cell))
                     {
                         continue;
                     }
-                    // Casters around this cell, same band only.
-                    bool any = false;
-                    for (int dx = -Apron; dx <= Apron; dx++)
+                    TerrainDef terrain = grid.TerrainAt(cell);
+                    if (terrain != ABDefOf.AB_OpenAir && terrain != TerrainDefOf.Space)
                     {
-                        for (int dz = -Apron; dz <= Apron; dz++)
+                        continue;
+                    }
+
+                    bool nearbyCaster = false;
+                    for (int x = cell.x - Apron; x <= cell.x + Apron && !nearbyCaster; x++)
+                    {
+                        for (int z = cell.z - Apron; z <= cell.z + Apron; z++)
                         {
-                            IntVec3 c = new IntVec3(cell.x + dx, 0, cell.z + dz);
-                            bool s = Casts(map, bands, grid, c, band);
-                            cast[(c.x - originX) * Side + (c.z - originZ)] = s;
-                            any |= s;
+                            if (cast[(x - apron.minX) * Side + (z - apron.minZ)] == band)
+                            {
+                                nearbyCaster = true;
+                                break;
+                            }
                         }
                     }
-                    if (!any)
+                    if (!nearbyCaster)
                     {
                         continue;
                     }
+
                     bool dark = false;
                     for (int v = 0; v < 9; v++)
                     {
@@ -122,7 +152,7 @@ namespace AsAboveSoBelow
                         {
                             for (int z = cell.z - Apron; z <= cell.z + Apron; z++)
                             {
-                                if (!cast[(x - originX) * Side + (z - originZ)])
+                                if (cast[(x - apron.minX) * Side + (z - apron.minZ)] != band)
                                 {
                                     continue;
                                 }
@@ -143,6 +173,12 @@ namespace AsAboveSoBelow
                     {
                         sub = sub ?? GetSubMesh(ABStacked.ShadeMat);
                         ABNineFan.AddFan(sub, cell.x, cell.z, y, colors);
+                        // AB_HeightOffset moves the vertices by this.
+                        var offset = new Vector3(ArtInOpening(map, cell, space) ? 0f : Depth - y, 0f, 0f);
+                        for (int v = 0; v < 9; v++)
+                        {
+                            sub.uvs.Add(offset);
+                        }
                     }
                 }
                 if (sub != null && sub.verts.Count > 0)

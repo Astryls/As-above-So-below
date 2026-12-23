@@ -229,7 +229,7 @@ namespace AsAboveSoBelow
                     }
                     else if (ABSkySync.IsRooftopRoof(roofDef2))
                     {
-                        terrainGrid.SetTerrain(intVec3, ABSkySync.ProjectsUpperLevel(map, intVec4)
+                        terrainGrid.SetTerrain(intVec3, ABSkySync.RaisesRooftop(map, intVec4, roofDef2)
                             ? ABBands.RooftopFor(roofDef2, TopRockIfThin(map, intVec3, slot, roofDef2, rocks, noises)) : aB_OpenAir);
                     }
                     else if (roofDef2 != null)

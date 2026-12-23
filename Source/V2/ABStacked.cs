@@ -55,6 +55,11 @@ namespace AsAboveSoBelow
         /// <summary>Draw the drop shadow at upper-floor edges (SectionLayer_ABStackedShade).</summary>
         public static bool DropShadow = true;
 
+        // Vanilla draws Space with the shadow mask, leaving the scene behind it visible.
+        // Treat that void as an opening only when compositing floors.
+        internal static bool ShowsLowerFloor(TerrainDef terrain) =>
+            ABBands.ShowsBelow(terrain) || (terrain != null && terrain == TerrainDefOf.Space);
+
         /// <summary>Set while a lower floor's draw calls are issued. The view rect patch
         /// returns <see cref="PassRect"/> meanwhile.</summary>
         internal static bool InBandPass;
@@ -77,6 +82,7 @@ namespace AsAboveSoBelow
         public const string ShadeShaderName = "AB_StackedShade";
         public const string SolidShaderName = "AB_StackedSolid";
         public const string ClearCornerShaderName = "AB_ClearCorner";
+        public const string OverhangMaskShaderName = "AB_OverhangMask";
 
         private static readonly Material[] layerMats = new Material[ABStackedWaylith.MaxFloors];
         private static readonly Material[] viewMats = new Material[ABStackedWaylith.MaxSlots];
@@ -532,6 +538,15 @@ namespace AsAboveSoBelow
             float tint = TintPerLevel;
             // The whole-map plane carries map-wide overlays that belong to the view.
             ABStackedWaylith.ViewOnly(MeshPool.wholeMapPlane);
+            // The composite draws the backdrop once, behind every floor image.
+            var debris = ABOrbitalDebrisBands.VisibleLayer(map);
+            if (debris != null)
+            {
+                foreach (var subMesh in debris.subMeshes)
+                {
+                    ABStackedWaylith.ViewOnly(subMesh.mesh);
+                }
+            }
             ABStackedWaylith.BeginFrame(map);
             try
             {
@@ -890,7 +905,7 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>Keeps the reach masks in step with terrain, one cell at a time, and dirties
-    /// the drop shadow of neighbouring sections a changed cell can reach.</summary>
+    /// the drop shadow and overhangs of other sections a changed cell can reach.</summary>
     [HarmonyPatch(typeof(TerrainGrid), "DoTerrainChangedEffects")]
     public static class Patch_TerrainGrid_ABStackedCell
     {
@@ -900,6 +915,7 @@ namespace AsAboveSoBelow
             if (ABStacked.On && Current.ProgramState == ProgramState.Playing)
             {
                 SectionLayer_ABStackedShade.DirtyAround(___map, c);
+                SectionLayer_ABOverhang.TerrainChanged(___map, c);
             }
         }
     }
