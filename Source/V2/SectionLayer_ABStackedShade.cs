@@ -54,13 +54,13 @@ namespace AsAboveSoBelow
         internal const float Depth = -0.2f;
 
         /// <summary>Whether this floor draws art that writes depth under the shadow in an open
-        /// cell: the face of a wall below (SectionLayer_ABRoofEdge), or vanilla's rock edge on a
-        /// space map, which hangs up to two cells down. The shadow stays at its own height there
-        /// and darkens it, and any overhang behind it.</summary>
+        /// cell: vanilla's rock edge on a space map, which hangs up to two cells down. The shadow
+        /// stays at its own height there and darkens it, and any overhang behind it. Roof edges
+        /// draw nothing there since #355: their cut shows the real wall below, in the floor
+        /// below's image, and the cut writes no depth (AB_ClearCorner).</summary>
         private static bool ArtInOpening(Map map, ABBandMap bands, IntVec3 cell, bool space)
         {
-            return ABRoofEdge.TryTallFace(map, bands, cell, out _, out Building upper) && upper == null
-                || space && (HasSpaceEdge(map, cell + IntVec3.North) || HasSpaceEdge(map, cell + IntVec3.North * 2));
+            return space && (HasSpaceEdge(map, cell + IntVec3.North) || HasSpaceEdge(map, cell + IntVec3.North * 2));
         }
 
         private static bool HasSpaceEdge(Map map, IntVec3 c)
