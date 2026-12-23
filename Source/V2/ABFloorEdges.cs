@@ -373,15 +373,12 @@ namespace AsAboveSoBelow
         /// <paramref name="spot"/> is that cell. Otherwise every exit region is collected
         /// and one is picked at random.
         /// </summary>
-        /// <para>With <paramref name="from"/> the search starts there instead of at the pawn
-        /// (the far side of a stair it has not reached yet), and each cell's reachability is
-        /// tested from that cell, walking.</para>
         internal static bool TryFindExit(Pawn pawn, ABBandMap bands, Danger danger, bool canBash,
-            TraverseMode mode, bool firstOnly, out IntVec3 spot, IntVec3? from = null)
+            TraverseMode mode, bool firstOnly, out IntVec3 spot)
         {
             spot = IntVec3.Invalid;
             Map map = pawn.Map;
-            Region start = (from ?? pawn.Position).GetRegion(map);
+            Region start = pawn.Position.GetRegion(map);
             if (start == null)
             {
                 return false;
@@ -403,7 +400,7 @@ namespace AsAboveSoBelow
                         found.Add(r);
                         return false;
                     }
-                    if (TryNearestExitCellIn(pawn, bands, map, r, danger, canBash, mode, from, out best))
+                    if (TryNearestExitCellIn(pawn, bands, map, r, danger, canBash, mode, out best))
                     {
                         return true;
                     }
@@ -419,7 +416,7 @@ namespace AsAboveSoBelow
                 while (found.Count > 0)
                 {
                     int i = Rand.Range(0, found.Count);
-                    if (TryNearestExitCellIn(pawn, bands, map, found[i], danger, canBash, mode, from,
+                    if (TryNearestExitCellIn(pawn, bands, map, found[i], danger, canBash, mode,
                             out IntVec3 cell))
                     {
                         spot = cell;
@@ -452,9 +449,8 @@ namespace AsAboveSoBelow
         /// (measured on the region's floor) that vanilla would accept as an exit spot. The
         /// pawn's own cell qualifies: Goto ends at once and the OnEdge patch lets it leave.</summary>
         private static bool TryNearestExitCellIn(Pawn pawn, ABBandMap bands, Map map, Region r,
-            Danger danger, bool canBash, TraverseMode mode, IntVec3? from, out IntVec3 result)
+            Danger danger, bool canBash, TraverseMode mode, out IntVec3 result)
         {
-            TraverseParms walk = TraverseParms.For(pawn, danger, TraverseMode.ByPawn, canBash);
             result = IntVec3.Invalid;
             CellRect e = r.extentsClose;
             int band = bands.BandOf(new IntVec3(e.minX, 0, e.minZ));
@@ -463,7 +459,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             CellRect floor = bands.RectOfBand(band);
-            IntVec3 near = bands.Translate(from ?? pawn.Position, band);
+            IntVec3 near = bands.Translate(pawn.Position, band);
             int bestDist = int.MaxValue;
             IntVec3 bestCell = IntVec3.Invalid;
             for (int x = e.minX; x <= e.maxX; x++)
@@ -499,9 +495,7 @@ namespace AsAboveSoBelow
                     return;
                 }
                 if (!IsGoodDestinationFor(c, pawn, true)
-                    || (from.HasValue
-                        ? !map.reachability.CanReach(from.Value, c, PathEndMode.OnCell, walk)
-                        : !pawn.CanReach(c, PathEndMode.OnCell, danger, canBash, false, mode)))
+                    || !pawn.CanReach(c, PathEndMode.OnCell, danger, canBash, false, mode))
                 {
                     return;
                 }
@@ -511,73 +505,89 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// Vanilla's dig-out branch of `TryFindBestExitSpot`, restricted to the pawn's own
-        /// floor: a random entry cell (open, standable, unroofed unless the tile allows a
-        /// roofed walk-in, colony-connected, in an edge district) the pawn can reach by
-        /// digging. A dig target is checked with vanilla's dig reachability, which first
-        /// tries PassDoors: that crosses every stairwell, including ones the native pather
-        /// will not carry this pawn over (an animal that cannot use stairs), so a target on
-        /// another floor could hand the pawn a trip it can never make. Kept to its own floor,
-        /// a fully sealed pawn with no open edge there stays put, like a pawn ringed by
-        /// roofed mountain on a vanilla map.
+        /// The dig-out branch of vanilla's `TryFindBestExitSpot`, floor by floor: a random
+        /// entry cell the pawn can reach by digging and by the crossings its path search
+        /// would use. The first floor in <see cref="DigFloors"/> order with a valid cell wins.
         /// </summary>
-        internal static bool TryFindDigExit(Pawn pawn, ABBandMap bands, TraverseMode mode,
-            out IntVec3 spot)
+        internal static bool TryFindDigExit(Pawn pawn, ABBandMap bands, TraverseMode mode, out IntVec3 spot)
         {
-            int band = bands.BandOf(pawn.Position);
-            return RCellFinder.TryFindRandomPawnEntryCell(out spot, pawn.Map, 0f, allowFogged: true,
-                    (IntVec3 x) => bands.BandOf(x) == band
-                        && pawn.CanReach(x, PathEndMode.OnCell, Danger.Deadly, false, false, mode))
-                || TryFindDigToStairs(pawn, bands, mode, out spot);
+            Map map = pawn.Map;
+            ABDigExitPath.Forget(pawn);
+            using (ABDigReach reach = ABDigReach.From(pawn, mode, Danger.Deadly, crossFloors: true))
+            {
+                foreach (int band in DigFloors(bands.BandOf(pawn.Position), bands.surfaceBand, bands.bandCount))
+                {
+                    if (FloorOffered(bands, band)
+                        && ABFloorEdgeCells.TryRandomDigEntryCell(map, bands.RectOfBand(band), reach, out spot))
+                    {
+                        ABDigExitPath.Prove(pawn, mode, spot);
+                        return true;
+                    }
+                }
+            }
+            spot = IntVec3.Invalid;
+            return false;
         }
 
-        /// <summary>
-        /// DIG TO THE STAIRS (user's decision). A pawn with no dig target on its own floor
-        /// digs to a stair on its own floor instead, when the stair pather would carry it
-        /// across (`ABNativePortals.CanCarry`, the walk search's own test) and an offered
-        /// edge is walk-reachable from the far side. The target is the stair's near mouth;
-        /// dig reachability and vanilla's dig pathing stay within the floor, so the pawn
-        /// breaks through to it, and once there it has a walk route and the ordinary exit
-        /// search takes it up (or down) and out. Pawns with no eligible connector stay.
-        /// The nearest qualifying connector wins.
-        /// The stair pather itself is not taught to dig (issue #23).
-        /// </summary>
-        internal static bool TryFindDigToStairs(Pawn pawn, ABBandMap bands, TraverseMode mode,
-            out IntVec3 spot)
+        /// <summary>Own floor, then the floors toward the ground floor (included), then the
+        /// rest by distance from the ground floor, the upper one first on a tie. The order is
+        /// fixed so a pawn that picks again on another floor keeps heading the same way.</summary>
+        internal static IEnumerable<int> DigFloors(int own, int ground, int count)
+        {
+            int step = Math.Sign(ground - own);
+            for (int band = own; band != ground; band += step)
+            {
+                yield return band;
+            }
+            yield return ground;
+            int lo = Math.Min(own, ground);
+            int hi = Math.Max(own, ground);
+            for (int d = 1; d < count; d++)
+            {
+                if (ground + d < count && ground + d > hi)
+                {
+                    yield return ground + d;
+                }
+                if (ground - d >= 0 && ground - d < lo)
+                {
+                    yield return ground - d;
+                }
+            }
+        }
+
+        /// <summary>The dig branch of vanilla's `TryFindRandomExitSpot` on the pawn's own
+        /// floor: 40 random edge cells, accepting Danger.Some for the first 15 and then
+        /// Danger.Deadly. One flood per danger level, made when first needed.</summary>
+        internal static bool TryFindRandomDigExit(Pawn pawn, ABBandMap bands, TraverseMode mode, out IntVec3 spot)
         {
             spot = IntVec3.Invalid;
-            Map map = pawn.Map;
             int band = bands.BandOf(pawn.Position);
-            List<ABNativePortals.Link> links = ABNativePortals.LinksFor(map);
-            // Cheap tests first (floor, the stair pather's own permission test), then the
-            // candidates nearest-first, so the dig reachability and the far-side search run
-            // only until one qualifies. Packed as distance << 20 | index: sorting longs
-            // needs no comparer.
-            List<long> order = SimplePool<List<long>>.Get();
+            if (!FloorOffered(bands, band))
+            {
+                return false;
+            }
+            CellRect floor = bands.RectOfBand(band);
+            ABDigReach reach = null;
+            Danger reachDanger = Danger.Unspecified;
             try
             {
-                order.Clear();
-                for (int i = 0; i < links.Count && i < (1 << 20); i++)
+                for (int i = 1; i <= 40; i++)
                 {
-                    ABNativePortals.Link link = links[i];
-                    if (link.Near == null || link.Far == null || bands.InGutter(link.Entry)
-                        || bands.BandOf(link.Entry) != band
-                        || !ABNativePortals.CanCarry(pawn, link.Near, link.Far))
+                    IntVec3 c = ABFloorEdgeCells.RandomEdgeCellOf(floor);
+                    if (!IsGoodDestinationFor(c, pawn, true))
                     {
                         continue;
                     }
-                    long d = (link.Entry - pawn.Position).LengthHorizontalSquared;
-                    order.Add((d << 20) | (long)i);
-                }
-                order.Sort();
-                for (int k = 0; k < order.Count; k++)
-                {
-                    ABNativePortals.Link link = links[(int)(order[k] & ((1 << 20) - 1))];
-                    if (pawn.CanReach(link.Entry, PathEndMode.OnCell, Danger.Deadly, false, false, mode)
-                        && TryFindExit(pawn, bands, Danger.Deadly, false, TraverseMode.ByPawn, firstOnly: true,
-                            out _, from: link.Exit))
+                    Danger danger = i > 15 ? Danger.Deadly : Danger.Some;
+                    if (reachDanger != danger)
                     {
-                        spot = link.Entry;
+                        reach?.Dispose();
+                        reach = ABDigReach.From(pawn, mode, danger, crossFloors: false);
+                        reachDanger = danger;
+                    }
+                    if (reach.Contains(c))
+                    {
+                        spot = c;
                         return true;
                     }
                 }
@@ -585,8 +595,7 @@ namespace AsAboveSoBelow
             }
             finally
             {
-                order.Clear();
-                SimplePool<List<long>>.Return(order);
+                reach?.Dispose();
             }
         }
     }
@@ -678,8 +687,8 @@ namespace AsAboveSoBelow
     /// pawn can walk to.
     ///
     /// Dig mode keeps vanilla's rule: when the pawn cannot walk to any edge, it picks an
-    /// entry cell to dig toward, on its own floor only (see TryFindDigExit). "Cannot walk"
-    /// means the walk search found nothing, not vanilla's CanReachMapEdge (see below).
+    /// entry cell to dig toward, on its own floor if it can (see TryFindDigExit). "Cannot
+    /// walk" means the walk search found nothing, not vanilla's CanReachMapEdge (see below).
     /// </summary>
     [HarmonyPatch(typeof(RCellFinder), nameof(RCellFinder.TryFindBestExitSpot))]
     public static class Patch_RCellFinder_ABFloorExitBest
@@ -729,7 +738,8 @@ namespace AsAboveSoBelow
     /// scatter. Same region search, but every reachable exit region is a candidate and one
     /// is picked at random; within it, the cell nearest the pawn. Mirrors vanilla's danger
     /// ladder (Danger.Some first, then Danger.Deadly) and never bashes. Dig mode with no
-    /// walkable edge uses the same own-floor dig rule as the best exit.
+    /// walkable edge tries 40 random edge cells of the pawn's own floor, as vanilla does on
+    /// its map.
     /// </summary>
     [HarmonyPatch(typeof(RCellFinder), nameof(RCellFinder.TryFindRandomExitSpot))]
     public static class Patch_RCellFinder_ABFloorExitRandom
@@ -755,7 +765,7 @@ namespace AsAboveSoBelow
                         firstOnly: false, out spot);
                 if (!__result && ABFloorEdges.IsDigMode(mode))
                 {
-                    __result = ABFloorEdges.TryFindDigExit(pawn, bands, mode, out spot);
+                    __result = ABFloorEdges.TryFindRandomDigExit(pawn, bands, mode, out spot);
                 }
                 if (!__result)
                 {

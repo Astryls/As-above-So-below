@@ -605,6 +605,9 @@ namespace AsAboveSoBelow
         [ThreadStatic]
         private static List<CastingShot> castingShots;
 
+        internal static Verb CurrentCastingVerb =>
+            castingShots != null && castingShots.Count > 0 ? castingShots[castingShots.Count - 1].verb : null;
+
         internal static void PushCastingVerb(Verb verb, bool recordStance = false)
         {
             (castingShots ??= new List<CastingShot>()).Add(new CastingShot { verb = verb, recordStance = recordStance });
@@ -683,9 +686,10 @@ namespace AsAboveSoBelow
         /// </summary>
         internal static Verb LaunchVerb(Thing launcher, Thing equipment)
         {
-            if (castingShots != null && castingShots.Count > 0)
+            Verb castingVerb = CurrentCastingVerb;
+            if (castingVerb != null)
             {
-                return castingShots[castingShots.Count - 1].verb;
+                return castingVerb;
             }
             if (equipment is Building_Turret mannedTurret)
             {
