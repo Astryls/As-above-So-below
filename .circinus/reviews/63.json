@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "buildId": 63,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-26T14:59:31.953Z",
+  "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642",
+  "focus": "New Large Pawns bridge (transpiling neku.largepawns' CoverUtility postfixes' GenSight.LineOfSight to a cross-level solver answer) and the ABCombatCover Scope snapshot/restore it reads",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 4
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Bridge asks the solver from the shooter's own cell only, so lean-out shots at a large pawn still read as fully covered",
+      "detail": "LargePawnsCompat.LineOfSight answers with ABShaft.TrySolve(map, real, end, ...), where real is the shooter's own cell. The verb's own cross-level shot goes through ABCombatV2.SolveWithLeaning, which tries the own cell first and then lean-out cells when that fails. ABCombatV2.cs's comment calls the root-only version a shipped bug (card #849). ShotReport.HitReportFor passes caster.Position to both CoverUtility calls, so when the shot exists only through a lean-out cell (battlements, parapet gaps), every per-cell answer is false. Large Pawns then counts every cell as covered (num++) and the overall block chance is 1.0: the rooftop-immune thrumbo this bridge was written to prevent, still there at exactly the positions #849 was about. The one change: when the own-cell solve fails, try the shooter's lean-out sources the way SolveWithLeaning does before answering false. The shooter's lean sources would need to be put in the Scope, because CoverUtility has no verb.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/LargePawnsCompat.cs:76"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Lean direction is arbitrary when the shooter stands directly above or below the target",
+      "detail": "At ABCombatV2.cs:212 the lean cells are computed toward Translate(nearest, rootBand). At :285 they are computed toward Translate(src, targBand). When the two parties share a column, both points are the same cell, so the direction vector is zero. IntVec3.AngleFlat then returns 0 (an angle of 0°, taken as a bearing), so LeanShootingSourcesFromTo only fires the lean triggers for targets to the north or east. The south- and west-facing triggers never fire. This matters because the solver cannot solve a same-column pair from the root (ABShaft.Solve rejects it when 'the two participants share a column' and the fast path fails), so a lean is the only way to make that shot. The case is a defender beside a battlement wall with a raider directly underneath, which is the #849 situation, and it now works in some directions and not others. The fix: when the carried point equals the asking cell, merge the lean cells for all four cardinal bearings instead of passing a zero vector.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABCombatV2.cs:212"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "When the solver says no, Large Pawns' cover list still names a blocker found from the carried column",
+      "detail": "Only the sight test is replaced. In the cover-list postfix a false answer goes on to FirstLosBlocker(shooterLoc, cell, map), and shooterLoc there is still the carried column. That walks the line the doc comment says the round never takes (through the building below the roof), so the cover list can name that building's wall, or nothing. The 'missed into cover' branch then aims at a thing that is not between shooter and target. Only happens when the solver finds no line to that cell, so it is rare. Worth writing up next to the doc comment's other residuals.",
+      "evidence": {
+        "kind": "index",
+        "ref": "D:/CircinusDevSuite/WorkshopSource/ModSource/neku.largepawns@DECOMPILED/LargePawns/LargePawns.Patches/CoverUtility_CalculateCoverGiverSet_LargePatch.cs:84"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Both Large Pawns transpilers are runtime targets that no run has confirmed yet",
+      "detail": "verify_patches cannot resolve TargetMethod() targets. The decompiled postfixes each contain exactly one call to the 7-argument GenSight.LineOfSight (overall-chance postfix line 48, cover-list postfix line 82), so each rewrite should log 'rewrote 1'. .circinus/test-runs.json has no run mentioning Large Pawns or the new counters. Large Pawns is active (#306), so the next run with a large pawn in a cross-level fight should show the Dev line and a non-zero largePawnsCrossSight before this is called verified.",
+      "evidence": {
+        "kind": "index",
+        "ref": "D:/CircinusDevSuite/WorkshopSource/ModSource/neku.largepawns@DECOMPILED/LargePawns/LargePawns.Patches/CoverUtility_CalculateOverallBlockChance_LargePatch.cs:48"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The 5-argument TrySolve now returns solutions found from a lean-out cell to callers that throw the cells away",
+      "detail": "The 5-argument overload (ABCombatV2.cs:74) now goes through SolveWithLeaning, so it can succeed only because of a lean cell. The CE shoot-line prefix at CombatExtendedCompat.cs:340-347 uses this overload and then builds ShootLine(root, targ.Cell). Under CE the pawn will not visibly lean, the projectile spawns at the root, and the saved opening belongs to a different cell. Nothing throws. Switching that call to the overload that also returns source and dest (as ABCombatGeometry.cs:261 already does) keeps CE consistent with this patch.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:340"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The 'vanilla's shape exactly' comment skips vanilla's edge-sight test for full-fillage targets",
+      "detail": "For a target with Fillage.Full, vanilla's CanHitFromCellIgnoringRange passes includeCorners, so CanHitCellFromCellIgnoringRange tests GenSight.LineOfSightToEdges. Every (source, dest) pair here goes through ABShaft.Accepts, which uses plain GenSight.LineOfSight. That is older solver behaviour, not something this change introduced. Its effect is that some diagonal cross-level shots at walls or full-fillage buildings fail where vanilla would allow them. Either reword the comment or pass the fillage flag through if parity matters.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Verse/Verb.cs:844"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: all 5 attribute-declared CoverUtility targets in ABCombatCover.cs bind (two prefixes, two finalizers, one transpiler); the two Large Pawns targets are runtime-only",
+    "Large Pawns' postfixes call the 7-argument GenSight.LineOfSight overload (skipFirstCell=true), not the 3-argument one, so the VanillaLos MethodInfo match is correct (decompiled sources lines 48 and 8…",
+    "LargePawnsCompat.LineOfSight has the same static signature and return type as the call it replaces, so swapping the operand keeps the stack shape; it falls back to vanilla argument for argument and h…",
+    "Prefixes return void and cannot skip the original; finalizers return void and rethrow; the corpus only postfixes these two methods (neku.largepawns, vanillaexpanded.vfesecurity), so Priority.First ta…",
+    "Scope snapshot is taken before the try and restored in the finalizer; nested per-cell cover calls from Large Pawns keep the outer query's scope (target is a bare cell, so Large Pawns returns early; s…",
+    "The carried cell stays inside the map and the target's level once gutter cells are excluded (ABBandMap.Translate/InGutter)",
+    "VFE Security's CoverUtility postfixes read only the target's cell, so the rewritten shooterLoc cannot affect them",
+    "Vanilla TryFindAdjustedCoverInCell has exactly one IntVec3.LengthHorizontal read (the angles use AngleFlat); PointBlankDistance(ref IntVec3) fits the address on the stack; the rewrite is counted and …",
+    "ABShaft.TrySolve's cache and trace are ThreadStatic, and it returns false safely for same-level or gutter cells",
+    "Lint prefix-returns-void and patch-success-always are satisfied by both files",
+    "Pyxis: As above, So below 2 (mod 1) has 0 Circinus error classes attributed to its code",
+    "verify_patches on Source/V2/ABCombatV2.cs: 8 of 8 targets bind (TryFindShootLineFromTo, Face, FaceCell, Projectile.Launch prefix+postfix, ChangeDestToMissWild prefix+postfix, GetForcedMissTarget)",
+    "Verb.TryFindShootLineFromTo prefix still returns false only for pairs OwnsPair claims, the same condition as before the diff; 7 corpus mods also patch it with a bool-returning prefix, and the only cr…",
+    "SolveWithLeaning matches vanilla's order (root first, then the lean list; non-pawn casters use every occupied cell) and FillShootableCells matches CalcShootableCellsOf",
+    "Own-cell ordering in FillShootableCells: LeanShootingSourcesFromTo adds shooterLoc after the lean cells and only if it can be seen over, so the own>0 / own==0 / own==-1 branches all behave like vanil…",
+    "tmpLean reuse is safe: the source list is copied into tmpSources before FillShootableCells overwrites tmpLean; the [ThreadStatic] lists are created on first use rather than by a field initializer",
+    "No re-entry into the shared lists: ABShaft.TrySolve does not call back into ABCombatV2, and LargePawnsCompat calls ABShaft directly",
+    "IntVec3.AngleFlat returns 0 for a zero vector, so the same-column case cannot trigger a Quaternion.LookRotation warning",
+    "ShootLine(source, dest) downstream: TryCastShot spawns the projectile at Source before the wild-miss branch; the wild-miss prefix reads the band from Dest, which is still the target's band; a hit on …",
+    "ABShotSolution is a struct, so setting found.distance = dist does not alter ABShaft's per-tick cache",
+    "CrossBandDistance uses the same formula (LevelCharged) as ABShaft.Solve's range check, and range is charged once from the root to the nearest cell of the target, as in vanilla",
+    "The oskarpotocki.vanillafactionsexpanded.core (VFECore) and neku.largepawns patches on TryFindShootLineFromTo do not depend on Dest in a way this change affects",
+    "pyxis board: 0 error classes attributed to As above, So below 2's code"
+  ],
+  "unreviewed": [
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABShaft.cs",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatV2.cs"
+  ],
+  "parts": 2
+}

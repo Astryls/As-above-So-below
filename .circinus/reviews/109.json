@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "buildId": 109,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T19:51:55.721Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "Build 0109 only: the item check added to Clear and the warning when the shooter cannot be brought down.",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 0,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "note",
+      "title": "Clear's new item check guards one of the wipes the room's walls cause, not the plant one",
+      "detail": "BuildRoom spawns walls with WipeMode.Vanish. SpawningWipes deletes items under an impassable building (which the new GetFirstItem check now prevents), but it also deletes any plant the building blocks. Crops are standable, so Clear passes their cells and the room's edge deletes them. If a colony you care about is ever used, add `!(c.GetZone(map) is Zone_Growing)` to Clear. In the throwaway colony the header asks for, this doesn't matter.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Assembly-CSharp/Verse/GenSpawn.cs:355"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "When the warning fires, the shooter stays stuck on the rooftop island; one wider search first would avoid that",
+      "detail": "TryFindRandomCellNear with radius 6 and no try limit falls back to checking every cell of the 13x13 square, so the warning only fires when none of those cells is standable on the home level. If it does fire, the colonist is left undrafted on a one-tile island in open sky with no way down. Before the Log.Warning, try ABBandView.TryColonyAnchor (the Levels scene already uses it) and search near that anchor with the same check.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:97-107"
+      }
+    }
+  ],
+  "checked": [
+    "GridsUtility.GetFirstItem(IntVec3, Map) exists and returns only ThingCategory.Item things (GridsUtility.cs:242)",
+    "The item check is needed: SpawningWipes deletes items under an impassable building such as a wall when spawned with WipeMode.Vanish (GenSpawn.cs:355)",
+    "Every caller of Clear (FindSpot, LandingSpot, BuildRoom's framed corner, the wolf cell) only becomes stricter, and each has a Skip when nothing is found",
+    "AB2_StairsUp is 1x2 (Defs/V2/AB2_Stairs.xml:205), matching FindSpot(1, 2), so the item check covers the whole stairs footprint",
+    "TryFindRandomCellNear can test cells one past the map edge, but the check calls Standable first, which goes through PathGrid.Walkable's InBounds check, so BandOf never sees an off-map cell (CellFinde…",
+    "With no try limit, TryFindRandomCellNear checks every cell of the square, so the warning is reached only when none of those cells is standable on the home level",
+    "The warning logs once per take, inside the kit's Guard(\"OnStop\"), so it cannot spam or throw",
+    "OnStop runs from RestorePrefs after the kit has destroyed the stand-in rifle (ShowcaseKit.cs:221-232, 292); the equipment tracker removes destroyed things on its own (ThingOwnerUtility.cs:201), so Pr…",
+    "Undraft and weapon restore still run after the warning branch",
+    "The changed file declares no Harmony patch, and no patched method touches Standable",
+    "Pyxis: mod 1 (As above, So below 2) has 0 error classes attributed to its code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/Debug/ShowcaseKit.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandMap.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "Source/V2/ABBelowSelectionDraw.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABDevTools.V2SelectionProbe.cs",
+    "Source/V2/ABPollutionCount.cs",
+    "Source/V2/ABSeeBelowDirty.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "1.7/Patches/AB_OpenAirPollution.xml",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "About/Changelog.txt",
+    "Source/ModSource.csproj"
+  ],
+  "reviewed": [
+    "Source/Debug/ShowcaseScenes.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "407f53236d2eea37cf15a3fe093f66d48784eb0f",
+  "partial": false
+}

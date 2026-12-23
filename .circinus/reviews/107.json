@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "buildId": 107,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T19:42:22.639Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "Build 0107: RestoreShooter (teleport home, re-equip own weapon after the kit destroys the stand-in rifle), pacifist filter, wolf cell band check, rooftop framing the built room.",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 3,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Wolf start cell is not checked for open sky above, so the rooftop gunner may have no line to it",
+      "detail": "FindSpot only guarantees open air above the room plus 3 cells (openMargin 3). The wolf is placed at r.minZ - 6, and the radial fallback reaches up to r.minZ - 10. Both are outside that guarantee, so a sky-level plateau, ledge or roofed building over that cell hides the wolf from the perch. AttackStatic never repositions; it keeps calling TryStartAttack in place, so nothing is fired until the wolf happens to walk under an opening. Add `&& OpenAbove(map, bands, c)` to the radial fallback's Where, and use the same test as the condition for keeping the first cell (`if (!Clear(map, wolfCell) || !OpenAbove(map, bands, wolfCell))`). The OpenAbove helper is at line 169.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:405"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Fallback gunner can be a shield-belt wearer, who can never fire the stand-in rifle",
+      "detail": "The pacifist filter matches vanilla's attack-order check (FloatMenuUtility.GetRangedAttackAction tests WorkTagIsDisabled(Violent)). It does not cover apparel. When no surface colonist has a ranged weapon, the fallback hands a rifle to the non-pacifist with the lowest thingIDNumber, and that is often a melee pawn wearing a shield belt. CompShield.CompAllowVerbCast refuses every Verb_LaunchProjectile when blocksRangedWeapons is set. Verb.CanHitTargetFrom calls ApparelPreventsShooting (Verb.cs:719), so TryStartAttack fails every interval and the scene runs its 16 s with no shot. Add `&& !p.apparel?.WornApparel.Any(a => a.TryGetComp<CompShield>()?.Props.blocksRangedWeapons == true) ?? true` (or an equivalent) to the fallback predicate on line 394.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Assembly-CSharp/RimWorld/CompShield.cs:325"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Rooftop searches for its 7x7 spot twice, a second apart, so the room can be built away from where the camera points",
+      "detail": "Rooftop calls FindSpot at line 372 and frames that centre. It then waits For(1f) at Normal speed, and BuildRoom calls FindSpot again with the same arguments (line 342). Clear() rejects any cell with a pawn on it, so a colonist walking into the first spot during that second moves the room somewhere else, and the build is filmed off-frame. The later sky shot uses room.Value.CenterCell, so only the surface shot is affected. Pass the corner from line 372 into BuildRoom (an IntVec3? corner parameter, with Combat passing null to keep its own search) so the room is built where it was framed.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:372"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "RestoreShooter leaves the shooter stranded on the rooftop island when the home cell is no longer standable",
+      "detail": "The teleport home only happens when shooterHome.Standable(map) is true. Otherwise the pawn is undrafted on a sky-level island with no stairs. A fallback such as CellFinder.TryFindRandomCellNear(shooterHome, map, 4, c => c.Standable(map) && bands.BandOf(c) == bands.BandOf(shooterHome), out cell) would always bring them down. Unlikely in the quicktest colony.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:95"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Undrafting before the teleport makes the pawn choose a job on the island, which the teleport then throws away",
+      "detail": "Setting Drafted to false calls EndCurrentJob(InterruptForced) (Pawn_DraftController.Drafted), so the think tree picks a job while the pawn is still on the rooftop. Notify_Teleported(endCurrentJob: true) then ends it. Nothing breaks. Undrafting after the teleport would mean one job choice, made on the right level.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:92"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The manhunter wolf cannot reach the gunner, so it goes after the surface colonists",
+      "detail": "With the gunner on the sky level, the manhunter wolf goes after the nearest reachable colonists on the ground for up to 16 s. The file header already says to record in a throwaway colony; this is just to confirm that warning matters.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Debug/ShowcaseScenes.cs:442"
+      }
+    }
+  ],
+  "checked": [
+    "Stand-in rifle is gone before RestoreShooter runs: kit Stop destroys madeThings (ShowcaseKit.cs:216-218) before RestorePrefs calls OnStop (ShowcaseKit.cs:292). Thing.Destroy calls holdingOwner.Notify…",
+    "Re-equip takes the own weapon out of the inventory before AddEquipment, so it is never in two containers at once",
+    "Stow own weapon, AddEquipment(rifle), shooterHome and the teleport run with no yield between them, so a mid-scene Stop cannot leave a half-armed or unrecorded shooter",
+    "Pacifist filter uses the same WorkTagIsDisabled(Violent) test as vanilla's GetRangedAttackAction, and the same gate inside TryStartAttack that AttackStatic depends on",
+    "Position plus Notify_Teleported is the mod's own established teleport pattern (ABBandSafety.cs:396, ABWormholePather.cs:1844)",
+    "Wolf band check: the first cell (minZ-6) is inside the surface band because FindSpot checks the room expanded by openMargin+2 = 5 against the band shrunk by 2, and the radial fallback filters on Band…",
+    "Combat's synchronous BuildRoom path: ABSkySync's postfix on RoofGrid.SetRoof syncs straight away (ABSkySync.cs:589-600), so the perch.Standable check right after building is meaningful and does not a…",
+    "OnStop's guard (Current.Game null or the map no longer in Find.Maps) keeps RemoveWolf, RestoreShooter and SetBand off a game that is unloading",
+    "AB2_StairsUp and AB2_StairsDown defNames exist (Defs/V2/AB2_Stairs.xml:122, :206)",
+    "No [HarmonyPatch] in the changed file, so verify_patches and precedents do not apply; none of the five lint rules apply to this file"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/Debug/ShowcaseKit.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandMap.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "Source/V2/ABBelowSelectionDraw.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABDevTools.V2SelectionProbe.cs",
+    "Source/V2/ABPollutionCount.cs",
+    "Source/V2/ABSeeBelowDirty.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "1.7/Patches/AB_OpenAirPollution.xml",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "About/Changelog.txt",
+    "Source/ModSource.csproj"
+  ],
+  "reviewed": [
+    "Source/Debug/ShowcaseScenes.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "ae5fb499076a6bd198bfc2e38169aadcda441c38",
+  "partial": false
+}

@@ -1,0 +1,56 @@
+[h1]» INTRODUCTION[/h1]
+As above, So below II adds playable floors above and below ground to a RimWorld colony. Each floor is part of the same map and joined by the game's own pathfinding, so colonists haul, build, cook, sleep and fight up and down the floors as ordinary work, with no extra orders from you. A colony keeps a vanilla map size, and you choose how many floors it has above and below the surface when you found it.
+
+[img]https://circinus.sh/api/v1/img/76c06bf6b0979c43b8e5.gif[/img]
+[i]Stairs placed beside a colonist; she walks up and arrives on the floor above.[/i]
+
+[img]https://circinus.sh/api/v1/img/75f5a6f34388ac0fedbf.gif[/img]
+[i]A roofed room, then its rooftop seen from the floor above.[/i]
+
+[img]https://circinus.sh/api/v1/img/8800bb49564f58137b28.gif[/img]
+[i]Shooting down from a rooftop at a wolf on the ground.[/i]
+
+[h1]» WHAT IT COVERS[/h1]
+[list]
+[*][b]Floors.[/b] Up to seven floors in total: the surface plus up to six above and below, split as you like. The default is one of each. Set it in the Advanced section of the new colony screen, or when a caravan settles a new tile. With Odyssey, a Diagnostics option allows up to sixteen.
+[*][b]Getting between floors.[/b] Ladders (1x1), stairs (1x2), grand staircases (3x3, wide enough that pawns going up and down stop waiting for each other) and elevators (2x2, one shaft serves every floor). An elevator takes 75 ticks plus 25 per floor travelled, so a three floor ride takes 150 ticks where stairs take 270. Building a link clears only its own footprint on the far floor.
+[*][b]Sky floors.[/b] Highland plateaus with soil, meadows and a rock rim generate above mountains. Roof a room and the roof becomes floor you can walk and build on, one floor up. Nothing can be built on a bare wall top until it has a roof.
+[*][b]Underground floors.[/b] Basements are dug with the game's own cave tunnels. Pick the basement biome (solid rock, vanilla caves or a cavern biome) and the ore density in the settings. With Biomes! Caverns the cavern biomes are offered too. One steam geyser count is shared across all floors.
+[*][b]Seeing other floors.[/b] PageUp and PageDown, or Ctrl and the scroll wheel, step between floors. Lower floors show through every opening, darkened by depth, and you can select pawns, zones and plans on them through the gap.
+[*][b]Fighting across floors.[/b] A pawn can shoot anything it can see through a real opening, up or down, and leans out around wall ends as it does on one floor. Cover counts across floors, AI pawns pick covered firing spots, and beams and lasers hit on every floor they pass through. Misses stay on the shooter's floor.
+[*][b]Arrivals.[/b] Raiders, visitors, traders and animals can arrive on any floor whose open ground connects to the colony, or on the ground floor only, as you choose. Drop pods, shuttles and other skyfallers land on the floor whose roof or ground they reach.
+[*][b]Weather.[/b] Every floor uses vanilla temperature, rain and snow. Snow does not settle under a floor, and a setting per sky floor raises wind turbine output up there.
+[*][b]Power and pipes.[/b] Power, pipe, climate and data columns (and wall risers) join the networks on the two floors they connect.
+[*][b]Gravships (Odyssey).[/b] A gravship can carry decks on upper floors. Launch, flight, landing, cargo and passengers work across all of them. A ship lands only where the destination has the floors it needs.
+[*][b]Vehicles (Vehicle Framework).[/b] 5x5 vehicle ramps let drafted ground vehicles drive between floors. Without Vehicle Framework they work as wide stairs.
+[/list]
+
+[h1]» COMPATIBILITY[/h1]
+[list]
+[*][b]RimWorld 1.7[/b] gets everything on this page. [b]RimWorld 1.6[/b] keeps the last 1.6 build (1.5.7) unchanged. No DLC is required; Odyssey, Anomaly and Biotech content is handled when you own it.
+[*][b]Adding it to a running save[/b] is safe. Colonies founded after that get floors; maps that already exist stay flat.
+[*][b]Removing it from a running save[/b] is not supported once a map has floors: the stairs, rooftops and open air it was built from are gone.
+[*][b]Updating from 1.5.x[/b] keeps your floors, links, columns, rooftops and stockpiles. Elevators reconnect. A pawn caught halfway through a crossing when you saved stops at the near end and needs a new order.
+[*][b]Harmony[/b] is the only dependency.
+[*][b]Bridged when installed:[/b] Combat Extended, Biomes! Caverns, Geological Landforms with Biome Transitions, Vanilla Landmarks Expanded, Vanilla Gravship Expanded, Vehicle Framework, Vanilla Expanded Framework abilities, Vanilla Psycasts Expanded, Large Pawns, Giddy-Up 2, Common Sense, Smarter Construction, Smarter Deconstruction and Mining, Adaptive Storage Framework, Dubs Bad Hygiene, Rimefeller, Rimatomics, RimIOT, Eccentric Tech Defense Grid, Perspective Shift, Immersive Opening, Map Preview, Dubs Mint Minimap and Progress Renderer. None of them is required.
+[*][b]Not compatible with[/b] the original As above, So below (this replaces it), MultiFloors, Z-Levels, Strata, IsoRim Project Z and RimThreaded Overclocked. Zades' thin roof support and the Extended Compatibility and Fixes add-on also conflict with this version.
+[/list]
+
+[h1]» FAQ[/h1]
+[b]Do I have to send colonists to other floors myself?[/b]
+No. Hauling, construction, meals, beds, medicine and recreation reach across floors on their own. A stockpile three floors up fills like any other.
+
+[b]Why can't my colonist shoot the raider on the floor below?[/b]
+They need a line through a real opening: a stairwell, a hole in the floor, the edge of a rooftop. A solid floor blocks the shot both ways.
+
+[b]My elevator car on a sky floor stands in open air.[/b]
+A new link clears only its own footprint. Build a roofed room under it, or floor around it, and colonists can step out.
+
+[b]I use the standalone Vehicle Ramps add-on.[/b]
+It can stay enabled. While it is active it supplies the ramps, and this mod's own copy stays off.
+
+[b]Where do I report a bug?[/b]
+In the comments here or on [url=https://discord.gg/cphgYG3zTF]the Discord[/url]. A Player.log and your floor plan help most.
+
+[h1]» CREDITS[/h1]
+Version 2.0 is ZadesSC's rework of this mod, merged whole from [url=https://github.com/ZadesSC/As-above-So-below]their fork[/url]: the floor rendering, the native portal pathfinding the stairs and elevators run on, multi-deck gravships, vehicle ramps and floor-aware drop pods are their work. The portal pathfinding is MIT licensed, Copyright 2026 Zades. Thanks to everyone who contributed to that fork.

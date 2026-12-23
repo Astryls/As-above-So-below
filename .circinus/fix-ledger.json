@@ -1,0 +1,52 @@
+{
+  "entries": [
+    {
+      "symptom": "Merging PR #9 (ZadesSC sync: dig-out across floors, cross-floor shot distance) as a merge commit, bringing it into main, then build and in-game test.",
+      "cause": "PR #9 merged on GitHub (fc7fb9f) and into main (ade3d14, build 0160). In game: cross-floor shot distance matches 3D; a sealed basement raider mined to a stair, climbed and left from the surface. No mod errors."
+    },
+    {
+      "symptom": "In-game test of the current build and a review of PR #9 (ZadesSC fork sync: combat, rendering, SkipTech, vehicle ramps) against main.",
+      "cause": "Build 0159 ran an hour in game with no mod errors (376 of 543 patches, as expected without SkipTech/VF). PR #9: only new code is Zades' dig-out and shot distance; trial merge builds, keep ours in 6 roof files."
+    },
+    {
+      "symptom": "In-game test of build 0159 in orbit: stairs landing, rooftops on new roofs, and a gravship launch carrying only the rooftops over its substructure.",
+      "cause": "Build 0159 passed in orbit: two ship launches carried only the ship's rooftops, the platform room kept its own. A conduit on a rooftop got the left-behind warning. A rooftop held by a colonist cleared on reload. No mod errors."
+    },
+    {
+      "symptom": "In game test of build 0155: walkable rooftops over built roofs in orbit (D38), roof removal back to Space, gravship carry rule.",
+      "cause": "Build 0159: built roofs in orbit raise walkable rooftops (D38). Tested: stairs up to a platform room's rooftop, roof removal back to Space, ship roofs get rooftops. Gravship launch not tested. Not pushed."
+    },
+    {
+      "symptom": "In game test of build 0149 (Zades 3.0.2 merge): SkipTech skipdoor travel across floors, then Space roof edges on an orbital map (D35).",
+      "cause": "Build 0149 tested in game: skipdoors route on one floor and into a lower floor, unpowered doors wait 120 ticks. In orbit, walls under Space show the tall face; no extra outline on the surface deck. No errors from this mod."
+    },
+    {
+      "symptom": "Reviewing ZadesSC fork v3.0.2 changes against our 3.0.x tree and merging them in",
+      "cause": "ZadesSC v3.0.2 merged into main (build 0149): SkipTech routing, ramps and roof edges checked in game. Roof edges now face Space. Upstream notes on card #1272. Not pushed or published."
+    },
+    {
+      "symptom": "In game test of build 0145: Half wall as the default roof edge view on a fresh settings load, upward tall face unchanged.",
+      "cause": "Build 0145 launched clean (run #3): only the known ramp mipmap and generation profile warnings, 377 of 535 patches as before. Saved settings carry no roof edge entry, so Half wall loads as the default."
+    },
+    {
+      "symptom": "Make Half wall the default roof edge view before shipping (operator request, replaces D17's Full default).",
+      "cause": "Build 0145: Half wall is the default roof edge view and listed first in settings (D33). Review waits on the operator's call; nothing pushed."
+    },
+    {
+      "symptom": "In game test of build 0144: two-storey wall face rising inside the wall's cell (D32), no clipping of floor 1 things, dimmed upper wall faces, Half and Full.",
+      "cause": "Build 0144 launched clean (run #2): only the known ramp mipmap warning, 377 of 535 patches as on earlier runs. Run is operator owned, so the upward wall face check waits on the operator's screenshots."
+    },
+    {
+      "symptom": "Two-storey wall face grows upward inside the wall's own cell instead of hanging into the cell south, so nothing on the floor below is clipped (operator reversal of D21/D31).",
+      "cause": "Build 0144: two-storey wall face rises inside the wall's own cell (D32), nothing drawn over floor 1's ground; upper wall faces dimmed to match the run. Reviewed, not yet seen in game."
+    },
+    {
+      "symptom": "In game test of build 0141: lower wall dimmed like the floor below (D28) and open walls hanging the tall face (D31), Half and Full.",
+      "cause": "Build 0141 checked in game, Full and Half: the lower wall face runs on one bottom line from roof edge into open walls, same colour; free-standing walls hang with single end slants. Only the known warnings logged."
+    },
+    {
+      "symptom": "Lower wall on roof edges: dim it like the floor below (D28) so it matches walls seen through openings; mockup for how it lines up with open walls (D29).",
+      "cause": "Build 0141: floor-below walls on roof edges are dimmed like the floor below (D28), and walls seen through openings hang the same tall face (D31), so the south wall keeps one bottom line. Reviewed, not yet seen in game."
+    }
+  ]
+}

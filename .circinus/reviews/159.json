@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "buildId": 159,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T06:46:19.718Z",
+  "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+  "focus": "Follow-ups from review 157: SyncVacuumRoofs also visits orphaned rooftops, separate guards for the two load passes and the landing release sync.",
+  "diffSource": "since build 157 (2026-12-22T06:36:29Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 0,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "note",
+      "title": "Orphaned rooftops are trimmed only at map init; an in-session refusal is never retried",
+      "detail": "GravshipUtility.GenerateGravship's postfix syncs above each departed roof (ABGravshipTransport.cs:108-109), and SyncOrDefer refuses to dissolve under a standing pawn (ABSkySync.cs:308). Nothing comes back to that column after the pawn walks off, so the rooftop stays until the next load, which is the only time the new SyncVacuumRoofs clause runs. ABPlannedLanding already has the pattern for this (occupiedLandings retried from MapComponentTick, ABPlannedLanding.cs:532, 565). The same small retry list for refused dissolves would close it in session. Until then, describe the fix to the user as reload-only.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABGravshipTransport.cs:109"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The two load-pass catches are separate log contexts, not separate switches",
+      "detail": "Both catches in Patch_Map_ABFlushSkySyncAfterLoad call ABGuard.Disable(ABGuard.RoofSync, ...), so a failure in the vacuum rooftop pass still turns off all live roof sync for the session, as before. The `return` after a failed FlushDeferred changes nothing: SyncVacuumRoofs already returns when RoofSync is off (ABSkySync.cs:471). This is harmless; just don't describe it as independent guards.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:471"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "SyncAbove is still called unguarded from the gravship departure and deck removal postfixes",
+      "detail": "This build wraps the landing release call. ABGravshipTransport.Departure.Postfix (ABGravshipTransport.cs:108-109) and ABGravshipDeckRemoval.Postfix (ABGravshipConstruction.cs:93) still call SyncAbove with no try/catch, and SyncOrDefer has none inside, so an exception there would surface in vanilla's gravship launch or terrain change. This is outside the diff and has no recorded error class. The same try/catch with ABGuard.Disable(ABGuard.RoofSync, ...) would close it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABGravshipConstruction.cs:93"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches on Source/V2/ABSkySync.cs (8 of 8 resolved) and Source/V2/ABPlannedLanding.cs (14 of 16 resolved, 2 runtime TargetMethod targets not touched by this diff)",
+    "Map.FinalizeInit prefix stays void and cannot skip the original; FinalizeLoading spawns every saved pawn and thing before calling FinalizeInit (Map.cs:750-799), so RooftopOccupant sees pawns during t…",
+    "FlushDeferred clears deferringMap before replaying (ABSkySync.cs:170-188), so SyncVacuumRoofs' SyncAbove calls run immediately instead of queuing again",
+    "Orphan clause reads DerivedLayerAt, so rooftops under a laid floor are found and substructure foundations are excluded (ABSkySync.cs:62-68)",
+    "Orphan clause cannot touch generated ground: the generator's structure-rooftop override is null in vacuum (ABSkyBandGen.cs:123-124) and asteroid layers write vacstone, not rooftops (ABAsteroidLayers.…",
+    "Dissolve path for an orphan matches live sync: gutter gates, CarriesOwnStructure, RooftopOccupant, and WriteDerived's strip-then-write with leavings (ABSkySync.cs:250-315)",
+    "TryReleaseLanding: SetTerrain happens before the guarded sync and the method returns true either way, so the cell leaves occupiedLandings and a failing sync does not repeat every tick",
+    "ABGuard.Disable is one-shot and never throws out of the handler (ABGuard.cs:125-160)",
+    "Post-init carve path calls SyncVacuumRoofs under its own guard (ABBandedGeneration.cs:283-290)",
+    "Player roof removal is already blocked by a rooftop occupant (ABRoofRemoval.cs:10-39), so the orphans come from departure or collapse, not from the remove-roof designator",
+    "Roslyn: no errors or warnings in either changed file",
+    "Pyxis board: As above, So below 2 has 0 error classes attributed by stack frames"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/V2/ABPlannedLanding.cs",
+    "Source/V2/ABSkySync.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "0880004e40222dc922ff1960583bb0fa150226e0",
+  "partial": false
+}

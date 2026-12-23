@@ -1,0 +1,434 @@
+{
+  "version": 1,
+  "buildId": 147,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T04:44:57.563Z",
+  "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+  "focus": "Merged from ZadesSC v3.0.2. Check that the registered-portal branches in Prepare/BeforeMove/CanCommit cannot change behaviour for our elevator, stairs and ladders when SkipTech is not installed (ABRegisteredPortals.Enabled false), and the VF region search API resolution in RegionPortalPatch.",
+  "diffSource": "since build 145 (2026-12-22T03:19:01Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 9,
+    "note": 22
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "ReadSteps stores steps with an add that throws if the path is already stored",
+      "detail": "ReadSteps stores each tagged path's steps with an add that throws if that PawnPath already has an entry. The postfix runs inside PathFinder.EmitPath, inside the FinalizeRecyclePathJobData loop, so a throw there would skip the rest of that loop and its clean-up. Vanilla only hands a path out again after ReleaseToPool, which ForgetSteps clears, so this needs another mod to release a path twice. Also, if a path is reused without being released and the new route has no tags, the old entry stays and NextPortalId reads stale ids. One change fixes both: call pathSteps.Remove(__instance) as the first line of ReadSteps, before the early return.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABRegisteredPortals.cs:180"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "CanReachAfterTravel never checks that the path has stored steps",
+      "detail": "pathSteps.TryGetValue's result is ignored and steps.TraverseParms is read on the next line. The only caller (ABWormholePather.cs:491) is safe today only because RetainsRoute checks that the path's next two cells are the portal's entry and exit. It does not check that this is the same path object. `if (!pathSteps.TryGetValue(path, out var steps)) return false;` hands the pawn to Replan instead of throwing.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABRegisteredPortals.cs:196"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Build 147 does not compile RegionPortalPatch.cs; rebuild AASBVehicleRamps.csproj against the installed VF and confirm the ramps Active line at launch",
+      "detail": "Source/ModSource.csproj removes VehicleRamps/** from compilation, so the green build 147 never compiled this file (search.ReachedIndex, MethodInfo.CreateDelegate<T>(), the new delegates). The file is compiled only by Source/VehicleRamps/AASBVehicleRamps.csproj, whose VehicleFrameworkDir defaults to $(HOME)/Games/RimWorld-ModTesting/Game/Mods/Workshop-3014915404 (ZadesSC's layout). So the shipped 1.7/VehicleFramework/Assemblies/AASBVehicleRamps.dll is either stale or the fork's binary built against another VF. Rebuild it with -p:VehicleFrameworkDir pointed at C:/Program Files (x86)/Steam/steamapps/workshop/content/294100/3014915404, then launch once and read the startup line. Two things can only fail at startup: the RequireProperty(ChunkSearch.ReachedIndex) check, and CreateDelegate binding the `in TraverseParms` delegate at :86/:98. If either fails, VehicleRampsMod.cs:35 catches it and logs NOT ACTIVE, which turns vehicle ramps off for every player.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/ModSource.csproj:20"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "ChargeEstimate dereferences CompSkipdoor_Powered.powerTrader without a null check",
+      "detail": "SkipTechBinding.ChargeEstimate does `power(comp).Off` for every powered delayed door. The only SkipTech source in the corpus (older than the installed build) assigns powerTrader with TryGetComp and, when it is null, logs a warning and carries on (CompSkipdoor_Powered.cs:22-23). That makes a null powerTrader a state SkipTech allows. If it happens, the NullReferenceException comes from MouthCost -> Network.Query, which runs inside ABNativePortals.Prepare (postfix on PathFinder.ParameterizePathJob) for every path request on that map, and inside the Reachability.CanReach postfix. Change the test at this one place to `power(comp)?.Off != false`, or treat a missing trader as unpowered.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/SkipTech/SkipTechBinding.cs:110"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Whole SkipTech binding fails if MapComponent_SkipNet does not override MapRemoved",
+      "detail": "PatchNetwork(\"MapRemoved\") uses AccessTools.DeclaredMethod on MapComponent_SkipNet. MapComponent.MapRemoved is an empty virtual (Verse/MapComponent.cs:40), so this binds only if SkipTech overrides it. The fetched (unmatched) SkipTech source declares RegisterSkipdoor and UnregisterSkipdoor but no MapRemoved. If the installed build lacks it, Install throws, restores SkipTech's hooks and native routing for skipdoors is off for every user. The hook is only cleanup: ABRegisteredPortals.networks is a ConditionalWeakTable keyed by Map (ABRegisteredPortals.cs:17), so the entry goes away with the map. Make this one patch optional (skip it when the method is absent) instead of failing the binding.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/SkipTech/SkipTechPortals.cs:42"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Binding failure logs a Log.Warning with the full exception at every startup for every SkipTech user",
+      "detail": "Any mismatch with SkipTech's internals is reflected in the catch, which prints Log.Warning(... + exception), stack trace included, on every launch. HarmonyBoot's own comment records the Rimefeller ghost warning, where a soft-compat warning was read by players and log-triage tools as a broken mod. A one-line warning naming the missing member (exception.Message) says the same without looking like a crash.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Core/HarmonyBoot.cs:13"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Space is an opening for coverage but not a drop for roof edges, so orbital deck edges lose their rim",
+      "detail": "SectionLayer_ABStackedSolid.cs:61 now clears coverage over Space (ABStacked.ShowsLowerFloor), but the edge test it calls right after (ABRoofEdge.TryEdge -> IsEdgeCell -> DropAt, ABRoofEdge.cs:107) still uses ABBands.ShowsBelow, which is false for Space. Upper-band cells on orbital maps are Space: Building_ABStairs2.cs:307 turns Space into landing terrain on the target band, and ABPlannedLanding.cs:548 puts Space back. So on a multi-deck orbital map, a deck cell next to Space is never an edge cell. It stays fully solid with no half wall or rim, while the deck below now shows through the Space beside it. Nothing breaks; it is visual only. The single change: have ABRoofEdge.DropAt test ABStacked.ShowsLowerFloor, so TryEdge, DropMask, AnyDiagonalDrop and SectionLayer_ABRoofEdge all agree with this layer. First confirm IsEdgeCell does not then put rims on the surface band's edge against open space. Crowns and ABStackedRimSignal test ShowsBelow on their own and need the same decision.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABStackedSolid.cs:61"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "On orbital decks, Space openings get a drop shadow but no roof edge rim or crowns",
+      "detail": "SectionLayer_ABStackedShade.cs:82/102 now counts TerrainDefOf.Space as an opening. Space cells get the shadow and stop casting one, matching SectionLayer_ABStackedSolid's ShowsLowerFloor. ABRoofEdge.DropAt (ABRoofEdge.cs:108) still uses ABBands.ShowsBelow, which means only AB_OpenAir or AB_WallTop. So do SectionLayer_ABCrowns.cs:133 and ABStackedRimSignal.AnyOpenAround; the last only matters on the non-Waylith path. Upper bands do get Space: ABPlannedLanding.cs:548 writes it back when a landing is released, and gravship landing maps OpenAir to Space. A deck edge beside such a cell is shaded and see-through but gets no Half/Full rim and no crowns. One change: make DropAt use ABStacked.ShowsLowerFloor, guarded by bands.BandOf(n) > 0, so band-0 space around a station does not grow rims. If rims facing Space are not wanted, the other way to make them agree is to drop the Space test at Shade:102.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABRoofEdge.cs:108"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "A shortcut edge without travel turns the heuristic off (h=0) across all floors",
+      "detail": "PrepareHeuristic returns at line 167 (`!travelBound || edge.Cost < 0`) as soon as any portal edge is a shortcut. With transitAnim off, Prepare prices every stair, ladder and elevator lane at 0 (ABNativePortals.cs:459). So any stair whose mouths are offset counts as a shortcut, and every path request on that map runs as Dijkstra over every floor. The PortalTail/Entrances bound used for travel is valid for any non-negative shortcut set: the tail is a min over crossing + direct(exit), and Octile is a metric. Keep the `edge.Cost < 0` bail but drop `!travelBound`, and set PortalBound at line 178 on `count > 0` rather than `travelBound`. This only affects speed. Paths stay optimal either way. I could not see the pre-merge CanProject to say whether this is new.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABNativePortalKernel.cs:167"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "RerunWithoutSavingsEdges filters context.Edges for a flag none of them can carry",
+      "detail": "Prepare's AddEdge never passes requiresSavings (ABNativePortals.cs:486). The only savings-gated edges are built in the kernel's ExpandTravel (ABNativePortalKernel.cs:368) and never enter context.Edges. So the Array.Exists/FindAll filter at ABNativePortals.cs:502-517 always keeps everything, and the rerun's only real effect is dropping Travel. Building the rerun context as { Slot = context.Slot, Edges = context.Edges }, or adding a one-line comment, would stop a reader assuming individual registered portals are savings-gated.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABNativePortals.cs:502"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "With SkipTech, attaching Travel turns off the kernel's single-pair shortcut for stairs requests",
+      "detail": "Prepare attaches Travel to every pawn-backed request whenever network.Prepare returns a query (ABNativePortals.cs:473). PrepareSinglePair bails out when Travel is set (ABNativePortalKernel.cs:93), so on a banded map plain two-floor stairs requests from pawns who can use skipdoors lose the faster heuristic. This affects speed only, not correctness, and only when SkipTech is installed.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABNativePortalKernel.cs:93"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "BeforeMove now returns false on non-banded maps at registered portal steps (SkipTech only)",
+      "detail": "Four corpus mods postfix Pawn_PathFollower.SetupMoveIntoNextCell (Dubs Bad Hygiene, Zombieland, Large Pawns, Harmony's copy). Their postfixes still run when this prefix returns false, but they see the pawn's next cell left unset. Before this change, a false return only happened on banded maps. Nothing changes without SkipTech. With it, test alongside Dubs Bad Hygiene's pool-pathing option, which one user has already tied to stairs pathing failures (Pyxis inbox 554407).",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "Pawn_PathFollower.SetupMoveIntoNextCell"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "maps, networks and pathSteps are null until Enable, so an unchecked caller would crash",
+      "detail": "For, NetworkFor, NextPortalId, Resolve, RequestDetour and CanReachAfterTravel all read these tables. Every current caller checks Enabled or needs a registered link first, so behaviour with SkipTech absent is unchanged. A future caller that forgets the check would crash on the elevator, stairs and ladder path instead of getting null back. Creating the three tables where they are declared, as detours already is, would make that harmless.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABRegisteredPortals.cs:15"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Our hooks stay installed when SkipTech binding fails after Enable()",
+      "detail": "SkipTechPortals.Install calls Enable() before PatchNetwork. If PatchNetwork throws, its catch restores SkipTech's own hooks but leaves the CanReach postfix and the StartPath and region-search rewrites installed. With no network registered they return false and change nothing, but the CanReach postfix still runs on every failed reachability check by a pawn.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/SkipTech/SkipTechPortals.cs:39"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Every failed reachability check by a pawn reruns the portal search on maps with SkipTech doors",
+      "detail": "ExtendReachability only runs when vanilla says unreachable. Vanilla's reachability cache keeps answering False for that region pair, so the search (new lists, sets and queue, plus several reachability calls per entrance) reruns on every such check from work scanning. This only applies when SkipTech is installed and the map has a network. This is my opinion; nothing was measured.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/NativePortals/ABRegisteredPortals.cs:248"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "RegionPortalPatch has no ABRegisteredPortals gate: its new behaviour applies to every VF player, with or without SkipTech",
+      "detail": "Nothing in this file reads ABRegisteredPortals.Enabled. The one-cell-outward fallback (it runs when the grid owner's size.z/2 == ApproachDistance+1) and the branch that passes the publication flag are both live whenever Vehicle Framework is active. They only change vehicle reachability across ramps (ChunkSearch.CanReach), so pawns on our elevator, stairs and ladders are unaffected. But this file should not be described as 'unchanged without SkipTech'.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/VehicleRamps/RegionPortalPatch.cs:326"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "On the new VF branch, exit regions marked invalid are handed to VF's RegionReachable unchecked",
+      "detail": "TryLink (:313) and RegionAtMouth (:348) skip the `valid` test on the new branch (the one that passes the publication flag) and rely on VF's IsPublished check to reject stale regions. Resolve only asserts that there is exactly one IsPublished call (:92), not that it rejects regions marked invalid. VF's older native RegionReachable never checks `valid`, because region links always hand it live regions; here the region comes from a DirectGrid cell lookup. The 1.7 ChunkSearch source is not in the corpus, so the behaviour on a stale grid entry is unverified (opinion).",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/VehicleRamps/RegionPortalPatch.cs:313"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The transpiler re-validates the IL on every repatch and throws if another transpiler changed it",
+      "detail": "Harmony re-runs every transpiler whenever any mod patches ChunkSearch.CanReach. RequireAnchor and FindPublicationLocal (reached through s_publishingReachable.Method at :228) throw InvalidOperationException if the IL no longer matches, which would fail the other mod's Patch call. No corpus mod patches ChunkSearch today (123 closed-source assemblies not searched). Keeping the MethodInfo that Resolve found in a static, instead of reading Delegate.Method, would also be more direct.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/VehicleRamps/RegionPortalPatch.cs:228"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Install removes four of SkipTech's own Pawn_PathFollower hooks on every map; never launched with SkipTech active",
+      "detail": "The takeover is deliberate, checked before any change (owner and patch method) and undone if anything fails, which is careful. But the only SkipTech source in the corpus is an older build whose hooks have different names (StartPath_Prefix, PatherArrived_Prefix, GenerateNewPathRequest_Prefix), so nothing here confirms that the installed GenerateNewPathRequest_Postfix and TryEnterNextPathCell_Prefix/Postfix only do automatic routing. Manual skip orders, or a pawn saved mid-skip, may depend on them. migcorp.skiptech is installed and active (#215); a run that shows 'SkipTech automatic routing uses native portals.' and a skip trip with a delayed door would settle it.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/Compat/SkipTech/SkipTechPortals.cs:43"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Space now opens the reach masks; rim art still stops at Space (seam 1)",
+      "detail": "ABStackedReach now uses ABStacked.ShowsLowerFloor, matching SectionLayer_ABStackedSolid:61 and SectionLayer_ABStackedShade:82, so reach, coverage and drop shadow agree. ABRoofEdge:108, SectionLayer_ABRoofEdge:197, SectionLayer_ABCrowns:133 and ABStackedRimSignal:102/203 keep ShowsBelow, so the rim-art side also agrees with itself. SeedRim's ABRoofEdge.TryEdge sees no edge next to Space, but the Space cell's own bit reaches the band, so reach is not short. The visible result on multi-deck orbital maps: a deck edge against Space gets the lower floor composited and a drop shadow, but no roof edge or half wall. Also, where every deck is mostly Space, the AND down the floors no longer stops, so the composite draws every lower deck across the whole view.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedReach.cs:116"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A SkipTech network on a map turns off the single-pair shortcut and adds a second search for every skip path (seam 2)",
+      "detail": "With at least 2 registered skipdoors, every path request on the map carries Travel. ABNativePortalKernel.cs:93 then skips the single-pair setup, and any path through a skip triggers RerunWithoutSavingsEdges (a second Execute). Elevator and stair edges are kept in the rerun, and the travel lower bound (SkipCost + exit wait + distance) is no more than the real edge cost (SkipCost + the larger of entry and exit wait), so it stays admissible. No correctness regression for elevators, only cost.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/SkipTech/SkipTechPortals.cs:224"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Players now see lower decks through Space that gameplay still treats as closed",
+      "detail": "ABBands.ShowsBelow is the gameplay see-through test (its doc ties it to shooting through). The merge keeps it unchanged and adds Space only for compositing (ABStacked.cs:58-61). On orbital decks the player will now see the lower deck through Space that line of fire treats as closed. The comment says this is intended. Note it in case a 'can see but can't shoot' report comes in.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStacked.cs:60"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The orbital debris transpilers do nothing, and log nothing, if their call is missing",
+      "detail": "RegeneratePatch, PlacementPatch and DrawPatch use MethodReplacer and do not count replacements. verify_patches shows vanillaexpanded.gravship also transpiles MapDrawLayer_OrbitalDebris.Regenerate, and precedents could not find its declaration. If its rewrite removes the GenGrid.BoundsRect call, debris quietly goes back to whole-map bounds. A replacement count with one warning when it is zero would make this visible.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "MapDrawLayer_OrbitalDebris.Regenerate"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The composite draws moved debris only if its render queue is below ViewQueue",
+      "detail": "RecordPre moves the debris draws into the composite frame (ABStackedView.cs:446-458). The composite records the queue range int.MinValue to ViewQueue, then only the per-slot ranges (ABStackedView.cs:1096-1097). MeshBatchRenderer.RecordPass sorts Draws into its scratch list first, so appending them is fine. But debris with a render queue at or above ViewQueue, outside the slot ranges, is never drawn. I did not check ViewQueue's value; confirm in game that the debris appears behind the lower decks.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedView.cs:1096"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "North notch line on a rising wall is now always dropped (opinion, not verified)",
+      "detail": "SectionLayer_ABRoofEdge.cs:355 no longer has the (drops & 4) == 0 condition. If RisesSouth can be true without a south drop, the rooftop line under a north notch now disappears in that case. If tall always means a south drop, the removed condition never mattered and nothing changes. I did not read RisesSouth.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:355"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Region search transpiler throws on an unexpected shape, so a later patcher of the same method would fail too",
+      "detail": "ExtendLinks throws InvalidOperationException when the region.links loop doesn't match (ABRegisteredPortalRegionSearch.cs:26-27). On first install, Enable() catches it and unpatches its whole id, which is fine. But Harmony re-runs every transpiler whenever another mod later patches BFSWorker.BreadthFirstTraverseWork. If that mod's transpiler reshapes the loop first, ours throws during their Patch() call and their patch fails. The corpus is silent: no fetched or decompiled mod patches this method today (precedents, 1555 trees). Once installed, returning the instructions unchanged with a one-time warning would cost only the virtual links.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABRegisteredPortalRegionSearch.cs:26"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "BuildLinks allocates per ClosestThingReachable search on maps with registered portals",
+      "detail": "Each BFS whose processor is a RegionProcessorClosestThingReachable rebuilds a SearchLinks, Dictionary, Lists, a HashSet and one RegionLink per portal or exit, and calls NetworkFor(map).Query(pawn). That happens on every work scan for every pawn while any portal is registered. Only maps where an API consumer registered portals pay this, so I can't cite a cost: this is a reading of the code, not a measurement. Caching the pawn-independent part per map and region-grid generation would remove most of it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABRegisteredPortalRegionSearch.cs:66"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "ClearChargeStance dereferences pawn.stances unguarded and is reached from TickCrossings' catch block",
+      "detail": "Discard now calls ClearChargeStance, which reads crossing.pawn.stances.curStance (ABWormholePather.cs:140), and the catch in TickCrossings calls Discard again. Vanilla nulls stances in RemoveComponentsOnKilled (PawnComponentsUtility.cs:216), but only after DeSpawnOrDeselect, so the DeSpawn postfix clears a charging pawn first and I found no reachable path today. A `stances?.` guard would keep an NRE from escaping the catch if that order ever changes.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABWormholePather.cs:140"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "travel.Arrived has no matching notice when the crossing is abandoned",
+      "detail": "TryFinishCrossing calls travel.Arrived(pawn) once per crossing (ABWormholePather.cs:474-478). Detour, Replan, a job change, despawn and the opposed-crossing step-aside all discard the crossing without telling the network. Inside this mod nothing registers a waitTicks network (Register passes only delayFor and landed, ABRegisteredPortals.cs:86), so this only matters to API consumers that start per-pawn state in Arrived. Worth documenting, or adding a Left callback.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABWormholePather.cs:474"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Any other transpiler on PathFinderJob.Execute turns off all cross-level routing",
+      "detail": "Rewrite throws if the IL shape is not exactly vanilla's. The static constructor then calls UnpatchAll, Crossable returns false, and pawns cannot path between levels. A player comment on the board (inbox 554407) says cross-level pathing failed with Dubs Bad Hygiene 'Stop pathing through pools' and VPE Skipdoor Pathing Redux, and worked after removing them. ZadesSC says the same in 554422. The corpus has no other patch on this method to compare against (precedents is empty), so it is worth a compatibility line on the Workshop page rather than a code change in this merge.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/NativePortals/ABNativePortalKernel.cs:477"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "ProjectileClock caps the flight at 60 ticks, not at the bullet's own countdown",
+      "detail": "The loop stops at 60 ticks while the last check needs elapsed == ticks. If the cross-floor shot's start was not shortened, the raw 82-cell shot is roughly 118 ticks at assault-rifle speed. The test would then report 'late' rather than the real cause. Bounding the loop by ticks + a few would make that failure clear. This is my opinion: I did not check the bullet's speed or how ABCombatV2's Launch patch sets the start point.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Tests/ProjectileClock.cs"
+      }
+    }
+  ],
+  "checked": [
+    "ABRegisteredPortals.Enabled is only set by Enable(), only called from SkipTechPortals.Install, which HarmonyBoot.cs:65 gates on ModsConfig.IsActive(migcorp.skiptech); Enable() throws unless ABNativeP…",
+    "Prepare with Enabled false: same early return, same banded door-link edges (CanUseMouths + animated delay), PortalCode 0, same SearchContext publish condition",
+    "AddEdge's map.cellIndices equals job.indices (PathFinder.ParameterizePathJob, PathFinder.cs:639)",
+    "CanProject removal: kernel Begin (ValidMoveCosts, ABNativePortalKernel.cs:38) and PrepareHeuristic (slot-0 return, per-edge Octile <= cost) give the same answer for edge-only contexts",
+    "CanCommit: Registered is null for every geometry Link; registered Links are only built in BeforeMove's portalId != 0 branch",
+    "BeforeMove with Enabled false: early returns reduce to the old Banded check; door-link carry/replan/Invalidate path unchanged",
+    "CanResumeNextStep: Enabled check short-circuits before NextPortalId",
+    "Stairs/elevator edges carry PortalCode 0, so kernel PortalParents/WritePortalSteps never tag them (ABNativePortalKernel.cs:402, :412)",
+    "Slot-0 contexts (non-banded maps with SkipTech) cannot divide by zero: LocalZ guard (:266), Begin slot guard, PrepareHeuristic slot-0 return",
+    "RerunWithoutSavingsEdges re-entry: vanilla PathFinderJob.Execute clears calcGrid/frontier/path first; rerun context has no savings edges, so no recursion",
+    "Registered Links with null Near/Far: ABWormholePather branches on Registered (174, 255, 441, 507, 528), ABLinkApproach.TryGet is null-safe, Portal.DelayFor checks removed/Spawned/Map",
+    "TravelEdges constructor indexing: SkipTech Query and Topology build from the same Sites array in one main-thread call",
+    "Pyxis/Circinus: 0 error classes attributed to astryl.asabovesobelow2 (pyxis_board mod 1)",
+    "With SkipTech absent, Enable() is never called: SkipTechPortals.Install only runs when migcorp.skiptech is active (Core/HarmonyBoot.cs:65), and Register has no callers",
+    "ABNativePortals.Prepare (437-441), BeforeMove (541-546) and CanResumeNextStep (408) check Enabled before reading the registered-portal tables",
+    "CanCommit's registered branch (ABNativePortals.cs:340) needs Link.Registered, and a Portal can only exist after Enable",
+    "ABNativePortalKernel.WritePortalSteps only tags cells for edges with a non-zero PortalCode; banded elevator, stair and ladder links are added with portalId 0, so their paths are never tagged",
+    "ABWormholePather TryDetour (line 229) and the CanReachAfterTravel call (line 491) only run for registered links (Registered?.WaitTicks)",
+    "All five runtime patch targets resolve (verify_patches); Reachability has a private map field for ___map; PathRequest.Resolve's parameter is named p",
+    "StartPath rewrite: vanilla has exactly one CanReach(IntVec3, LocalTargetInfo, PathEndMode, TraverseParms) call; the inserted ldarg.0/ldfld pawn plus StartGate's signature leave the stack correct; lab…",
+    "The other mods that rewrite StartPath (ZombieLand, Performance Optimizer 1.2–1.5) do not remove the CanReach call; a failed rewrite unpatches only astryl.asabovesobelow.registeredportals",
+    "PawnPathPool only hands a path out again after ReleaseToPool, which the ForgetSteps prefix clears",
+    "FindPathNow paths (JobGiver_ExitMap, JobDriver_AttackMelee, BreachingGrid) go through EmitPath/Initialize, so their tags are removed before those callers read them",
+    "Pyxis mod 1: 0 error classes attributed to this mod's code",
+    "Injected IL in Transpiler: ldarg.0 / ldloc region / ldarg.1 (in Data pointer) / ldloca flag fits LinkRamps(ChunkSearch, VehicleRegion, in Data, ref bool); without the flag it fits LinkRampsStable; br…",
+    "Resolve runs inside StartupBinding.Validate before any patch is installed; InvalidOperationException disables ramps cleanly and anything else is caught in VehicleRampsMod.Initialize (VehicleRampsMod.…",
+    "The publication flag passed by address is the same bool local that VF passes to both of its RegionReachable calls, and it is initialized to 0 once before the loop (FindPublicationLocal)",
+    "Off-main-thread early return in LinkRamps cannot poison VF's reach cache: ReachCaches.Read returns Unknown and writes are rewritten when ramps exist (ReachCaches.cs:58-68)",
+    "RegionAtMouth fallback: the anchor cell lies inside extendedLane, so InBounds covers the grid index; floor-band check on both lane corners; RampClearance reads the live map only on the main thread",
+    "The changed file declares no [HarmonyPatch] (verify_patches: none); the patch is installed manually at StartupBinding.cs:106",
+    "No corpus mod patches ChunkSearch (mod_source patchesType)",
+    "Pyxis board: 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "Corpus VF v1.6.2144 RegionReachable (VehicleReachability.cs:370) for how VF's own native region-link check behaves",
+    "HarmonyBoot: SkipTechPortals.Install is queued from a [StaticConstructorOnStartup] static ctor, so it runs after all static ctors (ABNativePortals.Active is set, SkipTech has patched); SkipTechPortal…",
+    "SkipTechPortals.Install fails closed: hooks are checked before any change, its own patches are removed and SkipTech's are restored with the same priority/before/after",
+    "Network topology IDs: surviving pairs keep their IDs across rebuilds, respawned doors get fresh IDs, same-cell pairs are 0, and published arrays are never changed after publish (safe for worker threa…",
+    "DoorRegistered/Unregistered follow CompSkipdoor PostSpawnSetup/PostDeSpawn (corpus SkipTech CompSkipdoor.cs:20-36); gutter cells excluded as in ABRegisteredPortals.Register",
+    "Network.Query/MouthCost/Cost: unusable mouths return -1, maxWait guards overflow, an entry-only or exit-only set at one cell returns null",
+    "ABSettings roofEdgeMode forceSave: Scribe_Values.Look signature takes forceSave; the default stays Half (D33)",
+    "ABBands.IsSolid doc: remaining callers are ABBandWeather.cs:34 (weather cover) and SectionLayer_ABMountainCap.cs:699 (rim art), as the new text says",
+    "ABStackedReach CellChanged is driven from the DoTerrainChangedEffects postfix for every terrain write, and gravship rewrites Forget the masks, so Space bits stay current",
+    "TerrainDefOf.Space exists (TerrainDefOf.cs:106); a null Space without the DLC makes ShowsLowerFloor fall back to ShowsBelow",
+    "Changed C# declares no [HarmonyPatch] (verify_patches not applicable); manual patches checked by reading",
+    "Pyxis/Circinus: 0 error classes attributed to astryl.asabovesobelow2",
+    "About.xml modVersion 3.0.2 and .circinus-shared/left-out.json (empty list) are well formed",
+    "verify_patches on ABOrbitalDebrisBands.cs: Regenerate, TryGetGroupCenter and DrawLayer all bind",
+    "verify_patches on ABCombatV2.cs: 10 targets resolve; 3 are runtime targets (TryCastShot), unchanged by this diff",
+    "Vanilla MapDrawLayer_OrbitalDebris: Regenerate calls GenGrid.BoundsRect(Map,int), TryGetGroupCenter and DrawLayer call the Map.Center getter, DrawLayer makes one Matrix4x4.Translate(Vector3) call; re…",
+    "TranslateToView's z shift matches ABBandMap.RectOfBand (band * Slot), so debris generated around the surface band follows the viewed band",
+    "ABStructureFit: removing the TryOverride call leaves no remaining reference to the old scoped-override API",
+    "ShootLine.ChangeDestToMissWild has a flyOverhead parameter, so the new prefix argument binds by name; if the fallback still equals Dest, vanilla's loop exits on its first try (Dot == 0), so no hang",
+    "Projectile.StartingTicksToImpact exists, is protected and non-virtual, so the static delegate in ABVanillaFlight will not throw in the type initializer, and calls go through Harmony detours; its two …",
+    "Projectile.Launch postfix at HarmonyPriority.High is a non-skipping postfix, the corpus's most common approach (x21)",
+    "ABStacked.cs debris view-only loop: ABStackedWaylith.ViewOnly(Mesh) and ViewOnlyMesh ignore null and engine-less meshes",
+    "Debris mesh ids: Waylith DrawItemFactory sets MeshDrawGeometry.MeshId from Mesh.Id, so OrbitalDebrisMeshIds and draw.Mesh.MeshId use the same ids; FinalDrawItem.Mesh is declared non-nullable",
+    "SectionLayer_ABStackedSolid's new solid test equals ABBands.IsSolid plus Space; when Space is undefined (null) the guard keeps it false",
+    "Tests/WorkshopParity.cs null-connector guard and .gitattributes are harmless",
+    "Seam (2), ABNativePortals and elevator links: not in this file set; none of the 11 files reference them",
+    "Patches in ABWormholePather.cs bind (verify_patches): Pawn.DeSpawn postfix, Pawn_PathFollower.StartPath prefix, ExposeData prefix and finalizer; PatherArrived is a runtime TargetMethod pointing at a …",
+    "BFSWorker.BreadthFirstTraverseWork transpiler: arg indices (ldarg.1 root, ldarg.3 regionProcessor), exactly two region.links sites (get_Item at +2, get_Count at +1), labels and blocks moved onto the …",
+    "RegionProcessorClosestThingReachable.traverseParams field name, and the processor delegate's Target being the cache instance",
+    "Enable() unpatches its Harmony id and rethrows if the region transpiler fails on install (ABRegisteredPortals.cs:132-158)",
+    "Detour hand-off: TryGetPath doesn't consume the path, RetainsRoute guarantees curPathRequest is null before the assignment, ParkAtMouth lets vanilla PatherTick claim and SetupMoveIntoNextCell, and th…",
+    "Stance_Cooldown with a null verb and neverAimWeapon: StanceTick, Expire, ExposeData and StanceDraw are safe; SetStance during the DeSpawn postfix happens before RemoveComponentsOnKilled nulls jobs an…",
+    "Elevator and stair links (Registered == null) keep the ABStairAnim.Begin hold equal to TryPortalDelay(near, far), the ropee carry and Invalidate on replan; the TryResolveOpposedCrossings restructure …",
+    "TryStepAside approachCell fix no longer compares against a default approach when TryGet fails",
+    "Other holding.Remove sites (lines 425 and 501) can't leak a detour request or charge stance on their paths",
+    "StartupBinding: RegionPortalPatch.Resolve still enforces the Dequeue anchor, the ChunkSearch.ReachedIndex property and a single RegionReachable; CreatedFor is found on the base VehicleGridManager thr…",
+    "Languages/English/Keyed/AsAboveSoBelow.xml: AB_RoofEdgesTip is a text-only change with no placeholders, consistent with Half wall as the default (ledger D33)",
+    "pyxis_mod_errors not run: the board's summary shows 0 error classes attributed to this mod (modId 1), so none recur in the changed code",
+    "Elevator lanes in the kernel: ExpandEdge charges gCost + IndexCost(exit) + ride (TryPortalDelay through Prepare). Aligned cars mean lanes are never shortcuts, so the projected bound holds. SinglePair…",
+    "Travel bound: tail uses SkipCost + exit.Wait, at most ExpandTravel's SkipCost + max(wait, exit.Wait). Blocked exits are skipped in both places. PrepareTravelPair delays match ExpandTravel.",
+    "PortalBound heuristic min(direct, approach + tail) is admissible and consistent across ordinary moves, non-shortcut edges and shortcut edges",
+    "New Octile gives the same values as the old one under ValidMoveCosts. Its only caller is the kernel, now private and long-returning. Nothing in Source or Tests calls it.",
+    "Slot == 0 paths cannot divide by zero: SinglePair needs floors == 2. TryValidateSeams' new start-on-seam row check falls back to h = 0.",
+    "Context = null when no portal edge is usable: Expand, TryProjected and WritePortalSteps all fall through to native behaviour",
+    "Vanilla PathFinderJob.Execute read: skips Closed nodes, sets hCost once on first discovery; ExpandEdge's node writes follow the same rules",
+    "SectionLayer_ABStackedShade: caster precompute matches the old IsSolid + same-band test, plus the Space exclusion. Apron indexing stays in bounds for clipped edge sections. Out-of-map cells get band …",
+    "Tests/StackedRender.cs FrameProbe: MeshDrawFrame.FrameNumber is int (captureNumber/frameCounter are int); clearing the table on Reset fixes reuse of pooled frames",
+    "Tests/ProjectileClock.cs reflection targets exist in 1.6: StartingTicksToImpact, ticksToImpact, TickInterval(int)",
+    "No [HarmonyPatch] in the changed files; precedents for PathFinderJob.Execute: corpus silent",
+    "pyxis: As above, So below 2 has 0 Circinus error classes attributed",
+    "An elevator cost test exists: aasb.native-elevator-cost checks that animated minus instant path cost equals the ride delay"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Tests/GravshipFloors.cs",
+    "Tests/ProjectileLedge.cs",
+    "Tests/RegisteredNativePortals.cs",
+    "Tests/SkipTechJobs.cs",
+    "Tests/SkipTechPortalRecovery.cs",
+    "Tests/SkipTechWorkerHeuristic.cs",
+    "Tests/VehicleRampSharedRegion.cs",
+    ".github/rimworld-build.json",
+    ".github/workflows/dev-build.yml",
+    ".github/workflows/release.yml",
+    "docs/VEHICLE_RAMPS.md",
+    "Tests/GravshipLanding.md",
+    "Tests/SkipTechJobs.md"
+  ],
+  "reviewed": [
+    "Source/Compat/SkipTech/SkipTechBinding.cs",
+    "Source/Compat/SkipTech/SkipTechPortals.cs",
+    "Source/Core/ABSettings.cs",
+    "Source/Core/HarmonyBoot.cs",
+    "Source/V2/ABBands.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABOrbitalDebrisBands.cs",
+    "Source/V2/ABStacked.cs",
+    "Source/V2/ABStackedReach.cs",
+    "Source/V2/ABStackedView.cs",
+    "Source/V2/ABStackedWaylith.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABVanillaFlight.cs",
+    "Source/V2/ABWormholePather.cs",
+    "Source/V2/NativePortals/ABNativePortalKernel.cs",
+    "Source/V2/NativePortals/ABNativePortals.cs",
+    "Source/V2/NativePortals/ABRegisteredPortalRegionSearch.cs",
+    "Source/V2/NativePortals/ABRegisteredPortals.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABStackedShade.cs",
+    "Source/V2/SectionLayer_ABStackedSolid.cs",
+    "Source/VehicleRamps/RegionPortalPatch.cs",
+    "Source/VehicleRamps/StartupBinding.cs",
+    "Tests/ProjectileClock.cs",
+    "Tests/StackedRender.cs",
+    "Tests/WorkshopParity.cs",
+    "About/About.xml",
+    "Languages/English/Keyed/AsAboveSoBelow.xml",
+    ".circinus-shared/left-out.json",
+    ".gitattributes"
+  ],
+  "parts": 7,
+  "buildCommit": "5e49aef173e95db2c406aa05bc71e1ae8084b2f5",
+  "partial": false
+}

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "buildId": 137,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T15:42:21.920Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "WallLineMatAt: the south join line drawn in the upper wall's queue",
+  "diffSource": "since build 133 (2026-12-21T06:04:13Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 0,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "note",
+      "title": "South join line relies on submission order to draw over the wall; queue + 1 would not",
+      "detail": "WallLineMatAt(upperAtlas.renderQueue) puts a Transparent line (writes no depth) in the wall's Cutout queue. The wall's Cutout tile writes depth (cap comment, SectionLayer_ABMountainCap.cs:47). Draws in queues of 2500 and below get no depth order (Rank returns 0) and go in submission order. So the line shows only because it is submitted after the wall. Today that holds: DrawMapMesh walks z ascending within each x, so the wall's section (cell + South) goes before the rim's, and vanilla's layers come before this mod's in each section. Cloning at upperAtlas.renderQueue + 1 at SectionLayer_ABRoofEdge.cs:274 keeps the line after every draw in the wall's queue whatever the order. The depth test still hides it under anything closer that writes depth.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedWaylith.cs:1187"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Resolve the upper wall's queue defensively where it is read",
+      "detail": "upperAtlas cannot be null today only because UpperWallJoins → IsEdgeWall already required LinkedAtlasFor != null (ABRoofEdge.cs:73, 244); nothing at line 273 says so. The cap's MaxQ also treats a renderQueue of 0 or below as 'from shader' and reads shader.renderQueue (SectionLayer_ABMountainCap.cs:106-110). This site takes the raw value, so a -1 would put the clone in the Transparent shader's own queue, not the wall's. A null check plus the same fallback at SectionLayer_ABRoofEdge.cs:273 brings this site in line with the cap.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:273"
+      }
+    }
+  ],
+  "checked": [
+    "WallLineMatAt cache: keyed by queue, so bounded by the distinct wall queues. Materials are made on the Regenerate path, as QueueClone already does",
+    "upperAtlas is never null at SectionLayer_ABRoofEdge.cs:273: UpperWallJoins → IsEdgeWall requires LinkedAtlasFor != null (ABRoofEdge.cs:73, 244)",
+    "The line's queue matches the wall's printed tile: MaterialAtlasPool.SubMaterialFromAtlas copies the atlas material that LinkedAtlasFor returns, def renderQueue overrides included (MaterialPool.cs:124)",
+    "Line drawn on cell + South can lie in the next section down. Culling is fine: MapDrawer.ViewRect is ExpandedBy(1) (MapDrawer.cs:39)",
+    "Draw order: MapDrawer.DrawMapMesh goes z ascending per x column, so the wall's section is drawn before the rim's; Section ctor builds vanilla layers before mod layers",
+    "Stale line on wall removal: Building spawn/despawn dirties its cells with Buildings, and the line layer subscribes to Buildings and AB_StackedRoofEdge",
+    "InBounds guards added on S/E/W before UpperWallJoins indexes edificeGrid; ShowsWallAbove already guards its own call",
+    "EmitHangingFace's new ShouldLinkWith(south) check: the Graphic_Linked cast is safe (IsEdgeWall on both TryHangingFace paths); the mod's postfix skips the south cell (Patch_Graphic_Linked_ABRoofEdgeLi…",
+    "`tall` in EmitRim, (drops&4) && !(mask&4), matches when EmitHangingFace hangs a face (LinkMask gives S = ShouldLinkWith when south is a drop)",
+    "TallFaceV is continuous at FaceTop (0.45 → 0.45); the hanging face samples v 0..TallFaceV(0) and the rim continues from TallFaceV(0), so the two parts meet",
+    "AddTileRect split: notches and Full-mode corner fillers are untouched, because tall requires drops&4 and mask&4 == 0",
+    "EmitFootCover now redraws 0..FaceTop with the wall's own Cutout material, so depth decides it. Damage overlays (queue 2905) still draw over it",
+    "The stacked view's coverage blend goes by blend state, not queue or name (ABStackedView.cs:134), so the moved line is treated as ordinary transparent",
+    "No remaining references to the removed ABRoofEdge.FootTrim; nothing under Tests/ references the changed members",
+    "No Harmony patch changed in the diff (verify_patches not needed)",
+    "Pyxis board: 0 error classes attributed to astryl.asabovesobelow2's stack frames"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Core/ABMod.cs"
+  ],
+  "reviewed": [
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "140a114ff5f1af90626c3e67962ac1da50a05797",
+  "partial": false
+}

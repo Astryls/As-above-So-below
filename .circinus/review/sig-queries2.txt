@@ -1,0 +1,6 @@
+SunAndMoonBeams.SunLightManager::map
+SunAndMoonBeams.SunLightManager::MapComponentTick
+VanillaExplorationExpanded.TileMutatorWorker_Crater::CraterRadiusRange
+GeologicalLandforms.GraphEditor.Landform::ApplyBuffered
+GeologicalLandforms.GraphEditor.LandformGraphUtility::ApplyBuffered
+GeologicalLandforms.GraphEditor.NodeBase::ApplyBuffered

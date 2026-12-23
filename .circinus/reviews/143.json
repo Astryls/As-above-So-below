@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "buildId": 143,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T00:45:53.744Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "The two-storey face now rises inside the wall's own cell (TallBand, TallTop 0.85) instead of hanging into the cell south: rim tiles, Half strips/inner rect/notches, open walls (EmitOpenFace), upper walls on lower walls (EmitFootCover, now dimmed). Nothing may draw into the cell south of a wall any more.",
+  "diffSource": "since build 141 (2026-12-21T16:52:35Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 4
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Half mode: a rising wall that is also open to the north gets a black bar across its face",
+      "detail": "InnerRect now starts the rooftop at TallTop (0.85) when the south strip rises, and 1 - NorthDepth is also 0.85. So a rim cell dropping both north and south has a rooftop rect of zero height. The north and south inner-edge lines (SectionLayer_ABRoofEdge.cs:298-299) then land at 0.80..0.85 on the tall face and at 0.85..0.90 on the north strip. WallLineMat draws at queue Snow-1 (2400), after the tiles at LowQueue+1, and at lineY above the tile's y, so the lines draw over the tile as a 0.1-cell black bar. In build 141 these lines sat on rooftop (0.45..0.85). Change: at lines 298-299, skip the north and south lines when inner.height <= WallLineWidth.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABRoofEdge.cs:289"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Half mode: the line under an upper-corner notch now lies on the cell's own tall face",
+      "detail": "For dz > 0, NotchRect spans 0.85..1 and its z-edge line goes at edgeZ - w..edgeZ = 0.80..0.85 (SectionLayer_ABRoofEdge.cs, the AddRect after edgeZ/edgeX, about line 342). HasNotch allows the cell to drop south, and when that wall rises its south strip is 0..0.85. So the line now draws on the face (queue and altitude both above the tile), where before it sat on rooftop above a 0.45 strip. The cell's own south inner-edge line (0.85..0.90, line 299) also now runs under the notch. Change: skip the notch's z-edge line when dz > 0 and the cell's south strip is tall ((drops & 4) != 0 && tall).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:336"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The open-wall face still paints over floor-below sprites that reach north into the wall's cell",
+      "detail": "EmitOpenFace redraws 0..TallTop of the see-through cell over the floor below's image. Pawn heads, trees and large pawns standing in the cell south extend north into the wall's cell, and the game draws them over the wall. Here the redrawn face covers them up to 0.85, where build 141 covered them up to 0.45. This is the clipping D32 set out to remove, now confined to the wall's own cell; worth checking in game with a tall sprite south of an open wall. This is my opinion of the visual effect; the line is cited.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:395"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "TryTallFace's rim branch can never run for its current callers",
+      "detail": "EmitOpenFace calls TryTallFace only on see-through cells, where TryEdge is always false because it needs AB_RoofSurface. The foot cover needs upper != null, which the rim branch never sets. The branch does no harm, but its doc comment promises a caller that does not exist.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABRoofEdge.cs:215"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Tall wall dropping north and south leaves an empty inner rect (zero-height quad)",
+      "detail": "With drops N+S and RisesSouth true, InnerRect gives z0 = TallTop (0.45f+0.40f) and z1 = 1f-NorthDepth (1f-0.15f), the same float, so SectionLayer_ABStackedSolid.cs:69-70 adds a zero-area quad and Half mode leaves no rooftop on that cell. Harmless in rendering; guarding the AddQuad with `inner.height > 0f` avoids the empty triangles, and it is worth confirming that 'no rooftop at all' is the intended look for a one-thick wall with openings on both sides.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABRoofEdge.cs:289"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Strip cleared even when the rim fails to draw: the exposed area is now 0.85 deep on tall walls",
+      "detail": "This pass makes the strip transparent whenever TryEdge holds in Half mode, but the rim layer only draws the strip (and only narrows roofPart) when EmitRim succeeds, which returns false if QueueClone gives null (SectionLayer_ABRoofEdge.cs:248-252). That gap existed before; the tall face roughly doubles the south strip it would leave bare. Not introduced by this diff.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:214"
+      }
+    }
+  ],
+  "checked": [
+    "No Harmony patch in the changed files, so there is nothing to bind (verify_patches not needed)",
+    "No leftover references anywhere in the mod to the removed FaceDepth, TallFaceV, FaceLinkMask, TryHangingFace or EmitHangingFace; every caller of the new InnerRect/StripRect/NotchRect signatures passe…",
+    "The (Graphic_Linked) casts in RisesSouth and VanillaLinks only see walls that passed IsEdgeWall, which requires LinkedAtlasFor's 'is Graphic_Linked' check (SectionLayer_ABMountainCap.cs:210), so no I…",
+    "TallBand: every band has non-zero height (0.05, 0.80, 0.15), so no divide by zero; band boundaries use the same TallTop constant, so AddTileRect makes no sliver quads",
+    "EmitRim's tall = RisesSouth matches the old (drops & 4) && !(mask & 4): when the south cell is a drop, ShowsWallAbove is true, so mask bit 4 reduces to ShouldLinkWith south",
+    "Nothing draws on the ground south of a wall: open face, rim tile and foot cover stay in their own cell; corner fillers stay in their cell (SectionLayer_ABMountainCap.cs:1223-1227); the only draw into…",
+    "EmitFootCover now draws in the wall's own section rather than the section south of it",
+    "Dimmed is new Material(vanilla tile), so it keeps the wall's shader queue as the foot cover's comment says",
+    "Redraw dependencies: Patch_MapDrawer_ABStackedRimSignal redraws rim layers within 2 cells (RimReach), which covers the new dependence on the cell south and on the lower wall's south link",
+    "Neighbour lookups are bounds-checked (DropAt, IsEdgeCell, TryTallFace's Translate)",
+    "Pyxis/Circinus: 0 error classes attributed to astryl.asabovesobelow2 (pyxis_board, mod 1)",
+    "SectionLayer_ABStackedSolid.cs:63-70: InnerRect(edgeDrops, RisesSouth(map, bands, c, edgeWall)) uses the same wall and arguments as the rim layer's roofPart (SectionLayer_ABRoofEdge.cs:217) and its s…",
+    "RisesSouth's (Graphic_Linked) cast is safe for edgeWall: TryEdge requires IsEdgeWall, and LinkedAtlasFor returns null unless t.Graphic is Graphic_Linked (SectionLayer_ABMountainCap.cs:210)",
+    "The coverage quad stays inside the cell (inner rect is 0..1 local): this layer draws nothing into the cell south of a wall",
+    "Redraw: RisesSouth reads the floor below at lower.Position+South; wall/building changes there send AB_StackedRoofEdge over RoofReach 12 above (ABStackedRimSignal.cs:92), which this layer listens to (…",
+    "Clear path: the rim's ClearMat over StripRect(4, tall) (0..0.85) matches the area this pass leaves uncovered; notch rects lie inside the covered inner rect",
+    "Float edge: TallTop and 1f-NorthDepth round to the same float, so no inverted (z0 > z1) quad",
+    "Exceptions in Regenerate route to ABGuard.Disable rather than per-frame logging",
+    "The changed file declares no Harmony patch; verify_patches binds or defers every attribute target with none unresolved",
+    "pyxis board: 0 Circinus error classes attributed to astryl.asabovesobelow2's code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABStackedSolid.cs"
+  ],
+  "parts": 2,
+  "buildCommit": "73eeab37836845707986c413185af68285fd349b",
+  "partial": false
+}

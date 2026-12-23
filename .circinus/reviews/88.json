@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "buildId": 88,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T15:45:44.800Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "The RimWorld 1.7 (Waylith, net10) port: the csproj retarget, the depth curtain's move from Hidden/Internal-Colored + Unity state names to SolidColor + Waylith's _BlendSrc/_ZWriteMode/_ZTestMode, and the 1.6/1.7 LoadFolders split.",
+  "diffSource": "since build 56 (2026-09-26T03:28:36Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 1,
+    "should": 0,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "must",
+      "title": "Depth curtain's SetInt calls are never read: Waylith reads these settings only as Float, so the space-map curtain writes no depth",
+      "detail": "ABBandCurtain.DepthCurtain sets _BlendSrc/_BlendDst/_CullMode/_ZWriteMode/_ZTestMode with m.SetInt. The UnityStubs Material.SetInt hands off to Waylith Material.SetInt, which stores DrawProperty.Int (Waylith.Rendering/Material.cs:501-504). MaterialBindingCache.ResolvePipelineState reads all five with material.TryGetFloat (MaterialBindingCache.cs:97-123), and DrawPropertySpanLookup.TryGetFloat skips anything whose Type is not Float (DrawPropertySpanLookup.cs:16). No setting is applied and the shader's own state is used. SolidColor is transparent=true, depthWrite=false (Defs/Core/ShaderDefs/Shaders.Map.xml:1948-1955), so the quad alpha-blends its colour over the planet and writes no depth. The straddling-section rows from the neighbouring level come back on every space map, which is the orbit-report regression this curtain exists to fix. No exception is thrown, so it stays silent. Fix: change the five m.SetInt(...) calls at Source/V2/ABBandCurtain.cs:126-130 to m.SetFloat(..., 0f / 1f / 0f / 1f / 4f). UnityStubs Material.SetFloat goes to the engine's SetFloat, which stores the Float type the resolver reads.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Waylith/Waylith.Rendering/DrawPropertySpanLookup.cs:16"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Curtain doc comment still says map shaders depth-test with LEqual",
+      "detail": "The paragraph above the new 1.7 text still says 'Every map shader depth-tests with the default LEqual'. On Waylith the compare is always GreaterOrEqual (reverse Z, MeshPipelineCache.cs:169), and every ShaderDef tests depth by default (ShaderProgramDefinition.cs:17 depthTest = true). The rejection logic still holds once the settings are actually applied; only the sentence is stale. Because SolidColor already tests depth, _ZTestMode=4 is redundant, but it does no harm.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Waylith/Waylith.Rendering/MeshPipelineCache.cs:169"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "1.6 players stay on build 0086 while About.xml says 1.5.5 for both",
+      "detail": "LoadFolders.xml and the csproj both say 1.6/Assemblies is a frozen net472 build 0086 that Source/ can no longer rebuild. From now on, every C# fix reaches 1.7 only, under the same modVersion. If builds 87-88 changed anything besides the port (the diff covers 35 files), 1.6 players already run different code from the version number they see. Worth saying in the changelog.",
+      "evidence": {
+        "kind": "index",
+        "ref": "LoadFolders.xml:11"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches on Source/V2/ABBandCurtain.cs: the MapDrawer.DrawMapMesh postfix binds; telardo.multifloors' skipping prefix is on a mod already listed in incompatibleWith",
+    "LoadFolders split: no root Assemblies/ folder remains, so '/' plus '1.6' or '1.7' loads exactly one AsAboveSoBelow.dll per version (1.6/Assemblies and 1.7/Assemblies each hold one)",
+    ".gitignore does not exclude the shipped dlls, so both versioned binaries are committed",
+    "1.7/Assemblies holds only the dll: GenerateDependencyFile=false and DebugType=none keep deps.json and pdb out",
+    "csproj references (0Harmony from the Harmony mod's 1.7 folder, Assembly-CSharp, RimWorld, Waylith, UnityStubs) are all Private=false, so none ship; dropping the CE/PipeSystem/Rimefeller/DBH compile r…",
+    "ShaderDatabase.SolidColor exists on 1.7 (Verse/ShaderDatabase.cs:111) and is read lazily at draw time, so it is safe in a static context",
+    "Waylith setting names and numbering: _BlendSrc/_BlendDst/_ZTestMode/_ZWriteMode/_CullMode match MaterialBindingCache.cs:38-46; ToBlendFactor maps 0 to Zero and 1 to One; ToFaceCull maps 0 to None; _Z…",
+    "Material.renderQueue = 1000 is honoured: the UnityStubs setter writes the engine material's RenderQueue, which MaterialBindingCache passes into the binding",
+    "ABBelowForeignLayers: RuntimeHelpers.GetUninitializedObject is the net10 replacement for the obsolete FormatterServices call, with the same semantics",
+    "About.xml: supportedVersions adds 1.7; the Harmony dependency and loadAfter are unchanged",
+    "pyxis_board: 0 Circinus error classes attributed to astryl.asabovesobelow2"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/GeologicalLandformsBiomeSync.cs",
+    "Source/Compat/GeologicalLandformsCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandBiome.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABBandFieldCentre.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABWaterV2.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/Changelog.txt"
+  ],
+  "reviewed": [
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "Source/ModSource.csproj"
+  ],
+  "parts": 1,
+  "buildCommit": "57219d626c357d2882e76a9b24f874332a9f8e4d",
+  "partial": false
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "frame": "none",
+  "mark": {
+    "mark": "updated",
+    "corner": "top-right",
+    "pair": "signal",
+    "scale": 0.5
+  },
+  "template": "classic"
+}

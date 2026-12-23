@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "buildId": 72,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-27T21:46:26.389Z",
+  "conversationId": "01a0ddab-2017-728a-9315-b972fe9d9642",
+  "focus": "Build 0072: TryRemap's ceiling entry for CE rounds fired down through an opening (ref shotHeight, pull-back to MinCeilingRun, angle correction, AdjustFuse before/after angles, RayCast ref __5)",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 1
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Ceiling entry can still start inside a large target's CE collision box",
+      "detail": "The ceiling entry uses a fixed 2-unit height and a fixed 0.5-cell pull-back from the aim point (TryRemap, the MinCeilingRun block). CE builds a pawn's box from GetCollisionBodyFactors: horizontal size = body width, vertical span = edificeHeight + body height (+0.5 flight offset for flying pawns) (CE_Utility.cs:967-990, CollisionVertical.cs:120-128). Large animals, big mechs and flying pawns can reach above height 2 or be wider than 1 cell. For them, an entry 0.5 cells before an aim point that lies on the target is still inside the box, and CanCollideWith returns true because Contains(LastPos) is true (ProjectileCE.cs:1190-1197). That is the run #70 always-hit bug again for big targets. One change at the pull-back: resolve CE_Utility.GetBoundsFor(Thing) by reflection once (no CE type in a signature). When intendedTarget has a Thing, pull back until the point (newOrigin.x, CeilingHeight, newOrigin.y) is outside those bounds plus a small margin, not a fixed MinCeilingRun.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:780"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Ceiling entry turns CE's vertical spread and range-estimate error into a tiny miss",
+      "detail": "aimThere is placed at r.oldDist, the true distance to the target's centre, along the shot rotation. CE's range-estimate error (estimatedTargDist, Verb_LaunchProjectileCE.cs:531-537) and vertical spread (spreadVec.y into shotAngle, :575) exist only in shotAngle. The remap carries them as the angle difference (shotAngle += after - before). At gun height that difference means going over or under the target. On a steep descent from height 2 over about 0.5 cells, the same angle moves the ground intercept by a small fraction of that, so any shot whose sideways aim point lies on the target hits. One change where aimThere is computed: put it where the ORIGINAL trajectory (old shotAngle, oldHeight, shotSpeed, g, or a straight line when instant) crosses intendedTargetHeight, not at r.oldDist. Over/under and short/long then become a position error the descent keeps.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:759"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Zero-gravity rounds drop the ceiling entry and get no angle correction",
+      "detail": "When GravityPerWidth is 0 (or the projectile's props are not CE's), TryBallisticAngle returns false for both distances. The fromCeiling fallback then reverts to gun height, and its own retry fails for the same reason. The round keeps the re-aimed rotation and the pulled-back origin but not a corrected angle. For a round with no gravity the straight-line formula is exact, so passing `instant || g <= 0f` would keep the ceiling entry. No CE corpus projectile sets gravityFactor 0 (ProjectilePropertiesCE.cs:26 defaults to 1), so this only matters for other mods' ammo.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Compat/CombatExtendedCompat.cs:801"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: all 16 targets are runtime-chosen (TargetMethod) so nothing resolves statically; the Launch(Thing, Vector2, Thing), RayCast(Thing, VerbProperties, Vector2, float, float, float, ...) a…",
+    "RayCast prefix argument mapping: __2 origin, __3 shotAngle (radians), __4 shotRotation (degrees, converted inside RayCast), __5 shotHeight by ref; FlightDir/RotationOf agree with RayCast's Deg2Rad + …",
+    "intendedTarget and intendedTargetHeight are set before both RayCast and Launch (Verb_LaunchProjectileCE.cs:1145-1150), so TryRemap's discriminator and dh are valid on both paths",
+    "3-arg Launch reads the shotHeight field for flight time, Destination and ExactPosition (ProjectileCE.cs:752-771), so writing it in the prefix is the height the round flies from; ProjectileCE_Bursting…",
+    "TryBallisticAngle matches BaseTrajectoryWorker.TryFindShotAngle's low branch and instant atan2 (BaseTrajectoryWorker.cs:95-113), units cells/second and GravityPerWidth",
+    "Instant-shot angle correction is consistent with AdjustShotHeight's wobble: CE's angle+tsa is about atan2(targetH - adjustedHeight, dist), which is what 'before' computes from __5",
+    "Pull-back keeps newDist >= MinCeilingRun and the bearing unchanged; the 'unreachable' revert branch really is unreachable",
+    "AdjustFuse: angles in radians, before/after cos matches CE's fuse formula, floor of max(1, armingDelay) avoids CE's --ticksToBurst == 0 never firing; AccessTools.Field walks base types so subclasses …",
+    "minCollisionDistance re-derived from newDist; ignoreRoof set for opening rounds; at exactly height 2 LastPos.y > WallCollisionHeight is false, so the roof is not checked first",
+    "Psyblasters compat overrides of the 3-arg Launch call base first, so the prefix still runs for them",
+    "Error containment: every reflective field is type-checked (Typed), both prefixes are try/catch into ABGuard.Disable, and all prefixes are void (lint prefix-returns-void); nothing can skip CE's origin…",
+    "AdjustShotHeight eye seam: prefix opens the scope into __state, void finalizer restores it without swallowing exceptions",
+    "Pyxis board: 0 Circinus error classes attributed to astryl.asabovesobelow2"
+  ],
+  "unreviewed": [
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "About/Changelog.txt",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "reviewed": [
+    "Source/Compat/CombatExtendedCompat.cs"
+  ],
+  "parts": 1
+}
