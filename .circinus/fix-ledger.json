@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "symptom": "In-game test of the current build and a review of PR #9 (ZadesSC fork sync: combat, rendering, SkipTech, vehicle ramps) against main.",
+      "cause": "Build 0159 ran an hour in game with no mod errors (376 of 543 patches, as expected without SkipTech/VF). PR #9: only new code is Zades' dig-out and shot distance; trial merge builds, keep ours in 6 roof files."
+    },
+    {
+      "symptom": "In-game test of build 0159 in orbit: stairs landing, rooftops on new roofs, and a gravship launch carrying only the rooftops over its substructure.",
+      "cause": "Build 0159 passed in orbit: two ship launches carried only the ship's rooftops, the platform room kept its own. A conduit on a rooftop got the left-behind warning. A rooftop held by a colonist cleared on reload. No mod errors."
+    },
+    {
+      "symptom": "In game test of build 0155: walkable rooftops over built roofs in orbit (D38), roof removal back to Space, gravship carry rule.",
+      "cause": "Build 0159: built roofs in orbit raise walkable rooftops (D38). Tested: stairs up to a platform room's rooftop, roof removal back to Space, ship roofs get rooftops. Gravship launch not tested. Not pushed."
+    },
+    {
       "symptom": "In game test of build 0149 (Zades 3.0.2 merge): SkipTech skipdoor travel across floors, then Space roof edges on an orbital map (D35).",
       "cause": "Build 0149 tested in game: skipdoors route on one floor and into a lower floor, unpowered doors wait 120 ticks. In orbit, walls under Space show the tall face; no extra outline on the surface deck. No errors from this mod."
     },
@@ -35,18 +47,6 @@
     {
       "symptom": "In game test of build 0139: tall two-storey wall face (D26), upper wall joins and south join line, Half and Full modes.",
       "cause": "Build 0139 launched clean (run #1): only the known ramp mipmap and generation profile warnings. Run is operator owned, so the tall face check waits on the operator building the scene."
-    },
-    {
-      "symptom": "Half wall stacking: floor below's wall face hangs under the rim (D21, one continuous face D22), and walls built upstairs link into roof edges.",
-      "cause": "Build 0139: wall below hangs its face under the rim as one tall face with a single end slant (D21, D22, D26); walls built upstairs join roof edges. Joins seen in run #2; tall face untested in game."
-    },
-    {
-      "symptom": "In game test of build 0128 roof display: half wall black border, notch corners, tree crowns over edges.",
-      "cause": "Build 0128 launched clean (run #1): only the known ramp mipmap and generation profile warnings. Run is operator owned, so the half wall border check waits on the operator building the scene."
-    },
-    {
-      "symptom": "Reviewing the roof edge fixes (inside corners, smoothed stone, half wall black lines, crown print guard) for the True Levels style roof display.",
-      "cause": "Review of the roof edge fixes passed with no musts (build 127). Build 0128 adds the follow-ups: crown print failures restore Rand and drop half-printed planes, notch outline corners close, raised rocks no longer count as walls."
     }
   ]
 }

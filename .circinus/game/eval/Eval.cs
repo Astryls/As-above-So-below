@@ -1,4 +1,2 @@
-using System; using System.Linq; using Verse; using RimWorld;
-public static class CircinusEval { public static string Run() {
- var map = Find.CurrentMap; var p = map.mapPawns.FreeColonists.First(x=>x.ThingID=="Human348");
- return "pos "+p.Position+" job "+p.CurJobDef+" terrain "+p.Position.GetTerrain(map).defName+" moving "+p.pather.Moving; } }
+using System; using Verse; using UnityEngine;
+public static class CircinusEval { public static string Run() { var cd=Find.CameraDriver; return cd.MapPosition+" "+cd.CurrentViewRect; } }
