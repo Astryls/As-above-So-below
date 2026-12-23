@@ -102,6 +102,8 @@ public sealed class WorkshopParityFixture : FixtureProvider
         }
         c.Map.roofCollapseBuffer.Clear();
         c.Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+        // The random startup world can hold relations to pawns vanilla rejected and never saves.
+        c.RemoveRejectedPawnRelations();
     }
 
     public override void Validate(Context c, string stage)
