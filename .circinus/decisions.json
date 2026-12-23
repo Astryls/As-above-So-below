@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 39,
+  "next": 42,
   "items": [
     {
       "n": 1,
@@ -1183,6 +1183,113 @@
         "heard": true
       },
       "earlier": []
+    },
+    {
+      "header": "Test build 0163",
+      "question": "Build 0163 (PRs #355 and #356 merged) is green. Launch it in game so I can check roof edges, overhanging trees and buildings, and orbit rooftops myself?",
+      "options": [
+        {
+          "label": "Surface then orbit (Recommended)",
+          "description": "Quick test map for roof edges and overhangs, then a second launch on the orbit-gravship start for D35 Space edges and rooftops."
+        },
+        {
+          "label": "Surface only",
+          "description": "One launch: roof edges in Half and Full, drop shadow by a roof edge, trees and buildings overhanging an upper floor."
+        },
+        {
+          "label": "Not now",
+          "description": "Leave the merge built but untested."
+        }
+      ],
+      "multi": false,
+      "why": "Every launch needs your OK; two launches covers the Space edge case the review flagged.",
+      "askedBy": {
+        "conversationId": "01a29fec-374a-7447-bd48-c388f7ed80be",
+        "chatTitle": "Test \"As above, So below II\" in RimWorld now. Run the full t"
+      },
+      "askedAt": 1797998842891,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Surface then orbit (Recommended)"
+        ],
+        "text": "",
+        "at": 1797999314536,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 39
+    },
+    {
+      "header": "Next version",
+      "question": "The Workshop has 3.0.0 (build 0122); Zades has tagged 3.0.1 and 3.0.2 and will likely tag 3.0.3 next with #355/#356. Which version should the new changelog entry (and modVersion) use?",
+      "options": [
+        {
+          "label": "3.1.0 (Recommended)",
+          "description": "New features (overhangs, roof edges, orbit rooftops, dig-out) and clear of any 3.0.x patch tag Zades cuts."
+        },
+        {
+          "label": "3.0.3",
+          "description": "Continues his numbering; collides if Zades tags his own 3.0.3."
+        },
+        {
+          "label": "3.0.2",
+          "description": "Matches the current modVersion and his tag, but his 3.0.2 lacks PR #9, #355, #356 and our roof work."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29fec-374a-7447-bd48-c388f7ed80be",
+        "chatTitle": "Test \"As above, So below II\" in RimWorld now. Run the full t"
+      },
+      "askedAt": 1798001749866,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "3.0.3"
+        ],
+        "text": "",
+        "at": 1798001826898,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 40
+    },
+    {
+      "header": "Old unreleased headers",
+      "question": "The changelog file still has \"2.0.3 - unreleased\" (the fork take-over that shipped as 3.0.0 on 21 December) and \"1.5.6 - unreleased\" (shipped 17 October). Relabel them with their shipped versions and dates?",
+      "options": [
+        {
+          "label": "Relabel both (Recommended)",
+          "description": "2.0.3 becomes 3.0.0 - 2026-12-21, 1.5.6 gets 2026-10-17. Text unchanged."
+        },
+        {
+          "label": "Leave them",
+          "description": "Only add the new entry on top."
+        }
+      ],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a29fec-374a-7447-bd48-c388f7ed80be",
+        "chatTitle": "Test \"As above, So below II\" in RimWorld now. Run the full t"
+      },
+      "askedAt": 1798001749866,
+      "status": "decided",
+      "answer": {
+        "choices": [
+          "Relabel both (Recommended)"
+        ],
+        "text": "",
+        "at": 1798001835329,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": [],
+      "n": 41
     }
   ]
 }
