@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Merging PR #9 (ZadesSC sync: dig-out across floors, cross-floor shot distance) as a merge commit, bringing it into main, then build and in-game test.",
+      "cause": "PR #9 merged on GitHub (fc7fb9f) and into main (ade3d14, build 0160). In game: cross-floor shot distance matches 3D; a sealed basement raider mined to a stair, climbed and left from the surface. No mod errors."
+    },
+    {
       "symptom": "In-game test of the current build and a review of PR #9 (ZadesSC fork sync: combat, rendering, SkipTech, vehicle ramps) against main.",
       "cause": "Build 0159 ran an hour in game with no mod errors (376 of 543 patches, as expected without SkipTech/VF). PR #9: only new code is Zades' dig-out and shot distance; trial merge builds, keep ours in 6 roof files."
     },
@@ -43,10 +47,6 @@
     {
       "symptom": "Lower wall on roof edges: dim it like the floor below (D28) so it matches walls seen through openings; mockup for how it lines up with open walls (D29).",
       "cause": "Build 0141: floor-below walls on roof edges are dimmed like the floor below (D28), and walls seen through openings hang the same tall face (D31), so the south wall keeps one bottom line. Reviewed, not yet seen in game."
-    },
-    {
-      "symptom": "In game test of build 0139: tall two-storey wall face (D26), upper wall joins and south join line, Half and Full modes.",
-      "cause": "Build 0139 launched clean (run #1): only the known ramp mipmap and generation profile warnings. Run is operator owned, so the tall face check waits on the operator building the scene."
     }
   ]
 }

@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "buildId": 160,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-23T03:24:25.030Z",
+  "conversationId": "01a29fec-374a-7447-bd48-c388f7ed80be",
+  "focus": "The merged ZadesSC code: ABDigReach/ABDigExitPath/ABFloorEdges dig-out across floors (PathRequest.ValidateInt postfix, JobGiver_ExitMap scope) and the ShotReport/VerbUtility.CalculateAdjustedForcedMiss distance patches; the six roof files were resolved to ours.",
+  "diffSource": "since build 159 (2026-12-22T06:42:56Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 5,
+    "note": 11
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Cross-floor dig-out has no in-game run on build 160",
+      "detail": "The newest in-game test in the ledger is build 0159; build 160 adds the ValidateInt bypass and the cross-floor dig search. Before calling it done, run a raider or kidnapper with canDig fleeing from a lower floor with no walkable route out. That checks the proved spot gets a path through the stairs and the pawn digs, not that it loops on a Goto that can never be reached.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/ABFloorEdges.cs:516"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Random exit dig no longer falls back across floors when the pawn's own floor edges are not offered",
+      "detail": "TryFindRandomDigExit returns false as soon as FloorOffered(bands, ownBand) is false. In Ground floor only mode (ABSettings edgeMode), a sealed pawn on a basement or upper floor using TryFindRandomExitSpot with a dig mode now stays put. In build 159 the random finder went through TryFindDigExit, whose TryFindDigToStairs fallback sent it to the stairs. Fix at the call site in Patch_RCellFinder_ABFloorExitRandom (ABFloorEdges.cs:768): `__result = TryFindRandomDigExit(...) || TryFindDigExit(pawn, bands, mode, out spot);`. JobGiver_ExitMapRandom runs inside the same JobGiver_ExitMap.TryGiveJob scope, so TryFindDigExit's Prove still lets the PathRequest.ValidateInt postfix accept the cross-floor spot. The default All floors mode is not affected.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABFloorEdges.cs:565"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "CorrectDistance runs inside HitReportFor without the ABGuard catch the rest of the file uses",
+      "detail": "The transpiler inlines a call to CorrectDistance into ShotReport.HitReportFor, which runs every frame for targeting readouts and once per shot. The Prefix (:114), the Postfix and every other combat patch (e.g. the forced-miss clamp) wrap their bodies in try/catch with ABGuard.Disable(ABGuard.Combat, e, ...). CorrectDistance has no such wrapper, so any throw from IsCrossBandPair, Translate or CrossBandDistance would escape vanilla's method on every call. Wrap the body of CorrectDistance in the same try/catch with ABGuard.Disable(ABGuard.Combat, e, \"V2 shot report distance\").",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABCombatV2.cs:1405"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Dig cases outside dig-floors do not make sure the raider can mine",
+      "detail": "FloorEdgesDigFloorsScenario swaps the pawn until MiningSpeed is not disabled and sets Mining to 12 (:1196-1202), with the comment that a non-miner 'punches the rock for days'. The ring digger (:871, 12000 frames), the stair digger (:943, 8000 frames), the arrivals basement-pocket digger (:2032, 6000 frames) and the ground-only walled-in raider (:2234, 9000 frames) all need to break rock but use whatever MakePawn returns, so they can time out at random. Reuse the same swap-and-set-skill guard after each of these MakePawn calls.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/FloorEdges.cs:943"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "\"Another patch's distance survives\" uses a postfix, so it cannot test the mod's guard for another transpiler",
+      "detail": "CorrectReport (Tests/ShotDistance.cs:86-99, 153-159) is a postfix. Postfixes always run after the mod's transpiler and its inserted CorrectDistance call, so the distance of 11 survives whatever the mod does. The guard the check's label points at is CorrectDistance's 'Preserve a distance supplied by another transpiler' branch (Source/V2/Patch_ShotReport_ABBandLocalDistance.cs:128-130), and it stays untested. Change: patch HitReportFor with an observer transpiler that changes the stored distance, and assert the report keeps that value. Otherwise rename the check so it only claims postfix ordering.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/Patch_ShotReport_ABBandLocalDistance.cs:128"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "TryDigSearch's Valid calls validator(c) without the null guard SweepShuffled keeps",
+      "detail": "SweepShuffled treats a null validator as 'accept' (`validator == null || validator(cells[i])`), but the new local Valid ends with `return validator(c);`. Vanilla's only path here is TryFindRandomPawnEntryCell, which always passes a lambda (RCellFinder.cs:524-527), so this is only reachable if another mod's code makes the first TryFindRandomEdgeCellWith call on that map with a null validator while a dig search is pending. Writing `return validator == null || validator(c);` makes it match SweepShuffled. Even if it threw, the prefix's catch would fall back to vanilla with one ErrorOnce.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABFloorEdgeCells.cs:294"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Dig-exit scope allocates a Search on every JobGiver_ExitMap.TryGiveJob call, banded map or not",
+      "detail": "The prefix creates `new ABDigExitPath.Search { Pawn = pawn }` on every call, on every map, before vanilla's early returns (downed, pocket map, flying). The cost is small but runs often: visitors and fleeing raiders call this job giver repeatedly. Reusing one [ThreadStatic] instance, saving and restoring its Pawn and Spot in __state, would remove the per-call garbage. This is my opinion; the corpus has no precedent for a scope pattern on this target.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/ABDigExitPath.cs:52"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "New patch targets are not recorded in the Schematic",
+      "detail": "verify_patches reports that JobGiver_ExitMap.TryGiveJob and PathRequest.ValidateInt bind but are not in the Schematic yet. Record them if they are meant to stay, so Reach shows the overlap with the five corpus mods that also patch TryGiveJob.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDigExitPath.cs:49"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "New forced-miss prefix has no ABGuard catch either",
+      "detail": "Patch_VerbUtility_ABForcedMissDistance.Prefix runs inside Verb_LaunchProjectile.TryCastShot for every shot with ForcedMissRadius > 0.5. It is the only new combat patch without the try/catch plus ABGuard.Disable pattern its neighbours use (ABCombatV2.cs:1405). Lower traffic than CorrectDistance, but the same one-line wrapper applies.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/Patch_VerbUtility_ABForcedMissDistance.cs:11"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "TryFindDigExit always floods across floors, but only the job giver scope can prove a cross-floor spot",
+      "detail": "ABDigReach.From(..., crossFloors: true) is unconditional. ABDigExitPath.Prove records the spot only when Current.Pawn == pawn and mode == PassAllDestroyableThings, i.e. inside JobGiver_ExitMap.TryGiveJob. Any other caller of TryFindBestExitSpot with a dig mode would get a spot on another floor that PathRequest.ValidateInt refuses, the 'trip it can never make' that build 159's comment guarded against. The corpus has no such caller (searched: only JobGiver_ExitMapBest passes a dig mode), so this is latent. Passing crossFloors only when ABDigExitPath.Current?.Pawn == pawn && mode == TraverseMode.PassAllDestroyableThings would keep the own-floor rule for everyone else.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABFloorEdges.cs:516"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Second transpiler warning is Log.Warning, not WarningOnce, and the AI's friendly-fire scoring is not covered",
+      "detail": "Harmony re-runs every transpiler on HitReportFor each time another mod patches it (15 corpus mods do). So the new 'ShotReport distance store unavailable' Log.Warning at :97 would print once per later patch, while the warning at :72 uses WarningOnce; use WarningOnce with its own key. Separately, AttackTargetFinder.cs:555 calls CalculateAdjustedForcedMiss with the shoot line's Dest - Source outside any cast. CurrentCastingVerb is null there, so the new prefix leaves the AI's cross-floor friendly-fire radius on the stacked vector.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "ShotReport.HitReportFor"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "aasb.floor-edges.dig-floors reports the sky-landing fixture contract id",
+      "detail": "The case uses new FloorEdgesFixture(4) (:1035), whose Contract.Id is 'aasb-sky-landing-relay' for every four-band, 62-row fixture (:101). The header says the host fixtureContract mirrors FloorEdgesFixture.Contract, so the dig-floors host config has to name the sky-landing id, and a run report will show that fixture name for a dig test.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/FloorEdges.cs:101"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Fake-mouse prefix on a one-line getter may not reach inlined callers",
+      "detail": "MousePrefix patches UI.get_MousePositionOnUI, which is the expression-bodied 'Input.mousePosition / Prefs.UIScale' (Verse/UI.cs:13). The JIT may inline a getter this small into its callers, and a patch has no effect inside an inlined copy. Only media runs use it (fakeMouse is set in Point). No corpus mod patches this getter, so there is no precedent either way.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/FloorEdges.cs:408"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "No test in this file covers the merged shot-distance patches",
+      "detail": "A search of Tests/FloorEdges.cs for ShotReport or ForcedMiss finds nothing. The file covers the merged dig-out code well (DigFloors order, ABDigReach agreeing with FindPathNow, the proved-exit gate, the scope surviving an exception) but has nothing for the ShotReport and VerbUtility.CalculateAdjustedForcedMiss distance changes.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/FloorEdges.cs:1153"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "replaceVector stays on if the cast never reaches CalculateAdjustedForcedMiss, so the next check fails too",
+      "detail": "ReplaceVector clears the flag only when the prefix runs. Verb_LaunchProjectile.TryCastShot can return early: target on another map, no projectile, or stopBurstWithoutLos with no line. If it does, the direct call on lines 83-84 sees vector=Zero and fails 'unscoped helper retains vanilla vector semantics' for an unrelated reason. Set replaceVector = false right after the CheckRadius call on line 82.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/ShotDistance.cs:81"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "No header naming the build companions (WorkshopParity.cs, CrossLevelFireShow.cs)",
+      "detail": "The scenario calls CrossLevelFireShow.SpawnClean/MakeAbleToShoot/CastShot and uses WorkshopParityFixture. Sibling scenarios say in a header comment which files they must be built with. This one doesn't, so building it alone fails with no hint.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/CrossLevelFire.cs:11"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: all 3 targets in ABDigExitPath.cs bind (JobGiver_ExitMap.TryGiveJob prefix and finalizer, PathRequest.ValidateInt postfix)",
+    "PathRequest has fields named map, start, dest and traverseParms, so the ___ injections in the ValidateInt postfix resolve (PathRequest.cs:9-60)",
+    "ValidateInt postfix only turns false into true; for the proved request the map, start and dest checks always pass, so only the reachability check is bypassed; corpus has no precedent for this target",
+    "FindPathNow calls Validate on the main thread inside TryGiveJob (PathFinder.cs:552-560), so the [ThreadStatic] scope is in effect",
+    "IsProved matches the job giver's exact request: pawn, Position as start, cell dest, TraverseMode.PassAllDestroyableThings (JobGiver_ExitMap.cs:37-86, JobGiver_ExitMapBest.cs:9)",
+    "TryGiveJob prefix returns void (prefix-returns-void); finalizer without __exception rethrows; __state restores the outer scope",
+    "Corpus overlap on TryGiveJob: WallsAreSolid's transpiler only changes PassBlockerJob's canMine arguments; MultiFloors' bool prefix would at worst leave Current null, which is harmless",
+    "ABDigReach.Flood matches Reachability.CheckCellBasedReachability's pass rule (Reachability.cs:309-385); FloodFiller is 4-way and checks the start cell like the new flood (FloodFiller.cs:62,72)",
+    "ArrayPool is available at runtime: vanilla uses ArrayPool<byte>.Shared in ModDdsLoader.cs:32; every ABDigReach is disposed (using, try/finally)",
+    "Travel-network handling in the flood (any entry opens all exits) agrees with ABRegisteredPortals' reach search and the kernel's exit rule",
+    "CrossingsFor passes no avoided portal; AvoidedPortal is only set for detour requests (ABRegisteredPortals.cs:226), so it matches the job giver's request",
+    "ABNativePortals Prepare/EdgesFor split keeps the slot, avoided portal, travel and empty-result return as they were",
+    "TryDigSearch clears the pending search before any validator runs; 100 random tries then shuffled sweep match vanilla TryFindRandomEdgeCellWith (CellFinder.cs:466-507); caching CanReachColony per dist…",
+    "TryRandomDigEntryCell restores the previous search in finally; the prefix's catch falls back to vanilla, which still has the floor and reach validator",
+    "ABCombatV2.CurrentCastingVerb refactor leaves LaunchVerb's behaviour unchanged",
+    "ABShaft.IsCrossBandPair: checks bounds and Banded before BandOf/InGutter, which clamp and cannot throw (ABBandMap.cs:424-441)",
+    "pyxis board: 0 Circinus error classes attribute to astryl.asabovesobelow2",
+    "verify_patches: VerbUtility.CalculateAdjustedForcedMiss prefix binds; ShotReport.HitReportFor transpiler, prefix, postfix and finalizer bind; all 6 ABFloorEdges.cs targets bind; ABDigExitPath.cs JobG…",
+    "CalculateAdjustedForcedMiss rewrite: (FloorToInt(d),0,0) gives exactly vanilla's LengthHorizontalSquared cutoffs at 9/25/49",
+    "Forced-miss prefix guard (vector == target.Cell - caster.Position) matches the single TryCastShot call (Verb_LaunchProjectile.cs:127); CurrentCastingVerb is pushed and popped by Patch_Verb_ABRecordCa…",
+    "HitReportFor transpiler: inserted IL is stack-balanced; ldarg 0/1/2 match (caster, verb, target); the local index read from the original body survives other transpilers; the insertion sits after the …",
+    "IsCrossBandPair keeps the InBounds and gutter checks ShotDelta used to inline; no other patch in the mod adjusts HitFactorFromShooter or GetHitChanceFactor, so the 3D distance is not applied twice",
+    "DigFloors hand-traced against Tests/FloorEdges.cs:1189-1192 and terminates when own == ground; every band yielded exactly once",
+    "TryFindRandomDigExit mirrors vanilla RCellFinder.TryFindRandomExitSpot (40 tries, Danger.Some to 15 then Deadly, IsGoodDestinationFor, no bashing); flood disposed in finally",
+    "Removing TryFindExit's from parameter and TryFindDigToStairs left no references in Source/ or Tests/",
+    "JobGiver_ExitMapBest passes TraverseMode.PassAllDestroyableThings, the only mode ABDigExitPath.Prove records",
+    "Prefixes on TryFindBestExitSpot/TryFindRandomExitSpot still fall back to vanilla on exception; the skip-original behaviour is unchanged from build 159",
+    "pyxis_board: 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "Test Harmony patches bind against vanilla: Pawn.ExitMap(bool, Rot4) prefix uses __instance/exitDir and is void with Priority.Last; Pawn_JobTracker.StartJob postfix reads ___pawn; CaravanExitMapUtilit…",
+    "Every test Harmony instance is unpatched in Teardown (:640, :2396, :2864, :3018)",
+    "Tests/ is not compiled into the shipped assembly (Source/ModSource.csproj); these are rwtf adapters, so none of these patches reach players",
+    "Reflection targets the dig-floors case uses match the source: ABDigExitPath.Current (ThreadStatic) and Search.Pawn/Spot, ABDigReach.From(Pawn, TraverseMode, Danger, bool) and Contains(IntVec3), ABFlo…",
+    "TryGiveJob(null) check: the ABDigExitScope prefix and void finalizer put Current back and let the exception through as a TargetInvocationException",
+    "FindPathNow returns PawnPath.NotFound without logging when ValidateInt fails, so the agreement sampling and the refused-path check log no errors",
+    "Dig-floors geometry: pockets one rock column apart on each floor (x=169, 163, 157), staggered ladders, LoneBlock granite count 2*(13*13-25) matches Hollow()",
+    "Joined adapters (RandomFloors, SkyLanding, SkyGeometry, GenerationPlacement, UpperMountainFog) still find FloorEdgesFixture.Clear/Retire, the (int) and (int,int) constructors and ArrivalRoutes.Build;…",
+    "Exit-grid case restores JLA's AllowLeaveAtHome/ExitGridSize/ExitGridSizeEnabled in Teardown before unpatching",
+    "ReplaceVector's 'ref IntVec3 vector' matches VerbUtility.CalculateAdjustedForcedMiss(float forcedMiss, IntVec3 vector); ObserveRadius(float __result) and CorrectReport(ref ShotReport __result) are va…",
+    "Patch order: the test prefix (Priority.First) runs before the mod's [HarmonyPriority(Priority.Last)] prefix, so 'changed input vector' really exercises the mod's guard that the incoming vector equals…",
+    "Cleanup in finally: UnpatchAll(observer.Id) removes only the test's own patches, never other mods'; requireLineOfSight, canGoWild, forcedMissRadius on the shared def VerbProperties, the target's post…",
+    "Expected distances match ABShaft.CrossBandDistance (StoreyHeight 2, Slot 64): sqrt29, sqrt14, sqrt24, sqrt21, sqrt17, and the forced-miss cells sqrt5, 3, sqrt29, sqrt53",
+    "Expected factors match vanilla ShotReport: posture 0.5 at >=4.5, execution 7.5 at <=3.9, the multiplication order of AimOnTargetChance_StandardTarget with its 0.0201 floor, then target size times pos…",
+    "Each posture/execution case gives a different answer with flat distance (sqrt20/sqrt17/sqrt13) than with 3D distance, so a regression would show",
+    "Forced-miss expectations 0, 2, 3.2, 4, 3.2 match vanilla's 9/25/49 cutoffs after the mod's FloorToInt; GetForceMissFactorFor returns 1 for a non-mortar rifle, and TryCastShot calls CalculateAdjustedF…",
+    "CastShot gets the mod's casting-verb scope: Patch_Verb_ABRecordCastingVerb patches Verb_LaunchProjectile.TryCastShot, which Verb_Shoot calls through base",
+    "Assigning target.Position on a spawned pawn is supported (Thing.Position re-registers it; the warning only applies to things that affect regions)",
+    "Tests/ is not compiled into the shipped assembly (Source/ModSource.csproj does not reference it)",
+    "verify_patches: Patch_VerbUtility_ABForcedMissDistance binds to VerbUtility.CalculateAdjustedForcedMiss",
+    "ShotReport.HitReportFor: the test observes it with a postfix, which is the corpus majority (postfix x9)",
+    "Pyxis/Circinus: As above, So below 2 has 0 error classes attributed to its code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDigExitPath.cs",
+    "Source/V2/ABDigReach.cs",
+    "Source/V2/ABFloorEdgeCells.cs",
+    "Source/V2/ABFloorEdges.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/NativePortals/ABNativePortals.cs",
+    "Source/V2/Patch_ShotReport_ABBandLocalDistance.cs",
+    "Source/V2/Patch_VerbUtility_ABForcedMissDistance.cs",
+    "Tests/FloorEdges.cs",
+    "Tests/ShotDistance.cs"
+  ],
+  "parts": 4,
+  "buildCommit": "6d59c63b65aa50dfb2f803f2dfe30f6452ec759f",
+  "partial": false
+}
