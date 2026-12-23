@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "buildId": 154,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T06:04:37.685Z",
+  "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+  "focus": "The two follow-ups from review 153: SyncVacuumRoofs after the post-init carve fallback, and a building on a rooftop over a departing ship counted as stationary.",
+  "diffSource": "since build 148 (2026-12-22T04:51:01Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Rooftop building test depends on thing-list order: a pawn listed first hides the building",
+      "detail": "ABSkySync.RooftopOccupant returns the FIRST pawn-or-building in the cell's thing list (ABSkySync.cs:323-335), and the game appends things in arrival order (ThingGrid.RegisterInCell, Verse/ThingGrid.cs:41-54). A pawn already standing on a rooftop cell when a conduit or piece of furniture is completed or installed there is listed first, so `RooftopOccupant(map, above) is Building` is false. The ship then departs, the one sync pass at departure (ABGravshipTransport.cs:96-110) skips the rooftop because of the occupant (ABSkySync.cs:305), and the building is left on a rooftop with nothing under it, which is the case this change set out to fix. Because Unchanged() recomputes Stationary at Commit, the pawn stepping off between confirm and commit also cancels the launch with AB_GravshipChanged. Change ABGravshipDeparture.cs:62 to `map.thingGrid.ThingAt(above, ThingCategory.Building) != null` (Verse/ThingGrid.cs:131). It doesn't depend on order and is the same category test RooftopOccupant applies to buildings.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABGravshipDeparture.cs:62"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Fallback SyncVacuumRoofs is not guarded like its FinalizeInit sibling",
+      "detail": "Patch_Map_ABFlushSkySyncAfterLoad wraps SyncVacuumRoofs in its own try/catch that calls ABGuard.Disable(ABGuard.RoofSync, ...) (ABSkySync.cs:676-686). The new call at ABBandedGeneration.cs:284 sits inside the postfix's general try. If it throws, the error is logged as 'band carve failed', RoofSync stays enabled, and ABGenProfile.Report and ABAirSpawnGuard.ArmDecorationWindow (ABBandedGeneration.cs:288-289) are skipped for this map. Wrap the one call the same way the FinalizeInit hook does.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:676"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Frames on a rooftop also count as stationary and leave the ship cell below behind",
+      "detail": "Frames are category Building with class Frame : Building (ThingDefGenerator_Buildings.cs:71), so an unfinished conduit or furniture frame on a rooftop over the ship now makes it an obstacle. That matches the trim skipping a frame (ABSkySync.cs:305) and the warning lists the location, but a player may not expect a frame to hold back part of the ship.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABGravshipDeparture.cs:62"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A pawn standing on a rooftop at departure still leaves it floating",
+      "detail": "Pawns are deliberately not obstacles, but the single sync at departure (ABGravshipTransport.cs:105-109) also skips a rooftop under a pawn (ABSkySync.cs:305-311), and no later event re-syncs that rooftop once the ship's roof is gone. Same floating rooftop as the building case, reached through a pawn. Outside this diff.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABGravshipTransport.cs:105"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Post-init fallback still skips steps the in-window carve runs",
+      "detail": "The in-window carve runs ABGravshipReservation.ClearAfterCarve and ABGLBiomeGridSync.Sync after Carve (ABBandedGeneration.cs:404-405). The fallback (ABBandedGeneration.cs:276-285) now syncs vacuum roofs but still runs neither. This predates the diff; mentioned only because this change is about making the fallback complete.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABBandedGeneration.cs:404"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches on ABBandedGeneration.cs: 7 of 7 targets bind (GenerateMap prefix/postfix/finalizer, GenerateContentsIntoMap, FindPlayerStartSpot, CheckSpawnWildPlantAt)",
+    "verify_patches on ABGravshipDeparture.cs: 6 of 7 targets bind, 1 runtime target (ValidSubstructure via TargetMethods) whose getters exist",
+    "Premise of the fallback fix: FinalizeInit's SyncVacuumRoofs runs before Setup on the fallback path and returns at the Banded check (ABSkySync.cs:468-472, 676-686)",
+    "Carve restores ABSkySync.Suspended in finally (ABBandedGeneration.cs:657-676), so the new SyncVacuumRoofs pass is not swallowed by the Suspended gate (ABSkySync.cs:236)",
+    "SyncVacuumRoofs returns early for non-vacuum and non-banded maps (InVacuum = Odyssey + Biome.inVacuum), so non-orbital fallbacks are unaffected",
+    "A second SyncVacuumRoofs pass after a partial in-window carve is harmless: cells already right are left alone",
+    "Premise of the departure fix: departure re-syncs once in GenerateGravship's postfix (ABGravshipTransport.cs:96-110), the sync skips a cell with an occupant (ABSkySync.cs:305), and nothing re-syncs it…",
+    "Edifices on the rooftop were already caught by GetEdifice; a player floor on a rooftop already counts as stationary because GetTerrain returns the floor",
+    "Unchanged() recomputes Stationary at Commit, so confirm and commit use the same rule",
+    "Roslyn: no errors or warnings in either changed file",
+    "Pyxis: As above, So below 2 (mod 1) has 0 Circinus error classes attributed to its code",
+    "Lint rules: neither changed hunk adds or alters a patch's return type or Prepare; the existing bool prefixes are untouched"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/V2/ABPlannedLanding.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs",
+    "Tests/LinkLanding.cs"
+  ],
+  "reviewed": [
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABGravshipDeparture.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "af21b69fa9a5a7424035eff9ee3d141197e78658",
+  "partial": false
+}

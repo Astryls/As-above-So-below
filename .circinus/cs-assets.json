@@ -1,0 +1,8 @@
+{
+  "textures": [
+    "UI/AB_ViewLevelUp",
+    "UI/AB_ViewLevelDown",
+    "Terrain/Surfaces/RoughStonePollutionOverlay"
+  ],
+  "audio": []
+}

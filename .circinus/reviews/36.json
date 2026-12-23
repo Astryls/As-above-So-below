@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "buildId": 36,
+  "buildIdNote": null,
+  "reviewedAt": "2026-09-25T03:58:46.357Z",
+  "conversationId": "01a0d417-a6ff-745b-afaa-f8adef829a58",
+  "focus": "The new SectionLayer_ABRockRootFill: render-queue ordering against AB_MountainTop, the rock sprite and sun shadows; the Shadow Fix double-shade rule; TryPickGround's descent",
+  "diffSource": "since the restore point taken before this chat began (2026-09-22T05:29:15Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 3,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "TryPickGround prefers the column under the wall, which is mountain, so corners get rough stone (option B) instead of the drop (option A)",
+      "detail": "In the ShowsBelow branch, q = (c.x, c.z - drop) is tested first. A sky cell is AB_MountainTop only when the cell one Slot below has a natural roof (ABSkySync rule 2; ABSkyBandGen KindWall spawns rock on it), and mountains taper as they rise, so q is almost always surface rough stone or a lower AB_MountainTop that maps to `rough`. The neighbour's actual visible ground (tb at nBelow) is reached only when tq is null or dontRender, which practically never happens. The neighbouring open cell shows soil from nBelow while the rounded corner shows rough stone, which gives square stone-coloured notches, the rock-fill look, not the 'corners open onto the drop' the header specifies. Change: in that branch, take tb (terrain at nBelow, not mountainTop, not dontRender) first, and keep the q lookup only as a fallback.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:413"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Ground descent ignores fog at what it samples",
+      "detail": "TryPickGround calls ABBands.TryResolveVisibleBelow directly. The mod's own rule (ABBands.cs, TryResolveVisibleFrom doc) says consumers should use TryResolveVisibleFrom(requireUnfogged: true) unless they draw a fog fan themselves, and this layer draws none. When a neighbour looks down on fogged ground, the see-below view beside the wall shows fog while this fill paints the real terrain under the corner, which is both an inconsistency and an information leak. Change line 409 to TryResolveVisibleFrom(map, bands, n, true, out nBelow, out drop), and skip a fogged q the same way.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABBands.cs:352"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Shade half applies a full-cell shadow multiply to every unroofed caster on every map, including low ones",
+      "detail": "The only gate is staticSunShadowHeight > 0 plus roof. SectionLayer subclasses are created for every section of every map, so without Shadow Fix this mod now shades under walls, coolers and 0.2-height casters like sandbags on vanilla maps too. A low caster's sprite does not fill its cell, so it gets a full-tone dark square under a short shadow. Gate the unroofed branch on the rock flag already computed (or on Fillage.Full) at the eligibility test.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:252"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Header says both halves stay below cutout; the shade does not, but vanilla precedent makes it safe",
+      "detail": "ShadeMat's queue is Max(EdgeShadow.renderQueue, GroundQueue+1), and this mod's own cap layer records EdgeShadow's queue as above the cutout family. The sprite is still safe: vanilla SectionLayer_EdgeShadows draws an EdgeShadow quad at AltitudeLayer.Shadows over every castEdgeShadows caster cell (RockBase sets it) without tinting walls or rock. That same vanilla quad already multiplies the cell by 195 grey, so the corner ends up at 195 x sun-shadow, which matches the neighbour's contact line. Only the comment needs correcting.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:1062"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Shadow Fix stand-down rule rests on its description, not its code",
+      "detail": "No source for Antisodium.shadowfix is in the corpus and the mod is inactive on this machine, so 'skips every roofed cell / covers every unroofed caster' is unverified. If Shadow Fix covers fewer cells, the stand-down leaves vanilla there, which is harmless. If it shades any roofed cell, that cell is shaded twice. Worth one compat run with the A/B toggle.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:257"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Shade darkens corners on the sun-facing side too",
+      "detail": "The shade multiplies the whole cell whatever the sun direction, so on the lit side the corners go shadow-dark next to sunlit ground. This may match Shadow Fix's own behaviour. Check it at dawn and dusk with the toggle.",
+      "evidence": {
+        "kind": "opinion",
+        "ref": "Source/V2/SectionLayer_ABRockRootFill.cs:266"
+      }
+    }
+  ],
+  "checked": [
+    "No Harmony patch in the diff (brief section 2); lint rules prefix-returns-void, defof-in-mod-ctor and patch-success-always do not apply to a SectionLayer",
+    "LayerSubMesh.FinalizeMesh keeps the colors list and the mesh is readable, so UpdateShade's SetColors on the finalized shade submesh is valid",
+    "LayerSubMesh.Clear resets finalized, so nothing stale draws when a rebuild emits nothing",
+    "Section/MapDrawer call Regenerate on the main thread (no Parallel/Task), so new Material in Regenerate is safe",
+    "ModsConfig.IsActive lowercases, and the Shadow Fix packageId matches installed Workshop item 3797651319",
+    "AB_MountainTop renderPrecedence 231 gives queue 2231 (TerrainDef.cs:433), so GroundQueue 2232 sits above it and below cutout; AB_WallTop's 2232 is dontRender",
+    "TerrainGrid.GetMaterial(def, polluted, ColorDef) usage and the polluted-graphic guard",
+    "See-below BelowTint is white, so the untinted ground quad matches the neighbour's brightness",
+    "Vanilla SectionLayer_SunShadows has no roof test, so roofed edge rock still casts a shadow beside the shaded cell",
+    "RockBase: castEdgeShadows true, staticSunShadowHeight 1, naturalTerrain used for the rough fallback",
+    "ABBands.TryResolveVisibleBelow descent semantics and ShowsBelow (AB_OpenAir, AB_WallTop dontRender)",
+    "Failure posture: static broken flag with a single Log.Error; ABGuard.Rendering is not tripped",
+    "ABDevTools.V2.cs toggle flips a static read by Visible, so no rebake is needed, as documented"
+  ],
+  "unreviewed": [],
+  "reviewed": [
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/SectionLayer_ABRockRootFill.cs",
+    "Assemblies/AsAboveSoBelow.dll"
+  ],
+  "parts": 1
+}

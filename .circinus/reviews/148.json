@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "buildId": 148,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T04:55:37.438Z",
+  "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+  "focus": "Roof edges, open faces, crowns and the crown dirty signal now test ABStacked.ShowsLowerFloor (Space counts as an opening) instead of ABBands.ShowsBelow, so orbital decks beside Space get roof edges (operator decision D35). Check nothing on band 0 or in the mountain cap rim art picks this up by accident.",
+  "diffSource": "since build 147 (2026-12-22T04:24:40Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "The band <= 0 guard is not the surface: Space now draws edge outlines around the orbital surface deck",
+      "detail": "Space maps can be banded with lowerLevels, which defaults to 1 (ABSettings.cs:50, ABFloorPlan.cs:28), so on an orbital start the surface is band 1, not band 0. SectionLayer_ABRoofEdge only skips band <= 0 (line 192). EmitOutline (line 477) now counts Space as a drop. The outline is on by default and documented as 'a thin dark line along upper floor edges' (ABSettings.cs:91). It will now run along the whole Space edge of the surface deck, on top of vanilla's SectionLayer_SubstructureProps border art. Open faces in surface Space cells over lower-deck walls also become possible. Check this in game on an orbital start with one lower level. If the surface outline is not wanted under D35, change one place: in EmitOutline, ignore Space-only drops when bands.BandOf(cell) <= bands.surfaceBand. Rim, open-face and crown behaviour would stay as D35 asks.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:192"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Cap and roof edge outline now disagree on Space: a cap cell facing only Space gets the outline, not the rock rim",
+      "detail": "The cap's rim art itself is unaffected: CapSurfaceAt (SectionLayer_ABMountainCap.cs:532) and IsSolidCell (line 699) still use ABBands.ShowsBelow, so the cap sees Space as solid and draws no rim facing it. EmitOutline only skips cells where CapDrawsOn is true (SectionLayer_ABRoofEdge.cs:478). Its DropMask now counts Space, so a cap cell above the surface whose only open side is Space gets the dark outline where an open-air side would get rock rim. This only happens where Space sits above the surface band (for example where ABPlannedLanding.cs:548 restores it), so it should be rare.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABMountainCap.cs:532"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "AnyOpenAround in the same signal file still uses ABBands.ShowsBelow",
+      "detail": "The crown dirty test at line 102 now uses ShowsLowerFloor, but AnyOpenAround (line 203) still stops passing a lower floor's change up at Space. It only feeds the legacy root fill mirror; the code returns early when ABStackedWaylith.Check() is true. It is outside the diff, but it is now the one opening test in this file that treats Space as solid.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedRimSignal.cs:203"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches on Source/V2/ABStackedRimSignal.cs: the MapDrawer.MapMeshDirty postfix binds to one overload; azraelgodking.strata, kit.updraft, solarweb.stratum and truelevels.mod also postfix it, an…",
+    "ABStacked.ShowsLowerFloor (ABStacked.cs:60) is null-safe and only adds TerrainDefOf.Space to ABBands.ShowsBelow",
+    "Band 0 never reached: SectionLayer_ABRoofEdge.Regenerate skips band <= 0 (line 192); SectionLayer_ABCrowns skips band <= 0 (line 71) and CrownMeetsFloor stays on the crown's band; ABRoofEdge.IsEdgeCe…",
+    "Mountain cap rim art unchanged: CapSurfaceAt needs band > surfaceBand and ShowsBelow; IsSolidCell and LiveDrops use ABBands.IsSolid; no ABRoofEdge.DropAt callers in the cap",
+    "Every DropAt caller (IsEdgeCell, TryTallFace, ShowsWallAbove, HasNotch, DropMask, crowns): gutter cells excluded, no side effects before the band check",
+    "Patch_Graphic_Linked_ABRoofEdgeLink: still bails out unless the cell is AB_RoofSurface, so the hot path costs the same; link mask stays symmetric with LinkMask",
+    "SectionLayer_ABStackedSolid and the roof edge layer both use ABRoofEdge.TryEdge, so the cleared rim strips and the drawn strips change together",
+    "Wall-link reprint on terrain change: Send already dirties the Things layer around edge walls on bands above 0 when terrain or fog changes, which covers Space being laid or lifted",
+    "pyxis_board: As above, So below 2 has 0 error classes attributed to its code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/ABStackedRimSignal.cs",
+    "Source/V2/SectionLayer_ABCrowns.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "96b10aa1646a8b4fc39965da7450ea058e80d522",
+  "partial": false
+}

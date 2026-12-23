@@ -21,13 +21,40 @@ namespace AsAboveSoBelow
         /// there by the generator or the player and is left strictly alone.
         ///
         /// AB_MountainTop is deliberately absent even though Resolve can still return it:
-        /// a generated ledge is indistinguishable from a derived one by terrain.</summary>
-        private static bool IsDerived(TerrainDef t)
+        /// a generated ledge is indistinguishable from a derived one by terrain.
+        ///
+        /// Space counts on a floor above the surface of a vacuum map (<paramref name="vacuumSky"/>):
+        /// those floors generate as Space, and without it no roof in orbit ever raised a rooftop,
+        /// so the floor above looked into every roofed room (decision D37). The surface floor's
+        /// own Space is the orbit itself and is never ours.</summary>
+        private static bool IsDerived(TerrainDef t, bool vacuumSky)
         {
             return t != null
                 && (t == ABDefOf.AB_OpenAir
                     || ABBands.IsRooftop(t)
-                    || t == ABDefOf.AB_WallTop);
+                    || t == ABDefOf.AB_WallTop
+                    || (vacuumSky && t == TerrainDefOf.Space));
+        }
+
+        private static bool VacuumSky(Map map, ABBandMap bands, int band)
+        {
+            return band > bands.surfaceBand && ABOrbitRules.InVacuum(map);
+        }
+
+        /// <summary>Open air on a vacuum map's floor above is Space, as it generated: a removed
+        /// roof gives the cell back to the orbit, and a building's 3x3 sync over bare Space
+        /// does not leave a patch of AB_OpenAir in it.</summary>
+        private static TerrainDef OpenAirIn(TerrainDef want, bool vacuumSky)
+        {
+            // A wall top too: only a built roof raises ground there (BuiltSupport), and a wall
+            // top left by a lifted roof over a link stair would stand its far end on
+            // impassable ground.
+            return vacuumSky && (want == ABDefOf.AB_OpenAir || want == ABDefOf.AB_WallTop) ? TerrainDefOf.Space : want;
+        }
+
+        private static bool IsOpenAir(TerrainDef t)
+        {
+            return t == ABDefOf.AB_OpenAir || t == TerrainDefOf.Space;
         }
 
         // A gravship foundation supports its own finish. Recompute what lies
@@ -62,7 +89,7 @@ namespace AsAboveSoBelow
             TerrainGrid grid = map.terrainGrid;
             if (grid.UnderTerrainAt(target) != null)
             {
-                if (want != ABDefOf.AB_OpenAir)
+                if (!IsOpenAir(want))
                 {
                     grid.SetUnderTerrain(target, want);
                     return;
@@ -250,7 +277,8 @@ namespace AsAboveSoBelow
 
             TerrainGrid grid = map.terrainGrid;
             TerrainDef current = DerivedLayerAt(grid, target);
-            if (!IsDerived(current))
+            bool vacuumSky = VacuumSky(map, bands, above);
+            if (!IsDerived(current, vacuumSky) || (current == TerrainDefOf.Space && !BuiltSupport(map, below)))
             {
                 return; // generated summit, or a floor laid on ground that is not ours
             }
@@ -272,12 +300,12 @@ namespace AsAboveSoBelow
                 }
                 return;
             }
-            want = Resolve(map, below, current);
+            want = OpenAirIn(Resolve(map, below, current), vacuumSky);
             if (want == null || want == current)
             {
                 return;
             }
-            if (want == ABDefOf.AB_OpenAir && RooftopOccupant(map, target) != null)
+            if (IsOpenAir(want) && RooftopOccupant(map, target) != null)
             {
                 // Ground is never dissolved out from under a standing pawn or building
                 // (§45). This holds the platform for THIS PASS only - a later roof or
@@ -352,6 +380,32 @@ namespace AsAboveSoBelow
             return roof != null && (!roof.isNatural || roof == RoofDefOf.RoofRockThin);
         }
 
+        /// <summary>
+        /// Whether a rooftop roof of the floor below raises walkable ground above it. A built
+        /// roof always does, whatever stands under it, in orbit as on the ground (decisions
+        /// D37, D38): a gravship carries the rooftop over its own substructure away with it
+        /// (ABGravshipTransport re-derives the cells above its roofs), and leaves the rest.
+        /// Thin rock keeps the ground rule (ProjectsUpperLevel).
+        /// </summary>
+        internal static bool RaisesRooftop(Map map, IntVec3 below, RoofDef roof)
+        {
+            return !roof.isNatural || ProjectsUpperLevel(map, below);
+        }
+
+        /// <summary>
+        /// The floor below holds a built roof, the one thing that raises ground over a vacuum
+        /// map's Space. Natural rock does not: asteroid floors shrink floor by floor
+        /// (ABAsteroidLayers) and their rings of Space stay open. Nor does an unroofed roof
+        /// holder: every link stair holds roofs (DoorBase), and a wall top written over a
+        /// new stair took its orbital landing (Building_ABStairs2 lays AB_OrbitalLanding only
+        /// on Space) and left the stair standing on impassable ground.
+        /// </summary>
+        private static bool BuiltSupport(Map map, IntVec3 below)
+        {
+            RoofDef roof = map.roofGrid.RoofAt(below);
+            return roof != null && !roof.isNatural;
+        }
+
         /// <param name="current">The derived layer now at the target, so a thin rock rooftop
         /// already there keeps its rock.</param>
         private static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current)
@@ -359,7 +413,7 @@ namespace AsAboveSoBelow
             RoofDef roofDef = map.roofGrid.RoofAt(below);
             if (IsRooftopRoof(roofDef))
             {
-                if (!ProjectsUpperLevel(map, below))
+                if (!RaisesRooftop(map, below, roofDef))
                 {
                     return ABDefOf.AB_OpenAir;
                 }
@@ -403,6 +457,35 @@ namespace AsAboveSoBelow
         private static ThingDef LiveRock(Map map, IntVec3 below)
         {
             return ABRockTops.RockBelow(map, below) ?? ABRockTops.DefaultRock(map);
+        }
+
+        /// <summary>
+        /// Raise the rooftops of a vacuum map's roofs, floor by floor from the surface up. Its
+        /// floors above generate as Space and sync runs only on a change, so the roofs the
+        /// generator placed, and those in a save from before decision D37, have none. Cells
+        /// already right are left as they are, so this costs one pass over the roof grid.
+        /// </summary>
+        internal static void SyncVacuumRoofs(Map map)
+        {
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands == null || !bands.Banded || !ABOrbitRules.InVacuum(map) || !ABGuard.On(ABGuard.RoofSync))
+            {
+                return;
+            }
+            for (int band = bands.surfaceBand; bands.BandExists(band + 1); band++)
+            {
+                foreach (IntVec3 c in bands.RectOfBand(band))
+                {
+                    // A rooftop with no roof under it any more, too: a pawn standing on it when
+                    // its ship left put the trim off, and nothing else comes back to that column.
+                    IntVec3 above = bands.Translate(c, band + 1);
+                    if (BuiltSupport(map, c)
+                        || (above.InBounds(map) && ABBands.IsRooftop(DerivedLayerAt(map.terrainGrid, above))))
+                    {
+                        SyncAbove(map, c);
+                    }
+                }
+            }
         }
 
         /// <summary>Every cell a multi-cell building covers.</summary>
@@ -460,7 +543,11 @@ namespace AsAboveSoBelow
             {
                 sb.Append(" (player floor on top: ").Append(floorOnTop.defName).Append(")");
             }
-            if (!IsDerived(current))
+            if (current == TerrainDefOf.Space && VacuumSky(map, bands, above) && !BuiltSupport(map, below))
+            {
+                return sb.Append(" -> STOP: Space over nothing built (natural rock keeps its Space)").ToString();
+            }
+            if (!IsDerived(current, VacuumSky(map, bands, above)))
             {
                 return sb.Append(" -> STOP: target terrain is NOT ours to rewrite"
                     + " (generated summit, or a floor laid on ground that is not ours)")
@@ -486,13 +573,13 @@ namespace AsAboveSoBelow
                 return sb.Append(" -> WOULD WRITE ").Append(swap.defName)
                     .Append(" (rooftop under a structure follows the roof below)").ToString();
             }
-            TerrainDef want = Resolve(map, below, current);
+            TerrainDef want = OpenAirIn(Resolve(map, below, current), VacuumSky(map, bands, above));
             sb.Append(" want=").Append(want != null ? want.defName : "null");
             if (want == null || want == current)
             {
                 return sb.Append(" -> no change needed (already correct)").ToString();
             }
-            if (want == ABDefOf.AB_OpenAir && RooftopOccupant(map, target) != null)
+            if (IsOpenAir(want) && RooftopOccupant(map, target) != null)
             {
                 return sb.Append(" -> STOP: a pawn or building stands on the target"
                     + " (deferred, not refused - trim again once it moves)").ToString();
@@ -598,6 +685,15 @@ namespace AsAboveSoBelow
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky sync load flush");
+                return;
+            }
+            try
+            {
+                ABSkySync.SyncVacuumRoofs(__instance);
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.RoofSync, e, "V2 vacuum rooftops on map init");
             }
         }
     }

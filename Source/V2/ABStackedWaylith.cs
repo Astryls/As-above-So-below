@@ -155,7 +155,7 @@ namespace AsAboveSoBelow
         {
             MethodInfo resolve = AccessTools.Method("Waylith.Rendering.ShaderRegistry:TryResolve");
             ABBandSunShadows.Available = CheckShader(missing, resolve, ABBandSunShadows.ShaderName);
-            foreach (string name in new[] { ABStacked.LayerShaderName, ABStacked.ViewShaderName, ABStacked.ShadeShaderName, ABStacked.SolidShaderName, ABStacked.ClearCornerShaderName })
+            foreach (string name in new[] { ABStacked.LayerShaderName, ABStacked.ViewShaderName, ABStacked.ShadeShaderName, ABStacked.SolidShaderName, ABStacked.ClearCornerShaderName, ABStacked.OverhangMaskShaderName })
                 CheckShader(missing, resolve, name);
         }
 

@@ -1,0 +1,240 @@
+{
+  "version": 1,
+  "buildId": 102,
+  "buildIdNote": null,
+  "reviewedAt": "2026-10-17T18:26:43.133Z",
+  "conversationId": "01a14a7b-9bab-71a5-b8ad-4122373dc007",
+  "focus": "Build 0102 fixes (pivot lift only at exactly two by-value reads, probe readout restore, ClearAirPollution terrain test) and anything in the remaining files that breaks on 1.7.",
+  "diffSource": "since the restore point taken before this chat began (2026-09-26T04:19:19Z)",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 5,
+    "note": 9
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Large Pawns draws its own brackets through the generic method, which skips Calc, so large pawns seen through the floor still get brackets a whole Slot away",
+      "detail": "For large pawns, Large Pawns' prefix on SelectionDrawer.DrawSelectionBracketFor returns false (line 16) and calls SelectionDrawerUtility.CalculateSelectionBracketPositionsWorld<object> itself (line 61). Our transpiled body never runs for them, and on 1.7 the old generic prefix that used to catch this call no longer fires. So the bracket of a large pawn on a lower level is drawn at its real position. This mod already bridges Large Pawns for cover (Source/Compat/LargePawnsCompat.cs), but nothing touches this prefix: no match for SmoothPatch anywhere in Source/. One change: in LargePawnsCompat, transpile LargePawns.Patches.SelectionDrawer_DrawSelectionBracketFor_SmoothPatch.Prefix so its CalculateSelectionBracketPositionsWorld<object> call goes to Patch_SelectionBrackets_ABBelow.Calc. That prefix draws bracketLocs[i] directly with no pivot, so swapping the call is enough. Fortified (aoba.framework, Patch_SelectionDrawer_BuildingMover.cs:65) and TabulaRasa (neronix17.toolbox, :94) leave the same gap for the things they draw.",
+      "evidence": {
+        "kind": "index",
+        "ref": "D:/CircinusDevSuite/WorkshopSource/ModSource/neku.largepawns@DECOMPILED/LargePawns/LargePawns.Patches/SelectionDrawer_DrawSelectionBracketFor_SmoothPatch.cs:61"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Drag-box probe prefix has no try/catch, so a throw would cause the very symptom it measures",
+      "detail": "Patch_DragBox_ABProbe.Prefix builds its string from MapToUIPosition, Event.current, ScreenRect and two mouse resolves with no guard. Every other patch in these files catches: Face and FaceCell swallow, and the shoot-line, origin and miss patches go through ABGuard.Disable. An exception in a Harmony prefix stops DragBoxOnGUI from running, so the drag box would not draw (the reported 1.7 fault) and the log would get one error per OnGUI event while dragging in dev mode. Wrap the body after the DevMode check in try/catch and record the exception text in `last`.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2SelectionProbe.cs:28"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Building events mark the pollutable count stale for every building, not just the ones that change it",
+      "detail": "Source/V2/ABPollutionCount.cs:94-95 subscribes `_ => e.stale = true` to BuildingSpawned/BuildingDespawned. Vanilla fires these from Building.SpawnSetup/DeSpawn for every Building, including frames, conduits and furniture (Building.cs:168, :273). EverPollutable(cell) only depends on a building when it is the edifice and its def is not EverPollutable (PollutionGrid.cs:75-79). Any other building leaves the count unchanged. As written, any construction makes the next dirty PollutionTick do the full-tower scan the cache exists to avoid. Filtering both handlers to `b => { if (b.def.IsEdifice() && !b.def.EverPollutable) e.stale = true; }` keeps the result exact and makes far fewer recounts. The recount counter the `AB2: check pollution count cache` dev action prints will show the difference.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse/Building.cs:168"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Non-walkable branch sends shamblers to bash toward a link that will refuse them",
+      "detail": "When the pawn-aware planner finds no walk, TryAnswer asks again with pawn=null and discards `far` (out Building_Door _). It never applies LetsThrough(near, far, pawn). A hostile animal shambler, which Building_Door.CanPhysicallyPass refuses at a Building_ABStairs2 (ABStairsPermission's stripped hostile clause), is therefore sent to melee player walls on the way to stairs it can never use. Only after breaching does the walkable branch's LetsThrough check drop it. Keep the far end from the second TryGetTransit and return Drop(...) when !LetsThrough(near, far, pawn), the same test lines 199-204 already make, so the comment at line 201 holds on both branches.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABShamblerCrossLevel.cs:205"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "dropCache is never cleared when a game loads, so old verdicts outlive a reload",
+      "detail": "dropCache is a static Dictionary keyed by pawn.thingIDNumber, holding an absolute untilTick. Reloading an earlier save of the same colony in one session brings back the same pawn and target IDs with an earlier TicksGame, so `now < v.untilTick` keeps an old 'no crossing' verdict alive for the rewound span plus 600 ticks. Shamblers then wander instead of attacking a target they can now reach. Add an [ABGameReset] static method that calls dropCache.Clear(), as ABStairAnim does for its pawn-id keyed state (or also reject entries where v.untilTick - now > DropCacheTicks).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStairAnim.cs:217"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Calc's bare catch hides a failing lift without a trace",
+      "detail": "The empty catch {} around TryLocalize means that if it starts throwing, brackets quietly stop being lifted and nothing is logged or turned off. The forbidden-overlay postfix in the same file reports through ABGuard.Disable(ABGuard.Rendering, e, ...). Using the same call here would make the failure visible in the probe and the log.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABBelowSelectionDraw.cs:172"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "LocalIndex only recognises a LocalBuilder operand",
+      "detail": "If a Harmony build hands back the method body reader's LocalVariableInfo instead of a LocalBuilder, LocalIndex returns -1. Then no pivot is found and the pivot lift turns into the 'found 0 read(s)' warning. That is a safe failure, but a silent loss of the fix. Matching on LocalVariableInfo, which LocalBuilder derives from, covers both cases.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABBelowSelectionDraw.cs:142"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Probe readout restore is not in a finally",
+      "detail": "probeSeenCalls is advanced before the loop. TryLocalize and t.DrawPos are then called directly at line 83, outside the catch inside Calc. If either throws for one selected thing, the restore at lines 93-96 is skipped: calls, localized and lastIn/lastOut keep the probe's values, and the next probe's 'since the previous probe' count is wrong. Putting the restore in try/finally keeps the readout honest. Calc also overwrites the private liftDelta, which is not restored. That is harmless, because the draw path's own Calc zeroes and resets it before LiftPivot reads it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2SelectionProbe.cs:83"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Drag probe inflates the mouse-descend counter it reports",
+      "detail": "Each active OnGUI event, the prefix calls UI.MouseMapPosition() twice: once through __instance.IsValid and once directly. Our postfix on that method counts a descend (descends++) every time it moves the cursor down a level, and the same probe report prints ABMouseDescend.CounterReport(). So while dragging, 'applied=' includes the probe's own reads. This is the same kind of skew the bracket-counter restore was added to remove. Reuse one value for both, or snapshot the counter before and after.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABMouseDescend.cs:178"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Shooter lean cells are built before the root pair is tried, unlike vanilla and unlike the comment",
+      "detail": "SolveWithLeaning calls LeanCells(root, ...) at line 224, before the root's first dest is tried. Vanilla tries the root first (CanHitFromCellIgnoringRange) and calls LeanShootingSourcesFromTo only after that fails. The doc comment says 'the lean cells are only paid for on a failure'. Building the lean list only after the root's dest loop fails would make the comment true and save 8 CanBeSeenOver reads plus the cover reads per call. Per the comments, this path runs every tick for an aiming pawn and every frame in the targeter.",
+      "evidence": {
+        "kind": "index",
+        "ref": "C:/Users/Astryl/AppData/Roaming/CircinusDevSuite/index/Source/Assembly-CSharp/Verse/Verb.cs:770"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "DragBox.DragBoxOnGUI is a new, permanent diagnostic patch",
+      "detail": "No corpus mod patches DragBoxOnGUI, so it cannot conflict with anything, and it does nothing outside dev mode. It still ships in the 1.7 build to every subscriber, and verify_patches says it is not in the Schematic. Remove it once the 1.7 drag-box report is answered, or add it to the Schematic if it stays.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "DragBox.DragBoxOnGUI"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The changed C# does declare a Harmony patch: a prefix on PollutionGrid.TotalPollutionPercent that returns false",
+      "detail": "Section 2 of the brief says the changed C# declares no Harmony patch. Source/V2/ABPollutionCount.cs:142 is a bool prefix on the getter that returns false on banded maps and skips the original. verify_patches resolves it. The corpus has no precedent for this target: precedents finds no mod patching the getter, and mod_source shows only ReGrowth.BOTR.Core patching PollutionGrid (SetPolluted). So skipping the original disables no corpus mod's patch, and postfixes still run. The getter is a one-liner and skipping it is the whole point (avoiding the AllPollutableCells LINQ scan). It may still trip the prefix-returns-void lint, and it was not run through the brief's Harmony cross-check.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "PollutionGrid.get_TotalPollutionPercent"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The stuck probe calls the leap trace read-only, but Explain restores only 3 of its 5 counters",
+      "detail": "The doc comment on StuckProbeAISection (ABDevTools.V2PathProbe.cs:428-430) says the leap trace restores its own counters. ABBandLeapAI.Explain saves and restores scans, leaps and noLanding (ABBandLeapAI.cs:126-150), but not escapesClamped or vanillaGiverRepairs, which CounterReport prints. I did not check whether TryGiveLeapJob increments those two on the traced path. If it does, every probe of a hostile pawn leaves them inflated.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABBandLeapAI.cs:126"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Brief says the changed C# declares no Harmony patch; ABShamblerCrossLevel.cs declares one",
+      "detail": "Patch_ShamblerFight_ABCrossLevelMelee is a bool prefix on JobGiver_ShamblerFight.MeleeAttackJob. verify_patches binds it, and precedents finds no corpus mod patching that method, so its return-false path collides with nobody in the corpus. The brief's target summary missed it, which matters to whoever relies on that summary.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "JobGiver_ShamblerFight.MeleeAttackJob"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: all 7 targets in ABBelowSelectionDraw.cs and ABCombatCover.cs resolve (DrawSelectionBracketFor transpiler, DrawAllOverlays postfix, the CalculateCoverGiverSet and CalculateOverallBloc…",
+    "Calc's 8 parameters match CalculateSelectionBracketPositionsWorld<T> (SelectionDrawerUtility.cs:30) with T=object, so swapping the call leaves the IL stack balanced",
+    "Pivot lift: vanilla DrawSelectionBracketFor reads carryDrawPos by value exactly twice after the last bracket call, both in the corner loop; lifting corners and pivot by the same amount gives vanilla'…",
+    "The other corpus transpilers on DrawSelectionBracketFor (Vehicle Map Framework by stloc index, Clean Pathfinding by stloc_2/3, Smart Farming by Zone.Cells, ReGrowth by DrawFieldEdges) match nothing o…",
+    "VEF's prefix and postfix on DrawSelectionBracketFor only toggle a flag",
+    "TryFindAdjustedCoverInCell has exactly one get_LengthHorizontal call, made on the address of a temporary; PointBlankDistance(ref IntVec3) fits that stack; the AngleFlat reads are left alone",
+    "CalculateCoverGiverSet and CalculateOverallBlockChance parameter names (target, shooterLoc, map) match the prefixes; neither method looks up a grid with shooterLoc; ABBandMap.Translate keeps x and th…",
+    "State saved before the try and restored by a void finalizer, which does not hide exceptions; __state shared between prefix and finalizer",
+    "VFE Security's CoverUtility postfixes do not take shooterLoc, so moving it does not affect them",
+    "Large Pawns' nested CalculateOverallBlockChance(cell, shooterLoc, map) has a target with no Thing, so it cannot recurse, and it inherits the from-below flag as the comment describes",
+    "Band direction: fromBelow = bandShooter < bandTarget agrees with lower band index meaning lower level, as the forbidden overlay assumes (band < viewBand)",
+    "1.7: OverlayDrawer.overlayHandles exists with type Dictionary<Thing, ThingOverlaysHandle> (OverlayDrawer.cs:13), so the FieldRefAccess in the unchanged forbidden postfix still binds",
+    "Lint prefix-returns-void: every new prefix returns void, none can skip the original",
+    "Pyxis: 0 error classes attributed to astryl.asabovesobelow2",
+    "verify_patches: all 8 attribute targets in ABCombatV2.cs bind (TryFindShootLineFromTo, Face, FaceCell, Projectile.Launch 8-arg prefix and postfix, ChangeDestToMissWild prefix and postfix, GetForcedMi…",
+    "Patch_Verb_ABCrossBandShootLine prefix returning false: design unchanged by this diff; matches the corpus's prefix-returning-bool approach on Verb.TryFindShootLineFromTo (7 mods); the exception path …",
+    "new ShootLine(source, dest) against its vanilla consumers: TryCastShot spawns at Source (Verb_LaunchProjectile.cs), PawnLeaner.Notify_WarmingCastAlongLine offset (PawnLeaner.cs:59), DrawHighlightFiel…",
+    "ChangeDestToMissWild prefix still moves the lean-cell Source onto Dest's level, and Dest (now possibly a target lean cell) stays on the target's level, so clamp and rebind are unaffected",
+    "Relay key consistency: Launch's usedTarget.Cell equals targ.Cell for thing targets (currentTarget) and for cell targets (FillShootableCells only offers targ.Cell); wild misses rebind",
+    "FillShootableCells against ShootLeanUtility.CalcShootableCellsOf: own-cell handling for own == -1/0/>0, building footprint, mustCastOnOpenGround guard copied from CanHitCellFromCellIgnoringRange",
+    "LeanCells on a zero vector: the four-diagonal union uses its own ThreadStatic list; LeanShootingSourcesFromTo clears its output, so there is no aliasing with tmpSources/tmpDests",
+    "ABShaft.TrySolve with float.MaxValue/0f: range used only in comparisons and cache equality, walk capped by driftCap; found.distance is set on a struct copy, so the cache is not mutated",
+    "TrySolve/TrySolveWithin overloads: every caller (CE compat x3, ABCombatGeometry, ABCombatTargeting, ABRangeOverlay, ABCombatAcquisition, DevTools) resolves unambiguously; no lookup by name string",
+    "1.7 members used by these files exist: Pawn_RotationTracker.pawn, Projectile.origin/destination/ticksToImpact, Verb_LaunchProjectile.GetForcedMissTarget, DragBox.active/start/IsValid/ScreenRect, Shoo…",
+    "Probe's direct Calc call: CalculateSelectionBracketPositionsWorld uses TryGetValue, so the empty selectTimes dictionary is safe",
+    "pyxis_board: 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "Patch_PollutionGrid_ABCachedPollutableCount binds to the TotalPollutionPercent getter (verify_patches 1/1)",
+    "Prefix result matches vanilla: TotalPollution is grid.TrueCount, and a zero count gives the same float division as vanilla's AllPollutableCells.Count",
+    "FieldRefAccess<PollutionGrid, Map>(\"map\") names a field that exists (PollutionGrid.cs:19)",
+    "CountFor counts with vanilla's own EverPollutable rule (edifice def plus terrain canBePolluted)",
+    "MapEvents.TerrainChanged/BuildingSpawned/BuildingDespawned exist with the subscribed signatures, and map.events is created once per map at generation or load, before any read",
+    "ConditionalWeakTable entries hold no reference back to the map, so no leak",
+    "pollutionGrid is always constructed (Map.cs:555), so the dev action and the prefix cannot meet a null grid",
+    "ClearAirPollution: the terrain-only test catches only AB_OpenAir and Odyssey Space in the corpus. MapMeshDirty is guarded during FinalizeInit. It is called after the sky repair (ABBandMap.cs:422)",
+    "SetPolluted is patched only by ReGrowth.BOTR.Core; ClearAirPollution going through it is fine",
+    "Stuck-probe census restates JobGiver_AIGotoNearestHostile.TryGiveJob's filter (all but humanlikesOnly, default false)",
+    "Stuck-probe AI section is fully inside try/catch; TryGetTransit overload with destTarget exists (ABWormhole.cs:520)",
+    "ModSource.csproj: net10.0 output to 1.7/Assemblies; LoadFolders.xml maps / and 1.7 for v1.7; About.xml lists 1.6 and 1.7 with the Harmony dependency; Harmony referenced with Private=false",
+    "Dropped soft-compat references (CE, BadHygiene, PipeSystem, Rimefeller): there is no Compile Remove and the build is green, so no direct type references remain",
+    "1.7-only AB_OpenAirPollution.xml patch keeps the frozen 1.6 assembly from losing open air from the count without clearing its pollution",
+    "verify_patches: Patch_ShamblerFight_ABCrossLevelMelee binds to JobGiver_ShamblerFight.MeleeAttackJob; prefix parameter names pawn/enemyTarget/__result match the override's signature (JobGiver_Shamble…",
+    "precedents: no corpus mod patches JobGiver_ShamblerFight.MeleeAttackJob, so the bool prefix skips no other mod's work",
+    "Reflected field `tuning` exists as private static readonly PathFinderCostTuning on JobGiver_ShamblerFight; GetValue(null) is valid and a null FieldInfo degrades to default costs",
+    "PathFinder.FindPathNow(IntVec3, LocalTargetInfo, TraverseParms, PathFinderCostTuning?, PathEndMode) overload exists (PathFinder.cs:552); pawnless PassAllDestroyablePlayerOwnedThings matches vanilla's…",
+    "PawnPathUtility.FirstBlockingBuilding(this PawnPath, out IntVec3, Pawn) signature matches the call",
+    "MeleeJob copies JobGiver_AIFightEnemy.MeleeAttackJob (JobGiver_AIFightEnemy.cs:191) with ShamblerFight's 240-540 expiry",
+    "A null __result from the prefix is safe: JobGiver_AIFightEnemy.TryGiveJob returns it as no job",
+    "Prefix try/catch: one Log.Warning, then broken=true stands the patch down and vanilla runs",
+    "New patch is picked up by PatchAll; ABPatchLifecycle only manages Patch_GenTemperature_ABBandOffset",
+    "ABShaft.cs: every Trace call site is guarded by `trace != null`; the [ThreadStatic] field has no initializer",
+    "ABShaft.CrossBandDistance equals the solver's LevelCharged(horizontal, |bandDelta|) for the same pair; ABBandMap.BandOf clamps, so no -1 band",
+    "pyxis: mod 1 (As above, So below 2) has 0 error classes attributed to its code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/Compat/CombatExtendedCompat.cs",
+    "Source/Compat/CombatExtendedHuntCompat.cs",
+    "Source/Compat/LargePawnsCompat.cs",
+    "Source/V2/ABAirSpawnGuard.cs",
+    "Source/V2/ABBandCurtain.cs",
+    "Source/V2/ABBandDressing.cs",
+    "Source/V2/ABBandMap.cs",
+    "Source/V2/ABBandScope.cs",
+    "Source/V2/ABBelowForeignLayers.cs",
+    "Source/V2/ABCombatAcquisition.cs",
+    "Source/V2/ABCombatGeometry.cs",
+    "Source/V2/ABCombatPosition.cs",
+    "Source/V2/ABDevTools.V2.cs",
+    "Source/V2/ABDevTools.V2Combat.cs",
+    "Source/V2/ABSeeBelowDirty.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/ABStructureFit.cs",
+    "Source/V2/ABV2Debug.cs",
+    "Source/V2/Building_ABStairs2.cs",
+    "1.7/Patches/AB_OpenAirPollution.xml",
+    "About/About.xml",
+    "LoadFolders.xml",
+    "About/Changelog.txt"
+  ],
+  "reviewed": [
+    "Source/V2/ABBelowSelectionDraw.cs",
+    "Source/V2/ABCombatCover.cs",
+    "Source/V2/ABCombatV2.cs",
+    "Source/V2/ABDevTools.V2PathProbe.cs",
+    "Source/V2/ABDevTools.V2SelectionProbe.cs",
+    "Source/V2/ABPollutionCount.cs",
+    "Source/V2/ABShaft.cs",
+    "Source/V2/ABShamblerCrossLevel.cs",
+    "Source/ModSource.csproj"
+  ],
+  "parts": 4,
+  "buildCommit": "bc8583af55827e0f6d545a417976f20e357e06fa",
+  "partial": false
+}

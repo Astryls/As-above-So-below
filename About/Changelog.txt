@@ -1,7 +1,33 @@
 Changelog
 As above, So below II
 
-## 2.0.3 - unreleased
+## 3.0.3 - unreleased
+
+Includes ZadesSC's 3.0.1 and 3.0.2 and his pull requests #347, #348, #355 and #356.
+
+New
+- Rooftops show the outer walls of the building below. Half wall (the default) shows a strip along each open side, Whole wall shows the full wall top, Off leaves a plain rooftop. A door leaves a gap in the rim. Set it in Mod settings, Visuals.
+- Rooftops take the colour of the walls below them. Painted roofs keep their paint.
+- Trees and buildings standing under an opening are drawn whole over the edge of every floor above that they reach, instead of being cut off where that floor begins. Turn it off with "Trees and buildings overhang edges above" in Mod settings, Visuals.
+- In orbit, every built roof raises a walkable rooftop on the floor above. Colonists climb stairs onto it and can build there. A rooftop over a roof that is not on substructure stays behind when the gravship leaves.
+- With SkipTech, pawns route through skipdoors on the same floor and to other floors, and wait for an unpowered door to charge.
+- In orbit, the deck below shows through Space on the floors above it.
+
+Changes
+- Pawns leaving the map with no open way out dig toward an exit, through stairs and elevators to another floor when their own floor has none. Raiders sealed in a basement pocket with a staircase nearby mine to it, climb and leave from the surface.
+- Shots between floors use the real distance: each floor up or down adds two cells of height. A target 2 cells away one floor down counts as 2.8 cells away, and a target 10 cells away as 10.2. Forced misses use the same distance.
+- A shot that misses past a ledge keeps travelling the way it was fired.
+- Pawns choosing between stairs, ladders and elevators compare the walking distance through each, up to 32 of them.
+- Vehicle ramps work with both region search versions of Vehicle Framework for 1.7.
+- Orbital debris is drawn once instead of on every floor.
+
+Under the hood
+- Two new shaders ship in 1.7/Shaders: AB_OverhangMask and AB_HeightOffset. The stacked floor view needs both and turns itself off if one fails to load.
+- Projectiles crossing floors run on the game's own projectile clock.
+
+Works in existing saves. Orbital colonies get rooftops over their built roofs when the save loads.
+
+## 3.0.0 - 2026-12-21
 
 This version takes in the ZadesSC fork of the mod whole.
 
@@ -27,7 +53,7 @@ Fixes
 - Missed shots and scatter stay inside the level they were fired on.
 - With Vanilla Factions Expanded Tribals, stairs and ladders keep its construction research as their prerequisite, whatever the load order.
 
-## 1.5.6 - unreleased
+## 1.5.6 - 2026-10-17
 
 Fixed
 - Cover works between levels. A pawn behind sandbags, walls or embrasures is protected from fire coming up from the level below or down from the level above, with the same angles and block chances as on one floor, and the hit chance tooltip lists that cover. Every shot between levels used to ignore cover completely.

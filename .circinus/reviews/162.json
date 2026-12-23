@@ -1,0 +1,245 @@
+{
+  "version": 1,
+  "buildId": 162,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-23T04:07:00.560Z",
+  "conversationId": "01a29fec-374a-7447-bd48-c388f7ed80be",
+  "focus": "The conflict resolutions from merging ZadesSC PR #355 (roof edges cut to show real walls) and #356 (overhangs replace crowns) onto our main: D35 Space handling kept (ShowsLowerFloor in DropAt, rooftop skip, surface-band outline Space mask), ABStackedView material names, ABMod refresh flags, and ArtInOpening losing the removed TryTallFace clause.",
+  "diffSource": "since build 160 (2026-12-23T03:12:14Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 4,
+    "note": 12
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Patch_SectionLayerThings_ABOverhang.Postfix calls SectionPrinted with no catch",
+      "detail": "Every other way into this layer (Regenerate, the shade and solid layers) catches and calls ABGuard.Disable(ABGuard.Rendering, ...). SectionPrinted runs AnyMayOverhang over every floor above, which calls Printed, MayOverhang, ABStackedCull.DrawExtent, AdaptiveStorageCompat and ShouldPrint for each thing. If any of those throws, the exception comes out of SectionLayer_ThingsGeneral.Regenerate. Vanilla's Section.TryUpdate and RegenerateDirtyLayers then log 'Could not regenerate layer SectionLayer_ThingsGeneral' on every reprint of that section, and the error names a vanilla layer, not this mod. Wrap the SectionPrinted call in the postfix in try/catch and route the exception to ABGuard.Disable(ABGuard.Rendering, e, \"overhang signal\"), as Regenerate does.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABOverhang.cs:860"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Shade's space test bypasses ABOrbitRules.IsSpaceTile",
+      "detail": "`bool space = !map.Tile.Valid || map.Tile.LayerDef.isSpace;` dereferences LayerDef with no null check. The mod's own helper guards LayerDef with ?. and wraps the read in try/catch, which suggests the read can fail. Here a throw lands in this layer's catch, and ABGuard.Disable(ABGuard.Rendering) turns off stacked rendering entirely. The two also disagree on maps with an invalid tile: this line counts them as space, the helper does not. Replace the line with `bool space = ABOrbitRules.IsSpaceTile(map.Tile);`.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABStackedShade.cs:116"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Shade still listens to AB_StackedRoofEdge after the TryTallFace clause was removed",
+      "detail": "The shade's relevantChangeTypes gained `| ABDefOf.AB_StackedRoofEdge`, but nothing in the file reads roof edges any more. After this merge ArtInOpening depends only on terrain spaceEdgeGraphicData, which the Terrain flag already covers. So every roof-edge signal now also rebuilds the drop shadow in those sections: a distance search over 9 points and the whole apron for each open cell. Remove that flag from the constructor unless #355 needs it for some reason not visible in this file.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABStackedShade.cs:41"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "Add a Space case to Tests/RoofEdges.cs so the D35 behaviour carried through the merge is pinned",
+      "detail": "The merge kept three D35 behaviours in this layer: rooftop cells where ShowsLowerFloor is true (Space included) are skipped, EmitCut cuts toward Space through ABRoofEdge.DropAt, and EmitOutline masks Space sides on bands at or below surfaceBand. Tests/RoofEdges.cs reads b.surfaceBand only at setup and builds no Space cell, so none of this is tested. The last in-game check was build 0149 (ledger). One test case is enough: a rooftop edge facing a Space cell gets a cut, and a surface-band solid cell beside Space gets no outline on that side. The alternative is re-running the orbital in-game check before calling the merge done.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/RoofEdges.cs:66"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "AB_OverhangMask is now a hard requirement for the whole stacked view",
+      "detail": "CheckShaders adds OverhangMaskShaderName to the list whose failure puts an entry in `missing`, and Check() returns false whenever missing is non-empty, so stacked rendering is off for the session if this one shader fails to register. Overhangs are an optional feature (SectionLayer_ABOverhang.Enabled is gated by crownsOverEdges). The shader def and GLSL file both ship and the other shaders are gated the same way, so this is worth knowing rather than a defect. If it should not gate the view, check it separately and fold the result into SectionLayer_ABOverhang.Enabled.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedWaylith.cs:158"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "TerrainChanged dirties every overhang section in reach, unfiltered",
+      "detail": "The new call in Patch_TerrainGrid_ABStackedCell runs SectionLayer_ABOverhang.TerrainChanged on every terrain change in play. It marks every section within Reach on every floor from the changed floor up (min 1), with no HasCopies/AnyMayOverhang filter like ThingsChanged has (SectionLayer_ABOverhang.cs:752-762). It is bounded and clipped to the band rect, so there is no exception risk, but mass floor laying will rebuild overhang layers that have nothing to draw.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStacked.cs:918"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Keeping SectionLayer_ABOverhang relies on kept draws always being in the band pass",
+      "detail": "Plain() now treats SectionLayer_ABOverhang as keepable. Its DrawLayer is not plain submesh drawing: it uses Flattened matrices, draws a submesh twice at a different queue, and takes its altitude from ABStacked.InBandPass (SectionLayer_ABOverhang.cs:218-243). Replaying the recorded draws is right only because DrawSection always runs inside the band pass; a comment at the Plain() line would keep that from being broken later. The signature already compares Visible, so crownsOverEdges and drawThingsPrinted toggles invalidate kept items.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedKeep.cs:688"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "TryEdge no longer waits on the mountain cap, but a diagnostic still branches on CapOn",
+      "detail": "Removing the SectionLayer_ABMountainCap.CapOn gate from TryEdge is consistent with #355: the cut no longer reuses rock atlas art, and IsEdgeWall now only needs a Graphic_Linked. ABDevTools.V2Diagnostics still branches on CapOn. I did not read what it prints; if it gives the cap as the reason roof edges are off, that reason is stale now.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABDevTools.V2Diagnostics.cs:646"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Upper-floor walls beside a cut roof edge no longer link to it",
+      "detail": "Deleting Patch_Graphic_Linked_ABRoofEdgeLink means a wall built on the floor above, next to a roof edge, now closes itself with its unlinked outline where it meets the cut, instead of linking into the wall shown below. SectionLayer_ABRoofEdge now draws its own outline on the rooftop side of each cut, so this is PR #355's intended look, but the D32 upward-face checks in the ledger were done with the link in place. Worth one in-game look in Half and Full before claiming the roof edge port is done.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:215"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Overhang dirtying went from a 2-cell radius to one section per floor",
+      "detail": "SendUp used to dirty CellRect.CenteredOn(above, CrownReach). It now calls ThingsChanged, which marks only the section above loc on each floor and relies on SectionPrinted (when the floor below's things layer prints again) for sections next to it. That matches the layer's ownership rule, but it means overhang refresh depends on the floor below actually printing again, including for cached and off-screen floors. When testing in game, check that a tree growing or a building raised under an opening at a section boundary refreshes its copy above.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedRimSignal.cs:94"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The postfix runs even when another mod's bool prefix skips SectionLayer_Things.Regenerate",
+      "detail": "Harmony runs postfixes whether or not a prefix skips the original. Dubs Performance Analyzer and RealTiltMod both prefix this method with a bool return. When either skips it, SectionPrinted still records growth and dirties nearby overhang sections as though a print happened. RealTilt's prefix (via TargetMethod) does its own regeneration, so the effect should be at most a stale growth on a copied plant. The postfix is still the gentlest approach in the corpus.",
+      "evidence": {
+        "kind": "precedent",
+        "ref": "SectionLayer_Things.Regenerate"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "AB_StackedOverhang comment says only SectionLayer_ABOverhang sends the flag",
+      "detail": "ABMod also sends it, in its settings refresh flags (Source/Core/ABMod.cs:38). Change the comment to say the settings refresh sends it too.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Defs/Misc/AB_MapMeshFlags.xml:31"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "ArtInOpening's bands parameter is unused after the merge",
+      "detail": "Removing the TryTallFace clause left ArtInOpening(map, bands, cell, space) with no use for bands. It is harmless, but it hides that the roof-edge dependency is gone. Dropping the parameter makes the leftover AB_StackedRoofEdge subscription easier to see.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABStackedShade.cs:61"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The new patch target isn't recorded in the Schematic",
+      "detail": "verify_patches reports SectionLayer_Things.Regenerate as 'Not in the Schematic' and suggests update_schematic, so this mod's Reach view will not list it until it is added.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABOverhang.cs:857"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The neighbour cut in EmitCut may also erase the drop shadow in the first open cell beside a roof edge",
+      "detail": "EmitCut clears every open 8-neighbour of an edge cell completely, at renderQueue max(Snow, Sand)+1, to stop vanilla snow and sand blending over the floor below. SectionLayer_ABStackedShade draws its drop shadow in those same open cells with ABStacked.ShadeMat, which keeps its shader's default queue. I could not read that queue. If it is lower than the cut's, the shadow disappears along roof edges but stays along rock lips and other edges. Unverified; confirm in game that the drop shadow south of a roof edge survives.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStacked.cs:112"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "In Full mode the roof colour quad is drawn over the whole edge cell and then fully cut",
+      "detail": "EmitRoofColour now always adds a whole-cell quad and relies on the cut to clear its part. In Full mode the cut clears the whole cell, so the colour quad is pure overdraw. The old code skipped it when no rooftop was left (roofPart). Skipping EmitRoofColour when edge is true and mode is Full restores that saving. This costs mesh size only and nothing visual.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:169"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: every attribute-declared target in the changed files resolves (DynamicDrawManager.DrawDynamicThings, TerrainGrid.DoTerrainChangedEffects, TerrainGrid.RemoveGravshipTerrainUnsafe, Sect…",
+    "Patch_TerrainGrid_ABStackedCell is still a void postfix, the corpus's most common approach on that target (precedent TerrainGrid.DoTerrainChangedEffects)",
+    "No remaining references in Source to removed members TryTallFace, LinkMask, RisesSouth, UpperWallJoins, FillsCorner, TallBand, TallTop, AB_StackedCrown, printedEdgeMode (only a fallback in Tests/Over…",
+    "ABDefOf.AB_StackedOverhang binds: MapMeshFlagDef defined at Defs/Misc/AB_MapMeshFlags.xml:35",
+    "AB_OverhangMask ShaderDef exists (Defs/Misc/AB_Shaders.xml:51) and 1.7/Shaders/AB_OverhangMask.frag.glsl ships",
+    "D35 Space handling kept: DropAt uses ABStacked.ShowsLowerFloor (ABRoofEdge.cs:74-77), rooftop skip (SectionLayer_ABRoofEdge.cs:158), surface-band outline SpaceMask (SectionLayer_ABRoofEdge.cs:271-299)",
+    "ABMod.WriteSettings: dropping the Things reprint is safe since no ABRoofEdgeLink patch remains; the flags sent are the ones RoofEdge/Solid/Shade/Overhang layers listen to; ABStacked.Invalidate drops …",
+    "ABSettings keeps the crownsOverEdges Scribe key, so saved settings still load",
+    "ABRoofEdge geometry: InnerRect/StripRect/NotchRect/RoofLeft agree with SectionLayer_ABRoofEdge.EmitCut; HasNotch's neighbour checks ignore Mode only behind a caller that already checked it",
+    "ABStackedKeep SignatureHolds compares layer.Visible, so overhang toggles invalidate kept draws",
+    "pyxis: 0 Circinus error classes attributed to astryl.asabovesobelow2",
+    "verify_patches: no attribute-declared target fails to bind; MapDrawer.MapMeshDirty postfix (ABStackedRimSignal.cs:13) picks the 4-arg overload",
+    "precedents MapDrawer.MapMeshDirty: postfix x4 in corpus; ours is a postfix, nothing to change",
+    "Deleted Patch_Graphic_Linked_ABRoofEdgeLink and SectionLayer_ABCrowns: no references left in Source (only reflection-by-name fallbacks in Tests/Overhang.cs)",
+    "AB_StackedCrown no longer referenced by Source; AB_StackedOverhang defined (Defs/Misc/AB_MapMeshFlags.xml:35) and in ABDefOf",
+    "ABStackedRimSignal.SendUp: ThingsChanged still gated by ShowsLowerFloor via Open() (D35 Space kept), plus Enabled/crownsOverEdges; no re-entry (MarkDirty writes dirtyFlags directly)",
+    "Translate of a non-gutter loc to higher bands stays in bounds (ABBandMap.Translate/RectOfBand), so ThingsChanged's section index is safe",
+    "Vanilla MapMeshDrawerUpdate_First calls TryUpdate on every section regardless of globalDirtyFlags, so the direct dirtyFlags write in ThingsChanged takes effect",
+    "Removed Terrain/FogOfWar -> Things re-dirty: only served the deleted link patch; SectionLayer_ABRoofEdge listens to Terrain|Buildings|FogOfWar itself",
+    "ABStackedView: RoofCut/ClearShapes names match SectionLayer_ABRoofEdge.cs:53 and SectionLayer_ABOverhang.cs:113; no other DebugName comparisons besides ABProgressExport, which shades only the clear c…",
+    "ABStackedReach.SeedRim: single-out TryEdge matches ABRoofEdge.cs:89; 3x3 widening covers edge cells with only a diagonal drop inside the view",
+    "SectionLayer_ABMountainCap: LinkedAtlasFor removed with no callers; AddCornerFiller private with only in-file callers; subGraphicRef still used",
+    "Languages/English/Keyed/AsAboveSoBelow.xml: key unchanged and read by ABSettings.cs:502; no other language defines it",
+    "Circinus errors for As above, So below 2: 0 error classes attributed (pyxis_board)",
+    "verify_patches: the postfix on SectionLayer_Things.Regenerate (SectionLayer_ABOverhang.cs:857) binds; it returns void and never skips the original, unlike the corpus's two bool prefixes and one trans…",
+    "Reflection targets exist with matching types, so the static setup of SectionLayer_ABOverhang won't throw: Rand.stateStack is Stack<ulong>, Plant.growthInt is float, MapDrawer.sections is Section[,]",
+    "Vanilla's Section constructor creates every SectionLayer subclass with no filter that would exclude this one, so LayerOf never returns null",
+    "Section.TryUpdate re-reads dirtyFlags for each layer, so a section that SectionPrinted marks during its own things print gets regenerated in the same pass (the mod's layer comes after vanilla's Thing…",
+    "Rects moved between floors in SectionPrinted and ThingsChanged stay inside the map: Slot = map.Size.z / bandCount and RectOfBand stays within the map",
+    "LayerSubMesh.Clear resets finalized, so pieces and the mask from an earlier rebuild aren't drawn after ClearSubMeshes",
+    "Shade texture coordinates: ABNineFan.AddFan adds 9 vertices and the new loop adds 9 UVs; the mask adds 4 vertices and 4 UVs per quad",
+    "AB_HeightOffset.vert.glsl uses the same input slots and uniforms as the mod's AB_BandSunShadow.vert.glsl, and its vColor output at location 0 matches AB_StackedShade.frag.glsl",
+    "Waylith ShaderProgramDefinition declares vertexShaderFileName, colorWrite and cullMode (FaceCull), so the AB_OverhangMask ShaderDef loads",
+    "Rename AB_StackedCrown to AB_StackedOverhang: ABDefOf has the new field and no Source/ code uses the old name (only a fallback in Tests/Overhang.cs)",
+    "OverhangMaskShaderName is \"AB_OverhangMask\", matches the def, and is in ABStackedWaylith's shader check list",
+    "SectionLayer_ABStackedSolid: the RoofLeft/AddPart port compiles in build 162 and skips parts with no height",
+    "Pyxis: As above, So below 2 (mod 1) has 0 Circinus error classes attributed to its code",
+    "Source/V2/SectionLayer_ABRoofEdge.cs read in full at build 162 (the diff was cut short)",
+    "No reference to removed members (TryTallFace, RisesSouth, LinkMask, FootCover*, EmitOpenFace, EmitRim, UpperWallJoins, FillsCorner, AddTileRect, WallLineMatAt, ABRoofEdgeLink) remains anywhere in Sou…",
+    "RoofCutMaterialName (ABRoofCut) is in TryCoverageBlend's clear list (ABStackedView.cs:150); ABProgressExport applies coverage through TryCoverageBlend and repaints only ABClearCorner, so the cut stay…",
+    "CutMat's AB_ClearCorner shader is in ABStackedWaylith.Check's shader list, and CutMat is only touched when cut (Check()) is true, so GetNamed cannot return null there",
+    "Cut queue max(Snow, Sand)+1 is above RoofMat's LowQueue (the cap draws LowQueue..+3 under snow), so the whole-cell roof colour is cut back",
+    "EmitCut's strips and notches match ABRoofEdge.RoofLeft, which SectionLayer_ABStackedSolid uses, so the solid pass does not re-cover a cut",
+    "Mode Off: TryEdge returns false and the edge cell gets the outline; without Waylith, cut is false and the outline is drawn",
+    "D35 kept: rooftop skip on ShowsLowerFloor(top), DropAt counts Space, EmitOutline SpaceMask on surface-band cells",
+    "Neighbour cut cells go through DropAt's InBounds and InGutter checks, so map edges and band gutters are safe",
+    "Strip and notch outline rects lie outside every cut rect (worked through for each drops and notch combination)",
+    "AB_StackedRoofEdge is in this layer's relevantChangeTypes and in the solid and shade layers; ABMod's refresh sends it; RimSignal's RoofReach 12 covers the notch reach",
+    "SectionLayer_ABOverhang shapes are depth-only at queue 100 and its copies draw after things, so the cut queue does not erase them",
+    "The changed file declares no Harmony patch, so verify_patches and precedents do not apply",
+    "Pyxis: As above, So below 2 has 0 Circinus error classes attributed to its code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/Core/ABDefOf.cs",
+    "Source/Core/ABMod.cs",
+    "Source/Core/ABSettings.cs",
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/ABStacked.cs",
+    "Source/V2/ABStackedKeep.cs",
+    "Source/V2/ABStackedReach.cs",
+    "Source/V2/ABStackedRimSignal.cs",
+    "Source/V2/ABStackedView.cs",
+    "Source/V2/ABStackedWaylith.cs",
+    "Source/V2/Patch_Graphic_Linked_ABRoofEdgeLink.cs",
+    "Source/V2/SectionLayer_ABCrowns.cs",
+    "Source/V2/SectionLayer_ABMountainCap.cs",
+    "Source/V2/SectionLayer_ABOverhang.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABStackedShade.cs",
+    "Source/V2/SectionLayer_ABStackedSolid.cs",
+    "Defs/Misc/AB_MapMeshFlags.xml",
+    "Defs/Misc/AB_Shaders.xml",
+    "Languages/English/Keyed/AsAboveSoBelow.xml",
+    "1.7/Shaders/AB_HeightOffset.vert.glsl",
+    "1.7/Shaders/AB_OverhangMask.frag.glsl"
+  ],
+  "parts": 4,
+  "buildCommit": "782de92c240d394fb6082d342af8e46caba95159",
+  "partial": false
+}

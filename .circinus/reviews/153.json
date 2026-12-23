@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "buildId": 153,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T05:59:53.280Z",
+  "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+  "focus": "D38: built roofs raise walkable rooftops in orbit regardless of what is under them (RaisesRooftop), Space above the surface of a vacuum map is derived only over built support (BuiltSupport), open air maps to Space there, SyncVacuumRoofs on FinalizeInit, landing release re-sync. Check gravship departure leaves rooftops over non-substructure roofs.",
+  "diffSource": "since build 148 (2026-12-22T04:51:01Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 2,
+    "note": 2
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "In orbit, a building on the rooftop above a departing ship's roof leaves a permanent rooftop island",
+      "detail": "D38 makes rooftops above a ship's top roof walkable in orbit for the first time. Stationary() treats a rooftop with only a non-edifice building or pawn on it as no obstacle (ABGravshipDeparture.cs:57-61), so the ship leaves. Departure's re-derive then defers the trim (SyncAbove, IsOpenAir(want) && RooftopOccupant != null, ABSkySync.cs:305). The ship's cells are now empty Space, and no roof or edifice event will ever fire in that column again, so the rooftop stays there with its building. The same could already happen on ground maps. Fix: in Stationary(), return true when RooftopOccupant(map, above) is a Building on a rooftop over a capped cell, so it shows in the obstruction warning instead of being left floating.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABGravshipDeparture.cs:60"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "RoofProjection no longer tests thin rock over Space or the BuiltSupport gate",
+      "detail": "Every case in the table now has projects=true, so expected's AB_OpenAir branch and synced's Space branch never run. Nothing exercises the one remaining ProjectsUpperLevel path (RoofRockThin over Space/Substructure: no rooftop at generation, and Space stays Space on live sync because BuiltSupport excludes natural roofs). Adding one RoofRockThin case with projects=false brings that coverage back.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/LinkLanding.cs:143-155"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "SyncVacuumRoofs does nothing on the post-init carve fallback",
+      "detail": "On a fresh map the call in the FinalizeInit prefix only works because the in-window carve has already made the map Banded (ABBandedGeneration.cs:354-417). On the fallback path (\"in-window carve did not run; carving post-init\"), Setup and Carve run in the GenerateMap postfix after FinalizeInit. SyncVacuumRoofs then returns at !bands.Banded, so generator-placed roofs on that orbital map get no rooftops until the next load. A SyncVacuumRoofs(__result) call after Carve in that branch fixes it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABBandedGeneration.cs:276"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Old vacuum saves keep AB_OpenAir where sync now writes Space",
+      "detail": "SyncVacuumRoofs only visits cells with BuiltSupport, so in saves from before D37, AB_OpenAir cells that sync wrote over removed roofs stay AB_OpenAir until a neighbouring edifice triggers a sync. Drawing treats both the same (SectionLayer_ABStackedShade.cs:102), but ABGravshipDeckFinish recognises only AB_OpenAir. This is a mixed state, not an error.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABGravshipMembership.cs:186"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches on Source/V2/ABSkySync.cs: 8 of 8 targets bind, including the Map.FinalizeInit prefix that now also calls SyncVacuumRoofs",
+    "precedents Map.FinalizeInit: postfix x25, prefix x3; the prefix predates this diff, its comment says it must run before regions, power nets and PostMapInit read the terrain, and it cannot skip the or…",
+    "Gravship departure: vanilla GenerateGravship removes roofs only on ValidSubstructure cells (GravshipUtility.cs:400-405), and the Departure postfix re-derives only __result.Roofs (ABGravshipTransport.…",
+    "Departure upper deck: RemoveGravshipTerrainUnsafe uncovers the underlying terrain (rooftop or Space), and the re-derive from the floor below keeps a rooftop over a surviving built roof and writes Spa…",
+    "Landing: GravshipPlacementUtility.SpawnRoofs goes through RoofGrid.SetRoof, so the patched sync raises rooftops over the ship's roofs at the destination",
+    "SyncOrDefer gates (IsDerived with vacuumSky, Space plus !BuiltSupport) match the order DebugSyncInfo reports them in",
+    "IsDerived(Space) is confined to floors above the surface band of a vacuum map; the surface floor's own Space is never rewritten",
+    "BuiltSupport excludes natural roofs, mineable and natural-rock edifices, so asteroid rings stay Space",
+    "WriteDerived: IsOpenAir(Space) strips a player floor with leavings before writing Space, keeping the strip-then-write order",
+    "RaisesRooftop is only called after IsRooftopRoof (roof not null) in Resolve and ABSkyBandGen; off vacuum maps ProjectsUpperLevel is always true, so ground maps behave as before",
+    "ABSkyBandGen line 232: space tiles skip it (Carve sends them to ABAsteroidLayers), so the AB_OpenAir it writes is not reached in orbit outside the test fixture",
+    "TryReleaseLanding: re-sync from the floor below; on the surface floor VacuumSky is false so it does nothing, and above the surface it raises a rooftop only over built support",
+    "SyncVacuumRoofs: one pass of cheap lookups over each floor's cells from the surface up, gated on Banded, InVacuum and the RoofSync guard; runs after FlushDeferred has cleared deferringMap"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "reviewed": [
+    "Source/V2/ABPlannedLanding.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Tests/LinkLanding.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "423e086b2f1e265ee5e1fdbfb08b0165302c7af1",
+  "partial": false
+}

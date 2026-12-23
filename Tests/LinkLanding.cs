@@ -138,18 +138,20 @@ public sealed class RoofProjection : LandingCase
             var map = c.Map;
             var grid = map.terrainGrid;
             var roof = map.roofGrid;
+            // A built roof raises a rooftop whatever stands under it (D37, D38): the ground
+            // rule (ProjectsUpperLevel) now decides thin rock and wall tops only.
             var cases = new (TerrainDef ground, TerrainDef foundation, bool projects)[]
             {
-                (TerrainDefOf.Soil, null, false),
+                (TerrainDefOf.Soil, null, true),
                 (TerrainDefOf.Vacstone_Rough, null, true),
                 (TerrainDefOf.Vacstone_RoughHewn, null, true),
                 (TerrainDefOf.Vacstone_Rough.smoothedTerrain, null, true),
                 (TerrainDefOf.OrbitalPlatform, null, true),
                 (TerrainDefOf.MechanoidPlatform, null, true),
-                (TerrainDefOf.Space, null, false),
-                (TerrainDefOf.Space, c.Def<TerrainDef>("Bridge"), false),
+                (TerrainDefOf.Space, null, true),
+                (TerrainDefOf.Space, c.Def<TerrainDef>("Bridge"), true),
                 (TerrainDefOf.Space, c.Def<TerrainDef>("HeavyBridge"), true),
-                (TerrainDefOf.Space, TerrainDefOf.Substructure, false),
+                (TerrainDefOf.Space, TerrainDefOf.Substructure, true),
             };
             var cells = bands.RectOfBand(bands.surfaceBand).ContractedBy(8).Cells
                 .Where(x => !x.Roofed(map) && !x.GetThingList(map).Any() && grid.FoundationAt(x) == null
@@ -178,12 +180,14 @@ public sealed class RoofProjection : LandingCase
                     var (ground, foundation, projects) = cases[i];
                     var label = (foundation ?? ground).defName;
                     var expected = projects ? ABDefOf.AB_RoofSurface : ABDefOf.AB_OpenAir;
+                    // Live sync in vacuum gives a floor above Space where nothing holds it up.
+                    var synced = projects ? ABDefOf.AB_RoofSurface : TerrainDefOf.Space;
                     c.Check("generated roof " + label, grid.BaseTerrainAt(cell) == ground
                         && grid.FoundationAt(cell) == foundation && cell.Roofed(map) && above.GetTerrain(map) == expected);
                     roof.SetRoof(cell, null);
-                    c.Check("removed roof " + label, above.GetTerrain(map) == ABDefOf.AB_OpenAir);
+                    c.Check("removed roof " + label, above.GetTerrain(map) == TerrainDefOf.Space);
                     roof.SetRoof(cell, RoofDefOf.RoofConstructed);
-                    c.Check("synced roof " + label, above.GetTerrain(map) == expected);
+                    c.Check("synced roof " + label, above.GetTerrain(map) == synced);
                     roof.SetRoof(cell, null);
                 }
             }

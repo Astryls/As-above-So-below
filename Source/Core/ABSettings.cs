@@ -90,8 +90,8 @@ namespace AsAboveSoBelow
         /// <summary>A thin dark line along upper floor edges that have no rim art.</summary>
         public bool edgeOutline = true;
 
-        /// <summary>Tree crowns on the floor below draw over the edge of the floor above
-        /// (SectionLayer_ABCrowns).</summary>
+        /// <summary>Trees and buildings on lower floors draw over the edges of the floors they
+        /// reach (SectionLayer_ABOverhang).</summary>
         public bool crownsOverEdges = true;
 
         /// <summary>Keep lower floors' section draws from frame to frame instead of making
@@ -293,7 +293,9 @@ namespace AsAboveSoBelow
                 ABStacked.DefaultFalloff);
             Scribe_Values.Look(ref hazeBelow, "hazeBelow", 0f);
             Scribe_Values.Look(ref drainBelow, "drainBelow", 0f);
-            Scribe_Values.Look(ref roofEdgeMode, "roofEdgeMode", ABRoofEdgeMode.Half);
+            // Always written: a choice that happens to equal the default is otherwise not saved,
+            // and a later change of default would silently override it.
+            Scribe_Values.Look(ref roofEdgeMode, "roofEdgeMode", ABRoofEdgeMode.Half, forceSave: true);
             Scribe_Values.Look(ref rooftopTint, "rooftopTint", true);
             Scribe_Values.Look(ref edgeOutline, "edgeOutline", true);
             Scribe_Values.Look(ref crownsOverEdges, "crownsOverEdges", true);

@@ -14,7 +14,6 @@ namespace AsAboveSoBelow
         public ABMod(ModContentPack content) : base(content)
         {
             Settings = GetSettings<ABSettings>();
-            printedEdgeMode = Settings.roofEdgeMode;
             ModContent = content;
             // Before defs load (HarmonyBoot runs only after startup): the planned-landing defs for each landing
             // size are generated alongside vanilla's implied defs.
@@ -29,30 +28,19 @@ namespace AsAboveSoBelow
             Settings.DoWindowContents(inRect);
         }
 
-        /// <summary>The roof edge mode the map's things were last printed with.</summary>
-        private ABRoofEdgeMode printedEdgeMode;
-
         public override void WriteSettings()
         {
             base.WriteSettings();
             ABStacked.Invalidate();
-            // Roof edges, rooftop colour, outlines and crowns are cached in the sections.
+            // Roof edges, rooftop colour, outlines and overhangs are cached in the sections.
             if (Current.ProgramState == ProgramState.Playing && Find.Maps != null)
             {
-                ulong flags = (ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedCrown;
-                // Walls on upper floors link to roof edges only while edges are on
-                // (Patch_Graphic_Linked_ABRoofEdgeLink), and walls print with the things layer:
-                // reprinting every thing on every map is only worth it when edges went on or off.
-                if ((printedEdgeMode == ABRoofEdgeMode.Off) != (Settings.roofEdgeMode == ABRoofEdgeMode.Off))
-                {
-                    flags |= (ulong)RimWorld.MapMeshFlagDefOf.Things;
-                }
+                ulong flags = (ulong)ABDefOf.AB_StackedRoofEdge | (ulong)ABDefOf.AB_StackedOverhang;
                 foreach (Map map in Find.Maps)
                 {
                     map.mapDrawer?.WholeMapChanged(flags);
                 }
             }
-            printedEdgeMode = Settings.roofEdgeMode;
         }
     }
 

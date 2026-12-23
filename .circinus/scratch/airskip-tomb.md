@@ -1,0 +1,11 @@
+## Path grid work on 1.7: measured, built, and REMOVED (cards #1146/#1147, builds 0090-0098)
+
+The air skip (fill dead cells of `PathGridJob` with 10000 from a per-map mask, via a transpiler on `PathFinder.ScheduleGridJob`) and a hand-copied "fast evaluator" for the live cells were both built, proved bit-identical to vanilla on every cell in seven traverse modes, and **deleted in build 0098** at the operator's call. Reason, measured in run #4 by alternating the two evaluators over the first 1000 real grid jobs: **.NET's tiered JIT optimises vanilla's `PathGridJob.Execute` by about the 11th grid job**, after which vanilla costs ~9.5 ns per live cell and a whole grid job on the 190x768 stack ~0.08-0.13 ms. The fast copy was ~19.5 ns warm (only 84 vs 250 ns in jobs 1-10), and the air skip's plan overhead made it 0.005-0.05 ms SLOWER than warm vanilla on every row. Run #2's "3.20 -> 2.96 ms" and run #3's "5-10x" were both cold-JIT measurements.
+
+⚠ **Lesson for any 1.7 perf work: measure warm.** A bench that runs once after load measures tier-0 code. Run the comparison twice, or record by job age, before believing a win. Also measured and left alone: per-path clears (CalcNode grid + door grids, 3.2 MB) cost 0.022 ms per request.
+
+## Pollution count invariant (card #1147, builds 0093-0098)
+
+- Prefix on `PollutionGrid.TotalPollutionPercent` (banded maps) divides `TotalPollution` by a cached count of vanilla's `EverPollutable`, marked stale by the map's TerrainChanged/BuildingSpawned/BuildingDespawned events and the gravship terrain wipe (`Patch_TerrainGrid_ABSeeBelowDirtyGravship` calls `ABPollutionCount.Invalidate`), recounted at least every 2500 ticks. Vanilla rebuilds a LINQ list of every cell on each polluting tick: 4.8 ms vs 0.001 ms cached, count MATCH (run #4). Dev check: `AB2: check pollution count cache`.
+- AB_OpenAir has `canBePolluted` false (XML, ships to 1.6 too): air and gutters are out of the denominator and cannot be polluted. `ABPollutionCount.ClearAirPollution` runs from `ABBandMap.FinalizeInit` and unpollutes every polluted, non-pollutable cell (old saves; sky rows GenStep_Pollution hit before the carve), so numerator and denominator agree.
+- Not patched, deliberately: GasGrid dissipate/diffuse and SteadyEnvironmentEffects on air cells (they exit on the first read; a prefix costs what it saves).

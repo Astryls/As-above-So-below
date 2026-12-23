@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "buildId": 132,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T06:03:46.007Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "The two fixes from review 131: postfix now mirrors the rim's LinkMask bit; terrain change dirties Buildings with DirtyAround",
+  "diffSource": "since build 127 (2026-12-21T05:12:40Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 3,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "The rim-change dirty in SendUp uses Buildings, which never reprints the upper wall",
+      "detail": "ABStackedRimSignal.cs:96 calls MapMeshDirty(above, MapMeshFlagDefOf.Buildings, regenAdjacentCells: true, ...). Walls print through SectionLayer_ThingsGeneral, which listens only to Things, so the upper wall next to the rim is not reprinted and keeps its old ShouldLinkWith answer when the wall below is built or removed. Vanilla relinks neighbours with Things and adjacent cells (Thing.cs:857), and so does this mod's ABTextureTuner.cs:275. Change the flag to MapMeshFlagDefOf.Things. The call already sits inside the sending guard.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Verse/SectionLayer_ThingsGeneral.cs:11"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "The terrain DirtyAround in Send dirties Buildings, so laying or lifting a rooftop never relinks upper walls",
+      "detail": "ABStackedRimSignal.cs:127 calls DirtyAround(map, bands, loc, fromBand, MapMeshFlagDefOf.Buildings). That regenerates the shadow, indoor-mask and damage layers and this mod's cap and solid layers, but not SectionLayer_ThingsGeneral, where the wall and its links are printed. Pass MapMeshFlagDefOf.Things. With Things, the 2-argument MapMeshDirty does not touch adjacent cells, but DirtyAround names all four corners of the 5x5 area, so every section holding an upper wall within 2 cells is still covered.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedRimSignal.cs:127"
+      }
+    },
+    {
+      "severity": "should",
+      "title": "WriteSettings uses WholeMapChanged(Buildings), so upper walls keep rim links after roof edges are switched off",
+      "detail": "ABMod.cs:41 adds MapMeshFlagDefOf.Buildings so walls relink when roofEdgeMode changes, but Buildings does not regenerate SectionLayer_ThingsGeneral. Upper walls stay opened onto rims that are no longer drawn until something else reprints them. Use MapMeshFlagDefOf.Things. WriteSettings runs on every close of the settings window, so consider adding that flag only when roofEdgeMode actually changed: WholeMapChanged(Things) reprints every thing on every map.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Core/ABMod.cs:41"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A rim cell's status depends on fog, but upper walls are only re-linked on terrain changes",
+      "detail": "IsEdgeCell turns a fogged rooftop away (ABRoofEdge.cs:126), so revealing a rim cell next to an upper wall changes the postfix's answer. The new relink dirty in Send only fires on MapMeshFlagDefOf.Terrain. Also testing FogOfWar there (it is already in the 'seen' mask) would cover it. This is rare on upper floors.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABRoofEdge.cs:126"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Once switched to Things, both new dirties will regenerate the things layer on changes that affect no wall",
+      "detail": "SendUp fires on any Buildings, Roofs or roof-holder Things change on the floor below, and the terrain branch fires on any terrain change on bands above 0. With Things that regenerates SectionLayer_ThingsGeneral, the heaviest layer, for up to four sections each time. Checking cheaply first whether an upper edge wall stands next to 'above', or within reach of loc (IsEdgeWall on the edifice grid), keeps the cost to the cases that matter. This is my opinion on cost; it has not been measured.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABStackedRimSignal.cs:96"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Half rim: the west strip still draws the tile's foot row, over the trimmed south strip",
+      "detail": "stripUV trims FootTrim only for side 4. StripRect(8) spans z 0..1 (ABRoofEdge.cs:278) and is drawn after the south strip in the 1,2,4,8 loop. On a cell with south and west drops, its foot outline (x 0..SideDepth, z 0..0.05) lands over the trimmed south strip, just above the hanging face. The east strip is drawn before the south one and gets covered. Trimming yMin to FootTrim for sides 2 and 8 when (drops & 4) != 0 closes it.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:235"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches: Patch_Graphic_Linked_ABRoofEdgeLink binds to Graphic_Linked.ShouldLinkWith (1 of 1 resolved)",
+    "precedents for Graphic_Linked.ShouldLinkWith: the postfix matches ReGrowth's postfix. VMF's prefix only rotates c by ref and its reverse patch is a copy of the original, so neither is affected. Our p…",
+    "HarmonyBoot applies every [HarmonyPatch] type in the assembly, so the new patch class is picked up without registration",
+    "Postfix mirror: it calls ABRoofEdge.LinkMask directly, so the wall's bit equals the rim's bit by construction. Leaving the rim south of the wall unlinked matches the SectionLayer comment (the rim lin…",
+    "Diagonal queries from Graphic_LinkedCornerFiller.Print get bit 0 and stay false, so vanilla corner fillers are unchanged",
+    "Recursion: LinkMask calls the lower wall's ShouldLinkWith, which can run the postfix again only one band lower each time, so depth is bounded by band count. The terrain test turns away nearly every c…",
+    "TryEdge checks Mode and CapOn, so the postfix stops linking when roof edges are off (it needs the wall reprint above to show)",
+    "The (Graphic_Linked) casts in LinkMask, FaceLinkMask and EmitFootCover are guarded by LinkedAtlasFor, which type-checks Graphic first",
+    "The new MapMeshDirty calls in ABStackedRimSignal run inside the sending guard, so the MapMeshDirty postfix does not cascade",
+    "SectionLayer_ABRoofEdge listens to Buildings, and Building spawn and despawn dirty Buildings with adjacent cells (Building.cs:139, 227), so the hanging face and foot cover refresh when the upper wall…",
+    "Foot cover altitude (Building + 0.03) sits below vanilla's corner-filler altitude (Building + AltInc) and uses the wall's own material, as its comment intends",
+    "AddRect overload: the old 4-argument callers pass r as the UVs, so existing art is unchanged",
+    "Notch line change: x0/x1 extend by w only on the inner-corner side",
+    "pyxis_board: mod 1 (As above, So below 2) has 0 Circinus error classes attributed to its code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Source/V2/SectionLayer_ABCrowns.cs"
+  ],
+  "reviewed": [
+    "Source/Core/ABMod.cs",
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/ABStackedRimSignal.cs",
+    "Source/V2/Patch_Graphic_Linked_ABRoofEdgeLink.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "66c7be9608f5ef42725e07b4b2d30bc11ac6805e",
+  "partial": false
+}

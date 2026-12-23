@@ -1,0 +1,4 @@
+GeologicalLandforms.TileMutatorWorker_Landform::ApplyBuffered
+VanillaExplorationExpanded.TileMutatorWorker_Crater::CenterOffsetRange
+VanillaExplorationExpanded.TileMutatorWorker_CraterLake::CenterOffsetRange
+VanillaExplorationExpanded.TileMutatorWorker_Volcano::CenterOffsetRange

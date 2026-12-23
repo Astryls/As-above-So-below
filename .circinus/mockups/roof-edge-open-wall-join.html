@@ -1,0 +1,95 @@
+<style>
+  .sheet { display: flex; flex-direction: column; gap: 16px; padding: 12px; }
+  .opt { padding: 10px 12px 12px; }
+  .opt .rw-hint { max-width: 560px; margin: 2px 0 8px; line-height: 1.35; }
+  .scene { position: relative; width: 576px; height: 300px; overflow: hidden;
+    background: radial-gradient(circle at 70% 90%, #3c3a1b 0, transparent 45%), #2f2e18; }
+  .scene > * { position: absolute; }
+  .roof { background-color: #4a2511;
+    background-image: repeating-linear-gradient(to right, #391a0a 0 4px, transparent 4px 96px),
+                      repeating-linear-gradient(to bottom, #391a0a 0 4px, transparent 4px 96px);
+    background-position: -2px -2px; }
+  /* the floor below's wall, dimmed like the floor below (decision D28) */
+  .face { background-color: #8f4c22;
+    background-image: repeating-linear-gradient(to bottom, transparent 0 20px, rgba(50,20,6,.8) 20px 22px),
+                      repeating-linear-gradient(to right, transparent 0 46px, rgba(50,20,6,.5) 46px 47px),
+                      linear-gradient(#9a5428, #7f421d); }
+  .face.short { background-image: repeating-linear-gradient(to bottom, transparent 0 10px, rgba(50,20,6,.8) 10px 11px),
+                      repeating-linear-gradient(to right, transparent 0 46px, rgba(50,20,6,.5) 46px 47px),
+                      linear-gradient(#9a5428, #7f421d); }
+  .top { background: #2e170a; }
+  .bev { background: #a8653a; }
+  .end { background: #a8653a; clip-path: polygon(100% 0, 0 14px, 0 100%, 100% 100%); }
+  .end.short { clip-path: polygon(100% 0, 0 7px, 0 100%, 100% 100%); }
+  .k { background: #000; }
+  .tag { font: 11px var(--rw-font); color: #fff; background: rgba(0,0,0,.55); padding: 1px 5px; border-radius: 2px; }
+</style>
+
+<div class="sheet rw-modern">
+
+  <div class="opt rw-window">
+    <div class="rw-title">Now (build 0139)</div>
+    <p class="rw-hint">Seen from floor 2. The building's south wall is under a roof, so it shows as a roof edge with a tall face hanging below it. The same wall runs on east past the building with no roof over it, so you see it through the opening as floor 1 draws it: a short face ending 0.4 cell higher.</p>
+    <div class="scene">
+      <div class="roof" style="left:0;top:0;width:384px;height:192px"></div>
+      <div class="face" style="left:0;top:149px;width:384px;height:81px"></div>
+      <div class="bev" style="left:0;top:149px;width:384px;height:6px"></div>
+      <div class="k" style="left:0;top:144px;width:384px;height:5px"></div>
+      <!-- the open wall: wall top, then a vanilla face -->
+      <div class="top" style="left:384px;top:96px;width:192px;height:53px"></div>
+      <div class="face short" style="left:384px;top:149px;width:192px;height:43px"></div>
+      <div class="bev" style="left:384px;top:149px;width:192px;height:5px"></div>
+      <div class="k" style="left:384px;top:92px;width:192px;height:4px"></div>
+      <div class="k" style="left:0;top:230px;width:384px;height:4px"></div>
+      <div class="k" style="left:384px;top:192px;width:192px;height:4px"></div>
+      <div class="k" style="left:380px;top:192px;width:4px;height:42px"></div>
+      <div class="tag" style="left:120px;top:110px">roof edge</div>
+      <div class="tag" style="left:410px;top:110px">open wall</div>
+      <div class="tag" style="left:300px;top:250px">0.4 cell step</div>
+    </div>
+  </div>
+
+  <div class="opt rw-window">
+    <div class="rw-title">A. Every lower wall hangs</div>
+    <p class="rw-hint">Walls of the floor below that you see through an opening get the same tall face, hanging 0.4 cell into the cell south of them. The south wall reads as one wall all the way along, and every floor 1 wall seen from floor 2 drops the same way, including free standing walls out in the open. Things standing right against a wall's south side on floor 1 are partly hidden.</p>
+    <div class="scene">
+      <div class="roof" style="left:0;top:0;width:384px;height:192px"></div>
+      <div class="top" style="left:384px;top:96px;width:192px;height:53px"></div>
+      <div class="face" style="left:0;top:149px;width:576px;height:81px"></div>
+      <div class="bev" style="left:0;top:149px;width:576px;height:6px"></div>
+      <div class="k" style="left:0;top:144px;width:384px;height:5px"></div>
+      <div class="k" style="left:384px;top:92px;width:192px;height:4px"></div>
+      <div class="k" style="left:0;top:230px;width:576px;height:4px"></div>
+      <div class="tag" style="left:120px;top:110px">roof edge</div>
+      <div class="tag" style="left:410px;top:110px">open wall</div>
+      <div class="tag" style="left:240px;top:250px">one bottom line</div>
+    </div>
+  </div>
+
+  <div class="opt rw-window">
+    <div class="rw-title">B. Only roof edges hang</div>
+    <p class="rw-hint">Open walls keep floor 1's own look. Where the roof edge meets one, the tall face ends with its own slant and the open wall's short face starts beside it, so the step stays but reads as a corner, not a misdrawn join.</p>
+    <div class="scene">
+      <div class="roof" style="left:0;top:0;width:384px;height:192px"></div>
+      <div class="face" style="left:0;top:149px;width:384px;height:81px"></div>
+      <div class="bev" style="left:0;top:149px;width:384px;height:6px"></div>
+      <div class="end" style="left:366px;top:149px;width:18px;height:81px"></div>
+      <div class="k" style="left:0;top:144px;width:384px;height:5px"></div>
+      <div class="top" style="left:384px;top:96px;width:192px;height:53px"></div>
+      <div class="face short" style="left:384px;top:149px;width:192px;height:43px"></div>
+      <div class="bev" style="left:384px;top:149px;width:192px;height:5px"></div>
+      <div class="end short" style="left:384px;top:149px;width:12px;height:43px"></div>
+      <div class="k" style="left:384px;top:92px;width:192px;height:4px"></div>
+      <div class="k" style="left:0;top:230px;width:384px;height:4px"></div>
+      <div class="k" style="left:384px;top:192px;width:192px;height:4px"></div>
+      <div class="k" style="left:380px;top:149px;width:4px;height:85px"></div>
+      <div class="tag" style="left:120px;top:110px">roof edge</div>
+      <div class="tag" style="left:410px;top:110px">open wall</div>
+    </div>
+  </div>
+
+  <div class="opt rw-window">
+    <div class="rw-hint" style="margin:0">Your screenshot, for reference: the south wall where the roof edge (middle) meets the open walls at each end.</div>
+    <img src="../pictures/op-open-wall-join.png" style="width:576px;display:block;margin-top:6px">
+  </div>
+</div>

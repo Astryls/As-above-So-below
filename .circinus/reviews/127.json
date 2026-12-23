@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "buildId": 127,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-21T05:23:45.417Z",
+  "conversationId": "01a296d8-0044-74a7-a0fb-ea4d8b67740c",
+  "focus": "The fixes since build 124: inside-corner edge cells, smoothed stone, per-plant try/catch, half-wall inner black lines and notch lines",
+  "diffSource": "since build 124 (2026-12-21T04:51:45Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 3
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "Per-plant catch leaves Rand's state stack unbalanced when Plant.Print throws",
+      "detail": "Vanilla Plant.Print calls Rand.PushState() at its top and PopState() at its end with no finally. A throw caught in SectionLayer_ABCrowns.Regenerate's new per-plant catch leaves the plant's position seed active for the rest of the frame, and Root.Update's Rand.EnsureStateStackEmpty then logs the plain Log.Warning 'Random state stack is not empty... Fixing.' every time that section rebuilds, which reads as a vanilla fault. Change in that catch: record Rand's private stateStack count before PrintRaised (AccessTools) and PopState until it is back to that depth. Not a must: it only fires once a print already throws, and before this build the same throw disabled all stacked rendering.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/Assembly-CSharp/Verse/Root.cs:129"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A failed plant print leaves its half-printed planes in the mesh, not raised",
+      "detail": "Plant.Print prints several planes in a loop. A throw after the first leaves those verts in the submeshes at the plant's real position. If any other plant prints, Dim() and FinalizeMesh keep them as a stray crown on the floor below. In the same catch, cut each submesh's verts, uvs, colors and tris back to their pre-print counts (vertsBefore records only verts today).",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABCrowns.cs:84"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Notch outline leaves a w x w gap at its corner",
+      "detail": "The notch's two lines each start at the notch corner (notch.xMin / notch.yMin for a NE notch), so the 0.05-cell square at the rooftop's corner (x xMin-w..xMin, z yMin-w..yMin) is not drawn. Starting either line w further toward the corner closes the outline.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/SectionLayer_ABRoofEdge.cs:250"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "IsBuiltRoofHolder now also admits collapsed rocks and raised rocks",
+      "detail": "Swapping !mineable for !isNaturalRock lets in smoothed stone as intended, but also vanilla CollapsedRocks and RaisedRocks (both RockBase with isNaturalRock false). They now tint rooftops and vote in MostCommonWallColour, and RaisedRocks keeps the CornerFiller rock atlas, so it also becomes a rim wall. If only smoothed stone was meant, keep !mineable and let smoothed defs through.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Defs/Core/ThingDefs_Buildings/Buildings_Natural.xml:430"
+      }
+    }
+  ],
+  "checked": [
+    "No Harmony patch in the diff; nothing to bind or compare with precedents",
+    "Pyxis: As above, So below 2 has 0 error classes attributed to its code",
+    "[StaticConstructorOnStartup] on SectionLayer_ABRoofEdge silences vanilla's ReportProbablyMissingAttributes warning for its static Material fields and adds no startup asset work (no static ctor; WallL…",
+    "Dim()'s Object.Destroy only frees copies the layer made itself (new Material); Dialog_ModSettings sets forcePause, and ABMod.WriteSettings sends WholeMapChanged(AB_StackedCrown) to every map, so no v…",
+    "IsEdgeWall now needs LinkedAtlasFor non-null, the same condition EmitRim needs, so the stacked solid pass, ABStackedReach and the rim agree on edge cells; LinkMask's Graphic_Linked cast stays safe",
+    "Inside-corner (drops==0) edge cells: InnerRect(0) keeps the whole cell opaque in Half mode, the full tile plus clear covers it in Full mode, and ABStackedReach's widening is a 3x3 box so the floor be…",
+    "Smoothed stone counted as an edge wall does not double-draw with the mountain cap: CapSurfaceAt excludes built rooftop, and edges need AB_RoofSurface",
+    "Strip inner-edge lines sit inside InnerRect (the part the solid pass keeps opaque) and overlap rather than gap where two strips cross",
+    "LowQueue is read before any QueueClone in the roof edge layer; IsEdgeWall's new LinkedAtlasFor call clones nothing",
+    "MostCommonWallColour's counted HashSet dedupes Room.BorderCells correctly and is cleared on both ends"
+  ],
+  "unreviewed": [],
+  "outOfScope": [
+    "Languages/English/Keyed/AsAboveSoBelow.xml"
+  ],
+  "reviewed": [
+    "Source/V2/ABRoofEdge.cs",
+    "Source/V2/SectionLayer_ABCrowns.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "9e434138867310642103de608e475f9697051249",
+  "partial": false
+}

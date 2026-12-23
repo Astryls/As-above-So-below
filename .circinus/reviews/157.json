@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "buildId": 157,
+  "buildIdNote": null,
+  "reviewedAt": "2026-12-22T06:42:42.370Z",
+  "conversationId": "01a29bfc-15c9-74ea-9986-e0e0b0a62b46",
+  "focus": "Final pass over D38 (walkable rooftops in orbit) across all changed files.",
+  "diffSource": "since build 148 (2026-12-22T04:51:01Z), the last reviewed build, from the build log",
+  "parsed": true,
+  "problem": null,
+  "stoppedBecause": null,
+  "counts": {
+    "must": 0,
+    "should": 1,
+    "note": 5
+  },
+  "findings": [
+    {
+      "severity": "should",
+      "title": "A rooftop held up by a pawn when the ship launches is never removed, not even on reload",
+      "detail": "Stationary now treats a building on a rooftop above the ship as an obstacle (ABGravshipDeparture.cs:60-63), but a pawn there is not. After departure, SyncAbove sees the pawn through RooftopOccupant and puts the trim off (ABSkySync.cs:308). The only retry is a later roof or edifice change in that column, and none comes once the ship has left. SyncVacuumRoofs only visits cells with a built roof below (BuiltSupport, ABSkySync.cs:478-482), so a reload doesn't clear it either: a walkable patch is left floating over Space. Before D38 this couldn't happen in orbit, because no rooftop was raised over substructure. Fix in one place: in SyncVacuumRoofs, also call SyncAbove for a cell when the cell above it is a derived rooftop (ABBands.IsRooftop(DerivedLayerAt(...))). The occupant and own-structure checks still protect anything standing there.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:478"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "Wall tops in existing orbital saves turn to Space one at a time, and floors on them are removed",
+      "detail": "OpenAirIn maps AB_WallTop to Space on upper vacuum floors. Wall tops written earlier over walls on vacstone or platform (where ProjectsUpperLevel was true) become Space on the next roof or edifice change nearby. A player floor laid on one goes through WriteDerived's RemoveTopLayer(doLeavings) path (ABSkySync.cs:89-97). SyncVacuumRoofs does not convert these, so older saves change bit by bit. The code comment says this is intended; it is worth a changelog line.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:49"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "On vacuum maps that are not space tiles, generation writes open air where live sync now writes Space",
+      "detail": "ABSkyBandGen still runs when InVacuum is true and only space tiles skip it (ABSkyBandGen.cs:124, ABBandedGeneration.cs:670). It writes AB_OpenAir for thin rock that doesn't hold up a level above (line 233), and AB_OpenAir or AB_WallTop through UnroofedTerrain. Live sync now writes Space on the same floor, so after the first roof change the floor mixes both. This only affects vacuum biomes on planet tiles (modded ones, or the landing.roofs fixture). Applying OpenAirIn's mapping there would make the two agree.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkyBandGen.cs:233"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "A SyncVacuumRoofs failure at load is reported under the same label as the deferred flush",
+      "detail": "Patch_Map_ABFlushSkySyncAfterLoad runs FlushDeferred and then SyncVacuumRoofs inside one try/catch, labelled \"V2 sky sync load flush\". If sync gets switched off, the report won't say which pass failed. The generation call site in this diff gives the new pass its own try/catch and label (ABBandedGeneration.cs:283-291); doing the same here keeps reports clear.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABSkySync.cs:676"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "The new SyncAbove call in TryReleaseLanding runs every tick without the usual guard",
+      "detail": "TryReleaseLanding is reached from MapComponentTick through ReleaseVacatedLandings. Every Harmony entry point wraps SyncAbove in try/catch and calls ABGuard.Disable(RoofSync) on failure (ABSkySync.cs:609-617). This call doesn't, so an exception would show up as a map component tick error, skip RecheckRefused for that tick, and leave sync switched on. It would not repeat, because the cell is already Space on the next tick.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Source/V2/ABPlannedLanding.cs:550"
+      }
+    },
+    {
+      "severity": "note",
+      "title": "landing.roofs no longer tests the Space-stays-Space rule",
+      "detail": "Every case is now projects=true, so expected's AB_OpenAir branch and synced's Space branch never run. No case covers the new BuiltSupport gate, where Space with no built roof below (for example a RoofRockThin roof over Space) stays Space. One case like that would cover the asteroid behaviour this change protects.",
+      "evidence": {
+        "kind": "index",
+        "ref": "Tests/LinkLanding.cs:183"
+      }
+    }
+  ],
+  "checked": [
+    "verify_patches on Source/V2/ABSkySync.cs: 8 of 8 targets resolve; the Map.FinalizeInit hook that now also runs SyncVacuumRoofs is still a prefix that cannot skip the original",
+    "No new Harmony declarations in the diff; the MapGenerator.GenerateMap postfix change only adds a guarded call after Carve, which has already restored Suspended (ABBandedGeneration.cs:664-684)",
+    "SyncAbove's new gate (Space with no built roof below) is mirrored in DebugSyncInfo, as the file's own rule requires",
+    "Without Odyssey, TerrainDefOf.Space is null: VacuumSky is false, and want==null returns before IsOpenAir, so null==null never matches",
+    "DerivedLayerAt / TerrainGrid.TerrainAt return a non-substructure foundation (Bridge) when there is no under layer, so a bridge over Space is never treated as derived or overwritten",
+    "SectionLayer_ABRoofEdge SideBit matches the DropMask bit order N1 E2 S4 W8 (ABRoofEdge.cs:115-119, EmitOutline 489-492); TerrainAt returns substructure over Space, so ship decks are not counted as Sp…",
+    "Gravship landing roofs go through RoofGrid.SetRoof (GravshipPlacementUtility.cs:127), so the SetRoof postfix raises rooftops on arrival; departure re-derives through ABGravshipTransport.cs:96-111",
+    "ABGravshipDeparture: edifices, roofs and floors on a rooftop were already stationary; the new check only adds non-edifice buildings and costs one thingGrid lookup on rooftop cells",
+    "TryReleaseLanding: a cell on the surface band gets vacuumSky=false, so writing Space there is never re-derived",
+    "Vanilla DoTerrainChangedEffects: writing Space removes only filth and blueprints or frames that can't be built there, not items or pawns",
+    "SyncVacuumRoofs cost: one RoofAt per cell on the surface and upper floors, SyncAbove only where a built roof exists, unchanged cells skipped",
+    "pyxis_board: As above, So below 2 (mod 1) has 0 Circinus error classes attributed to its code"
+  ],
+  "unreviewed": [],
+  "outOfScope": [],
+  "reviewed": [
+    "Source/V2/ABBandedGeneration.cs",
+    "Source/V2/ABGravshipDeparture.cs",
+    "Source/V2/ABPlannedLanding.cs",
+    "Source/V2/ABSkyBandGen.cs",
+    "Source/V2/ABSkySync.cs",
+    "Source/V2/SectionLayer_ABRoofEdge.cs",
+    "Tests/LinkLanding.cs"
+  ],
+  "parts": 1,
+  "buildCommit": "4bd2df8e3128bd41899d5bb2c9b59e3644842429",
+  "partial": false
+}
