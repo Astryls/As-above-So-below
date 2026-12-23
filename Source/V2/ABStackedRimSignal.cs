@@ -60,13 +60,10 @@ namespace AsAboveSoBelow
         /// across (AutoBuildRoofAreaSetter's 320 cell limit).</summary>
         private const int RoofReach = 12;
 
-        /// <summary>How far a tree's crown reaches over the floor above, in cells.</summary>
-        private const int CrownReach = 2;
-
         /// <summary>
-        /// The floor above draws from this one in two places that stacked rendering does not
+        /// Upper floors draw from this one in two places that stacked rendering does not
         /// otherwise rebuild: roof edges and rooftop colour (walls, roofs and paint below) and
-        /// tree crowns over an edge (plants below an opening). Paint and plants arrive as Things.
+        /// what overhangs their edges (SectionLayer_ABOverhang). Paint arrives as Things.
         /// </summary>
         private static void SendUp(Map map, ABBandMap bands, IntVec3 loc, int fromBand, ulong dirtyFlags)
         {
@@ -92,10 +89,9 @@ namespace AsAboveSoBelow
                     SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, RoofReach).ClipInsideRect(band),
                         (ulong)ABDefOf.AB_StackedRoofEdge);
                 }
-                if ((dirtyFlags & things) != 0 && ABStacked.ShowsLowerFloor(map.terrainGrid.TerrainAt(above)))
+                if ((dirtyFlags & things) != 0)
                 {
-                    SectionLayer_ABRoofEdge.DirtySections(map, CellRect.CenteredOn(above, CrownReach).ClipInsideRect(band),
-                        (ulong)ABDefOf.AB_StackedCrown);
+                    SectionLayer_ABOverhang.ThingsChanged(map, bands, loc, fromBand);
                 }
             }
             finally

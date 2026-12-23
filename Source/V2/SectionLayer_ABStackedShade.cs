@@ -37,7 +37,8 @@ namespace AsAboveSoBelow
 
         public SectionLayer_ABStackedShade(Section section) : base(section)
         {
-            relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)ABDefOf.AB_StackedShade;
+            relevantChangeTypes = (ulong)MapMeshFlagDefOf.Terrain | (ulong)ABDefOf.AB_StackedShade
+                | (ulong)ABDefOf.AB_StackedRoofEdge;
         }
 
         public override bool Visible => ABStacked.On && !ABStackedWaylith.RestartRequired &&
@@ -45,6 +46,27 @@ namespace AsAboveSoBelow
 
         /// <summary>Over the floor below's image and this floor's terrain, under its things.</summary>
         internal static float Altitude => AltitudeLayer.Floor.AltitudeFor();
+
+        /// <summary>The depth the shadow is tested at: under everything, the shapes of what
+        /// overhangs included (SectionLayer_ABOverhang), so it skips them. In an open cell only
+        /// the art of <see cref="ArtInOpening"/> writes depth between here and
+        /// <see cref="Altitude"/>.</summary>
+        internal const float Depth = -0.2f;
+
+        /// <summary>Whether this floor draws art that writes depth under the shadow in an open
+        /// cell: the face of a wall below (SectionLayer_ABRoofEdge), or vanilla's rock edge on a
+        /// space map, which hangs up to two cells down. The shadow stays at its own height there
+        /// and darkens it, and any overhang behind it.</summary>
+        private static bool ArtInOpening(Map map, ABBandMap bands, IntVec3 cell, bool space)
+        {
+            return ABRoofEdge.TryTallFace(map, bands, cell, out _, out Building upper) && upper == null
+                || space && (HasSpaceEdge(map, cell + IntVec3.North) || HasSpaceEdge(map, cell + IntVec3.North * 2));
+        }
+
+        private static bool HasSpaceEdge(Map map, IntVec3 c)
+        {
+            return c.InBounds(map) && map.terrainGrid.BaseTerrainAt(c)?.spaceEdgeGraphicData != null;
+        }
 
         internal static float ShadowAt(float distance)
         {
@@ -91,6 +113,7 @@ namespace AsAboveSoBelow
                 Color32[] colors = fan ?? (fan = new Color32[9]);
                 LayerSubMesh sub = null;
                 float y = Altitude;
+                bool space = !map.Tile.Valid || map.Tile.LayerDef.isSpace;
                 foreach (IntVec3 cell in rect)
                 {
                     int band = bands.BandOf(cell);
@@ -151,6 +174,12 @@ namespace AsAboveSoBelow
                     {
                         sub = sub ?? GetSubMesh(ABStacked.ShadeMat);
                         ABNineFan.AddFan(sub, cell.x, cell.z, y, colors);
+                        // AB_HeightOffset moves the vertices by this.
+                        var offset = new Vector3(ArtInOpening(map, bands, cell, space) ? 0f : Depth - y, 0f, 0f);
+                        for (int v = 0; v < 9; v++)
+                        {
+                            sub.uvs.Add(offset);
+                        }
                     }
                 }
                 if (sub != null && sub.verts.Count > 0)
