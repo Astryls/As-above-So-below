@@ -299,9 +299,7 @@ namespace AsAboveSoBelow
         /// <c>GenStep_Plants</c> uses, so every mod plant, every biome plant list and every
         /// <c>wildTerrainTags</c> rule applies exactly as it does on the ground.
         ///
-        /// ⚠ NO BAND SCOPE HERE, DELIBERATELY. We walk the rect ourselves; arming the scope
-        /// would also redirect the spawner's INTERNAL map-wide reads (saturation is measured
-        /// against the whole map's plant count) and quietly change the answer.
+        /// No band scope here. ABLevelPlants already makes the spawner count per level.
         ///
         /// ⚠ THE 0.001 SKIP IS COPIED FROM VANILLA, NOT INVENTED. GenStep_Plants leaves one
         /// cell in a thousand unconsidered; keeping it means a band and the ground differ by
@@ -334,7 +332,9 @@ namespace AsAboveSoBelow
             TerrainGrid terrain = map.terrainGrid;
             int placed = 0;
             int airSkipped = 0;
-            foreach (IntVec3 c in rect)
+            // Random order, like GenStep_Plants. A desert level stops at a set number of plants,
+            // so going row by row would put them all along the bottom edge.
+            foreach (IntVec3 c in rect.Cells.InRandomOrder())
             {
                 if (Rand.Chance(0.001f))
                 {

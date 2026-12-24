@@ -52,6 +52,7 @@ namespace AsAboveSoBelow
         // Do not add one speculatively; add it in the same commit as its guard.
         public static readonly ABGuardSwitch Ui = new ABGuardSwitch("ui");
         public static readonly ABGuardSwitch LevelGen = new ABGuardSwitch("levelGen");
+        public static readonly ABGuardSwitch Flora = new ABGuardSwitch("flora");
         public static readonly ABGuardSwitch Rendering = new ABGuardSwitch("rendering");
         public static readonly ABGuardSwitch Movement = new ABGuardSwitch("movement");
         public static readonly ABGuardSwitch Combat = new ABGuardSwitch("combat");
@@ -98,7 +99,7 @@ namespace AsAboveSoBelow
 
         private static readonly ABGuardSwitch[] All =
         {
-            Ui, LevelGen, Rendering, Movement, Combat, RoofSync, Weather, Transit, Camera,
+            Ui, LevelGen, Flora, Rendering, Movement, Combat, RoofSync, Weather, Transit, Camera,
             Utilities, Curtain
         };
 
