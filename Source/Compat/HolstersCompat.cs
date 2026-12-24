@@ -14,8 +14,7 @@ internal static class HolstersCompat
     // The Workshop copy gets the suffix when a local copy is installed too.
     internal static bool Active => ModsConfig.IsActive("IwoRosiak.Holsters") || ModsConfig.IsActive("IwoRosiak.Holsters_steam");
 
-    // Progression: Verticality's own version of this fix. The build of 2026-11-17 uses a type this mod has removed, so
-    // every holstered weapon draw throws. Remove this once Verticality no longer ships the patch.
+    // Progression: Verticality's Holsters patch, disabled in Install.
     private const string VerticalityPatchId = "ferny.progressionverticality.aasb2holsterfix";
 
     // Set for each pawn before its weapons are drawn. Holsters draws on the main thread only.
@@ -28,6 +27,9 @@ internal static class HolstersCompat
     {
         try
         {
+            // TEMPORARY: disable Progression: Verticality's Holsters patch. It is broken: it uses ABBelowDynamicDraw, which
+            // this mod has removed, so every holstered weapon draw throws and the weapon is not drawn (#331). The patches
+            // below replace it. Once Verticality removes its patch, remove this check and VerticalityPatchId too.
             if (Harmony.HasAnyPatches(VerticalityPatchId))
                 HarmonyBoot.Harmony.UnpatchAll(VerticalityPatchId);
 
