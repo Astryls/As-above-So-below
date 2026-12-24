@@ -59,6 +59,14 @@ namespace AsAboveSoBelow
                         Run(map, step.def, seed, step.parms);
                     }
                 }
+
+                // Vanilla fogs a map in its last step. This one is already fogged, and ruins cannot be built in fog.
+                foreach (IntVec3 c in floor)
+                {
+                    map.fogGrid.Unfog(c);
+                }
+                Run(map, Step("Underground_ScatterRuinsSimple"), seed);
+                map.fogGrid.Refog(floor);
             }
 
             if (bands.basementBiome != null)

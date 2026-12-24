@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
@@ -176,6 +178,42 @@ namespace AsAboveSoBelow
             __result = new IntVec3(rect.minX + rect.Width / 2, 0, rect.minZ + rect.Height / 2);
             return false;
         }
+    }
+
+    // Vanilla's ruin step sizes a ruin to fit inside the map and leaves out parts with only rock around
+    // them. On a floor, the map ends at the floor's edge, not in the gap or on the next floor.
+    [HarmonyPatch]
+    internal static class Patch_ScatterRuins_ABFloorEdge
+    {
+        private static readonly MethodInfo Clip = AccessTools.Method(typeof(CellRect), nameof(CellRect.ClipInsideMap));
+
+        private static readonly MethodInfo Bounds =
+            AccessTools.Method(typeof(GenGrid), nameof(GenGrid.InBounds), new[] { typeof(IntVec3), typeof(Map) });
+
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            Type type = typeof(GenStep_ScatterRuinsSimple);
+            yield return AccessTools.Method(type, "CanScatterAt");
+            yield return AccessTools.Method(type, "ScatterAt");
+            // The check ScatterAt passes to Sketch.Spawn for every part of the ruin.
+            foreach (MethodInfo check in type.GetNestedTypes(AccessTools.all)
+                .SelectMany(AccessTools.GetDeclaredMethods).Where(m => m.Name.Contains("<ScatterAt>")))
+            {
+                yield return check;
+            }
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            instructions.MethodReplacer(Clip, AccessTools.Method(typeof(Patch_ScatterRuins_ABFloorEdge), nameof(ClipInsideFloor)))
+                .MethodReplacer(Bounds, AccessTools.Method(typeof(Patch_ScatterRuins_ABFloorEdge), nameof(InFloor)));
+
+        private static bool OnFloor(Map map) => ABBandScope.FloorIsMap && ABBandScope.AppliesTo(map);
+
+        private static CellRect ClipInsideFloor(ref CellRect rect, Map map) =>
+            OnFloor(map) ? rect.ClipInsideRect(ABBandScope.Rect) : rect.ClipInsideMap(map);
+
+        private static bool InFloor(IntVec3 c, Map map) =>
+            OnFloor(map) ? ABBandScope.Rect.Contains(c) : c.InBounds(map);
     }
 
     // Replaces only the rock list, so patches that adjust the noises afterwards still run.

@@ -7,6 +7,7 @@ using AsAboveSoBelow;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
+using RimWorld.SketchGen;
 using Rwtf;
 using UnityEngine;
 using Verse;
@@ -18,8 +19,9 @@ using Verse;
 //                             edge margin of vanilla's lump step; no ore on cave cells; one connected vanilla cave; caves,
 //                             ore, roof and terrain confined to the floor; upper-floor ore share; and that the ground's
 //                             generator state is back after every basement, also when a step throws. During the steps
-//                             the floor's mutators and biomes must be its own. The floors are compared cell by cell
-//                             after a save and reload.
+//                             the floor's mutators and biomes must be its own. Vanilla's underground ruin step runs on
+//                             every basement and builds only there. The floors are compared cell by cell after a save
+//                             and reload.
 //
 // Parameters: those of Issue101Generation.cs (use lower=2). basement is "Vanilla", "None", or
 //   "TropicalRainforest"  a stand-in for a cavern biome mod: the test registers that biome with two decoration steps of
@@ -27,6 +29,7 @@ using Verse;
 //                         floor's elevation, as such a mod does, and vanilla's cave worker must then stand down.
 //   "BMT_FungalForest", "BMT_CrystalCaverns", "BMT_EarthenDepths"  the real biomes, with the Biomes! mods loaded.
 // throw=1 makes the terrain step of the lowest basement throw in the real run: the other floors must be unaffected.
+// ruins=big makes the ruins 30 cells wide, so some reach past their floor's edge and must be cut off there.
 // landform=Gorge gives the tile that Geological Landforms landform. mutator=Dunes adds that mutator to the tile.
 // The framework's own start map must hold no pawns, and the cavern mods put animals on every map.
 [StaticConstructorOnStartup]
@@ -62,6 +65,14 @@ public sealed class BasementGenerationFixture : Issue101Fixture
         public bool centred, ownRocks;
     }
 
+    public sealed class Ruin
+    {
+        public IntVec3 spot;
+        public CellRect floor, wanted;
+        public IntVec2 size;
+        public int built, clearedAtEdge;
+    }
+
     private static readonly Type Scope = AccessTools.TypeByName("AsAboveSoBelow.ABBandScope");
     private static readonly Type Gen = AccessTools.TypeByName("AsAboveSoBelow.ABBasementGen");
     private static readonly AccessTools.FieldRef<GenStep_ScatterLumpsMineable, List<IntVec3>> LumpCells =
@@ -69,6 +80,11 @@ public sealed class BasementGenerationFixture : Issue101Fixture
 
     internal static readonly List<Pocket> pockets = new List<Pocket>();
     internal static readonly List<StepRun> steps = new List<StepRun>();
+    internal static readonly List<Ruin> ruins = new List<Ruin>();
+    private static readonly AccessTools.FieldRef<GenStep_ScatterRuinsSimple, int> RuinSize =
+        AccessTools.FieldRefAccess<GenStep_ScatterRuinsSimple, int>("randomSize");
+    internal static GenStep_ScatterRuinsSimple RuinStep =>
+        (GenStep_ScatterRuinsSimple)DefDatabase<GenStepDef>.GetNamed("Underground_ScatterRuinsSimple").genStep;
     internal static readonly Dictionary<CellRect, HashSet<IntVec3>> caves = new Dictionary<CellRect, HashSet<IntVec3>>();
     internal static readonly Dictionary<int, List<IntVec3>> upperWalls = new Dictionary<int, List<IntVec3>>();
     internal static readonly List<string> problems = new List<string>();
@@ -184,6 +200,7 @@ public sealed class BasementGenerationFixture : Issue101Fixture
                 throwsRestored++;
             problems.AddRange(changes.Select(x => "after a throw on band " + band + ": " + x));
             throwing = throwInLowest && band == 0;
+            ruins.RemoveAll(u => u.floor == bands.RectOfBand(band));
             foreach (var list in new IList[] { pockets, steps })
                 for (int i = list.Count - 1; i >= 0; i--)
                     if ((list[i] is Pocket p ? p.floor : ((StepRun)list[i]).floor) == bands.RectOfBand(band))
@@ -281,6 +298,31 @@ public sealed class BasementGenerationFixture : Issue101Fixture
             });
     }
 
+    private static List<IntVec3> Edifices(Map map, CellRect floor, bool rock) => floor.Cells.Where(x =>
+        x.GetEdifice(map)?.def.building is BuildingProperties b && b.isNaturalRock == rock).ToList();
+
+    private static void BeforeRuin(GenStep_ScatterRuinsSimple __instance, Map map, out List<IntVec3>[] __state) =>
+        __state = OnFloor && ReferenceEquals(__instance, RuinStep)
+            ? new[] { Edifices(map, ScopeRect, false), Edifices(map, ScopeRect, true) } : null;
+
+    private static IntVec2 monument;
+    private static void BeforeSketch(SketchResolveParams parms) => monument = parms.monumentSize ?? IntVec2.Zero;
+
+    private static void AfterRuin(GenStep_ScatterRuinsSimple __instance, IntVec3 c, Map map, List<IntVec3>[] __state)
+    {
+        if (__state == null)
+            return;
+        CellRect floor = ScopeRect;
+        ruins.Add(new Ruin
+        {
+            spot = c, floor = floor, size = monument, wanted = CellRect.CenteredOn(c, RuinSize(__instance), RuinSize(__instance)),
+            built = Edifices(map, floor, false).Except(__state[0]).Count(),
+            // Vanilla leaves the rock within three cells of the edge.
+            clearedAtEdge = __state[1].Except(Edifices(map, floor, true)).Count(x => !floor.ContractedBy(3).Contains(x)
+                && x.GetEdifice(map) == null),
+        });
+    }
+
     private static void BeforeUpperOre(Map map, ABBandMap bands, CellRect floor, List<IntVec3> walls)
     {
         upperWalls[bands.BandOf(floor.CenterCell)] = walls.ToList();
@@ -326,7 +368,7 @@ public sealed class BasementGenerationFixture : Issue101Fixture
 
     public override void Setup(Context c)
     {
-        pockets.Clear(); steps.Clear(); caves.Clear(); upperWalls.Clear(); problems.Clear(); cavesOutside.Clear();
+        pockets.Clear(); steps.Clear(); ruins.Clear(); caves.Clear(); upperWalls.Clear(); problems.Clear(); cavesOutside.Clear();
         workerRunsPerFloor.Clear(); glBiomes.Clear();
         workerRuns = basementsMade = throwsSeen = throwsRestored = stepsChecked = 0;
         throwInLowest = Throws(c);
@@ -352,6 +394,10 @@ public sealed class BasementGenerationFixture : Issue101Fixture
             added[1].modExtensions = new List<DefModExtension> { new ABBandScatterExtension() };
             generator.genSteps.AddRange(added);
         }
+        var sizes = AccessTools.FieldRefAccess<GenStep_ScatterRuinsSimple, SimpleCurve>("ruinSizeChanceCurve");
+        SimpleCurve vanillaSizes = sizes(RuinStep);
+        if (c.Parameter("ruins", "") == "big")
+            sizes(RuinStep) = new SimpleCurve { new CurvePoint(29.8f, 0f), new CurvePoint(30f, 1f), new CurvePoint(30.2f, 0f) };
         var probe = new Harmony("aasb.test.basement-generation");
         HarmonyMethod Mine(string name) => new HarmonyMethod(typeof(BasementGenerationFixture), name);
         try
@@ -366,6 +412,8 @@ public sealed class BasementGenerationFixture : Issue101Fixture
                 probe.Patch(AccessTools.Method(step, "Generate"), postfix: Mine(nameof(AfterFloorStep)));
             probe.Patch(AccessTools.Method(typeof(GenStep_RocksFromGrid), "Generate"), postfix: Mine(nameof(AfterRocks)));
             probe.Patch(AccessTools.Method(typeof(GenStep_ScatterLumpsMineable), "ScatterAt"), postfix: Mine(nameof(AfterLump)));
+            probe.Patch(AccessTools.Method(typeof(GenStep_ScatterRuinsSimple), "ScatterAt"), Mine(nameof(BeforeRuin)), Mine(nameof(AfterRuin)));
+            probe.Patch(AccessTools.Method(typeof(SketchGen), "Generate"), Mine(nameof(BeforeSketch)));
             probe.Patch(AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABUpperOre"), "Scatter"), Mine(nameof(BeforeUpperOre)));
             probe.Patch(AccessTools.Method(typeof(GenStep_ElevationFertility), "Generate"), postfix: Mine(nameof(ShapeFloor)));
             var profile = DefDatabase<ABBasementBiomeDef>.AllDefs.FirstOrDefault(d => d.biome?.defName == Choice(c));
@@ -380,6 +428,7 @@ public sealed class BasementGenerationFixture : Issue101Fixture
         finally
         {
             probe.UnpatchAll(probe.Id);
+            sizes(RuinStep) = vanillaSizes;
             foreach (var def in added)
                 generator.genSteps.Remove(def);
         }
@@ -491,6 +540,23 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
                 c.Check("basement " + floor + " has no ore on a cave cell", !cave.Any(x => Ore(m, x)) && !lumps.Overlaps(cave));
             c.Check("basement " + floor + " is fully under natural roof", r.Cells.All(x => x.GetRoof(m)?.isNatural == true));
             c.Check("basement " + floor + " has no open air", r.Cells.All(x => x.GetTerrain(m).defName != "AB_OpenAir"));
+            var ruins = BasementGenerationFixture.ruins.Where(u => u.floor == r).ToList();
+            bool big = c.Parameter("ruins", "") == "big";
+            // Vanilla tries 2 to 3 per 10,000 cells and stops early only when it finds no free spot.
+            int most = GenStep_Scatterer.CountFromPer10kCells(3f, m), least = GenStep_Scatterer.CountFromPer10kCells(2f, m);
+            c.Event("ruins", new { floor, tried = ruins.Count, least, most, built = ruins.Select(u => u.built),
+                pastEdge = ruins.Count(u => !u.wanted.FullyContainedWithin(r)) });
+            c.Check("basement " + floor + " has vanilla's number of ruins", none ? ruins.Count == 0
+                : ruins.Count <= most && ruins.Count >= (big ? 1 : least), new { ruins.Count, least, most });
+            c.Check("basement " + floor + " sizes its ruins to fit the floor", ruins.All(u =>
+            {
+                CellRect fits = u.wanted;
+                fits.ClipInsideRect(r);
+                return u.size.x == fits.Width && u.size.z == fits.Height;
+            }), ruins.Select(u => new { wanted = u.wanted.ToString(), size = u.size.ToString() }));
+            c.Check("basement " + floor + " has its ruins built", none || ruins.Any(u => u.built > 0), ruins.Select(u => u.built));
+            c.Check("basement " + floor + " keeps the rock at its edge around ruins", ruins.All(u => u.clearedAtEdge == 0));
+            c.Check("basement " + floor + " is still hidden", r.Cells.All(x => x.Fogged(m)), r.Cells.Count(x => !x.Fogged(m)));
             if (none)
                 c.Check("basement " + floor + " is solid rock", cave.Count == 0 && r.Cells.All(x => Rock(m, x)));
             else if (vanilla)
@@ -514,6 +580,10 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
             if (choice.StartsWith("BMT_"))
                 Plants(c, m, r, floor, biome);
         }
+
+        if (c.Parameter("ruins", "") == "big")
+            c.Check("a ruin was wide enough to reach the next floor", BasementGenerationFixture.ruins.Any(u =>
+                u.wanted.minZ < u.floor.minZ - b.GutterRows || u.wanted.maxZ > u.floor.maxZ + b.GutterRows));
 
         for (int i = b.surfaceBand + 1; i < b.bandCount; i++)
         {
