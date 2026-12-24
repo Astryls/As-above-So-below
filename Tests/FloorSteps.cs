@@ -22,6 +22,8 @@ using Verse;
 // Parameters: those of Issue101Generation.cs. pollution=0.3 sets the tile's pollution (needs Biotech).
 // Cases: tile 13 seed 71001; all expansions with tile=any biome=Tundra pollution=0.3, once with mutator=MineralRich and once with cold=1;
 //   all expansions with tile=any biome=Scarlands hilliness=Flat mutator=ArcheanTrees road=NS (large ruins, trees, road);
+//   tile=any Flat road=NS valley=1 (a valley open only at the ground's top and bottom); tile=any Flat mutator=AncientRuins,
+//   and mutator=AncientRuins_Frozen (ruins of a landmark);
 //   tile=any biome=GlacialPlain hilliness=SmallHills (frozen ruins; vanilla has no roads there); tile=any Mountainous
 //   mutator=Caves hives=1; tile=any Flat width=200 for the anima tree count;
 //   tile 13 seed 71001 lower=2 basement=BMT_CrystalCaverns with the Biomes! mods.
@@ -63,6 +65,20 @@ public sealed class FloorStepsFixture : Issue101Fixture
 
     private static void LargeRuin(CellRect rect) => largeRuins.Add(rect);
     private static void Roads() => roads = GenStep_Roads.paths.Select(p => p.ToList()).ToList();
+
+    /// <summary>valley=1: rock along the ground's left and right edges, and water on the rows just past its top and
+    /// bottom edges. On a map of its own, the ground would not have that water.</summary>
+    private static void Valley(Map map)
+    {
+        if (map.Size.z == map.Size.x)
+            return;
+        int slot = map.Size.z / (1 + ABMod.Settings.upperLevels + ABMod.Settings.lowerLevels);
+        var floor = new CellRect(0, ABMod.Settings.lowerLevels * slot, map.Size.x, map.Size.x);
+        foreach (IntVec3 x in floor.Where(x => x.x < 3 || x.x > floor.maxX - 3).ToList())
+            GenSpawn.Spawn(ThingDefOf.Granite, x, map);
+        foreach (IntVec3 x in new CellRect(0, floor.minZ - 8, map.Size.x, floor.Height + 16).Where(x => x.InBounds(map) && !floor.Contains(x)).ToList())
+            map.terrainGrid.SetTerrain(x, TerrainDefOf.WaterShallow);
+    }
 
     // The fixture's small start map has caves of its own.
     private static void Hive(IntVec3 spawnCell, Map map)
@@ -155,6 +171,8 @@ public sealed class FloorStepsFixture : Issue101Fixture
             probe.Patch(AccessTools.Method(typeof(TileMutatorWorker_ArcheanTrees), "GenerateCriticalStructures"), postfix: Mine(nameof(Archean)));
             probe.Patch(AccessTools.Method(typeof(GenStep_BaseRuins), "GenerateAndSpawn"), Mine(nameof(LargeRuin)));
             probe.Patch(AccessTools.Method(typeof(GenStep_Roads), "Generate"), postfix: Mine(nameof(Roads)));
+            if (c.Parameter("valley", "0") == "1")
+                probe.Patch(AccessTools.Method(typeof(GenStep_Roads), "Generate"), Mine(nameof(Valley), Priority.First + 1));
             probe.Patch(AccessTools.Method(typeof(GenStep_CaveHives), "Generate"), Mine(nameof(HiveStep)));
             probe.Patch(AccessTools.Method(typeof(HiveUtility), "SpawnHive"), Mine(nameof(Hive)));
             probe.Patch(AccessTools.Method(typeof(PollutionUtility), "PolluteMapToPercent"), Mine(nameof(Pollute)));
@@ -397,12 +415,13 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
             c.Check("no archean tree stands on another floor", kept.All(t => ground.Contains(t.Position)), kept.Count);
         }
 
-        if (m.Biome.defName == "Scarlands" || m.Biome.defName == "GlacialPlain")
+        bool landmark = c.Parameter("mutator", "").StartsWith("AncientRuins");
+        if (landmark || m.Biome.defName == "Scarlands" || m.Biome.defName == "GlacialPlain")
         {
             // GenStep_BaseRuins: 16 cells from every edge, until the share of that area is used up.
             CellRect inner = ground.ContractedBy(16);
             var ruins = FloorStepsFixture.largeRuins;
-            float most = m.Biome.defName == "Scarlands" ? 0.3f : 0.05f, share = (float)ruins.Sum(r => r.Area) / inner.Area;
+            float most = landmark ? 0.5f : m.Biome.defName == "Scarlands" ? 0.3f : 0.05f, share = (float)ruins.Sum(r => r.Area) / inner.Area;
             c.Check("large ruins stand on the ground, 16 cells from its edges", ruins.Count > 0 && ruins.All(r => r.FullyContainedWithin(inner)),
                 new { inner = inner.ToString(), ruins = ruins.Select(r => r.ToString()) });
             c.Check("large ruins cover vanilla's share of the ground", ruins.Count > 0

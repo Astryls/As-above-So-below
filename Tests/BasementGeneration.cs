@@ -591,7 +591,7 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
         var parts = typeof(GenStep_ScatterRuinsSimple).GetNestedTypes(AccessTools.all).SelectMany(AccessTools.GetDeclaredMethods)
             .Where(x => PatchProcessor.GetOriginalInstructions(x).Any(i => i.operand is MethodInfo call && call.Name == "InBounds")).ToList();
         c.Check("the ruin step's part check stops at the floor's edge", parts.Count > 0 && parts.All(x =>
-            Harmony.GetPatchInfo(x)?.Transpilers.Any(t => t.PatchMethod.DeclaringType.Name == "Patch_ScatterRuins_ABFloorEdge") == true),
+            Harmony.GetPatchInfo(x)?.Transpilers.Any(t => t.PatchMethod.DeclaringType.Name == "Patch_VanillaBounds_ABFloorEdge") == true),
             parts.Select(x => x.Name));
         if (c.Parameter("ruins", "") == "big")
             c.Check("a ruin was wide enough to reach the next floor", BasementGenerationFixture.ruins.Any(u =>

@@ -22,6 +22,10 @@ namespace AsAboveSoBelow
             yield return AccessTools.Method(typeof(GenStep_BaseRuins), nameof(GenStep_BaseRuins.Generate));
             yield return AccessTools.Method(typeof(TileMutatorWorker_ArcheanTrees),
                 nameof(TileMutatorWorker_ArcheanTrees.GenerateCriticalStructures));
+            yield return AccessTools.Method(typeof(TileMutatorWorker_AncientRuins),
+                nameof(TileMutatorWorker_AncientRuins.GenerateNonCriticalStructures));
+            yield return AccessTools.Method(typeof(TileMutatorWorker_AncientRuins_Frozen),
+                nameof(TileMutatorWorker_AncientRuins_Frozen.GenerateNonCriticalStructures));
             yield return AccessTools.Method(typeof(TileMutatorWorker_Caves), "GenerateCaves");
             yield return AccessTools.Method(typeof(TileMutatorWorker_Cavern),
                 nameof(TileMutatorWorker_Cavern.GeneratePostElevationFertility));

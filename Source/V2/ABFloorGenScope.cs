@@ -182,11 +182,11 @@ namespace AsAboveSoBelow
 
     // Vanilla's ruin step sizes a ruin to fit inside the map and leaves out parts with only rock around
     // them; the shrine step drops a shrine that does not fit; archean trees need 5 cells of soil around them;
-    // caves are dug per connected body of rock.
+    // caves are dug per connected body of rock; a road may not leave the map beside water.
     // On a floor (basements, and the ground's own steps), the map ends at the floor's edge, not in the gap or
     // on the next floor.
     [HarmonyPatch]
-    internal static class Patch_ScatterRuins_ABFloorEdge
+    internal static class Patch_VanillaBounds_ABFloorEdge
     {
         private static readonly MethodInfo Clip = AccessTools.Method(typeof(CellRect), nameof(CellRect.ClipInsideMap));
 
@@ -195,6 +195,10 @@ namespace AsAboveSoBelow
 
         private static IEnumerable<MethodBase> TargetMethods()
         {
+            // Vanilla rejects a road exit with water within 8 cells of it.
+            yield return typeof(GenStep_Roads).GetNestedTypes(AccessTools.all).Append(typeof(GenStep_Roads))
+                .SelectMany(AccessTools.GetDeclaredMethods)
+                .First(m => m.Name.Contains("<FindRoadExitCell>") && m.Name.Contains("TileValidator"));
             Type type = typeof(GenStep_ScatterRuinsSimple);
             yield return AccessTools.Method(type, "CanScatterAt");
             yield return AccessTools.Method(type, "ScatterAt");
@@ -211,8 +215,8 @@ namespace AsAboveSoBelow
         }
 
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
-            instructions.MethodReplacer(Clip, AccessTools.Method(typeof(Patch_ScatterRuins_ABFloorEdge), nameof(ClipInsideFloor)))
-                .MethodReplacer(Bounds, AccessTools.Method(typeof(Patch_ScatterRuins_ABFloorEdge), nameof(InFloor)));
+            instructions.MethodReplacer(Clip, AccessTools.Method(typeof(Patch_VanillaBounds_ABFloorEdge), nameof(ClipInsideFloor)))
+                .MethodReplacer(Bounds, AccessTools.Method(typeof(Patch_VanillaBounds_ABFloorEdge), nameof(InFloor)));
 
         private static bool OnFloor(Map map) => ABBandScope.FloorIsMap && ABBandScope.AppliesTo(map);
 

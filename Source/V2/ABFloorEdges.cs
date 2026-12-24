@@ -672,6 +672,15 @@ namespace AsAboveSoBelow
             }
             try
             {
+                // A step that treats a floor as its map: vanilla only knows the stack's own edges.
+                if (ABGroundSteps.OnFloor(___map))
+                {
+                    CellRect floor = ABBandScope.Rect;
+                    CellRect region = __result.extentsClose;
+                    __result.touchesMapEdge |= region.minX == floor.minX || region.maxX == floor.maxX
+                        || region.minZ == floor.minZ || region.maxZ == floor.maxZ;
+                    return;
+                }
                 // The first load-time region build can run before the band cache is rebound.
                 ABBandMap bands = ___map.GetComponent<ABBandMap>();
                 if (bands == null || !bands.Banded)
