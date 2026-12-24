@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using HarmonyLib;
 using RimWorld;
+using Unity.Collections;
 using UnityEngine;
 using Verse;
 
@@ -61,12 +63,16 @@ namespace AsAboveSoBelow
                 }
 
                 // Vanilla fogs a map in its last step. This one is already fogged, and ruins cannot be built in fog.
-                foreach (IntVec3 c in floor)
+                // FogGrid.Unfog would mark every rock as seen by the player, so only the fog itself is lifted.
+                SetFog(map, floor, false);
+                try
                 {
-                    map.fogGrid.Unfog(c);
+                    Run(map, Step("Underground_ScatterRuinsSimple"), seed);
                 }
-                Run(map, Step("Underground_ScatterRuinsSimple"), seed);
-                map.fogGrid.Refog(floor);
+                finally
+                {
+                    SetFog(map, floor, true);
+                }
             }
 
             if (bands.basementBiome != null)
@@ -91,6 +97,18 @@ namespace AsAboveSoBelow
                 }
             }
             return true;
+        }
+
+        private static readonly AccessTools.FieldRef<FogGrid, NativeBitArray> FogBits =
+            AccessTools.FieldRefAccess<FogGrid, NativeBitArray>("fogGrid");
+
+        private static void SetFog(Map map, CellRect floor, bool fogged)
+        {
+            NativeBitArray fog = FogBits(map.fogGrid);
+            foreach (IntVec3 c in floor)
+            {
+                fog.Set(map.cellIndices.CellToIndex(c), fogged);
+            }
         }
 
         private static GenStepDef Step(string defName) => DefDatabase<GenStepDef>.GetNamed(defName);

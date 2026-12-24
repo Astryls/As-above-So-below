@@ -471,6 +471,7 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
 
     private static Dictionary<int, int> signatures;
 
+    private static readonly AccessTools.FieldRef<Thing, bool> Revealed = AccessTools.FieldRefAccess<Thing, bool>("beenRevealed");
     private static bool Rock(Map m, IntVec3 c) => c.GetEdifice(m)?.def.building?.isNaturalRock == true;
     private static bool Ore(Map m, IntVec3 c) => c.GetEdifice(m)?.def.building?.isResourceRock == true;
 
@@ -554,9 +555,14 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
                 fits.ClipInsideRect(r);
                 return u.size.x == fits.Width && u.size.z == fits.Height;
             }), ruins.Select(u => new { wanted = u.wanted.ToString(), size = u.size.ToString() }));
+            // Vanilla picks spots at least 5 cells from the map edge.
+            c.Check("basement " + floor + " keeps vanilla's edge distance for ruins", ruins.All(u => r.ContractedBy(5).Contains(u.spot)),
+                ruins.Select(u => u.spot.ToString()));
             c.Check("basement " + floor + " has its ruins built", none || ruins.Any(u => u.built > 0), ruins.Select(u => u.built));
             c.Check("basement " + floor + " keeps the rock at its edge around ruins", ruins.All(u => u.clearedAtEdge == 0));
             c.Check("basement " + floor + " is still hidden", r.Cells.All(x => x.Fogged(m)), r.Cells.Count(x => !x.Fogged(m)));
+            int seen = r.Cells.Count(x => Rock(m, x) && Revealed(x.GetEdifice(m)));
+            c.Check("basement " + floor + " has no rock marked as revealed", seen == 0, seen);
             if (none)
                 c.Check("basement " + floor + " is solid rock", cave.Count == 0 && r.Cells.All(x => Rock(m, x)));
             else if (vanilla)
@@ -581,9 +587,15 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
                 Plants(c, m, r, floor, biome);
         }
 
+        // ScatterAt checks each part of a ruin in a compiler-made method, which a game update may rename.
+        var parts = typeof(GenStep_ScatterRuinsSimple).GetNestedTypes(AccessTools.all).SelectMany(AccessTools.GetDeclaredMethods)
+            .Where(x => PatchProcessor.GetOriginalInstructions(x).Any(i => i.operand is MethodInfo call && call.Name == "InBounds")).ToList();
+        c.Check("the ruin step's part check stops at the floor's edge", parts.Count > 0 && parts.All(x =>
+            Harmony.GetPatchInfo(x)?.Transpilers.Any(t => t.PatchMethod.DeclaringType.Name == "Patch_ScatterRuins_ABFloorEdge") == true),
+            parts.Select(x => x.Name));
         if (c.Parameter("ruins", "") == "big")
             c.Check("a ruin was wide enough to reach the next floor", BasementGenerationFixture.ruins.Any(u =>
-                u.wanted.minZ < u.floor.minZ - b.GutterRows || u.wanted.maxZ > u.floor.maxZ + b.GutterRows));
+                Enumerable.Range(0, b.bandCount).Any(i => b.RectOfBand(i) != u.floor && b.RectOfBand(i).Overlaps(u.wanted))));
 
         for (int i = b.surfaceBand + 1; i < b.bandCount; i++)
         {
