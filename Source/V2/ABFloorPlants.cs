@@ -30,6 +30,9 @@ namespace AsAboveSoBelow
         private int height;
         private int ground;
         private BiomeDef[] biomes;
+
+        // False for a spawner that has worked nothing out from its biome yet, such as a loaded one.
+        private bool[] used;
         private Tile[] tiles;
         private Dictionary<ThingDef, int>[] countOf;
         private int[] countAll;
@@ -85,6 +88,7 @@ namespace AsAboveSoBelow
                 spawners = new List<WildPlantSpawner>(new WildPlantSpawner[floors]);
             }
             biomes = new BiomeDef[floors];
+            used = new bool[floors];
             tiles = new Tile[floors];
             countAll = new int[floors];
             countOf = new Dictionary<ThingDef, int>[floors];
@@ -132,13 +136,13 @@ namespace AsAboveSoBelow
                     biome = map.BiomeAt(bands.RectOfBand(band).CenterCell);
                 }
             }
-            if (spawners[band] == null || biomes[band] != biome)
+            if (!used[band] || biomes[band] != biome)
             {
-                // A loaded spawner has worked nothing out from its biome yet.
-                if (spawners[band] == null || biomes[band] != null)
+                if (spawners[band] == null || used[band])
                 {
                     spawners[band] = new WildPlantSpawner(map);
                 }
+                used[band] = true;
                 biomes[band] = biome;
                 tiles[band] = band < ground && biome != null ? ABFloorGenScope.UndergroundTile(map, biome) : null;
             }
@@ -206,6 +210,8 @@ namespace AsAboveSoBelow
         private static CellRect WholeMap(Map map, WildPlantSpawner spawner) =>
             TryFloor(spawner, out ABFloorPlants plants, out int band)
                 ? new CellRect(0, band * plants.slot, map.Size.x, plants.height) : CellRect.WholeMap(map);
+
+        private static bool InBounds(IntVec3 c, Map map, WildPlantSpawner spawner) => WholeMap(map, spawner).Contains(c);
 
         private static int Area(Map map, WildPlantSpawner spawner) => WholeMap(map, spawner).Area;
 
@@ -279,6 +285,7 @@ namespace AsAboveSoBelow
             { AccessTools.PropertyGetter(typeof(Map), nameof(Map.Biome)), nameof(Biome) },
             { AccessTools.PropertyGetter(typeof(Map), nameof(Map.Biomes)), nameof(Biomes) },
             { AccessTools.Method(typeof(CellRect), nameof(CellRect.WholeMap)), nameof(WholeMap) },
+            { AccessTools.Method(typeof(GenGrid), nameof(GenGrid.InBounds), new[] { typeof(IntVec3), typeof(Map) }), nameof(InBounds) },
             { AccessTools.Method(typeof(MapCellsInRandomOrder), nameof(MapCellsInRandomOrder.Get)), nameof(RandomCell) },
             { AccessTools.Method(typeof(MapGenUtility), nameof(MapGenUtility.IsMixedBiome)), nameof(IsMixedBiome) }
         };
@@ -346,6 +353,7 @@ namespace AsAboveSoBelow
             yield return AccessTools.Method(type, "CachePlantCommonalitiesIfShould");
             yield return AccessTools.Method(type, "PlantChoiceWeight");
             yield return AccessTools.Method(type, "SaturatedAt");
+            yield return AccessTools.Method(type, "CalculateDistancesToNearbyClusters");
             yield return AccessTools.Method(type, "GetCommonalityOfPlant");
             yield return AccessTools.Method(type, nameof(WildPlantSpawner.GetCommonalityPctOfPlant));
         }
@@ -399,6 +407,8 @@ namespace AsAboveSoBelow
 
         private static bool Prepare() => TargetMethod() != null;
 
+        private static readonly Dictionary<BiomeDef, bool> Known = new Dictionary<BiomeDef, bool>();
+
         private static bool Prefix(Map map, ref bool __result)
         {
             BiomeDef biome = ABFloorPlants.SwappedBiome(map);
@@ -406,8 +416,12 @@ namespace AsAboveSoBelow
             {
                 return true;
             }
-            DefModExtension settings = biome.modExtensions?.Find(x => x.GetType().FullName == "BiomesCore.DefModExtensions.BiomesMap");
-            __result = settings != null && (bool)AccessTools.Field(settings.GetType(), "isCavern").GetValue(settings);
+            if (!Known.TryGetValue(biome, out __result))
+            {
+                DefModExtension settings = biome.modExtensions?.Find(x => x.GetType().FullName == "BiomesCore.DefModExtensions.BiomesMap");
+                __result = settings != null && (bool)AccessTools.Field(settings.GetType(), "isCavern").GetValue(settings);
+                Known[biome] = __result;
+            }
             return false;
         }
     }

@@ -166,6 +166,79 @@ public sealed class FloorPlantsScenario : Rwtf.Scenario
         return Enumerable.Range(0, list.Count).ToDictionary(i => i, i => (int)cycle.GetValue(list[i] ?? m.wildPlantSpawner));
     }
 
+    // A cluster plant on the ground's first or last row must not count as near the next floor's edge.
+    private static void CheckClusters(Context c)
+    {
+        Map m = c.Map;
+        var b = ABBands.CompOf(m);
+        var plants = AccessTools.Field(typeof(ABBandMap), "floorPlants").GetValue(b);
+        var list = (List<WildPlantSpawner>)AccessTools.Field(plants.GetType(), "spawners").GetValue(plants);
+        var near = AccessTools.Method(typeof(WildPlantSpawner), "CalculateDistancesToNearbyClusters");
+        var found = AccessTools.Field(typeof(WildPlantSpawner), "distanceSqToNearbyClusters");
+        ThingDef def = DefDatabase<ThingDef>.AllDefs.First(d => d.plant?.GrowsInClusters == true);
+        CellRect ground = b.RectOfBand(b.surfaceBand);
+        int asked = 0;
+        foreach (int other in new[] { b.surfaceBand - 1, b.surfaceBand + 1 }.Where(i => i >= 0 && i < b.bandCount))
+        {
+            bool below = other < b.surfaceBand;
+            CellRect floor = b.RectOfBand(other);
+            foreach (Plant p in m.listerThings.ThingsInGroup(ThingRequestGroup.Plant).Cast<Plant>().Where(p => p.def.plant.GrowsInClusters).ToList())
+                p.Destroy();
+            var row = ground.Cells.Where(x => x.z == (below ? ground.minZ : ground.maxZ) && x.Standable(m)).ToList();
+            if (row.Count == 0)
+                continue;
+            IntVec3 at = row[0];
+            var edge = new IntVec3(at.x, 0, below ? floor.maxZ : floor.minZ);
+            if (GenRadial.NumCellsInRadius(m.BiomeAt(edge).MaxWildAndCavePlantsClusterRadius * 2)
+                <= GenRadial.NumCellsInRadius(Mathf.Abs(at.z - edge.z)))
+                continue;
+            GenSpawn.Spawn(def, at, m);
+            asked++;
+            bool Sees(WildPlantSpawner spawner, IntVec3 cell)
+            {
+                near.Invoke(spawner, new object[] { cell });
+                return ((Dictionary<ThingDef, float>)found.GetValue(null)).ContainsKey(def);
+            }
+            c.Check("floor " + (other - b.surfaceBand) + " does not count the ground's plants as clusters",
+                Sees(m.wildPlantSpawner, at) && !Sees(list[other], edge), new { at = at.ToString(), edge = edge.ToString() });
+        }
+        c.Check("a cluster search reached another floor", asked > 0, asked);
+    }
+
+    // Turning the setting off gives upper floors another biome, and with it other plants.
+    private static void CheckSkySetting(Context c)
+    {
+        Map m = c.Map;
+        var b = ABBands.CompOf(m);
+        if (b.surfaceBand + 1 >= b.bandCount)
+            return;
+        bool old = ABMod.Settings.skyBiomeInherit;
+        Dictionary<ThingDef, float> Weights()
+        {
+            m.wildPlantSpawner.WildPlantSpawnerTick();
+            var plants = AccessTools.Field(typeof(ABBandMap), "floorPlants").GetValue(b);
+            var list = (List<WildPlantSpawner>)AccessTools.Field(plants.GetType(), "spawners").GetValue(plants);
+            AccessTools.Method(typeof(WildPlantSpawner), "CachePlantCommonalitiesIfShould").Invoke(list[b.surfaceBand + 1], null);
+            return new Dictionary<ThingDef, float>((Dictionary<ThingDef, float>)AccessTools.Field(typeof(WildPlantSpawner),
+                "cachedPlantCommonalities").GetValue(list[b.surfaceBand + 1]));
+        }
+        try
+        {
+            ABMod.Settings.skyBiomeInherit = true;
+            Weights();
+            ABMod.Settings.skyBiomeInherit = false;
+            var sky = Weights();
+            BiomeDef biome = m.BiomeAt(b.RectOfBand(b.surfaceBand + 1).CenterCell);
+            c.Check("the upper floor uses its new biome's plants once the setting changes", biome != m.Biome
+                && biome.AllWildPlants.Where(p => biome.CommonalityOfPlant(p) > 0f).All(p => sky.TryGetValue(p, out float w) && w > 0f),
+                new { biome = biome.defName, sky = sky.ToDictionary(x => x.Key.defName, x => x.Value) });
+        }
+        finally
+        {
+            ABMod.Settings.skyBiomeInherit = old;
+        }
+    }
+
     // The per-floor counts are kept up to date by plant spawns and despawns.
     private static void CheckKeptCounts(Context c, string stage)
     {
@@ -207,10 +280,15 @@ public sealed class FloorPlantsScenario : Rwtf.Scenario
     public override void AfterReload(Context c)
     {
         var now = Progress(c.Map);
+        int cells = ABBands.CompOf(c.Map).RectOfBand(ABBands.CompOf(c.Map).surfaceBand).Area;
+        // A few ticks pass around the reload, and the place goes back to 0 after the last cell.
         c.Check("every floor's plant spawner keeps its place through a reload", progress != null && now != null
-            && now.Values.Skip(1).Any(x => x > 0) && now.All(p => p.Value >= progress[p.Key]), new { progress, now });
+            && progress.Values.All(x => x > 0) && now.All(p => (p.Value - progress[p.Key] + cells) % cells < cells / 10),
+            new { progress, now, cells });
         Regrow(c.Map, 1);
         CheckCounts(c, "after a reload", Plants(c.Map).ToDictionary(p => p.Key, p => p.Value.Count), 0.4f);
         CheckKeptCounts(c, "after a reload");
+        CheckSkySetting(c);
+        CheckClusters(c);
     }
 }
