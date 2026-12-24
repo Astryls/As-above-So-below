@@ -149,7 +149,9 @@ namespace AsAboveSoBelow
             // whole premise of the mod - so it answers "are there stairs joining these
             // levels" for free. With no route we translate nothing, and vanilla resolves the
             // click on the pawns' own level, which is what the player pointed at.
-            IntVec3 clicked = ClickedCell(map, bands, cell, clickPos);
+            // Vanilla gives a drafted pawn no construction option, and a group none at all.
+            bool drafted = pawns != null && pawns.Exists(p => p != null && p.Drafted);
+            IntVec3 clicked = ClickedCell(map, bands, cell, clickPos, drafted);
             if (clicked == cell || pawnBand >= 0 && !AnyCanReach(map, pawns, clicked))
             {
                 return false;
@@ -167,17 +169,21 @@ namespace AsAboveSoBelow
         /// Things are found as <c>GenUI.ThingsUnderMouse</c> finds them, without allocating, because
         /// the cursor asks every frame. Give <paramref name="pointer"/> to count pawns near it on the
         /// lowest floor too.
+        ///
+        /// Planned work doesn't hold the click while the player is targeting or, for orders, when
+        /// <paramref name="drafted"/>: the enemy below it is what they are after.
         /// </summary>
-        internal static IntVec3 ClickedCell(Map map, ABBandMap bands, IntVec3 cell, Vector3? pointer = null)
+        internal static IntVec3 ClickedCell(Map map, ABBandMap bands, IntVec3 cell, Vector3? pointer = null, bool drafted = false)
         {
             if (ABBands.CoveredAt(map, cell)
                 || !ABBands.TryResolveVisibleFrom(map, bands, cell, requireUnfogged: true, out IntVec3 below, out int drop))
             {
                 return cell;
             }
+            bool fighting = drafted || Find.Targeter.IsTargeting;
             for (IntVec3 at = cell; at.z > below.z; at.z -= bands.Slot)
             {
-                if (ThingIn(map, at))
+                if (ThingIn(map, at, fighting))
                 {
                     return at;
                 }
@@ -190,12 +196,13 @@ namespace AsAboveSoBelow
             return cell;
         }
 
-        private static bool ThingIn(Map map, IntVec3 cell)
+        private static bool ThingIn(Map map, IntVec3 cell, bool skipPlanned = false)
         {
             System.Collections.Generic.List<Thing> things = map.thingGrid.ThingsListAtFast(cell);
             for (int i = 0; i < things.Count; i++)
             {
-                if (things[i].def.selectable && !(things[i] is Pawn pawn && pawn.IsHiddenFromPlayer()))
+                if (things[i].def.selectable && !(things[i] is Pawn pawn && pawn.IsHiddenFromPlayer())
+                    && !(skipPlanned && (things[i] is IConstructible || things[i] is PlannedLanding)))
                 {
                     return true;
                 }

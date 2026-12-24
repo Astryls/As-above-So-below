@@ -128,11 +128,13 @@ namespace AsAboveSoBelow
 
         private static Vector3 memoRaw;
 
+        private static bool memoTargeting;
+
         private static int memoDrop;
 
-        /// <summary>How many cells down in z the pointer at <paramref name="raw"/> lands: 0 for the
-        /// floor in view.</summary>
-        internal static int Drop(Vector3 raw)
+        /// <summary>How many cells down in z the pointer lands: 0 for the floor in view.
+        /// <paramref name="position"/> is where it is on the map, read here if not given.</summary>
+        internal static int Drop(Vector3? position = null)
         {
             if (!Enabled || Suppressed || !ABBelowClickThrough.Enabled
                 || !ABGuard.On(ABGuard.Rendering) || Current.ProgramState != ProgramState.Playing)
@@ -141,7 +143,9 @@ namespace AsAboveSoBelow
             }
             try
             {
-                if (memoFrame != Time.frameCount || !memoRaw.Equals(raw))
+                Vector3 raw = position ?? UI.UIToMapPosition(UI.MousePositionOnUI);
+                bool targeting = Find.Targeter.IsTargeting;
+                if (memoFrame != Time.frameCount || memoTargeting != targeting || !memoRaw.Equals(raw))
                 {
                     Map map = Find.CurrentMap;
                     ABBandMap bands = map == null ? null : ABBands.CompOf(map);
@@ -150,6 +154,7 @@ namespace AsAboveSoBelow
                         ? cell.z - ABBelowClickThrough.ClickedCell(map, bands, cell, raw).z : 0;
                     memoFrame = Time.frameCount;
                     memoRaw = raw;
+                    memoTargeting = targeting;
                 }
                 if (memoDrop > 0)
                 {
@@ -178,7 +183,7 @@ namespace AsAboveSoBelow
         private static void Postfix(ref IntVec3 __result)
         {
             // The cell alone would lose where in it the pointer is.
-            __result.z -= ABMouseDescend.Drop(UI.UIToMapPosition(UI.MousePositionOnUI));
+            __result.z -= ABMouseDescend.Drop();
         }
     }
 
