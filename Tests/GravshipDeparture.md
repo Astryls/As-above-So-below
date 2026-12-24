@@ -8,4 +8,6 @@ The test checks the ship with no obstruction, isolated mountain terrain and a th
 
 For the unobstructed stacked flight control, use the [transport case](GravshipTransport.md) with rotation 0.
 
-For an isolated control set `"parameters": {"bare":"true"}`. This removes generated doors from the desert source map before warmup, records their count and checks their absence before launch. All original checks still run. This control distinguishes the fixture from ordinary generated maps where #273 can invalidate the run during the anchored vacuum rebuild. It cannot establish the cause of that failure.
+For an isolated control set `"parameters": {"bare":"true"}`. This removes generated doors from the desert source map before warmup, records their count and checks their absence before launch. All original checks still run. It does not avoid #273: on 1.7.5041 `bare` hit it in 3 of 3 runs.
+
+Anchored takeoffs here log the vanilla #273 error from the source map's vacuum rebuild ([#377](https://github.com/ZadesSC/As-above-So-below/issues/377)). The scenario declares it as a known game error, so a match is recorded as `expected-log-error` and does not fail the run. Any other error still fails it.

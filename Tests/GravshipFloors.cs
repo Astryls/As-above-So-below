@@ -55,6 +55,7 @@ public class GravshipFloors : Rwtf.Scenario
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override string ProgressionMode => "native-frames-v1";
     public override FixtureProvider Fixture => new HomeFixture(this);
+    public override KnownGameError[] KnownGameErrors => Unanchored(Flag) ? new KnownGameError[0] : Issue273.Rules;
     protected virtual bool ShipStairs => false;
     private bool pairedStairs, basementStairs;
     private bool BlockedStairs => ShipStairs && !basementStairs;
@@ -228,10 +229,9 @@ public class GravshipFloors : Rwtf.Scenario
         }
 
         capacity = SurfaceOnly && c.Parameter("capacity", "false") == "true";
-        abandon = (capacity || LandDecks) && c.Parameter("abandon", "false") == "true";
+        abandon = Unanchored(name => c.Parameter(name, "false") == "true");
         thick = capacity && c.Parameter("thick", "false") == "true";
         journey = LandDecks && c.Parameter("journey", "false") == "true";
-        if (journey) abandon = true;
         if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
         engineId = engine.thingIDNumber;
@@ -2864,6 +2864,13 @@ public class GravshipFloors : Rwtf.Scenario
     // Surface-only capacity controls. Mark one cell on either side of the native cutoff.
     private int kept, left, source;
     private bool capacity, abandon, thick;
+
+    // Every other run spawns an anchor and keeps the source map. journey implies abandon.
+    private bool Unanchored(Func<string, bool> flag) => LandDecks && (flag("abandon") || flag("journey"))
+        || SurfaceOnly && flag("capacity") && flag("abandon");
+
+    // KnownGameErrors is read before Setup, without a Context. Context.Parameter reads the same variables.
+    private static bool Flag(string name) => Environment.GetEnvironmentVariable("RWTF_PARAMETER_" + name) == "true";
     private IntVec3 rejected, rock;
 
     private void CheckCapacity(Context c)
@@ -3039,4 +3046,27 @@ public class GravshipFloors : Rwtf.Scenario
                 && debrisVertices.SequenceEqual(DebrisPieces(map).Keys.SelectMany(mesh => mesh.verts)));
         }
     }
+}
+
+// Known vanilla Odyssey bug, not patched here (#273). #377 tracks why AASB triggers it much more often than vanilla.
+internal static class Issue273
+{
+    private const string Reason = "https://github.com/ZadesSC/As-above-So-below/issues/273";
+
+    public static KnownGameError[] Rules => new[]
+    {
+        new KnownGameError("odyssey-vacuum-collection-modified", Reason, "Error",
+            "Verse.VacuumComponent.MergeRoomsIntoGroups", "Verse.VacuumComponent.RebuildData",
+            "Verse.WorldComponent_GravshipController.OnGravshipCaptureComplete")
+        {
+            ExceptionType = "System.InvalidOperationException",
+            MessagePrefix = "Exception from long event: System.InvalidOperationException: Collection was modified"
+        },
+        new KnownGameError("odyssey-vacuum-border-null", Reason, "Error",
+            "Verse.Room.get_BorderCellsCardinal", "Verse.VacuumComponent.MergeRoomsIntoGroups",
+            "Verse.VacuumComponent.RebuildData", "Verse.WorldComponent_GravshipController.OnGravshipCaptureComplete")
+        {
+            ExceptionType = "System.NullReferenceException"
+        }
+    };
 }
