@@ -149,62 +149,55 @@ namespace AsAboveSoBelow
             // whole premise of the mod - so it answers "are there stairs joining these
             // levels" for free. With no route we translate nothing, and vanilla resolves the
             // click on the pawns' own level, which is what the player pointed at.
-            if (!TryTranslate(map, clickPos, out Vector3 seeThrough))
+            IntVec3 clicked = ClickedCell(map, bands, cell, clickPos);
+            if (clicked == cell || pawnBand >= 0 && !AnyCanReach(map, pawns, clicked))
             {
                 return false;
             }
-            if (NothingAt(map, new Rect(seeThrough.x, seeThrough.z, 0f, 0f)))
-            {
-                return false; // open to the bottom: vanilla finds the nearest spot on this floor
-            }
-            if (pawnBand >= 0 && !AnyCanReach(map, pawns, IntVec3.FromVector3(seeThrough)))
-            {
-                return false;
-            }
-            translated = seeThrough;
+            translated = new Vector3(clickPos.x, clickPos.y, clickPos.z - (cell.z - clicked.z));
             return true;
         }
 
         /// <summary>
-        /// True when the bottom of a see-through column is open too and a click there would hit
-        /// nothing. In orbit <c>Space</c> can go all the way down. Such a click belongs to the
-        /// viewed floor, as a click on Space does on a one-floor map.
+        /// The cell a click belongs to when it lands on a see-through cell: this floor if something
+        /// here can be clicked, else the next floor down that has something, else the lowest floor
+        /// the column shows. In orbit that one can be open too, and with nothing on it to click the
+        /// click stays here, as a click on Space does on a one-floor map.
         ///
-        /// <paramref name="aim"/> is the pointer on the bottom floor: a point, or a whole cell. It
-        /// hits what <c>GenUI.ThingsUnderMouse</c> would, without allocating, because the cursor
-        /// asks every frame.
+        /// Things are found as <c>GenUI.ThingsUnderMouse</c> finds them, without allocating, because
+        /// the cursor asks every frame. Give <paramref name="pointer"/> to count pawns near it on the
+        /// lowest floor too.
         /// </summary>
-        internal static bool NothingAt(Map map, Rect aim)
+        internal static IntVec3 ClickedCell(Map map, ABBandMap bands, IntVec3 cell, Vector3? pointer = null)
         {
-            IntVec3 cell = new IntVec3(Mathf.FloorToInt(aim.xMin), 0, Mathf.FloorToInt(aim.yMin));
-            if (!NothingIn(map, cell))
+            if (ABBands.CoveredAt(map, cell)
+                || !ABBands.TryResolveVisibleFrom(map, bands, cell, requireUnfogged: true, out IntVec3 below, out int drop))
             {
-                return false;
+                return cell;
             }
-            System.Collections.Generic.List<Thing> things;
-            System.Collections.Generic.IReadOnlyList<Pawn> pawns = map.mapPawns.AllPawnsSpawned;
-            for (int i = 0; i < pawns.Count; i++)
+            for (IntVec3 at = cell; at.z > below.z; at.z -= bands.Slot)
             {
-                if (Within(pawns[i].DrawPos, aim, 0.8f) && !pawns[i].IsHiddenFromPlayer())
+                if (ThingIn(map, at))
                 {
-                    return false;
+                    return at;
                 }
             }
-            // Items sharing a cell are drawn spread out, so one can reach over the next cell.
-            for (int i = 0; i < GenAdj.AdjacentCells.Length; i++)
+            if (!ABBands.SeesThrough(map.terrainGrid.TerrainAt(below)) || ThingIn(map, below)
+                || pointer.HasValue && PawnNear(map, pointer.Value.x, pointer.Value.z - drop))
             {
-                IntVec3 near = cell + GenAdj.AdjacentCells[i];
-                if (!near.InBounds(map) || near.GetItemCount(map) <= 1)
+                return below;
+            }
+            return cell;
+        }
+
+        private static bool ThingIn(Map map, IntVec3 cell)
+        {
+            System.Collections.Generic.List<Thing> things = map.thingGrid.ThingsListAtFast(cell);
+            for (int i = 0; i < things.Count; i++)
+            {
+                if (things[i].def.selectable && !(things[i] is Pawn pawn && pawn.IsHiddenFromPlayer()))
                 {
-                    continue;
-                }
-                things = map.thingGrid.ThingsListAtFast(near);
-                for (int j = 0; j < things.Count; j++)
-                {
-                    if (things[j].def.category == ThingCategory.Item && Within(things[j].TrueCenter(), aim, 0.5f))
-                    {
-                        return false;
-                    }
+                    return true;
                 }
             }
             things = map.listerThings.ThingsInGroup(ThingRequestGroup.WithCustomRectForSelector);
@@ -213,35 +206,25 @@ namespace AsAboveSoBelow
                 CellRect? rect = things[i].CustomRectForSelector;
                 if (rect.HasValue && rect.Value.Contains(cell))
                 {
-                    return false;
+                    return true;
                 }
             }
-            return true;
+            return false;
         }
 
-        /// <summary>The part of <see cref="NothingAt"/> that needs only the cell itself.</summary>
-        internal static bool NothingIn(Map map, IntVec3 cell)
+        /// <summary>Vanilla's click radius for pawns, 0.8 for orders and targeting.</summary>
+        private static bool PawnNear(Map map, float x, float z)
         {
-            if (!ABBands.SeesThrough(map.terrainGrid.TerrainAt(cell)))
+            System.Collections.Generic.IReadOnlyList<Pawn> pawns = map.mapPawns.AllPawnsSpawned;
+            for (int i = 0; i < pawns.Count; i++)
             {
-                return false;
-            }
-            System.Collections.Generic.List<Thing> things = map.thingGrid.ThingsListAtFast(cell);
-            for (int i = 0; i < things.Count; i++)
-            {
-                if (things[i].def.selectable && !(things[i] is Pawn pawn && pawn.IsHiddenFromPlayer()))
+                Vector3 at = pawns[i].DrawPos;
+                if (new Vector2(at.x - x, at.z - z).magnitude < 0.8f && !pawns[i].IsHiddenFromPlayer())
                 {
-                    return false;
+                    return true;
                 }
             }
-            return true;
-        }
-
-        private static bool Within(Vector3 at, Rect aim, float radius)
-        {
-            float dx = at.x - Mathf.Clamp(at.x, aim.xMin, aim.xMax);
-            float dz = at.z - Mathf.Clamp(at.z, aim.yMin, aim.yMax);
-            return dx * dx + dz * dz <= radius * radius;
+            return false;
         }
 
         /// <summary>True when at least one commanded pawn has a genuine route to the cell.
