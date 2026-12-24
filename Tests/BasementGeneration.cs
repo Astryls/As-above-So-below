@@ -195,6 +195,9 @@ public sealed class BasementGenerationFixture : Issue101Fixture
 
     internal static readonly List<int> workerRunsPerFloor = new List<int>();
 
+    // The Biomes! framework replaces vanilla's ore placement on every map and leaves out its cave check.
+    internal static bool OreIgnoresCaves => ModsConfig.IsActive("BiomesTeam.CoreFramework");
+
     private static void AfterBasement(Map map, ABBandMap bands, int band)
     {
         if (inProbe)
@@ -207,7 +210,8 @@ public sealed class BasementGenerationFixture : Issue101Fixture
         workerRunsPerFloor.Add(workerRuns);
         basementsMade++;
         var cave = caves[floor];
-        int blocked = cave.Count(x => x.GetEdifice(map)?.def.building?.isNaturalRock == true);
+        int blocked = cave.Count(x => x.GetEdifice(map)?.def.building is BuildingProperties b && b.isNaturalRock
+            && !(OreIgnoresCaves && b.isResourceRock));
         if (blocked > 0)
             problems.Add("band " + band + " has rock or ore on " + blocked + " cave cells");
     }
@@ -483,7 +487,8 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
             var lumps = new HashSet<IntVec3>(mine.SelectMany(p => p.cells));
             c.Check("basement " + floor + " ore comes only from vanilla's lumps, on this floor",
                 ore.Count > 0 && ore.All(lumps.Contains) && lumps.All(r.Contains), new { ore = ore.Count, lumps = lumps.Count });
-            c.Check("basement " + floor + " has no ore on a cave cell", !cave.Any(x => Ore(m, x)) && !lumps.Overlaps(cave));
+            if (!BasementGenerationFixture.OreIgnoresCaves)
+                c.Check("basement " + floor + " has no ore on a cave cell", !cave.Any(x => Ore(m, x)) && !lumps.Overlaps(cave));
             c.Check("basement " + floor + " is fully under natural roof", r.Cells.All(x => x.GetRoof(m)?.isNatural == true));
             c.Check("basement " + floor + " has no open air", r.Cells.All(x => x.GetTerrain(m).defName != "AB_OpenAir"));
             if (none)
