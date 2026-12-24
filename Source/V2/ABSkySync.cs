@@ -425,8 +425,9 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// Raise the rooftops of a vacuum map's roofs. Its floors generate as Space and live sync
-        /// only answers changes, so the roofs the generator placed have none yet.
+        /// Derive every cell of a vacuum map from the floor below it. Its floors generate as Space
+        /// and live sync only answers changes, so nothing has read the generator's roofs, walls
+        /// and rock yet. One pass over the map; cells already right are left as they are.
         /// </summary>
         internal static void SyncVacuumMap(Map map)
         {
@@ -439,13 +440,7 @@ namespace AsAboveSoBelow
             {
                 foreach (IntVec3 c in bands.RectOfBand(band))
                 {
-                    // A rooftop with no roof under it any more, too.
-                    IntVec3 above = bands.Translate(c, band + 1);
-                    if (map.roofGrid.RoofAt(c)?.isNatural == false
-                        || (above.InBounds(map) && ABBands.IsRooftop(DerivedLayerAt(map.terrainGrid, above))))
-                    {
-                        SyncAbove(map, c);
-                    }
+                    SyncAbove(map, c);
                 }
             }
         }
