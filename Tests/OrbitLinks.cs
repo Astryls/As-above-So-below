@@ -328,6 +328,7 @@ public abstract class OrbitLinks : Rwtf.Scenario
 
     protected virtual IEnumerable<(string name, IEnumerable<bool> steps)> Cases()
     {
+        yield return ("fog", Fog());
         yield return ("ladder up", Up("LadderUp", -18, 15, true));
         yield return ("stairs up", Up("StairsUp", -9, 15, true));
         yield return ("grand stairs up", Up("GrandStairsUp", 0, 15, false));
@@ -337,6 +338,7 @@ public abstract class OrbitLinks : Rwtf.Scenario
         yield return ("ruin", Ruin());
         yield return ("floor", Floor());
         if (Orbit) yield return ("space", InSpace());
+        if (Orbit) yield return ("bridge plan", BridgePlan());
         yield return ("basement up", BasementUp());
         yield return ("two down", TwoDown());
         yield return ("elevator", Elevator());
@@ -459,15 +461,122 @@ public abstract class OrbitLinks : Rwtf.Scenario
         near.Destroy(DestroyMode.Deconstruct);
         foreach (var w in Ticks(30)) yield return w;
         c.Check("basement up to Space: the footing goes", Gone(hole, 0), See(new[] { hole }));
-        // A bridge planned on the landing would lose the Space it needs.
-        var plan = At(18, -12);
-        Clear(new[] { Shift(plan, -1) });
-        GenConstruct.PlaceBlueprintForBuild(c.Def<TerrainDef>("HeavyBridge"), Shift(plan, -1), map, Rot4.North, Faction.OfPlayer, null);
-        ABLinkLanding.InvalidatePlacementCache();
-        c.Check("a bridge planned on the landing refuses the link",
-            !GenConstruct.CanPlaceBlueprintAt(LinkDef("LadderDown"), plan, Rot4.North, map, stuffDef: ThingDefOf.Steel).Accepted);
         c.Check("Space can't hold the near end", !GenConstruct.CanPlaceBlueprintAt(LinkDef("LadderDown"), hole, Rot4.North, map, stuffDef: ThingDefOf.Steel).Accepted);
         c.Check("no temporary footing left", NoFooting());
+    }
+
+    // A bridge planned on the landing would lose the Space it needs, so the link gives way to the plan.
+    private IEnumerable<bool> BridgePlan()
+    {
+        var ladder = LinkDef("LadderDown");
+        var bridge = c.Def<TerrainDef>("HeavyBridge");
+        AcceptanceReport CanPlace(BuildableDef def, IntVec3 x)
+        {
+            ABLinkLanding.InvalidatePlacementCache();
+            return GenConstruct.CanPlaceBlueprintAt(def, x, Rot4.North, map, stuffDef: def is ThingDef ? ThingDefOf.Steel : null);
+        }
+
+        var first = At(18, -12);
+        Grid.SetTerrain(Shift(first, -1), Open);
+        var plan = GenConstruct.PlaceBlueprintForBuild(bridge, Shift(first, -1), map, Rot4.North, Faction.OfPlayer, null);
+        var refusal = CanPlace(ladder, first);
+        c.Check("bridge planned first: the link is refused because of it", !refusal.Accepted
+            && refusal.Reason == "AB_LandingBlocked".Translate(-1, plan.LabelShort), new { refusal.Reason, plan.LabelShort });
+        var forced = Build(ladder, first) as Building_ABStairs2;
+        foreach (var w in Ticks(30)) yield return w;
+        c.Check("bridge planned first: a link spawned there anyway leaves the plan", plan.Spawned
+            && Grid.TerrainAt(Shift(first, -1)) == Open && !forced.AnyLiveCounterpart, new { inspect = forced.GetInspectString() });
+        forced.Destroy();
+
+        var at = At(12, -12);
+        var landing = Shift(at, -1);
+        Grid.SetTerrain(landing, Open);
+        var linkPlan = GenConstruct.PlaceBlueprintForBuild(ladder, at, map, Rot4.North, Faction.OfPlayer, ThingDefOf.Steel);
+        c.Check("bridge planned second: the bridge can be planned", CanPlace(bridge, landing).Accepted);
+        plan = GenConstruct.PlaceBlueprintForBuild(bridge, landing, map, Rot4.North, Faction.OfPlayer, null);
+        // The plan becomes a frame as it does when a colonist brings the first materials.
+        linkPlan.TryReplaceWithSolidThing(Keeper, out var solid, out _);
+        var frame = (Frame)solid;
+        foreach (var cost in frame.TotalMaterialCost())
+        {
+            var t = ThingMaker.MakeThing(cost.thingDef);
+            t.stackCount = cost.count;
+            frame.resourceContainer.TryAdd(t);
+        }
+        int steel = frame.resourceContainer.TotalStackCountOfDef(ThingDefOf.Steel);
+        frame.workDone = frame.WorkToBuild;
+        frame.CompleteConstruction(Keeper);
+        c.Check("bridge planned second: the frame waits with its steel and the plan stays", frame.Spawned && plan.Spawned && steel > 0
+            && frame.resourceContainer.TotalStackCountOfDef(ThingDefOf.Steel) == steel && at.GetEdifice(map) is not Building_ABStairs2
+            && Grid.TerrainAt(landing) == Open, See(new[] { at, landing }));
+        // Once the bridge is there the link can stand on it.
+        plan.Destroy();
+        Grid.SetFoundation(landing, bridge);
+        ABPlannedLandings.Of(map).RecheckRefused();
+        c.Check("bridge planned second: the frame is released once the bridge is built", !frame.IsForbidden(Faction.OfPlayer));
+        frame.CompleteConstruction(Keeper);
+        var link = at.GetEdifice(map) as Building_ABStairs2;
+        c.Check("bridge planned second: the link then connects on the bridge", link?.AnyLiveCounterpart == true
+            && Grid.FoundationAt(landing) == bridge, See(new[] { at, landing }));
+        link?.Destroy(DestroyMode.Deconstruct);
+        foreach (var w in Ticks(30)) yield return w;
+        c.Check("bridge planned second: the bridge stays when the link goes", Grid.FoundationAt(landing) == bridge && NoFooting(), See(new[] { landing }));
+    }
+
+    // Only what the landing opens is revealed.
+    private IEnumerable<bool> Fog()
+    {
+        foreach (bool cave in new[] { false, true })
+            foreach (string name in new[] { "LadderDown", "StairsDown", "GrandStairsDown" })
+            {
+                string label = name + (cave ? " into a cave" : " beside a sealed room");
+                var at = At(-12, 0);
+                var foot = GenAdj.OccupiedRect(Shift(at, -1), Rot4.North, LinkDef(name).Size);
+                var area = foot.ExpandedBy(6);
+                void Reset()
+                {
+                    foreach (var k in area.Cells)
+                    {
+                        foreach (var t in k.GetThingList(map).ToList()) t.Destroy();
+                        map.roofGrid.SetRoof(k, null);
+                        Grid.SetTerrain(k, Ground);
+                        map.fogGrid.Unfog(k);
+                    }
+                }
+                Reset();
+                // The room's wall touches the footprint. The cave has no wall there.
+                var inside = new CellRect(foot.maxX + (cave ? 1 : 2), foot.minZ, 3, 3);
+                var walls = inside.ExpandedBy(1);
+                CellRect hidden;
+                if (cave)
+                {
+                    hidden = foot.ExpandedBy(4);
+                    foreach (var k in hidden.Cells) if (!inside.Contains(k)) Plant(k, Rock);
+                }
+                else
+                {
+                    hidden = walls;
+                    foreach (var k in walls.EdgeCells) Build(ThingDefOf.Wall, k, default, owned: false);
+                }
+                var sleeper = PawnGenerator.GeneratePawn(new PawnGenerationRequest(c.Def<PawnKindDef>("Mech_Scyther"), Faction.OfMechanoids,
+                    forceGenerateNewPawn: true));
+                GenSpawn.Spawn(sleeper, inside.CenterCell, map);
+                sleeper.mindState.Active = false;
+                map.fogGrid.Refog(hidden);
+                c.Check(label + ": hidden before", inside.Cells.All(k => k.Fogged(map)) && !sleeper.mindState.Active);
+                var near = Link(name, at, label, out var far);
+                if (near != null)
+                {
+                    foreach (var w in Ticks(30)) yield return w;
+                    c.Check(label + ": the landing is explored", foot.Cells.All(k => !k.Fogged(map)));
+                    c.Check(label + (cave ? ": it is revealed and the pawn wakes" : ": it stays hidden and the pawn asleep"),
+                        inside.Cells.All(k => k.Fogged(map) != cave) && sleeper.mindState.Active == cave,
+                        new { fogged = inside.Cells.Count(k => k.Fogged(map)), sleeper.mindState.Active });
+                    near.Destroy();
+                }
+                Reset();
+                yield return false;
+            }
     }
 
     private IEnumerable<bool> BasementUp()
