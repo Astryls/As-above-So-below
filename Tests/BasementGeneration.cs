@@ -156,7 +156,9 @@ public sealed class BasementGenerationFixture : Issue101Fixture
         }
         before = new State(map, bands.RectOfBand(band));
         // First a run whose terrain step throws: the later steps must still run, and the ground's state must come back.
-        // The real run then clears the floor.
+        // Whatever it spawned goes again, so the real run starts from the same floor.
+        var cells = bands.RectOfBand(band);
+        var there = new HashSet<Thing>(map.listerThings.AllThings.Where(t => cells.Contains(t.Position)));
         inProbe = throwing = true;
         postTerrainRuns = 0;
         Rand.PushState(band);
@@ -174,6 +176,9 @@ public sealed class BasementGenerationFixture : Issue101Fixture
         {
             Rand.PopState();
             inProbe = false;
+            // Not Destroy: Biomes! Core drops chunks for every stalagmite destroyed.
+            foreach (var thing in map.listerThings.AllThings.Where(t => cells.Contains(t.Position) && !there.Contains(t)).ToList())
+                thing.DeSpawn();
             var changes = before.Changes(new State(map, bands.RectOfBand(band)));
             if (changes.Count == 0)
                 throwsRestored++;
