@@ -11,7 +11,7 @@ namespace AsAboveSoBelow
     ///
     /// THE BUG. The carve resolved rock ONCE, from the TILE:
     ///     <c>Find.World.NaturalRockTypesIn(map.Tile)</c>
-    /// and handed that single list to every band - <c>FillRock</c>, <c>ABCavernGen</c>,
+    /// and handed that single list to every band - the basement carve,
     /// <c>ABSkyBandGen</c> and the mountain-cap renderer all shared it. So a basement band
     /// running its own biome was built out of the SURFACE tile's stone, and any
     /// biome-specific rock belonging to the band's own biome could never appear.
@@ -64,6 +64,30 @@ namespace AsAboveSoBelow
             rocks = p.rocks;
             noises = p.noises;
             gravel = p.gravel;
+        }
+
+        /// <summary>Rock list RockNoises.Init takes instead of the tile's, set only during
+        /// InitRockNoises.</summary>
+        internal static List<RockNoises.RockNoise> InitPalette { get; private set; }
+
+        /// <summary>Sets vanilla's rock noises to this biome's palette.</summary>
+        internal static void InitRockNoises(Map map, BiomeDef biome)
+        {
+            Palette p = PaletteFor(map, biome);
+            var list = new List<RockNoises.RockNoise>();
+            for (int i = 0; i < p.rocks.Count; i++)
+            {
+                list.Add(new RockNoises.RockNoise { rockDef = p.rocks[i], noise = p.noises[i] });
+            }
+            InitPalette = list;
+            try
+            {
+                RockNoises.Init(map);
+            }
+            finally
+            {
+                InitPalette = null;
+            }
         }
 
         /// <summary>The gravel this band's biome wants under its rock (§99.A2).</summary>

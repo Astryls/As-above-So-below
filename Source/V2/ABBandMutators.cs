@@ -86,7 +86,7 @@ namespace AsAboveSoBelow
             "Coast", "River", "Headwater", "Confluence", "Delta", "Island", "Archipelago",
             "Peninsula", "Bay", "Cove", "Atoll", "Fjord", "Iceberg", "Lakeshore", "Harbor",
             "Shore", "Beach",
-            // Shape. ABCavernGen owns the basement's shape and ABSkyBandGen owns the
+            // Shape. ABBasementGen owns the basement's shape and ABSkyBandGen owns the
             // plateau's; these author elevation or carve caves and would fight both.
             "Cavern", "Cave", "Chasm", "Crevasse", "Hollow", "Basin", "Valley", "Plateau",
             "Cliffs", "Dune", "Crater", "Volcano", "Caldera", "TerraformingScar", "Scar",

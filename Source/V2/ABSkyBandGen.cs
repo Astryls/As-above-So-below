@@ -245,7 +245,7 @@ namespace AsAboveSoBelow
 
             if (walls.Count > 0)
             {
-                ABOreGen.ScatterOres(map, walls, Mathf.Clamp(settings?.basementOreDensity ?? 6f, 0f, 12f) * 0.5f);
+                ABUpperOre.Scatter(map, bands, cellRect, walls);
             }
 
             // Vanilla reveals the first wall beside open space, including diagonals.
