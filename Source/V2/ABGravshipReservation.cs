@@ -86,8 +86,6 @@ internal static class ABGravshipReservation
         }
     }
 
-    [ThreadStatic] private static bool clearingUpper;
-
     internal static void ClearAfterCarve(Map map, ABBandMap bands)
     {
         if (!MapGenerator.TryGetVar<List<Clearance>>(Key, out var steps)) return;
@@ -101,7 +99,6 @@ internal static class ABGravshipReservation
             // The deferred pass runs outside GenStep_ReserveGravshipArea's room-update scope.
             var updater = map.regionAndRoomUpdater;
             bool enabled = updater.Enabled;
-            clearingUpper = true;
             try
             {
                 if (step.Mode == ClearMode.NaturalRockOnly) updater.Enabled = true;
@@ -109,16 +106,16 @@ internal static class ABGravshipReservation
             }
             finally
             {
-                clearingUpper = false;
                 updater.Enabled = enabled;
             }
         }
     }
 
     [HarmonyPatch(typeof(GravshipPlacementUtility), "GetReplacementTerrain")]
-    private static class KeepAir
+    // Ground laid over an opening or a wall top would hang there. Vanilla leaves Space alone itself.
+    private static class KeepOpen
     {
-        private static bool Prefix(TerrainDef original) => !clearingUpper || original != ABDefOf.AB_OpenAir;
+        private static bool Prefix(TerrainDef original) => !ABBands.SeesThrough(original);
     }
 
     [HarmonyPatch(typeof(GenStep_ReserveGravshipArea), nameof(GenStep_ReserveGravshipArea.SetStartSpot))]

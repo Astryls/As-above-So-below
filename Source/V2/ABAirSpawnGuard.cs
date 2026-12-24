@@ -40,8 +40,8 @@ namespace AsAboveSoBelow
     ///
     /// THE INVARIANT, stated once so future work can lean on it: a Thing that rests on the
     /// ground may not occupy a cell whose terrain is `AB_OpenAir`, or `Space` on a floor above
-    /// the ground floor. Exceptions over `Space`: gravship placement, and buildings whose
-    /// terrain needs vanilla finds met there, such as wall attachments. That is a property of
+    /// the ground floor. The exception over `Space` is buildings whose terrain needs vanilla
+    /// finds met there, such as wall attachments. That is a property of
     /// the MAP, not of any one mod, so enforcing it here fixes every present and future
     /// scatterer that reaches the normal spawn API - which is the same argument
     /// ABBandedGeneration makes for carving after the gensteps rather than constraining
@@ -205,7 +205,7 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>True when ANY cell of the footprint is open air. On floors above the ground that
-        /// includes Space, except while Odyssey places a gravship or where vanilla allows the building.
+        /// includes Space, except where vanilla allows the building.
         ///
         /// "Any" rather than "all" because a 2x4 wreck half on a rooftop and half over the
         /// void is exactly as wrong as one entirely over the void, and reads worse.</summary>
@@ -226,7 +226,7 @@ namespace AsAboveSoBelow
                 }
                 space |= ABBands.OpenOnFloor(bands, bands.BandOf(c), terrain);
             }
-            return space && !GravshipPlacementUtility.placingGravship && !VanillaTerrainAllows(map, loc, rot, t);
+            return space && !VanillaTerrainAllows(map, loc, rot, t);
         }
 
         /// <summary>Every cell of the footprint is standable and not open air.</summary>
