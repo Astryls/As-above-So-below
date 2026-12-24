@@ -348,9 +348,8 @@ namespace AsAboveSoBelow
         internal static CellRect LandingApron(Map map, CellRect footprint, ThingDef connector) =>
             footprint.ClipInsideMap(map);
 
-        /// <summary>Makes the far END (and an apron around it) usable: clears rock below,
-        /// lays a platform above, unfogs, and leaves the roof alone below so the basement
-        /// stays a roofed interior exactly as a mined-out shaft would.
+        /// <summary>Makes the far end's footprint usable: digs out rock, gives an end above the
+        /// surface a roof to stand on, and unfogs. Rock dug out keeps its roof, as mining does.
         ///
         /// TAKES THE FOOTPRINT, NOT THE CENTRE CELL. The original carved
         /// <c>CellRect.CenteredOn(center, 1)</c> - a fixed 3x3 around the building's
@@ -400,16 +399,11 @@ namespace AsAboveSoBelow
                     {
                         map.roofGrid.SetRoof(below, RoofDefOf.RoofConstructed);
                     }
-                    // Sync raised the platform with that roof. A cell still open is over a roof sync
-                    // leaves alone, such as an asteroid's own.
-                    if (ABBands.PassesThrough(map.terrainGrid.TerrainAt(c)))
-                    {
-                        map.terrainGrid.SetTerrain(c, ABBands.RooftopFor(map.roofGrid.RoofAt(below), ABRockTops.RockBelow(map, below)));
-                    }
                 }
-                else if (ground == TerrainDefOf.Space)
+                else if (ground == TerrainDefOf.Space || ground == ABDefOf.AB_WallTop)
                 {
-                    // Gravel would stay floating here, so this goes back to Space with the link.
+                    // Gravel would stay floating here, so this goes with the link. The wall top is over
+                    // a basement in orbit: the link's own near end holds one up.
                     map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
                 }
                 else if (ground == ABDefOf.AB_OpenAir)

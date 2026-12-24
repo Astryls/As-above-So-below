@@ -545,6 +545,8 @@ namespace AsAboveSoBelow
                 return false;
 
             map.terrainGrid.SetTerrain(cell, TerrainDefOf.Space);
+            // Over a basement, a roof or wall there holds something up instead.
+            ABSkySync.SyncCell(map, cell);
             return true;
         }
 
@@ -567,11 +569,10 @@ namespace AsAboveSoBelow
         private void RetryUnsupported()
         {
             (unsupported, retrying) = (retrying, unsupported);
-            ABBandMap bands = ABBands.CompOf(map);
             try
             {
                 foreach (IntVec3 cell in retrying)
-                    ABSkySync.SyncAbove(map, bands.Translate(cell, bands.BandOf(cell) - 1));
+                    ABSkySync.SyncCell(map, cell);
             }
             catch (System.Exception e)
             {

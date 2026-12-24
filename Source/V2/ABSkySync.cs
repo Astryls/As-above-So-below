@@ -23,7 +23,7 @@ namespace AsAboveSoBelow
         /// AB_MountainTop is deliberately absent even though Resolve can still return it:
         /// a generated ledge is indistinguishable from a derived one by terrain.
         ///
-        /// Space is the open tile of a vacuum map.</summary>
+        /// Space is the open tile of a vacuum map, on every floor with another one below it.</summary>
         private static bool IsDerived(TerrainDef t, bool vacuum)
         {
             return t != null
@@ -257,6 +257,16 @@ namespace AsAboveSoBelow
             }
         }
 
+        /// <summary>Recompute <paramref name="cell"/> itself from the floor below it.</summary>
+        internal static void SyncCell(Map map, IntVec3 cell)
+        {
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands != null && bands.Banded && bands.BandExists(bands.BandOf(cell) - 1))
+            {
+                SyncAbove(map, bands.Translate(cell, bands.BandOf(cell) - 1));
+            }
+        }
+
         private enum SyncStep
         {
             Keep,
@@ -284,9 +294,9 @@ namespace AsAboveSoBelow
                 return SyncStep.Keep;
             }
             bool vacuum = ABOrbitRules.InVacuum(map);
-            if (above <= bands.surfaceBand)
+            if (above <= bands.surfaceBand && !vacuum)
             {
-                why = "the surface and basements are real ground";
+                why = "a ground map's surface and basements are real ground";
                 return SyncStep.Keep;
             }
 
@@ -296,6 +306,11 @@ namespace AsAboveSoBelow
             if (!IsDerived(current, vacuum))
             {
                 why = "target terrain is not ours to rewrite (generated ground, or a floor laid on it)";
+                return SyncStep.Keep;
+            }
+            if (above <= bands.surfaceBand && !foundation && current == TerrainDefOf.Space && grid.UnderTerrainAt(target) != null)
+            {
+                why = "a floor generated straight on Space is the surface's own ground";
                 return SyncStep.Keep;
             }
             want = Resolve(map, below, current, vacuum);
@@ -419,7 +434,7 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            for (int band = bands.surfaceBand; bands.BandExists(band + 1); band++)
+            for (int band = 0; bands.BandExists(band + 1); band++)
             {
                 foreach (IntVec3 c in bands.RectOfBand(band))
                 {
