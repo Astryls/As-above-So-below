@@ -418,7 +418,81 @@ public abstract class OrbitShots : OrbitTiles
                 if (!thing.Destroyed) thing.Destroy();
                 if (name.StartsWith("a wall lamp")) (at + IntVec3.North).GetEdifice(map).Destroy();
             }
+        foreach (var w in Planned(hole, lowest, Order, whos)) yield return w;
         Remove(whos);
+    }
+
+    // Planned work over an open tile with an enemy below it: fighting reaches the enemy, building the plan.
+    private IEnumerable<bool> Planned(IntVec3 hole, int lowest, Func<BuildableDef, IntVec3, bool, Thing> order, Pawn[] builders)
+    {
+        var preview = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABCombatAbilities"), "TryPreviewCell");
+        var gunners = new[] { 0, 1, 2 }.Select(l => Fighter(At(-10, -16, l), false, "Gun_AssaultRifle")).ToArray();
+        var throwers = new[] { 0, 1, 2 }.Select(l => Fighter(At(-8, -16, l), false, "Weapon_GrenadeFrag")).ToArray();
+        foreach (var p in gunners.Concat(throwers)) p.drafter.FireAtWill = false;
+        IntVec3 bottom = Shift(hole, lowest);
+        foreach (string kind in new[] { "blueprint", "frame", "planned landing" })
+            for (int level = lowest + 1; level <= 2; level++)
+            {
+                var at = Shift(hole, level);
+                bool landing = kind == "planned landing";
+                if (landing && level > lowest + 1) continue;
+                // A ladder planned at the bottom plans its landing on the floor above.
+                var thing = landing ? order(c.Def<ThingDef>("AB2_LadderUp"), bottom, false) : order(Bridge, at, kind == "frame");
+                foreach (var w in Ticks(1)) yield return w;
+                for (int from = level; from <= 2; from++)
+                {
+                    var click = Shift(hole, from);
+                    string name = $"{kind} on level {level}, from level {from}";
+                    var holds = landing ? at.GetThingList(map).FirstOrDefault(t => t is PlannedLanding) : at.GetThingList(map).FirstOrDefault(t => t == thing);
+                    c.Check("in the open cell: " + name, holds != null, at.GetThingList(map).Select(t => t.ToString()).ToArray());
+                    IntVec3 Preview()
+                    {
+                        var args = new object[] { map, bands, click, null };
+                        preview.Invoke(null, args);
+                        return (IntVec3)args[3];
+                    }
+                    LocalTargetInfo Aim(Pawn p, string what)
+                    {
+                        var verb = p.equipment.PrimaryEq.PrimaryVerb;
+                        // One frame, one position: the answer has to change as targeting starts and stops.
+                        c.Check($"{what}, not targeting: {name}", Look(name, click) == at && Preview() == at, Rel(Preview()));
+                        Find.Targeter.BeginTargeting(verb);
+                        try
+                        {
+                            c.Check($"{what}, targeting, pointer and preview: {name}", Find.Targeter.IsTargeting && Pointer(name, click.ToVector3Shifted()) == bottom && Preview() == bottom, Rel(Preview()));
+                            supplied = click.ToVector3Shifted();
+                            return GenUI.TargetsAtMouse(verb.targetParams, false, verb).FirstOrDefault();
+                        }
+                        finally
+                        {
+                            supplied = null;
+                            Find.Targeter.StopTargeting();
+                            c.Check($"{what}, targeting stopped: {name}", Pointer(name, click.ToVector3Shifted()) == at, null);
+                        }
+                    }
+                    if (!landing)
+                    {
+                        var spot = Aim(throwers[from], "grenade");
+                        c.Check("grenade goes to the cell below: " + name, spot.IsValid && !spot.HasThing && spot.Cell == bottom, spot.ToString() + " " + Rel(spot.Cell));
+                    }
+                    var enemy = Fighter(bottom, true);
+                    enemy.stances.stunner.StunFor(100000, null, false, false);
+                    var first = Aim(gunners[from], "rifle");
+                    c.Check("rifle targets the enemy first: " + name, first.Thing == enemy, first.ToString());
+                    var list = FloatMenuMakerMap.GetOptions(new List<Pawn> { gunners[from] }, click.ToVector3Shifted(), out var context);
+                    c.Check("drafted, attack offered: " + name, context.ClickedPawns.Contains(enemy) && list.Any(o => !o.Disabled && o.Label.Contains(enemy.LabelShort)), list.Select(o => o.Label).ToArray());
+                    list = FloatMenuMakerMap.GetOptions(new List<Pawn> { gunners[from], throwers[from] }, click.ToVector3Shifted(), out context);
+                    c.Check("drafted group reaches the enemy: " + name, context.ClickedPawns.Contains(enemy), list.Select(o => o.Label).ToArray());
+                    list = FloatMenuMakerMap.GetOptions(new List<Pawn> { builders[from] }, click.ToVector3Shifted(), out context);
+                    c.Check("undrafted, the plan is clicked: " + name, context.ClickedCell == at && context.ClickedThings.Contains(holds), Rel(context.ClickedCell));
+                    if (!landing) c.Check("undrafted, construction offered: " + name, list.Any(o => o.Label.IndexOf("construct", StringComparison.OrdinalIgnoreCase) >= 0 || o.Label.Contains(thing.LabelShort)), list.Select(o => o.Label).ToArray());
+                    Remove(enemy);
+                }
+                if (!thing.Destroyed) thing.Destroy(DestroyMode.Cancel);
+                foreach (var w in Ticks(1)) yield return w;
+            }
+        Remove(gunners);
+        Remove(throwers);
     }
 
     /// <summary>A pawn beside a hole is clicked within vanilla's 0.8 of it, and no further.</summary>
