@@ -62,13 +62,12 @@ namespace AsAboveSoBelow
             ABLog.Dev("Random floor mode set to " + mode + ".");
         }
 
-        /// <summary>During generation and tick-0 decoration, live-map pickers default to ground.</summary>
+        /// <summary>During generation, live-map pickers default to ground.</summary>
         internal static bool Generating(Map map)
         {
             return map != null && (ReferenceEquals(map, ABBandedGeneration.CarvingMap)
                 || (ReferenceEquals(map, MapGenerator.mapBeingGenerated)
-                    && ABBandedGeneration.RealGenerationInFlight(map))
-                || ABAirSpawnGuard.DecorationWindowOpenFor(map));
+                    && ABBandedGeneration.RealGenerationInFlight(map)));
         }
 
         /// <summary>Placement bounds for the original generation pass and floor replay.</summary>
