@@ -345,6 +345,7 @@ public abstract class OrbitLinks : Rwtf.Scenario
         yield return ("room", Room());
         yield return ("deck", Deck());
         yield return ("occupied", Occupied());
+        if (Orbit) yield return ("ceiling", UnderCeiling());
         yield return ("adopt ladder", Adopt("Ladder", -18));
         yield return ("adopt stairs", Adopt("Stairs", 0));
         yield return ("save", LeaveForSave());
@@ -715,6 +716,72 @@ public abstract class OrbitLinks : Rwtf.Scenario
         foreach (var w in Walk(exit, "occupied landing in Space: walks off")) yield return w;
         foreach (var w in Ticks(5)) yield return w;
         c.Check("occupied landing in Space: then it goes", Grid.TerrainAt(hole) == Open, See(new[] { hole }));
+        Place(Keeper, At(0, 9));
+    }
+
+    // Links through surface Space with a ceiling over it leave the same tile whichever end goes first.
+    private IEnumerable<bool> UnderCeiling()
+    {
+        int n = 0;
+        foreach (string name in new[] { "LadderUp", "StairsUp" })
+            foreach (bool roofed in new[] { false, true })
+                foreach (bool lower in new[] { true, false })
+                {
+                    string label = $"{name} under a ceiling, {(roofed ? "roof" : "no roof")} below, {(lower ? "basement" : "surface")} end first";
+                    var at = At(-20 + 5 * n++, -18, -1);
+                    var foot = GenAdj.OccupiedRect(at, Rot4.North, LinkDef(name).Size).Cells.Select(x => Shift(x, 1)).ToList();
+                    Support(at, LinkDef(name));
+                    Support(Shift(at, 1), LinkDef(name));
+                    foreach (var x in foot)
+                    {
+                        Grid.SetTerrain(x, Open);
+                        map.roofGrid.SetRoof(x, RoofDefOf.RoofConstructed);
+                    }
+                    var near = Link(name, at, label, out var far);
+                    if (near == null) continue;
+                    c.Check(label + ": temporary footing", foot.All(x => Grid.TerrainAt(x) == ABDefOf.AB_OrbitalLanding && x.Walkable(map)), See(foot));
+                    if (roofed) foreach (var x in foot) map.roofGrid.SetRoof(Shift(x, -1), RoofDefOf.RoofConstructed);
+                    (lower ? near : far).Destroy(DestroyMode.Deconstruct);
+                    bool Right() => foot.All(x => roofed ? Rooftop(x) : Grid.TerrainAt(x) == Open);
+                    c.Check(label + ": leaves what the basement holds up", !near.Spawned && !far.Spawned && Right(), See(foot));
+                    foreach (var w in Ticks(60)) yield return w;
+                    c.Check(label + ": it stays so", Right() && NoFooting(), See(foot));
+                }
+
+        // The footing waits for a colonist, and leaves the same tile.
+        var hole = At(0, -14);
+        Support(hole, LinkDef("LadderUp"));
+        Grid.SetTerrain(hole, Open);
+        map.roofGrid.SetRoof(hole, RoofDefOf.RoofConstructed);
+        var low = Link("LadderUp", Shift(hole, -1), "a colonist under a ceiling", out var top);
+        if (low != null)
+        {
+            Place(Keeper, hole);
+            top.Destroy(DestroyMode.Deconstruct);
+            foreach (var w in Ticks(30)) yield return w;
+            c.Check("a colonist under a ceiling: the footing waits", Keeper.Position == hole && Grid.TerrainAt(hole) == ABDefOf.AB_OrbitalLanding, See(new[] { hole }));
+            foreach (var w in Walk(hole + IntVec3.East, "a colonist under a ceiling: walks off")) yield return w;
+            foreach (var w in Ticks(5)) yield return w;
+            c.Check("a colonist under a ceiling: then it opens", Grid.TerrainAt(hole) == Open, See(new[] { hole }));
+        }
+
+        // An elevator roofs its own surface stop.
+        for (int first = 0; first < 4; first++)
+        {
+            string label = "elevator through Space, stop " + (first - 1) + " first";
+            var at = At(-10 + 6 * first, -10);
+            Support(at, LinkDef("Elevator"));
+            var foot = GenAdj.OccupiedRect(at, Rot4.North, LinkDef("Elevator").Size).Cells.ToList();
+            foreach (var x in foot) Grid.SetTerrain(x, Open);
+            var lift = Link("Elevator", Shift(at, -1), label, out _);
+            if (lift == null) continue;
+            var stops = lift.Counterparts.Append(lift).OrderBy(x => bands.BandOf(x.Position)).ToList();
+            c.Check(label + ": four stops, footing on the surface", stops.Count == 4 && foot.All(x => Grid.TerrainAt(x) == ABDefOf.AB_OrbitalLanding && x.Roofed(map)), See(foot));
+            stops[first].Destroy(DestroyMode.Deconstruct);
+            c.Check(label + ": the surface opens", stops.All(x => !x.Spawned) && foot.All(x => Grid.TerrainAt(x) == Open), See(foot));
+            foreach (var w in Ticks(60)) yield return w;
+            c.Check(label + ": it stays so", foot.All(x => Grid.TerrainAt(x) == Open) && NoFooting(), See(foot));
+        }
         Place(Keeper, At(0, 9));
     }
 

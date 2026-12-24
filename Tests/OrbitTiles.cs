@@ -496,6 +496,46 @@ public abstract class OrbitTilesBuilt : OrbitTiles
         yield return false;
     }
 
+    // A floor laid straight on the surface's Space, as stations generate it, taken up over a basement
+    // that has something to hold up. On the ground the surface under it is its own.
+    private IEnumerable<bool> SurfaceFloors()
+    {
+        var tile = c.Def<TerrainDef>("AncientTile");
+        var under = Orbit ? TerrainDefOf.Space : Ground;
+        var home = Keeper.Position;
+        int n = 0;
+        foreach (bool ceiling in new[] { false, true })
+            foreach (string below in new[] { "a roof", "a bare wall", "nothing" })
+                foreach (string how in new[] { "by hand", "by damage" })
+                {
+                    string label = $"a floor over {below}{(ceiling ? " in a roofed room" : "")}, taken up {how}";
+                    var x = At(-20 + 3 * n++, -16);
+                    Grid.SetTerrain(x, under);
+                    Grid.SetTerrain(x, tile);
+                    Grid.SetUnderTerrain(x, under);
+                    if (ceiling)
+                    {
+                        Build(ThingDefOf.Wall, x + IntVec3.South);
+                        Roof(x + IntVec3.South, RoofDefOf.RoofConstructed);
+                        Roof(x, RoofDefOf.RoofConstructed);
+                    }
+                    if (below == "a roof") Roof(Shift(x, -1), RoofDefOf.RoofConstructed);
+                    else if (below == "a bare wall") Build(ThingDefOf.Wall, Shift(x, -1));
+                    c.Check(label + ": it stays until then", Grid.TerrainAt(x) == tile && Tile(x) == under, See(x));
+                    if (how == "by damage") Grid.Notify_TerrainDestroyed(x);
+                    else
+                    {
+                        Place(Keeper, x + IntVec3.North);
+                        map.designationManager.AddDesignation(new Designation(x, DesignationDefOf.RemoveFloor));
+                        Keeper.jobs.StartJob(JobMaker.MakeJob(JobDefOf.RemoveFloor, x), JobCondition.InterruptForced);
+                        for (int i = 0; i < 1500 && Grid.TerrainAt(x) == tile; i++) yield return false;
+                    }
+                    var want = !Orbit ? Ground : below == "a roof" ? ABDefOf.AB_RoofSurface : below == "a bare wall" ? ABDefOf.AB_WallTop : Open;
+                    c.Check(label + ": leaves " + want.defName, Grid.TerrainAt(x) == want && Grid.UnderTerrainAt(x) == null, See(x));
+                }
+        Place(Keeper, home);
+    }
+
     protected override IEnumerable<bool> Script()
     {
         Table();
@@ -503,6 +543,7 @@ public abstract class OrbitTilesBuilt : OrbitTiles
         foreach (var w in UnderPawn()) yield return w;
         Foundations();
         foreach (var w in SurfaceLinks()) yield return w;
+        foreach (var w in SurfaceFloors()) yield return w;
         c.Check(Orbit ? "no AB_OpenAir on a playable floor" : "no Space on a ground map", !map.AllCells.Any(x => !bands.InGutter(x)
             && new[] { Grid.TopTerrainAt(x), Grid.UnderTerrainAt(x) }.Contains(Orbit ? ABDefOf.AB_OpenAir : TerrainDefOf.Space)));
         foreach (var w in Ticks(60)) yield return w;
