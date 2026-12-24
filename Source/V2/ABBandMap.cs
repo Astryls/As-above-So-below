@@ -45,6 +45,9 @@ namespace AsAboveSoBelow
         /// world tile.</summary>
         internal ThingDef defaultTopRock;
 
+        /// <summary>Made on first use; null on a map with one floor.</summary>
+        internal ABFloorPlants floorPlants;
+
         public List<float> climateWind;
 
         /// <summary>Store the colony's wind factors at map generation.</summary>
@@ -541,6 +544,10 @@ namespace AsAboveSoBelow
             Scribe_Collections.Look(ref climateWind, "AB2_climateWind", LookMode.Value);
             Scribe_Defs.Look(ref basementBiome, "AB2_basementBiome");
             Scribe_Collections.Look(ref openedBands, "AB2_openedBands", LookMode.Value);
+            if (Banded)
+            {
+                Scribe_Deep.Look(ref floorPlants, "AB2_floorPlants", map);
+            }
             if (Scribe.mode == LoadSaveMode.PostLoadInit && openedBands == null)
             {
                 openedBands = new List<int>();

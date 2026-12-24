@@ -34,19 +34,23 @@ namespace AsAboveSoBelow
         private readonly bool isPocketMap;
         private readonly Tile pocketTileInfo;
         private readonly List<RockNoises.RockNoise> rockNoises;
-        private readonly WildPlantSpawner wildPlantSpawner;
         private readonly bool[] mixedBiomeGrid;
+        private readonly bool rejectAir;
+        private readonly bool rockChunks;
         private Action resumeLandforms;
 
-        internal ABFloorGenScope(Map map, CellRect rect)
+        /// <param name="rejectAir">For an upper floor: nothing may stand on open air or rooftops.</param>
+        /// <param name="rockChunks">For vanilla's rock chunk step.</param>
+        internal ABFloorGenScope(Map map, CellRect rect, bool rejectAir = false, bool rockChunks = false)
         {
+            this.rejectAir = rejectAir;
+            this.rockChunks = rockChunks;
             this.map = map;
             regionsEnabled = map.regionAndRoomUpdater.Enabled;
             generatorDef = map.generatorDef;
             isPocketMap = map.info.isPocketMap;
             pocketTileInfo = map.pocketTileInfo;
             rockNoises = RockNoises.rockNoises;
-            wildPlantSpawner = map.wildPlantSpawner;
             mixedBiomeGrid = map.MixedBiomeComp.biomeGrid;
             foreach (string _ in GridNames)
             {
@@ -67,9 +71,19 @@ namespace AsAboveSoBelow
             Arm(rect);
         }
 
-        /// <summary>Gives the floor the tile, generator and wild plants of a vanilla underground map
+        /// <summary>Gives the floor the tile, generator and rock of a vanilla underground map
         /// of its own biome: no surface mutators, landform or neighbouring biomes, and not covered by water.</summary>
         internal void MakeUnderground(BiomeDef biome)
+        {
+            map.pocketTileInfo = UndergroundTile(map, biome);
+            map.MixedBiomeComp.biomeGrid = null;
+            resumeLandforms = GeologicalLandformsCompat.SuspendSurface(map);
+            map.info.isPocketMap = true;
+            map.generatorDef = UndergroundGenerator;
+            ABBandRocks.InitRockNoises(map, biome);
+        }
+
+        internal static Tile UndergroundTile(Map map, BiomeDef biome)
         {
             var tile = new Tile
             {
@@ -82,14 +96,7 @@ namespace AsAboveSoBelow
             _ = tile.MaxTemperature;
             // Geological Landforms adds the world tile's mutators and bordering biomes to any tile with a valid ID.
             tile.tile = PlanetTile.Invalid;
-            map.pocketTileInfo = tile;
-            map.MixedBiomeComp.biomeGrid = null;
-            resumeLandforms = GeologicalLandformsCompat.SuspendSurface(map);
-            map.info.isPocketMap = true;
-            map.generatorDef = UndergroundGenerator;
-            // It caches how common each plant is from the map's biome, so this floor needs its own.
-            map.wildPlantSpawner = new WildPlantSpawner(map);
-            ABBandRocks.InitRockNoises(map, biome);
+            return tile;
         }
 
         /// <summary>Moves the grids and the scope from one rectangle to another of the same size.</summary>
@@ -120,7 +127,7 @@ namespace AsAboveSoBelow
 
         private void Arm(CellRect rect)
         {
-            ABBandScope.Push(map, rect, rejectAir: false, guardTerrain: true);
+            ABBandScope.Push(map, rect, rejectAir, guardTerrain: true, rockChunkPlacement: rockChunks);
             ABBandScope.FloorIsMap = true;
         }
 
@@ -148,7 +155,6 @@ namespace AsAboveSoBelow
             map.info.isPocketMap = isPocketMap;
             map.pocketTileInfo = pocketTileInfo;
             RockNoises.rockNoises = rockNoises;
-            map.wildPlantSpawner = wildPlantSpawner;
             map.MixedBiomeComp.biomeGrid = mixedBiomeGrid;
             resumeLandforms?.Invoke();
         }

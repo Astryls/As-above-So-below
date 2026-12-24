@@ -1,0 +1,216 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using AsAboveSoBelow;
+using HarmonyLib;
+using RimWorld;
+using Rwtf;
+using UnityEngine;
+using Verse;
+
+// Issue #384, phase 3: wild plants and rock chunks per floor. Build with Issue101Generation.cs (same pinned world and
+// host config, contract id aasb-issue101-generation).
+//
+//   aasb.floor-plants  Generates one real stacked colony and checks that every floor holds about the plants vanilla wants
+//                      for that floor alone, after generation and again after all plants are removed and the wild plant
+//                      spawner has run for some days; that a cavern floor regrows only its own biome's plants; that
+//                      vanilla's chunk step is shown each floor's own rock; and that all of it survives a reload.
+//
+// Parameters: those of Issue101Generation.cs. Plants grow back for "days" (default 40).
+// Cases: Desert Flat tile 42 and Desert Mountainous tile 259, whose biome is compared with the count for the whole map;
+//   TemperateForest Mountainous tile 13; the same tile with basement BMT_FungalForest and the Biomes! mods, days=10.
+//   Build with BasementGeneration.cs too for the Biomes! case: it keeps their animals off the framework's own map.
+public sealed class FloorPlantsFixture : Issue101Fixture
+{
+    internal static readonly List<string> problems = new List<string>();
+    internal static readonly List<int> chunkFloors = new List<int>();
+    internal static Dictionary<int, int> generated;
+    private static object elevationBefore;
+
+    private static ABBandMap DressedFloor(Map map, out int band)
+    {
+        band = -1;
+        var bands = ABBands.CompOf(map);
+        if (!Dressing())
+            return null;
+        var scope = AccessTools.TypeByName("AsAboveSoBelow.ABBandScope");
+        band = bands.BandOf(((CellRect)AccessTools.Property(scope, "Rect").GetValue(null)).CenterCell);
+        return bands;
+    }
+
+    internal static bool IsChunk(Thing t) => t.def.thingCategories?.Contains(ThingCategoryDefOf.StoneChunks) == true;
+    internal static bool Rock(Map m, IntVec3 c) => c.GetEdifice(m)?.def.building?.isNaturalRock == true;
+
+    private static void BeforeChunks(Map map)
+    {
+        var bands = DressedFloor(map, out int band);
+        if (bands == null)
+        {
+            elevationBefore = MapGenerator.Elevation;
+            return;
+        }
+        chunkFloors.Add(band - bands.surfaceBand);
+        CellRect floor = bands.RectOfBand(band);
+        int early = floor.Cells.Count(c => c.GetThingList(map).Any(IsChunk));
+        if (early > 0)
+            problems.Add("floor " + (band - bands.surfaceBand) + " had " + early + " chunks before vanilla's step");
+        if (band < bands.surfaceBand)
+        {
+            if (!map.generatorDef.isUnderground)
+                problems.Add("basement " + (band - bands.surfaceBand) + " is not underground to the chunk step");
+            return;
+        }
+        int wrong = floor.Cells.Count(c => MapGenerator.Elevation[c] >= 0.55f != Rock(map, c));
+        if (wrong > 0)
+            problems.Add("floor " + (band - bands.surfaceBand) + ": elevation disagrees with the rock on " + wrong + " cells");
+    }
+
+    private static void AfterCarve()
+    {
+        if (!ReferenceEquals(MapGenerator.Elevation, elevationBefore))
+            problems.Add("the ground's elevation grid did not come back");
+    }
+
+    public override void Setup(Context c)
+    {
+        problems.Clear();
+        chunkFloors.Clear();
+        var probe = new Harmony("aasb.test.floor-plants");
+        try
+        {
+            probe.Patch(AccessTools.Method(typeof(GenStep_RockChunks), "Generate"),
+                new HarmonyMethod(typeof(FloorPlantsFixture), nameof(BeforeChunks)));
+            probe.Patch(AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBandDressing"), "Dress"),
+                postfix: new HarmonyMethod(typeof(FloorPlantsFixture), nameof(AfterCarve)));
+            base.Setup(c);
+            generated = FloorPlantsScenario.Plants(c.Map).ToDictionary(p => p.Key, p => p.Value.Count);
+        }
+        finally
+        {
+            probe.UnpatchAll(probe.Id);
+        }
+    }
+}
+
+public sealed class FloorPlantsScenario : Rwtf.Scenario
+{
+    public override string Id => "aasb.floor-plants";
+    public override string Intent => "Every floor holds the wild plants and rock chunks vanilla gives a map like it";
+    public override string[] SupportedGameVersions => new[] { "1.7" };
+    public override FixtureProvider Fixture => new FloorPlantsFixture();
+    public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2" };
+
+    private static Dictionary<int, int> progress;
+
+    internal static Dictionary<int, List<Plant>> Plants(Map m)
+    {
+        var b = ABBands.CompOf(m);
+        var all = Enumerable.Range(0, b.bandCount).ToDictionary(i => i - b.surfaceBand, i => new List<Plant>());
+        foreach (Plant p in m.listerThings.ThingsInGroup(ThingRequestGroup.NonStumpPlant))
+            all[b.LevelOf(p.Position)].Add(p);
+        return all;
+    }
+
+    // Vanilla's arithmetic (GetDesiredPlantsCountAt) with the floor's own biome.
+    private static float Wanted(Map m, int level)
+    {
+        var b = ABBands.CompOf(m);
+        float wanted = 0f, factor = level < 0 ? 1f : m.TileInfo.PlantDensityFactor;
+        foreach (IntVec3 x in b.RectOfBand(b.BandForLevel(level)))
+        {
+            float fertility = m.fertilityGrid.FertilityAt(x);
+            wanted += Mathf.Min(fertility * (x.GetRoof(m)?.isNatural == true ? 0.5f : 1f) * fertility
+                * m.BiomeAt(x).plantDensity * factor, 1f);
+        }
+        return wanted;
+    }
+
+    private static void Regrow(Map m, int days)
+    {
+        DebugSettings.fastEcologyRegrowRateOnly = true;
+        try
+        {
+            for (int i = 0; i < days * GenDate.TicksPerDay / 2000; i++)
+                m.wildPlantSpawner.WildPlantSpawnerTick();
+        }
+        finally
+        {
+            DebugSettings.fastEcologyRegrowRateOnly = false;
+        }
+    }
+
+    private static void CheckCounts(Context c, string stage, Dictionary<int, int> have, float least)
+    {
+        foreach (var floor in have)
+        {
+            float wanted = Wanted(c.Map, floor.Key);
+            c.Event("floor-plants", new { stage, floor = floor.Key, plants = floor.Value, wanted });
+            // Tiny floors stop at the first plant over. Biomes without local counting stop exactly at the wanted number.
+            bool whole = !c.Map.BiomeAt(ABBands.CompOf(c.Map).RectOfBand(ABBands.CompOf(c.Map).BandForLevel(floor.Key)).CenterCell)
+                .wildPlantsCareAboutLocalFertility;
+            c.Check("floor " + floor.Key + " does not exceed the plants vanilla wants there " + stage,
+                floor.Value <= (whole ? wanted + 2f : wanted * 1.25f + 25f), new { floor.Value, wanted });
+            // Vanilla's cave plants take 130 days to grow back, so a normal basement is only checked for too many.
+            if (floor.Key >= 0 || ABBands.CompOf(c.Map).basementBiome != null)
+                c.Check("floor " + floor.Key + " is planted " + stage, floor.Value >= wanted * least - 2f, new { floor.Value, wanted });
+        }
+    }
+
+    private static Dictionary<int, int> Progress(Map m)
+    {
+        var plants = AccessTools.Field(typeof(ABBandMap), "floorPlants")?.GetValue(ABBands.CompOf(m));
+        if (plants == null)
+            return null;
+        var list = (List<WildPlantSpawner>)AccessTools.Field(plants.GetType(), "spawners").GetValue(plants);
+        var cycle = AccessTools.Field(typeof(WildPlantSpawner), "cycleIndex");
+        return Enumerable.Range(0, list.Count).ToDictionary(i => i, i => (int)cycle.GetValue(list[i] ?? m.wildPlantSpawner));
+    }
+
+    // The per-floor counts are kept up to date by plant spawns and despawns.
+    private static void CheckKeptCounts(Context c, string stage)
+    {
+        var plants = AccessTools.Field(typeof(ABBandMap), "floorPlants")?.GetValue(ABBands.CompOf(c.Map));
+        var kept = plants == null ? null : (int[])AccessTools.Field(plants.GetType(), "countAll").GetValue(plants);
+        var real = Plants(c.Map).OrderBy(p => p.Key).Select(p => p.Value.Count).ToArray();
+        c.Check("the kept plant counts match the map " + stage, kept != null && kept.SequenceEqual(real), new { kept, real });
+    }
+
+    public override void Assert(Context c)
+    {
+        Map m = c.Map;
+        var b = ABBands.CompOf(m);
+        c.Check("vanilla's chunk step sees every floor's own rock", FloorPlantsFixture.problems.Count == 0,
+            FloorPlantsFixture.problems);
+        c.Check("vanilla's chunk step runs once on every other floor", FloorPlantsFixture.chunkFloors.OrderBy(x => x)
+            .SequenceEqual(Enumerable.Range(-b.surfaceBand, b.bandCount).Where(x => x != 0)), FloorPlantsFixture.chunkFloors);
+        var chunks = m.listerThings.AllThings.Where(FloorPlantsFixture.IsChunk).ToList();
+        c.Event("chunks", chunks.GroupBy(t => b.LevelOf(t.Position)).ToDictionary(g => g.Key, g => g.Count()));
+        c.Check("no chunk lies in open air or a gap", chunks.All(t => !b.InGutter(t.Position)
+            && t.Position.GetTerrain(m) != ABDefOf.AB_OpenAir));
+
+        CheckCounts(c, "after generation", FloorPlantsFixture.generated, 0.5f);
+        foreach (Plant p in Plants(m).Values.SelectMany(x => x).ToList())
+            p.Destroy();
+        Regrow(m, int.Parse(c.Parameter("days", "40")));
+        var now = Plants(m);
+        CheckCounts(c, "after growing back", now.ToDictionary(p => p.Key, p => p.Value.Count), 0.4f);
+        if (b.basementBiome != null)
+            foreach (var floor in now.Where(p => p.Key < 0))
+            {
+                var strays = floor.Value.Where(p => !b.basementBiome.AllWildPlants.Contains(p.def)).Select(p => p.def.defName).Distinct().ToList();
+                c.Check("floor " + floor.Key + " grew back only its own biome's plants", strays.Count == 0, strays);
+            }
+        CheckKeptCounts(c, "after growing back");
+        progress = Progress(m);
+    }
+
+    public override void AfterReload(Context c)
+    {
+        var now = Progress(c.Map);
+        c.Check("every floor's plant spawner keeps its place through a reload", progress != null && now != null
+            && now.Values.Skip(1).Any(x => x > 0) && now.All(p => p.Value >= progress[p.Key]), new { progress, now });
+        Regrow(c.Map, 1);
+        CheckCounts(c, "after a reload", Plants(c.Map).ToDictionary(p => p.Key, p => p.Value.Count), 0.4f);
+        CheckKeptCounts(c, "after a reload");
+    }
+}
