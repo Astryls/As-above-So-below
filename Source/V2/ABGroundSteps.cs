@@ -37,7 +37,9 @@ namespace AsAboveSoBelow
             if (!ABBandScope.Active && ABRandomFloors.TryGenerationRect(map, out CellRect ground))
             {
                 __state = true;
-                ABBandScope.Push(map, ground, false, guardTerrain: true);
+                // Terrain past the floor's edge is not guarded: roads draw a few cells over it and vanilla repeats
+                // a write until it holds. Those rows are rebuilt later.
+                ABBandScope.Push(map, ground, false);
                 ABBandScope.FloorIsMap = true;
             }
         }

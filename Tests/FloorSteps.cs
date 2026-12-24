@@ -22,7 +22,7 @@ using Verse;
 // Parameters: those of Issue101Generation.cs. pollution=0.3 sets the tile's pollution (needs Biotech).
 // Cases: tile 13 seed 71001; all expansions with tile=any biome=Tundra pollution=0.3, once with mutator=MineralRich and once with cold=1;
 //   all expansions with tile=any biome=Scarlands hilliness=Flat mutator=ArcheanTrees road=NS (large ruins, trees, road);
-//   tile=any Flat road=NS valley=1 (a valley open only at the ground's top and bottom); tile=any Flat mutator=AncientRuins,
+//   tile=any Flat road=NS valley=1 (a valley open only at the ground's top and bottom), and with valley=marsh; tile=any Flat mutator=AncientRuins,
 //   and mutator=AncientRuins_Frozen (ruins of a landmark);
 //   tile=any biome=GlacialPlain hilliness=SmallHills (frozen ruins; vanilla has no roads there); tile=any Mountainous
 //   mutator=Caves hives=1; tile=any Flat width=200 for the anima tree count;
@@ -52,7 +52,7 @@ public sealed class FloorStepsFixture : Issue101Fixture
     internal static readonly List<IntVec3> archean = new List<IntVec3>(), hives = new List<IntVec3>();
     internal static readonly List<CellRect> largeRuins = new List<CellRect>();
     internal static List<List<IntVec3>> roads;
-    internal static int groundCaves, otherCaves, startMapHives;
+    internal static int groundCaves, otherCaves, startMapHives, dried;
     internal static Dictionary<int, Dictionary<string, object>> cover;
     private static int inFormation;
 
@@ -66,8 +66,10 @@ public sealed class FloorStepsFixture : Issue101Fixture
     private static void LargeRuin(CellRect rect) => largeRuins.Add(rect);
     private static void Roads() => roads = GenStep_Roads.paths.Select(p => p.ToList()).ToList();
 
+    private static TerrainDef pastEdge;
+
     /// <summary>valley=1: rock along the ground's left and right edges, and water on the rows just past its top and
-    /// bottom edges. On a map of its own, the ground would not have that water.</summary>
+    /// bottom edges, or with valley=marsh marshy soil. On a map of its own, the ground would not have those rows.</summary>
     private static void Valley(Map map)
     {
         if (map.Size.z == map.Size.x)
@@ -77,7 +79,19 @@ public sealed class FloorStepsFixture : Issue101Fixture
         foreach (IntVec3 x in floor.Where(x => x.x < 3 || x.x > floor.maxX - 3).ToList())
             GenSpawn.Spawn(ThingDefOf.Granite, x, map);
         foreach (IntVec3 x in new CellRect(0, floor.minZ - 8, map.Size.x, floor.Height + 16).Where(x => x.InBounds(map) && !floor.Contains(x)).ToList())
-            map.terrainGrid.SetTerrain(x, TerrainDefOf.WaterShallow);
+            map.terrainGrid.SetTerrain(x, pastEdge);
+    }
+
+    /// <summary>One turn of vanilla's loop that dries a road's cell. If it changes nothing, vanilla would never stop.</summary>
+    private static void Dry(Map map, IntVec3 position)
+    {
+        TerrainDef wet = map.terrainGrid.TerrainAt(position);
+        if (wet.driesTo == null)
+            return;
+        map.terrainGrid.SetTerrain(position, wet.driesTo);
+        if (map.terrainGrid.TerrainAt(position) == wet)
+            throw new InvalidOperationException("Vanilla would dry " + wet.defName + " at " + position + " for ever");
+        dried++;
     }
 
     // The fixture's small start map has caves of its own.
@@ -156,7 +170,7 @@ public sealed class FloorStepsFixture : Issue101Fixture
     public override void Setup(Context c)
     {
         mutatorFloors.Clear(); pollutionCentres.Clear(); times.Clear(); ruinSpots.Clear(); formations.Clear();
-        archean.Clear(); hives.Clear(); largeRuins.Clear(); roads = null; groundCaves = otherCaves = startMapHives = 0;
+        archean.Clear(); hives.Clear(); largeRuins.Clear(); roads = null; groundCaves = otherCaves = startMapHives = dried = 0;
         inFormation = 0;
         var probe = new Harmony("aasb.test.floor-steps");
         HarmonyMethod Mine(string name, int priority = Priority.Normal) =>
@@ -171,7 +185,10 @@ public sealed class FloorStepsFixture : Issue101Fixture
             probe.Patch(AccessTools.Method(typeof(TileMutatorWorker_ArcheanTrees), "GenerateCriticalStructures"), postfix: Mine(nameof(Archean)));
             probe.Patch(AccessTools.Method(typeof(GenStep_BaseRuins), "GenerateAndSpawn"), Mine(nameof(LargeRuin)));
             probe.Patch(AccessTools.Method(typeof(GenStep_Roads), "Generate"), postfix: Mine(nameof(Roads)));
-            if (c.Parameter("valley", "0") == "1")
+            probe.Patch(AccessTools.Method(typeof(RoadDefGenStep_DryWithFallback), "PlaceWorker"), Mine(nameof(Dry)));
+            string valley = c.Parameter("valley", "0");
+            pastEdge = valley == "marsh" ? c.Def<TerrainDef>("MarshyTerrain") : TerrainDefOf.WaterShallow;
+            if (valley != "0")
                 probe.Patch(AccessTools.Method(typeof(GenStep_Roads), "Generate"), Mine(nameof(Valley), Priority.First + 1));
             probe.Patch(AccessTools.Method(typeof(GenStep_CaveHives), "Generate"), Mine(nameof(HiveStep)));
             probe.Patch(AccessTools.Method(typeof(HiveUtility), "SpawnHive"), Mine(nameof(Hive)));
@@ -434,6 +451,8 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
             var paths = FloorStepsFixture.roads;
             var edge = m.roadInfo.roadEdgeTiles;
             c.Event("roads", new { ground = ground.ToString(), paths = paths?.Select(p => p.Count + " cells " + p[0] + " to " + p[p.Count - 1]), edge.Count });
+            if (c.Parameter("valley", "0") == "marsh")
+                c.Check("the road dries marshy soil past the ground's edge", FloorStepsFixture.dried > 0, FloorStepsFixture.dried);
             c.Check("the road's path stays on the ground", paths?.Count > 0 && paths.All(p => p.All(ground.Contains)));
             c.Check("the road leaves over the ground's edge at both ends", paths?.Count > 0
                 && paths.All(p => ground.IsOnEdge(p[0]) && ground.IsOnEdge(p[p.Count - 1])));
