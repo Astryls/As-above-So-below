@@ -3048,7 +3048,7 @@ public class GravshipFloors : Rwtf.Scenario
     }
 }
 
-// Known vanilla Odyssey bug, not patched here (#273). #377 tracks why AASB triggers it on every anchored takeoff.
+// Known vanilla Odyssey bug, not patched here (#273). #377 tracks why AASB triggers it much more often than vanilla.
 internal static class Issue273
 {
     private const string Reason = "https://github.com/ZadesSC/As-above-So-below/issues/273";

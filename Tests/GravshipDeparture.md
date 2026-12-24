@@ -10,4 +10,4 @@ For the unobstructed stacked flight control, use the [transport case](GravshipTr
 
 For an isolated control set `"parameters": {"bare":"true"}`. This removes generated doors from the desert source map before warmup, records their count and checks their absence before launch. All original checks still run. It does not avoid #273: on 1.7.5041 `bare` hit it in 3 of 3 runs.
 
-Every anchored takeoff logs the vanilla #273 error from the source map's vacuum rebuild ([#377](https://github.com/ZadesSC/As-above-So-below/issues/377)). The scenario declares it as a known game error, so a match is recorded as `expected-log-error` and does not fail the run. Any other error still fails it.
+Anchored takeoffs here log the vanilla #273 error from the source map's vacuum rebuild ([#377](https://github.com/ZadesSC/As-above-So-below/issues/377)). The scenario declares it as a known game error, so a match is recorded as `expected-log-error` and does not fail the run. Any other error still fails it.
