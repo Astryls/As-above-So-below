@@ -46,9 +46,7 @@ namespace AsAboveSoBelow
         /// does not leave a patch of AB_OpenAir in it.</summary>
         private static TerrainDef OpenAirIn(TerrainDef want, bool vacuumSky)
         {
-            // A wall top too: only a built roof raises ground there (BuiltSupport), and a wall
-            // top left by a lifted roof over a link stair would stand its far end on
-            // impassable ground.
+            // A wall top too: only a built roof raises ground there (BuiltSupport).
             return vacuumSky && (want == ABDefOf.AB_OpenAir || want == ABDefOf.AB_WallTop) ? TerrainDefOf.Space : want;
         }
 

@@ -328,8 +328,8 @@ namespace AsAboveSoBelow
             map.fogGrid.Unfog(intVec);
             try
             {
-                CellRect pocket = footprint.ExpandedBy(2).ClipInsideMap(map);
-                ABFogReveal.RevealBreach(map, bands, targetBand, pocket);
+                // Only the footprint is opened, so a room behind a wall beside it stays hidden.
+                ABFogReveal.RevealBreach(map, bands, targetBand, footprint);
             }
             catch (Exception ex)
             {
