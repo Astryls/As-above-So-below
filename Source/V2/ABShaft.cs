@@ -648,7 +648,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             TerrainDef terrain = map.terrainGrid.TerrainAt(cell);
-            if (terrain != ABDefOf.AB_OpenAir)
+            if (!ABBands.PassesThrough(terrain))
             {
                 if (trace != null)
                 {
@@ -719,7 +719,7 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// Is this column open air the whole way from <paramref name="upperBand"/> down to
+        /// Is this column open the whole way from <paramref name="upperBand"/> down to
         /// <paramref name="lowerBand"/>?
         ///
         /// ⚠ INTERNAL BECAUSE THE RENDER RELAYS SHARE IT: "can a bullet pass through this
@@ -729,28 +729,19 @@ namespace AsAboveSoBelow
         /// thing's CURRENT cell to decide whether something on a band above the view shows
         /// through the holes in the ceiling.
         ///
-        /// ⚠⚠ THIS IS DELIBERATELY *NOT* ABBands.TryResolveVisibleBelow, AND THE REASON IS
-        /// LOAD-BEARING. That method is THE one descent rule for everything that LOOKS down,
-        /// and it descends through <c>ABBands.ShowsBelow</c>, which accepts AB_WallTop as
-        /// well as AB_OpenAir: seeing the top of a wall on the level below is legitimate,
-        /// because the wall IS what you see. A bullet may not pass through it. Being able to
-        /// SEE a surface is not being able to SHOOT through it, and the terrain file has
-        /// carried that note since AB_WallTop was added.
-        ///
-        /// So this is a strict-open-air sibling, and the price of the copy is that it must be
-        /// kept in step by hand. It is the ONLY descent in the mod allowed to differ, and it
-        /// differs in exactly one predicate.
+        /// Not ABBands.TryResolveVisibleBelow: that looks down, and you can see a wall top
+        /// (<see cref="ABBands.SeesThrough"/>) that stops a shot (<see cref="ABBands.PassesThrough"/>).
         /// </summary>
         internal static bool ColumnOpen(Map map, ABBandMap bands, IntVec3 opening, int upperBand,
             int lowerBand)
         {
-            if (map.terrainGrid.TerrainAt(opening) != ABDefOf.AB_OpenAir)
+            if (!ABBands.PassesThrough(map.terrainGrid.TerrainAt(opening)))
             {
                 if (trace != null)
                 {
                     Trace(opening + ": terrain is "
                         + map.terrainGrid.TerrainAt(opening).defName
-                        + ", not AB_OpenAir - nothing to shoot through");
+                        + ", not open - nothing to shoot through");
                 }
                 return false;
             }
@@ -761,7 +752,7 @@ namespace AsAboveSoBelow
             {
                 IntVec3 c = bands.Translate(opening, b);
                 if (!c.InBounds(map) || bands.InGutter(c)
-                    || map.terrainGrid.TerrainAt(c) != ABDefOf.AB_OpenAir)
+                    || !ABBands.PassesThrough(map.terrainGrid.TerrainAt(c)))
                 {
                     if (trace != null)
                     {
