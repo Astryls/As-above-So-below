@@ -320,16 +320,17 @@ namespace AsAboveSoBelow
                 return SyncStep.Keep;
             }
 
-            // A roof or a building without a foundation needs the ground it has. Only the kind of
-            // rooftop may change, and not on a link footprint.
+            // A roof or a building without a foundation needs the ground it has. The kind of rooftop
+            // may change, and a roofed cell may gain ground, but neither loses any. A link footprint
+            // is left alone.
             bool roofed = map.roofGrid.RoofAt(target) != null;
             Building edifice = foundation ? null : target.GetEdifice(map);
             if (roofed || edifice != null)
             {
                 if (!(edifice is Building_ABStairs2)
-                    && ABBands.IsRooftop(want) && ABBands.IsRooftop(current))
+                    && (ABBands.IsRooftop(current) ? ABBands.IsRooftop(want) : roofed && !ABBands.PassesThrough(want)))
                 {
-                    why = "under a structure, but only the kind of rooftop changes";
+                    why = "under a structure, but the cell only gains ground or changes its kind of rooftop";
                     return SyncStep.Write;
                 }
                 if (ABBands.IsRooftop(current) && !roofed)
