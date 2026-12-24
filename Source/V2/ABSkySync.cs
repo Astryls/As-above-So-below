@@ -527,6 +527,28 @@ namespace AsAboveSoBelow
         }
     }
 
+    /// <summary>Taking up a floor laid straight on Space, by hand or by damage, bares a tile that
+    /// sync left alone while the floor covered it.</summary>
+    [HarmonyPatch(typeof(TerrainGrid), nameof(TerrainGrid.RemoveTopLayer))]
+    public static class Patch_TerrainGrid_ABSyncBared
+    {
+        private static void Postfix(TerrainGrid __instance, Map ___map, IntVec3 c)
+        {
+            try
+            {
+                // WriteDerived takes up floors too, but never one that lies on Space.
+                if (__instance.TerrainAt(c) == TerrainDefOf.Space)
+                {
+                    ABSkySync.SyncCell(___map, c);
+                }
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky floor removal sync");
+            }
+        }
+    }
+
     /// <summary>Recheck the footprint after registration, including when respawning on load.</summary>
     [HarmonyPatch(typeof(EdificeGrid), nameof(EdificeGrid.Register))]
     public static class Patch_EdificeGrid_ABRegister

@@ -114,6 +114,9 @@ namespace AsAboveSoBelow
         /// each of those DeSpawns must not re-enter the collapse.</summary>
         private static bool collapsingShaft;
 
+        // Footprints of the ends that have gone in the current removal.
+        private static readonly List<CellRect> vacated = new List<CellRect>();
+
         private ABBandStairsExt ext;
 
         public ABBandStairsExt Ext => ext ?? (ext = def.GetModExtension<ABBandStairsExt>());
@@ -440,9 +443,7 @@ namespace AsAboveSoBelow
             }
             CellRect footprint = this.OccupiedRect();
             base.DeSpawn(mode);
-            var landings = ABPlannedLandings.Of(map);
-            foreach (IntVec3 c in footprint)
-                landings.ReleaseLanding(c);
+            vacated.Add(footprint);
             // Collapse the detached ends once, even for a shaft with several stops.
             if (collapsingShaft)
             {
@@ -462,6 +463,15 @@ namespace AsAboveSoBelow
             finally
             {
                 collapsingShaft = false;
+                // Opening a cell can remove another link, so empty the list first.
+                var rects = vacated.ToArray();
+                vacated.Clear();
+                // Not before every end has gone: one still standing holds up a wall top over it,
+                // which a ceiling above would then keep.
+                var landings = ABPlannedLandings.Of(map);
+                foreach (CellRect rect in rects)
+                    foreach (IntVec3 c in rect)
+                        landings.ReleaseLanding(c);
             }
         }
 
