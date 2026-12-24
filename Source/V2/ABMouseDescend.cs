@@ -121,86 +121,51 @@ namespace AsAboveSoBelow
         // THE RESOLVE, MEMOISED
         // ------------------------------------------------------------------------------
 
-        // ⚠ UI.MouseCell() IS CALLED DOZENS OF TIMES PER FRAME - 228 call sites across 46
-        // vanilla files, several inside per-cell loops - and the resolve behind it is a
-        // terrain read plus a walk down the column plus a fog probe. Memoised on the RAW
-        // cell rather than on the frame alone: OnGUI runs once per GUI EVENT, and a
-        // MouseDown event carries its own mouse position, so two different raw cells can be
-        // asked for within one frameCount.
+        // UI.MouseCell and UI.MouseMapPosition are asked many times a frame, and one frame can ask
+        // about more than one position: each GUI event carries its own. So the memo is kept for the
+        // exact position, which also decides which pawns are near enough to click.
         private static int memoFrame = -1;
 
-        private static IntVec3 memoRaw = IntVec3.Invalid;
+        private static Vector3 memoRaw;
+
+        private static bool memoTargeting;
 
         private static int memoDrop;
 
-        private static bool TryDrop(IntVec3 raw, out int drop)
+        /// <summary>How many cells down in z the pointer lands: 0 for the floor in view.
+        /// <paramref name="position"/> is where it is on the map, read here if not given.</summary>
+        internal static int Drop(Vector3? position = null)
         {
-            drop = 0;
             if (!Enabled || Suppressed || !ABBelowClickThrough.Enabled
-                || !ABGuard.On(ABGuard.Rendering))
+                || !ABGuard.On(ABGuard.Rendering) || Current.ProgramState != ProgramState.Playing)
             {
-                return false;
+                return 0;
             }
-            if (Current.ProgramState != ProgramState.Playing)
-            {
-                return false;
-            }
-            if (memoFrame == Time.frameCount && memoRaw == raw)
-            {
-                drop = memoDrop;
-                return drop > 0;
-            }
-            Map map = Find.CurrentMap;
-            ABBandMap bands = map == null ? null : ABBands.CompOf(map);
-            int found = 0;
-            if (bands != null && bands.Banded && !ABBands.CoveredAt(map, raw)
-                && ABBands.TryResolveVisibleFrom(map, bands, raw, requireUnfogged: true,
-                    out IntVec3 _, out int d))
-            {
-                found = d;
-            }
-            memoFrame = Time.frameCount;
-            memoRaw = raw;
-            memoDrop = found;
-            drop = found;
-            return found > 0;
-        }
-
-        internal static IntVec3 Descend(IntVec3 raw)
-        {
             try
             {
-                if (!TryDrop(raw, out int drop))
+                Vector3 raw = position ?? UI.UIToMapPosition(UI.MousePositionOnUI);
+                bool targeting = Find.Targeter.IsTargeting;
+                if (memoFrame != Time.frameCount || memoTargeting != targeting || !memoRaw.Equals(raw))
                 {
-                    return raw;
+                    Map map = Find.CurrentMap;
+                    ABBandMap bands = map == null ? null : ABBands.CompOf(map);
+                    IntVec3 cell = IntVec3.FromVector3(raw);
+                    memoDrop = bands != null && bands.Banded
+                        ? cell.z - ABBelowClickThrough.ClickedCell(map, bands, cell, raw).z : 0;
+                    memoFrame = Time.frameCount;
+                    memoRaw = raw;
+                    memoTargeting = targeting;
                 }
-                descends++;
-                return new IntVec3(raw.x, raw.y, raw.z - drop);
+                if (memoDrop > 0)
+                {
+                    descends++;
+                }
+                return memoDrop;
             }
             catch (Exception e)
             {
-                ABGuard.Disable(ABGuard.Rendering, e, "V2 global click-through (cell)");
-                return raw;
-            }
-        }
-
-        internal static Vector3 Descend(Vector3 raw)
-        {
-            try
-            {
-                // Keep the sub-cell fraction: callers that compare against Thing.TrueCenter
-                // within a quarter cell (GenUI.ThingsUnderMouse does, twice) need it.
-                if (!TryDrop(IntVec3.FromVector3(raw), out int drop))
-                {
-                    return raw;
-                }
-                descends++;
-                return new Vector3(raw.x, raw.y, raw.z - drop);
-            }
-            catch (Exception e)
-            {
-                ABGuard.Disable(ABGuard.Rendering, e, "V2 global click-through (position)");
-                return raw;
+                ABGuard.Disable(ABGuard.Rendering, e, "V2 global click-through");
+                return 0;
             }
         }
 
@@ -217,7 +182,8 @@ namespace AsAboveSoBelow
     {
         private static void Postfix(ref IntVec3 __result)
         {
-            __result = ABMouseDescend.Descend(__result);
+            // The cell alone would lose where in it the pointer is.
+            __result.z -= ABMouseDescend.Drop();
         }
     }
 
@@ -229,7 +195,7 @@ namespace AsAboveSoBelow
     {
         private static void Postfix(ref Vector3 __result)
         {
-            __result = ABMouseDescend.Descend(__result);
+            __result.z -= ABMouseDescend.Drop(__result);
         }
     }
 

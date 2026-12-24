@@ -8,7 +8,7 @@ namespace AsAboveSoBelow
     ///
     /// The cached quantity is the GEOMETRIC descent answer of
     /// <c>ABBands.TryResolveVisibleBelow</c>, whose only mutable input is
-    /// <c>TerrainGrid.TerrainAt</c> (ShowsBelow tests the terrain def and nothing else;
+    /// <c>TerrainGrid.TerrainAt</c> (SeesThrough tests the terrain def and nothing else;
     /// band geometry is fixed for the life of the map). So the cache is valid exactly as
     /// long as no terrain answer changes.
     ///
@@ -52,7 +52,7 @@ namespace AsAboveSoBelow
             ABBandMap bands = ABBands.CompOf(map);
             foreach (IntVec3 c in ed.OccupiedRect())
             {
-                if (!c.InBounds(map) || !ABBands.ShowsBelow(map.terrainGrid.TerrainAt(c)))
+                if (!c.InBounds(map) || !ABBands.SeesThrough(map.terrainGrid.TerrainAt(c)))
                 {
                     continue;
                 }

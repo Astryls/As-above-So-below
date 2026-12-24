@@ -67,7 +67,7 @@ internal sealed class ABGravshipDeparture
                     ABColumnNetworks.IsCarrier(t.def) ? RiserStays(bands.Translate(above, band - 1))
                         : t.def.category == ThingCategory.Building))
                 return true;
-            if (terrain == ABDefOf.AB_OpenAir || terrain == TerrainDefOf.Space || terrain == ABDefOf.AB_WallTop
+            if (ABBands.SeesThrough(terrain)
                 || ABBands.IsRooftop(terrain)) return false;
             // A thick roof travels with its own deck. Its bare top represents the same roof.
             var below = bands.Translate(above, band - 1);

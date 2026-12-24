@@ -40,11 +40,13 @@ public abstract class OrbitTiles : Rwtf.Scenario
     protected static TerrainDef[] saved;
     protected static double passMs, initMs;
 
+    private static int surfaceBand = 1;
+
     private static void Layout(IntVec3 size, ref object __result)
     {
         __result = Activator.CreateInstance(AccessTools.TypeByName("AsAboveSoBelow.ABBandPlan"),
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
-            null, new object[] { size.x, size.z, 4, 1 }, null);
+            null, new object[] { size.x, size.z, 4, surfaceBand }, null);
     }
 
     private static void Start(out long __state) => __state = Stopwatch.GetTimestamp();
@@ -97,6 +99,7 @@ public abstract class OrbitTiles : Rwtf.Scenario
                 new HarmonyMethod(typeof(OrbitTiles), nameof(PassStart)), new HarmonyMethod(typeof(OrbitTiles), nameof(PassEnd)));
             timing.Patch(AccessTools.Method(typeof(Map), nameof(Map.FinalizeInit)),
                 new HarmonyMethod(typeof(OrbitTiles), nameof(Start)) { priority = Priority.First }, new HarmonyMethod(typeof(OrbitTiles), nameof(InitEnd)) { priority = Priority.Last });
+            surfaceBand = Basement(c) ? 1 : 0;
             var h = new Harmony("aasb.tests.orbit-tiles");
             h.Patch(AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBandedGeneration"), "LayoutFor"),
                 postfix: new HarmonyMethod(typeof(OrbitTiles), nameof(Layout)));
@@ -161,15 +164,18 @@ public abstract class OrbitTiles : Rwtf.Scenario
                 forceGenerateNewPawn: true, canGeneratePawnRelations: false));
             keeper.Name = new NameSingle("Keeper");
             GenSpawn.Spawn(keeper, pad, mine);
-            foreach (var d in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
+            if (s.Orbit) foreach (var d in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
                 keeper.apparel.Wear((Apparel)ThingMaker.MakeThing(c.Def<ThingDef>(d)), false);
             keeper.drafter.Drafted = true;
         }
 
+        // basement=false: the same number of floors, all of them from the surface up.
+        private static bool Basement(Context c) => c.Parameter("basement", "true") == "true";
+
         public override void Validate(Context c, string stage)
         {
             var b = ABBands.CompOf(c.Map);
-            bool pass = b != null && b.bandCount == 4 && b.surfaceBand == 1 && c.Map.Biome.inVacuum == s.Orbit;
+            bool pass = b != null && b.bandCount == 4 && b.surfaceBand == (Basement(c) ? 1 : 0) && c.Map.Biome.inVacuum == s.Orbit;
             c.Check("map " + stage, pass);
             c.Event("fixture-validation", new { stage, supported = true, passed = pass, invariants = Contract.Invariants });
         }
@@ -187,7 +193,7 @@ public abstract class OrbitTiles : Rwtf.Scenario
 
     protected void ClearPlots()
     {
-        foreach (int level in new[] { 2, 1, 0, -1 })
+        for (int level = bands.bandCount - 1 - bands.surfaceBand; level >= -bands.surfaceBand; level--)
             foreach (var low in CellRect.CenteredOn(mid, 46, 40).Cells)
             {
                 var x = Shift(low, level);

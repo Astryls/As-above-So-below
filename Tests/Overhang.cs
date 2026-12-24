@@ -339,7 +339,7 @@ public sealed class OverhangScenario : Rwtf.Scenario
         }
     }
 
-    bool OpenAt(IntVec3 q) => ABBands.ShowsBelow(m.terrainGrid.TerrainAt(q));
+    bool OpenAt(IntVec3 q) => ABBands.SeesThrough(m.terrainGrid.TerrainAt(q));
 
     IEnumerable<bool> Pixels()
     {

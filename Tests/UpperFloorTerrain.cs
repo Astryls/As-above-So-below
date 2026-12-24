@@ -227,7 +227,7 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
             // open air refuses both. Placement is therefore refused on every checked cell.
             if (edifice?.def.defName != expected || (edifice?.def.holdsRoof == true) != holder ||
                 below.Roofed(m) || terrain != (holder ? ABDefOf.AB_WallTop : ABDefOf.AB_OpenAir) ||
-                !ABBands.ShowsBelow(terrain) || m.terrainGrid.UnderTerrainAt(p) != null ||
+                !ABBands.SeesThrough(terrain) || m.terrainGrid.UnderTerrainAt(p) != null ||
                 build != holder || place || walk || plant)
                 errors[p] = row;
         }
@@ -260,7 +260,7 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
             {
                 IntVec3 below = bands.Translate(p, band - 1);
                 if (below.Roofed(m) || p.Roofed(m) || p.GetEdifice(m) != null ||
-                    m.terrainGrid.UnderTerrainAt(p) != null || !ABBands.ShowsBelow(p.GetTerrain(m))) continue;
+                    m.terrainGrid.UnderTerrainAt(p) != null || !ABBands.SeesThrough(p.GetTerrain(m))) continue;
                 if (below.GetEdifice(m)?.def.holdsRoof == true)
                 {
                     holders++;

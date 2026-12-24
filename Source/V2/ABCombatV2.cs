@@ -321,7 +321,7 @@ namespace AsAboveSoBelow
             }
 
             if (caster is Pawn && rootBand > targetBand && root.Standable(map)
-                && map.terrainGrid.TerrainAt(root) != ABDefOf.AB_OpenAir)
+                && !ABBands.PassesThrough(map.terrainGrid.TerrainAt(root)))
             {
                 IntVec3 bearing = bands.Translate(closest, rootBand) - root;
                 foreach (IntVec3 offset in ForwardLeanOrder)

@@ -66,7 +66,7 @@ namespace AsAboveSoBelow
             }
             ulong bit = 1UL << (c.x & 63);
             int i = row * words + (c.x >> 6);
-            if (ABStacked.ShowsLowerFloor(m.terrainGrid.TerrainAt(c)))
+            if (ABBands.SeesThrough(m.terrainGrid.TerrainAt(c)))
             {
                 open[b][i] |= bit;
             }
@@ -113,7 +113,7 @@ namespace AsAboveSoBelow
                     int cz = r.minZ + z;
                     for (int x = r.minX; x <= r.maxX; x++)
                     {
-                        if (ABStacked.ShowsLowerFloor(grid.TerrainAt(new IntVec3(x, 0, cz))))
+                        if (ABBands.SeesThrough(grid.TerrainAt(new IntVec3(x, 0, cz))))
                         {
                             o[z * words + (x >> 6)] |= 1UL << (x & 63);
                         }

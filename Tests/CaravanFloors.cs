@@ -72,7 +72,7 @@ public sealed class CaravanWrecks : CaravanMountain
         var where = map.listerThings.ThingsOfDef(wreck).GroupBy(t => bands.BandOf(t.Position) - bands.surfaceBand)
             .OrderBy(g => g.Key).ToDictionary(g => g.Key, g => g.Count());
         var bad = map.listerThings.ThingsOfDef(wreck).SelectMany(t => t.OccupiedRect().Cells).Where(x =>
-            bands.InGutter(x) || bands.BandOf(x) < bands.surfaceBand || ABBands.ShowsBelow(map.terrainGrid.TerrainAt(x))
+            bands.InGutter(x) || bands.BandOf(x) < bands.surfaceBand || ABBands.SeesThrough(map.terrainGrid.TerrainAt(x))
             || ABBands.IsRooftop(map.terrainGrid.TerrainAt(x))).ToList();
         var ground = Enumerable.Range(0, bands.bandCount).ToDictionary(b => b - bands.surfaceBand, b => bands.RectOfBand(b).Cells
             .Count(x => ABBands.IsSolid(bands, map.terrainGrid, x) && !ABBands.IsRooftop(map.terrainGrid.TerrainAt(x)) && x.GetFirstBuilding(map) == null));
