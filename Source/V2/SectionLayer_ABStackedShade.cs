@@ -53,7 +53,7 @@ namespace AsAboveSoBelow
         internal const float Depth = -0.2f;
 
         /// <summary>Whether this floor draws art that writes depth under the shadow in an open
-        /// cell: vanilla's rock edge on a space map, which hangs up to two cells down. The shadow
+        /// cell: vanilla's rock edge on a space map's surface, which hangs up to two cells down. The shadow
         /// stays at its own height there and darkens it, and any overhang behind it. Roof edges
         /// draw nothing there since #355: their cut shows the real wall below, in the floor
         /// below's image, and the cut writes no depth (AB_ClearCorner).</summary>
@@ -174,7 +174,7 @@ namespace AsAboveSoBelow
                         sub = sub ?? GetSubMesh(ABStacked.ShadeMat);
                         ABNineFan.AddFan(sub, cell.x, cell.z, y, colors);
                         // AB_HeightOffset moves the vertices by this.
-                        var offset = new Vector3(ArtInOpening(map, cell, space) ? 0f : Depth - y, 0f, 0f);
+                        var offset = new Vector3(ArtInOpening(map, cell, space && band <= bands.surfaceBand) ? 0f : Depth - y, 0f, 0f);
                         for (int v = 0; v < 9; v++)
                         {
                             sub.uvs.Add(offset);
