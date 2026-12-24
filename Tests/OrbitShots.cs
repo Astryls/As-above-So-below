@@ -103,7 +103,54 @@ public sealed class OrbitShotsFilm : OrbitTiles
         foreach (var w in Shot("3-ship-upper", At(-16, -9, 1), 10f)) yield return w;
         foreach (var w in Shot("3-ship-lower", At(-16, -9), 10f)) yield return w;
         foreach (var w in Shot("4-hole", At(12, -9, hole + 1), 10f)) yield return w;
+        foreach (var w in Strip()) yield return w;
         c.Check("filmed", true);
+    }
+
+    // One round from the station's roof to the floor below, one frame a picture.
+    private IEnumerable<bool> Strip()
+    {
+        Pawn Stand(IntVec3 x, Faction f)
+        {
+            var p = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, f, forceGenerateNewPawn: true, canGeneratePawnRelations: false, mustBeCapableOfViolence: true));
+            p.equipment.DestroyAllEquipment();
+            GenSpawn.Spawn(p, x, map);
+            return p;
+        }
+        var from = Stand(At(5, 5, 1), Faction.OfPlayer);
+        var to = Stand(At(5, 0), Faction.OfAncientsHostile);
+        from.Rotation = Rot4.South;
+        to.Rotation = Rot4.North;
+        from.equipment.AddEquipment((ThingWithComps)ThingMaker.MakeThing(c.Def<ThingDef>("Gun_BoltActionRifle")));
+        from.drafter.Drafted = true;
+        from.skills.GetSkill(SkillDefOf.Shooting).Level = 20;
+        to.stances.stunner.StunFor(100000, null, false, false);
+        yield return false;
+        bool line = from.equipment.PrimaryEq.PrimaryVerb.CanHitTarget(to);
+        if (line)
+        {
+            var job = JobMaker.MakeJob(JobDefOf.AttackStatic, to);
+            job.playerForced = true;
+            from.jobs.StartJob(job, JobCondition.InterruptForced);
+        }
+        ABBandView.SetBand(map, bands.BandOf(from.Position), false);
+        int pictures = 0;
+        for (int i = 0; line && i < 900 && pictures < 40; i++)
+        {
+            Find.CameraDriver.SetRootPosAndSize(At(5, 3, 1).ToVector3Shifted(), 7f);
+            Find.UIRoot.screenshotMode.Active = true;
+            if (pictures > 0 || map.listerThings.AllThings.Any(t => t.def.projectile != null))
+                ScreenCapture.CaptureScreenshot(Path.Combine(c.Output, $"5-shot-{pictures++:00}.png"));
+            yield return false;
+        }
+        for (int f = 0; f < 10; f++) yield return false;
+        Find.UIRoot.screenshotMode.Active = false;
+        c.Event("strip", new { line, pictures, hurt = to.health.hediffSet.hediffs.Count, from = from.Position.ToString(), to = to.Position.ToString() });
+        from.stances.CancelBusyStanceHard();
+        // The save after the case would warn about memories of pawns that are gone.
+        foreach (var p in map.mapPawns.AllPawns) p.needs?.mood?.thoughts.memories.Memories.Clear();
+        from.Destroy();
+        to.Destroy();
     }
 
     internal IntVec3 Up(IntVec3 x, int level) => Shift(x, level);
@@ -125,6 +172,7 @@ public abstract class OrbitShots : OrbitTiles
 
     protected static bool CE => ModsConfig.IsActive("CETeam.CombatExtended");
     private Harmony harmony;
+    private TerrainDef Bridge => c.Def<TerrainDef>(ModsConfig.OdysseyActive ? "HeavyBridge" : "Bridge");
 
     public override void Setup(Context ctx)
     {
@@ -330,7 +378,7 @@ public abstract class OrbitShots : OrbitTiles
             ("unroofed walls", 0, x => Build(ThingDefOf.Wall, x), true),
             ("columns", 0, x => Build(ThingDefOf.Column, x), true),
             ("rock", 0, x => Build(ThingDefOf.Granite, x), true),
-            ("bridges", 1, x => Grid.SetFoundation(x, c.Def<TerrainDef>("HeavyBridge")), true),
+            ("bridges", 1, x => Grid.SetFoundation(x, Bridge), true),
             ("decks", 1, x => Grid.SetFoundation(x, TerrainDefOf.Substructure), true),
             ("temporary landings", 1, x => Grid.SetTerrain(x, ABDefOf.AB_OrbitalLanding), true),
             ("fences", 0, x => Build(c.Def<ThingDef>("Fence"), x), false),
@@ -377,7 +425,7 @@ public abstract class OrbitShots : OrbitTiles
         var upper = Build(ThingDefOf.Wall, Shift(open, 1)); View("a wall on its top appears", two, true, Shift(open, 1));
         upper.Destroy(); View("the upper wall goes", two, true, open);
         built.Destroy(); View("the wall goes", two, true, open);
-        Grid.SetFoundation(Shift(open, 1), c.Def<TerrainDef>("HeavyBridge")); View("a bridge appears", two, true, Shift(open, 1));
+        Grid.SetFoundation(Shift(open, 1), Bridge); View("a bridge appears", two, true, Shift(open, 1));
         Grid.RemoveFoundation(Shift(open, 1), false); View("the bridge goes", two, true, open);
         View("the bottom floor sees nothing below", At(5, 0, -1), false, default);
 
