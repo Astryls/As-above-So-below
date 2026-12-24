@@ -25,9 +25,8 @@ namespace AsAboveSoBelow
     ///
     ///   - "GL's AdjustMineables clobbers our per-level ore multiplier." It does not. Their
     ///     transpiler overwrites <c>GenStep_Scatterer.countPer10kCellsRange</c>, which drives
-    ///     VANILLA's surface mineable scatter. §7's ×(1 + 0.45·(depth−1)) is applied to
-    ///     <c>basementOreDensity</c> and consumed by our OWN <c>ABOreGen.ScatterOres</c> in
-    ///     the basement carve. Two unrelated systems that both mean "how much ore".
+    ///     VANILLA's surface mineable scatter. Basements run vanilla's RocksFromGrid too, so
+    ///     GL's transpiler does reach them while its landform is still active.
     ///
     ///   - "GL outranks our map-gen prefix at HarmonyPriority(800)." There is no race. GL
     ///     prefixes <c>GenerateContentsIntoMap</c>; our size change is a prefix on

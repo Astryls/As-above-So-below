@@ -66,6 +66,30 @@ namespace AsAboveSoBelow
             gravel = p.gravel;
         }
 
+        /// <summary>Rock list RockNoises.Init takes instead of the tile's, set only during
+        /// InitRockNoises.</summary>
+        internal static List<RockNoises.RockNoise> InitPalette { get; private set; }
+
+        /// <summary>Sets vanilla's rock noises to this biome's palette.</summary>
+        internal static void InitRockNoises(Map map, BiomeDef biome)
+        {
+            Palette p = PaletteFor(map, biome);
+            var list = new List<RockNoises.RockNoise>();
+            for (int i = 0; i < p.rocks.Count; i++)
+            {
+                list.Add(new RockNoises.RockNoise { rockDef = p.rocks[i], noise = p.noises[i] });
+            }
+            InitPalette = list;
+            try
+            {
+                RockNoises.Init(map);
+            }
+            finally
+            {
+                InitPalette = null;
+            }
+        }
+
         /// <summary>The gravel this band's biome wants under its rock (§99.A2).</summary>
         internal static TerrainDef GravelFor(Map map, BiomeDef biome)
         {

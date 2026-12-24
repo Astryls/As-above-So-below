@@ -11,8 +11,7 @@ namespace AsAboveSoBelow
     {
         public BiomeDef biome;
         public float randomWeight = 1f;
-        // ScatterGroup templates supply counts, validators and groups to a fresh vanilla
-        // worker. Validators must be read-only and groups must contain floor decorations.
+        // The biome's own decoration steps. Each runs once per basement floor.
         public GenStepDef formations;
         public GenStepDef additionalFormations;
     }

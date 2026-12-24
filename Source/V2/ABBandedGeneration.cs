@@ -444,7 +444,7 @@ namespace AsAboveSoBelow
         ///
         ///   1. FindPlayerStartSpot picks a cell anywhere in the WHOLE inflated map.
         ///   2. ScenParts immediately drops the colonists on it.
-        ///   3. our postfix carves the non-surface bands, and ClearCellHard / FillRock
+        ///   3. our postfix carves the non-surface bands, and ClearCellHard
         ///      call Destroy(DestroyMode.Vanish) on everything standing there.
         ///   4. our postfix then moved the start spot - long after the pawns were gone.
         ///
@@ -751,26 +751,13 @@ namespace AsAboveSoBelow
                 // ABRockGen.PickIndex indexes the noise list by rock index, so they can
                 // never be sourced separately (rule 16).
                 ABBandRocks.ForBand(map, bands, band, out List<ThingDef> bandRocks,
-                    out List<Perlin> bandNoises, out TerrainDef bandGravel);
+                    out List<Perlin> bandNoises, out _);
                 if (band < bands.surfaceBand)
                 {
-                    // depth 1 = the level immediately below the surface. Ore richness and
-                    // cave openness both scale with it.
-                    FillRock(map, rect, bandRocks, bandNoises, bandGravel, bands.surfaceBand - band);
-                    ABGenProfile.Phase("FillRock band " + band, phase.Elapsed.TotalMilliseconds);
+                    ABBasementGen.Generate(map, bands, band, carveBasements && ABGuard.On(ABGuard.LevelGen));
+                    ABGenProfile.Phase("BasementGen band " + band, phase.Elapsed.TotalMilliseconds);
                     GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch,
-                        "FillRock+ScatterOres band " + band);
-                    phase.Restart();
-                    // Then optionally hollow it back out into a living cave system.
-                    // Runs on the filled rock deliberately: the carve reads and destroys
-                    // the rock it opens, and the untouched remainder becomes the walls.
-                    if (carveBasements)
-                    {
-                        ABCavernGen.Generate(map, bands, band, bands.basementBiome, bandRocks, bandNoises, bandGravel);
-                    }
-                    ABGenProfile.Phase("CavernGen band " + band, phase.Elapsed.TotalMilliseconds);
-                    GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch,
-                        "ABCavernGen band " + band);
+                        "ABBasementGen band " + band);
                 }
                 else
                 {
@@ -847,54 +834,6 @@ namespace AsAboveSoBelow
                 map.fogGrid.Refog(bands.RectOfBand(band));
             }
             ABGenProfile.Phase("Refog", tail.Elapsed.TotalMilliseconds);
-        }
-
-        private static void FillRock(Map map, CellRect rect, List<ThingDef> rocks,
-            List<Perlin> noises, TerrainDef fallbackGravel, int depth)
-        {
-            TerrainGrid terrain = map.terrainGrid;
-            foreach (IntVec3 c in rect)
-            {
-                if (!c.InBounds(map))
-                {
-                    continue;
-                }
-                ThingDef rock = rocks[ABRockGen.PickIndex(noises, c)];
-                // KEEP vanilla's rock when it is exactly the rock we would spawn.
-                // RocksFromGrid has already filled the mountainous share of this band, so a
-                // destroy+respawn pair here is pure waste whenever the def matches - and the
-                // phase profile priced that waste at ~0.25 ms per operation. Def-match only:
-                // where vanilla placed a DIFFERENT rock than our vein noise picks, we still
-                // swap it, so the basement's rock distribution is bit-identical to before.
-                Building existing = c.GetEdifice(map);
-                bool keep = existing != null && existing.def == rock
-                    && existing.def.building != null && existing.def.building.isNaturalRock;
-                if (keep)
-                {
-                    ClearCellExcept(map, c, existing);
-                }
-                else
-                {
-                    ClearCellHard(map, c);
-                }
-                terrain.SetTerrain(c, rock.building?.naturalTerrain ?? fallbackGravel);
-                if (!keep)
-                {
-                    GenSpawn.Spawn(rock, c, map);
-                    ABGenProfile.rocksSpawned++;
-                }
-                map.roofGrid.SetRoof(c, RoofDefOf.RoofRockThick);
-            }
-            // Richer the deeper you dig: the reward for driving a shaft down three levels
-            // rather than one. Applied AFTER the settings clamp so the player's density is
-            // the level-1 baseline rather than a ceiling.
-            float density = Mathf.Clamp(ABMod.Settings?.basementOreDensity ?? 6f, 0f, 12f)
-                * (1f + 0.45f * (Mathf.Max(depth, 1) - 1));
-            // The RECT overload, not rect.Cells.ToList(): the scatterer only ever wanted the
-            // cell COUNT and a handful of random picks, and materialising 36,100 IntVec3 per
-            // basement band to supply them was ~430 KB of pure garbage inside the generation
-            // window, three times over on a 3-down map.
-            ABOreGen.ScatterOres(map, rect, Mathf.Min(density, 30f));
         }
 
         /// <summary>Fill the seam rows with impassable, unroofed open air. The gutter region
@@ -1029,7 +968,7 @@ namespace AsAboveSoBelow
         /// cause is fixed upstream (see Patch_GenStep_FindPlayerStartSpot_ABSurfaceBand),
         /// but the drop-pod finder scatters pods up to ~30 cells from the start spot, so a
         /// start spot legitimately inside the surface band can still throw a pod across the
-        /// gutter into the band above or below. Carve then runs ClearCellHard / FillRock
+        /// gutter into the band above or below. Carve then runs ClearCellHard
         /// over those bands, which calls Destroy(DestroyMode.Vanish) - and a starting
         /// colonist quietly ceases to exist, with no error and no missing-pawn warning.
         ///

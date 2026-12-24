@@ -391,7 +391,7 @@ namespace AsAboveSoBelow
                     return;
                 }
                 // ⚠ §57: stand down for the carve, for the same reason as the air guard.
-                // ABCavernGen seeds cavern wildlife into the basement bands on purpose; a
+                // ABBasementGen seeds cavern wildlife into the basement bands on purpose; a
                 // live "move it to the surface" net would surface every cave animal.
                 if (ABBandedGeneration.CarveInProgress)
                 {

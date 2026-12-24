@@ -67,6 +67,8 @@ namespace AsAboveSoBelow
             }
         }
 
+        internal static IReadOnlyList<GenStepWithParams> CapturedSteps => ranSteps;
+
         internal static bool FeaturesEnabled => ABMod.Settings?.bandFeatures ?? true;
 
         internal static bool FloraParityEnabled => ABMod.Settings?.bandVegetationParity ?? true;
@@ -207,7 +209,11 @@ namespace AsAboveSoBelow
                 // terrain order is authorship order (rule 39: last write wins, so decide
                 // deliberately who writes last).
                 BiomeDef biome = ABBandRocks.BiomeOfBand(map, bands, band);
-                ABBandBiomeTerrain.PaintBand(map, rect, biome, band);
+                // Basements already got their patches from vanilla's terrain step.
+                if (sky)
+                {
+                    ABBandBiomeTerrain.PaintBand(map, rect, biome, band);
+                }
                 ABBandMutators.DressBand(map, band);
             }
             catch (Exception e)
@@ -228,7 +234,7 @@ namespace AsAboveSoBelow
             MapGenerator.SetVar(MapGenerator.UsedRectsName, reservations);
             try
             {
-                ReplayScatters(map, band, rect, sky);
+                ReplayScatters(map, band, rect, sky, sky ? null : ABBasementBiomes.ProfileFor(bands.basementBiome));
             }
             finally
             {
@@ -236,13 +242,14 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void ReplayScatters(Map map, int band, CellRect rect, bool sky)
+        private static void ReplayScatters(Map map, int band, CellRect rect, bool sky, ABBasementBiomeDef profile)
         {
             for (int i = 0; i < ranSteps.Count; i++)
             {
                 GenStepDef def = ranSteps[i].def;
                 GenStep step = def?.genStep;
-                if (!Eligible(def, step))
+                // ABBasementGen already ran the biome's own formations on this floor.
+                if (!Eligible(def, step) || ABBasementGen.IsFormation(profile, def))
                 {
                     continue;
                 }
@@ -309,7 +316,7 @@ namespace AsAboveSoBelow
         ///
         /// Composes with the existing seeders rather than replacing them:
         /// <c>CheckSpawnWildPlantAt</c> refuses any cell that already holds a plant, so
-        /// ABCavernGen's characterful cave flora stays exactly as it was and this tops it up
+        /// ABBasementGen's cave flora stays exactly as it was and this tops it up
         /// to biome density on the cells it left bare. The sky seeder stands down entirely
         /// (its alpine rim-thinning is the thing the user asked to drop) and registers itself
         /// as a fallback in case vanilla declines the whole band.

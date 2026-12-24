@@ -7,62 +7,12 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// DOOMED-BAND GENSTEP SCOPING.
+    /// Stops vanilla's whole-map GenStep_RocksFromGrid from spawning rock on any floor but the
+    /// ground floor. Those floors are cleared and generated on their own afterwards, and destroying
+    /// tens of thousands of rocks is far slower than never making them.
     ///
-    /// A "doomed" band is any band that is not the surface band: its contents are known to
-    /// be dead before the first genstep runs, because the layout is already fixed in
-    /// ABBandedGeneration.pending. Vanilla has no idea it is generating a stack, so it
-    /// fills all four bands with a full biome's worth of content and the carve then
-    /// deletes three quarters of it.
-    ///
-    /// WHY THIS IS THE TOP PERFORMANCE ITEM, measured on tile 846 (run #188, 190x768,
-    /// 4 bands, TemperateForest / Mountainous / Mountain+Caves):
-    ///
-    ///     all 42 gensteps combined (wall)     3,972 ms
-    ///     AB band carve                      20,447 ms
-    ///       of which Sky clear bands 1-3     20,126 ms   (98.4% of the carve)
-    ///     Map.FinalizeInit                      169 ms
-    ///     74,584 things destroyed
-    ///
-    /// The generation half is only 16% of the cost. THE PRIZE IS THE DESTROY HALF: 74,584
-    /// removals at ~0.27 ms each, and that per-op price is the ENGINE's - ListerThings
-    /// removal is a linear List.Remove over lists holding ~100k things, so every extra
-    /// thing spawned into a doomed band makes every OTHER destroy slower too. The saving is
-    /// therefore superlinear, which is why the plant skip bought 16.9 s -> 4.2 s.
-    ///
-    /// So the goal is NOT "make gensteps faster". It is to leave the doomed bands EMPTY so
-    /// ClearCellHard finds nothing to remove.
-    ///
-    /// THE TARGET. 74,584 things over 108,300 doomed cells is 0.689 per cell.
-    /// GenStep_RocksFromGrid walks map.AllCells and spawns a rock in every cell whose
-    /// elevation clears 0.7 outside a cave - which on a Mountainous tile carrying the
-    /// Mountain mutator is very close to 0.689. Plants are already skipped, so rock is the
-    /// only mass per-cell spawner still running in the doomed bands.
-    ///
-    /// WHY IT IS SAFE TO SUPPRESS, and this is the part that matters:
-    ///
-    ///  - SHAPE. RocksFromGrid's spawn is a PER-CELL test against a noise grid. There is no
-    ///    fixed count being redistributed, so suppressing it in one band cannot thin or
-    ///    concentrate another. This is the same safety argument that licensed the plant
-    ///    skip, and it is the line that separates safe scoping from unsafe scoping.
-    ///
-    ///  - STATE-NEUTRALITY. We suppress the SPAWN only, never the genstep. RocksFromGrid
-    ///    also sets rock roofs, runs the small-group roof cleanup, and invokes
-    ///    ScatterLumpsMineable; all of those keep running. And ClearCellHard never touched
-    ///    roofs anyway - it only removes things - so the state ABSkyBandGen is handed after
-    ///    the carve is BIT-IDENTICAL to before this patch. The only difference is that a
-    ///    rock is not created and then destroyed in between.
-    ///
-    ///  - SKY BANDS ONLY. The basement is a different trade: FillRock deliberately KEEPS
-    ///    vanilla's rock wherever the def matches its own vein noise (that optimisation is
-    ///    why the profile reads "0 rocks spawned"), so suppressing there would swap a free
-    ///    keep for a fresh spawn and could easily cost more than it saves. Note this is a
-    ///    SEMANTIC split - sky bands erase, basement bands consume - and NOT the per-band
-    ///    cost heuristic that runs #174/#175 falsified. Cost may not be tuned per band;
-    ///    what the band DOES with the rock is a different question.
-    ///
-    /// The scope flag is set only for the duration of RocksFromGrid.Generate, so the
-    /// GenSpawn prefix costs one static bool check for every other spawn in the game.
+    /// Only the spawn is skipped. The step still sets roofs and scatters ore. The flag is set only
+    /// while the step runs, so other spawns cost one bool check.
     /// </summary>
     public static class ABDoomedBands
     {
@@ -99,14 +49,19 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// Is this cell in a doomed SKY band of the map currently being generated?
+        /// Is this cell on a floor whose rock from the whole-map pass gets cleared?
         ///
         /// Reads the PENDING layout, not the component: ABBandMap.Setup only runs in the
         /// GenerateMap postfix, so for the whole of generation bands.Banded is still false
         /// and every band helper answers as if the map were ordinary.
         /// </summary>
-        internal static bool InDoomedSkyBand(Map map, IntVec3 c)
+        internal static bool InDoomedBand(Map map, IntVec3 c)
         {
+            // While a floor is being made, its rock is wanted.
+            if (ABBandedGeneration.CarveInProgress)
+            {
+                return false;
+            }
             if (!ABBandedGeneration.TryPendingSurfaceRect(map, out CellRect surface, out int slot)
                 || slot <= 0)
             {
@@ -118,7 +73,7 @@ namespace AsAboveSoBelow
             }
             int surfaceBand = surface.minZ / slot;
             int band = c.z / slot;
-            return band > surfaceBand;
+            return band != surfaceBand;
         }
     }
 
@@ -164,7 +119,7 @@ namespace AsAboveSoBelow
             }
             try
             {
-                if (map == null || !ABDoomedBands.InDoomedSkyBand(map, loc))
+                if (map == null || !ABDoomedBands.InDoomedBand(map, loc))
                 {
                     return true;
                 }

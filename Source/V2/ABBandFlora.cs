@@ -8,7 +8,7 @@ namespace AsAboveSoBelow
     /// <summary>
     /// V2 - the shared plant chooser for every band seeding pass.
     ///
-    /// THE BUG THIS EXISTS TO CLOSE. Both seeders (ABCavernGen's cavern flora and
+    /// THE BUG THIS EXISTS TO CLOSE. Both seeders (the basement's cavern flora and
     /// ABSkyBandGen's plateau flora) used to gate a candidate on nothing but
     /// <c>plant.fertilityMin &gt; terrain.fertility</c> and then spawn it. Vanilla never
     /// does that: <c>WildPlantSpawner.CalculatePlantsWhichCanGrowAt</c> runs every

@@ -90,6 +90,12 @@ namespace AsAboveSoBelow
 
         internal static bool ScopeRockChunkTerrain;
 
+        /// <summary>Set by ABFloorGenScope: steps treat the scoped floor as the whole map.</summary>
+        internal static bool FloorIsMap;
+
+        /// <summary>When set, ore lumps may only cover these cells.</summary>
+        internal static HashSet<IntVec3> LumpCells;
+
         /// <summary>Terrain writes refused, by clause, so "the mutator did nothing" is never
         /// an unfalsifiable observation (rule 33 / rule 31: say WHICH clause).</summary>
         internal static int terrainRefusedOutOfBand;
@@ -181,6 +187,8 @@ namespace AsAboveSoBelow
             Active = false;
             GuardTerrain = false;
             ScopeRockChunkTerrain = false;
+            FloorIsMap = false;
+            LumpCells = null;
             scopedMap = null;
             randomOrder = null;
         }
@@ -262,6 +270,8 @@ namespace AsAboveSoBelow
                 Active = false;
                 GuardTerrain = false;
                 ScopeRockChunkTerrain = false;
+                FloorIsMap = false;
+                LumpCells = null;
                 scopedMap = null;
                 randomOrder = null;
             }
@@ -431,7 +441,9 @@ namespace AsAboveSoBelow
             }
             Predicate<IntVec3> original = validator;
             CellRect rect = ABBandScope.Rect;
+            HashSet<IntVec3> only = ABBandScope.LumpCells;
             validator = cell => ABBandScope.Allows(map, cell)
+                && (only == null || only.Contains(cell))
                 && (cell.GetEdifice(map)?.OccupiedRect().FullyContainedWithin(rect) ?? true)
                 && (original == null || original(cell));
         }
@@ -596,6 +608,10 @@ namespace AsAboveSoBelow
             if (!ABBandScope.Active || !ABBandScope.AppliesTo(map))
             {
                 return true;
+            }
+            if (ABBandScope.FloorIsMap)
+            {
+                return true; // vanilla's search; its random cells already stay on this floor
             }
             if (__instance.nearPlayerStart || __instance.nearMapCenter)
             {
