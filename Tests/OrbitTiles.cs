@@ -49,9 +49,9 @@ public abstract class OrbitTiles : Rwtf.Scenario
 
     private static void Start(out long __state) => __state = Stopwatch.GetTimestamp();
 
-    // What the pass finds on the surface and in the basement that no floor below holds up. It must keep all of it.
-    private static readonly List<(IntVec3 cell, TerrainDef tile)> ground = new();
-    protected static int groundSeen, groundLost;
+    // Ground on the surface and in the basement that no floor below holds up, as the generator left it
+    // before the first pass. Nothing that follows may change it.
+    protected static readonly List<(IntVec3 cell, TerrainDef tile)> ground = new();
     private static double hookMs;
 
     private static double Since(long start) => (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
@@ -59,8 +59,7 @@ public abstract class OrbitTiles : Rwtf.Scenario
     private static void PassStart(Map __0, out long __state)
     {
         long hook = Stopwatch.GetTimestamp();
-        ground.Clear();
-        var b = ABBands.CompOf(__0);
+        var b = ground.Count == 0 ? ABBands.CompOf(__0) : null;
         for (int band = 0; b != null && b.Banded && band < 2; band++)
             foreach (var x in b.RectOfBand(band))
             {
@@ -71,14 +70,7 @@ public abstract class OrbitTiles : Rwtf.Scenario
         __state = Stopwatch.GetTimestamp();
     }
 
-    private static void PassEnd(Map __0, long __state)
-    {
-        passMs += Since(__state);
-        long hook = Stopwatch.GetTimestamp();
-        groundSeen = ground.Count;
-        groundLost += ground.Count(g => __0.terrainGrid.TopTerrainAt(g.cell) != g.tile);
-        hookMs += Since(hook);
-    }
+    private static void PassEnd(long __state) => passMs += Since(__state);
 
     private static void InitEnd(long __state) => initMs += Since(__state);
 
@@ -137,7 +129,8 @@ public abstract class OrbitTiles : Rwtf.Scenario
             }
             // The same map every run, so two builds can be compared.
             Find.World.info.seedString = "orbit tiles";
-            passMs = initMs = hookMs = groundLost = 0;
+            passMs = initMs = hookMs = 0;
+            ground.Clear();
             var watch = Stopwatch.StartNew();
             Current.Game.CurrentMap = s.Kind == "relay"
                 ? MapGenerator.GenerateMap(new IntVec3(s.Size, 1, s.Size), parent, MapGeneratorDefOf.OrbitalRelay)
@@ -162,6 +155,7 @@ public abstract class OrbitTiles : Rwtf.Scenario
             var bands = ABBands.CompOf(mine);
             var pad = bands.RectOfBand(bands.surfaceBand).CenterCell + new IntVec3(s.Size / 2 - 29, 0, s.Size / 2 - 33);
             foreach (var t in pad.GetThingList(mine).ToList()) if (t.def.destroyable) t.Destroy();
+            ground.RemoveAll(g => g.cell == pad);
             mine.terrainGrid.SetTerrain(pad, s.Orbit ? TerrainDefOf.OrbitalPlatform : TerrainDefOf.Sand);
             var keeper = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
                 forceGenerateNewPawn: true, canGeneratePawnRelations: false));
@@ -266,7 +260,7 @@ public abstract class OrbitTiles : Rwtf.Scenario
         if (run.MoveNext()) return false;
         finished = true;
         saved = Snapshot();
-        passMs = initMs = hookMs = groundLost = 0;
+        passMs = initMs = hookMs = 0;
         return true;
     }
 
@@ -661,7 +655,8 @@ public sealed class OrbitTilesGenerated : OrbitTiles
             }
             c.Event("census", new { stage, level = band - 1, census });
         }
-        if (Orbit) c.Check(stage + ": the pass kept all real ground", groundSeen > 0 && groundLost == 0, new { groundSeen, groundLost });
+        int lost = ground.Count(g => Grid.TopTerrainAt(g.cell) != g.tile);
+        if (Orbit) c.Check(stage + ": all real ground is kept", ground.Count > 0 && lost == 0, new { ground.Count, lost });
         c.Check(stage + ": every tile follows the floor below", wrong.Count == 0, new { wrong, first });
         c.Check(stage + (Orbit ? ": no AB_OpenAir on a playable floor" : ": no Space on a ground map"), badOpen == 0, new { badOpen });
         if (Kind is "basic" or "asteroid")
@@ -693,6 +688,7 @@ public sealed class OrbitTilesGenerated : OrbitTiles
         foreach (var x in area) map.roofGrid.SetRoof(x, before[i++]);
         map.roofCollapseBuffer.Clear();
         yield return false;
+        Audit("after the roof changes");
     }
 
     public override void AfterReload(Context ctx)
