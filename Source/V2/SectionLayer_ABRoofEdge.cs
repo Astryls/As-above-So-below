@@ -155,7 +155,7 @@ namespace AsAboveSoBelow
                         continue;
                     }
                     TerrainDef top = grid.TerrainAt(cell);
-                    if (ABStacked.ShowsLowerFloor(top))
+                    if (ABBands.SeesThrough(top))
                     {
                         continue;
                     }

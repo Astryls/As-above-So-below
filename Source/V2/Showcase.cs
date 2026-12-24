@@ -1108,7 +1108,7 @@ public static class Showcase
     private static bool OpenAbove(Map map, ABBandMap bands, IntVec3 c, int levelsUp = 1)
     {
         IntVec3 c2 = bands.Translate(c, bands.BandOf(c) + levelsUp);
-        return c2.InBounds(map) && !bands.InGutter(c2) && map.terrainGrid.TerrainAt(c2) == ABDefOf.AB_OpenAir;
+        return c2.InBounds(map) && !bands.InGutter(c2) && ABBands.PassesThrough(map.terrainGrid.TerrainAt(c2));
     }
 
     private static bool WellInside(ABBandMap bands, CellRect r, int margin)
