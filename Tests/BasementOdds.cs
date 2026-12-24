@@ -149,13 +149,15 @@ public sealed class BasementOdds : Rwtf.Scenario
         c.Check(world + ": forced choices are kept", asked.Take(500).All(t => Resolve(t.tile, "Vanilla") == null && Resolve(t.tile, "None") == null
             && caverns.All(b => Resolve(t.tile, b.defName) == b)));
         int state = Rand.Int;
-        Rand.PushState(state);
-        int next = Rand.Int;
-        Rand.PopState();
-        Rand.PushState(state);
-        Resolve(asked[0].tile, "Random");
-        c.Check(world + ": the roll leaves the random stream alone", Rand.Int == next);
-        Rand.PopState();
+        int next, after;
+        using (Rand.Block(state))
+            next = Rand.Int;
+        using (Rand.Block(state))
+        {
+            Resolve(asked[0].tile, "Random");
+            after = Rand.Int;
+        }
+        c.Check(world + ": the roll leaves the random stream alone", after == next);
         var orbit = Find.WorldGrid.PlanetLayers.Values.Where(l => !l.IsRootSurface).SelectMany(l => l.Tiles.Take(500)).ToList();
         c.Check(world + ": tiles off the surface give vanilla caves", orbit.All(t => Resolve(t.tile, "Random") == null), orbit.Count);
 
