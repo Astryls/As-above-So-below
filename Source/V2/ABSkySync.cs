@@ -343,9 +343,12 @@ namespace AsAboveSoBelow
                 return SyncStep.Keep;
             }
 
-            // Ground is never dissolved out from under a standing pawn or building (§45). It goes
-            // once the cell is empty.
-            if (!foundation && ABBands.PassesThrough(want) && RooftopOccupant(map, target) != null)
+            // Ground is never dissolved out from under a standing pawn or building (§45), nor turned
+            // into an impassable wall top under a pawn. It changes once the cell is empty.
+            if (!foundation && (ABBands.PassesThrough(want)
+                ? RooftopOccupant(map, target) != null
+                : want == ABDefOf.AB_WallTop && ABBands.IsRooftop(current) && grid.UnderTerrainAt(target) == null
+                    && target.GetFirstPawn(map) != null))
             {
                 why = "a pawn or building stands on the target (retried until it has gone)";
                 return SyncStep.Retry;
