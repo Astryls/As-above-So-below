@@ -399,6 +399,13 @@ namespace AsAboveSoBelow
                     {
                         map.roofGrid.SetRoof(below, RoofDefOf.RoofConstructed);
                     }
+                    // Sync leaves the tile under a link alone, so an end that already stood here
+                    // unpaired may still be on an open tile or a wall top. A deck keeps its surface.
+                    TerrainDef top = map.terrainGrid.TerrainAt(c);
+                    if (ABBands.SeesThrough(top))
+                    {
+                        map.terrainGrid.SetTerrain(c, ABSkySync.Resolve(map, below, top, ABOrbitRules.InVacuum(map)));
+                    }
                 }
                 else if (ground == TerrainDefOf.Space || ground == ABDefOf.AB_WallTop)
                 {

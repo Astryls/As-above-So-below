@@ -382,9 +382,10 @@ namespace AsAboveSoBelow
             return roof != null && (!roof.isNatural || roof == RoofDefOf.RoofRockThin);
         }
 
+        /// <summary>The tile that belongs above <paramref name="below"/>.</summary>
         /// <param name="current">The derived layer now at the target, so a thin rock rooftop
         /// already there keeps its rock.</param>
-        private static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current, bool vacuum)
+        internal static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current, bool vacuum)
         {
             RoofDef roofDef = map.roofGrid.RoofAt(below);
             if (IsRooftopRoof(roofDef))
