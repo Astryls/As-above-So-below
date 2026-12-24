@@ -57,7 +57,8 @@ namespace AsAboveSoBelow
             if (ABMouseDescend.Enabled && ABBelowClickThrough.Enabled
                 && !ABBands.CoveredAt(map, viewCell)
                 && ABBands.TryResolveVisibleFrom(map, bands, viewCell, requireUnfogged: true,
-                    out IntVec3 below, out _))
+                    out IntVec3 below, out _)
+                && !ABBelowClickThrough.NothingIn(map, below))
             {
                 cell = below;
             }

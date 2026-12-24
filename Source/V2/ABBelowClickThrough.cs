@@ -153,12 +153,95 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
+            if (NothingAt(map, new Rect(seeThrough.x, seeThrough.z, 0f, 0f)))
+            {
+                return false; // open to the bottom: vanilla finds the nearest spot on this floor
+            }
             if (pawnBand >= 0 && !AnyCanReach(map, pawns, IntVec3.FromVector3(seeThrough)))
             {
                 return false;
             }
             translated = seeThrough;
             return true;
+        }
+
+        /// <summary>
+        /// True when the bottom of a see-through column is open too and a click there would hit
+        /// nothing. In orbit <c>Space</c> can go all the way down. Such a click belongs to the
+        /// viewed floor, as a click on Space does on a one-floor map.
+        ///
+        /// <paramref name="aim"/> is the pointer on the bottom floor: a point, or a whole cell. It
+        /// hits what <c>GenUI.ThingsUnderMouse</c> would, without allocating, because the cursor
+        /// asks every frame.
+        /// </summary>
+        internal static bool NothingAt(Map map, Rect aim)
+        {
+            IntVec3 cell = new IntVec3(Mathf.FloorToInt(aim.xMin), 0, Mathf.FloorToInt(aim.yMin));
+            if (!NothingIn(map, cell))
+            {
+                return false;
+            }
+            System.Collections.Generic.List<Thing> things;
+            System.Collections.Generic.IReadOnlyList<Pawn> pawns = map.mapPawns.AllPawnsSpawned;
+            for (int i = 0; i < pawns.Count; i++)
+            {
+                if (Within(pawns[i].DrawPos, aim, 0.8f) && !pawns[i].IsHiddenFromPlayer())
+                {
+                    return false;
+                }
+            }
+            // Items sharing a cell are drawn spread out, so one can reach over the next cell.
+            for (int i = 0; i < GenAdj.AdjacentCells.Length; i++)
+            {
+                IntVec3 near = cell + GenAdj.AdjacentCells[i];
+                if (!near.InBounds(map) || near.GetItemCount(map) <= 1)
+                {
+                    continue;
+                }
+                things = map.thingGrid.ThingsListAtFast(near);
+                for (int j = 0; j < things.Count; j++)
+                {
+                    if (things[j].def.category == ThingCategory.Item && Within(things[j].TrueCenter(), aim, 0.5f))
+                    {
+                        return false;
+                    }
+                }
+            }
+            things = map.listerThings.ThingsInGroup(ThingRequestGroup.WithCustomRectForSelector);
+            for (int i = 0; i < things.Count; i++)
+            {
+                CellRect? rect = things[i].CustomRectForSelector;
+                if (rect.HasValue && rect.Value.Contains(cell))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>The part of <see cref="NothingAt"/> that needs only the cell itself.</summary>
+        internal static bool NothingIn(Map map, IntVec3 cell)
+        {
+            if (!ABBands.SeesThrough(map.terrainGrid.TerrainAt(cell)))
+            {
+                return false;
+            }
+            System.Collections.Generic.List<Thing> things = map.thingGrid.ThingsListAtFast(cell);
+            for (int i = 0; i < things.Count; i++)
+            {
+                if (things[i].def.selectable && !(things[i] is Pawn pawn && pawn.IsHiddenFromPlayer()))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool Within(Vector3 at, Rect aim, float radius)
+        {
+            float dx = at.x - Mathf.Clamp(at.x, aim.xMin, aim.xMax);
+            float dz = at.z - Mathf.Clamp(at.z, aim.yMin, aim.yMax);
+            return dx * dx + dz * dz <= radius * radius;
         }
 
         /// <summary>True when at least one commanded pawn has a genuine route to the cell.

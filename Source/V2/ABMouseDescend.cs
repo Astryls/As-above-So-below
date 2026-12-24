@@ -155,7 +155,9 @@ namespace AsAboveSoBelow
             int found = 0;
             if (bands != null && bands.Banded && !ABBands.CoveredAt(map, raw)
                 && ABBands.TryResolveVisibleFrom(map, bands, raw, requireUnfogged: true,
-                    out IntVec3 _, out int d))
+                    out IntVec3 below, out int d)
+                // Aiming at a hole with nothing in it means the viewed floor, not the bottom one.
+                && !ABBelowClickThrough.NothingAt(map, new Rect(below.x, below.z, 1f, 1f)))
             {
                 found = d;
             }
