@@ -187,6 +187,7 @@ public abstract class OrbitShots : OrbitTiles
         harmony = new Harmony("aasb.tests.orbit-shots");
         harmony.Patch(AccessTools.Method(typeof(Thing), nameof(Thing.TakeDamage)), new HarmonyMethod(typeof(OrbitShots), nameof(Damaged)));
         harmony.Patch(AccessTools.Method(typeof(Explosion), "AffectCell"), new HarmonyMethod(typeof(OrbitShots), nameof(Blasted)));
+        harmony.Patch(AccessTools.Method(typeof(UI), nameof(UI.UIToMapPosition), new[] { typeof(Vector2) }), new HarmonyMethod(typeof(OrbitShots), nameof(Supply)));
         // Combat Extended opens a dialog that pauses the game.
         foreach (var w in Find.WindowStack.Windows.Where(w => w.layer == WindowLayer.Dialog).ToList()) Find.WindowStack.TryRemove(w, false);
         if (Find.TickManager.Paused) Find.TickManager.TogglePaused();
@@ -290,20 +291,155 @@ public abstract class OrbitShots : OrbitTiles
         foreach (var x in r.Cells) Roof(Shift(x, level), RoofDefOf.RoofConstructed);
     }
 
-    private static readonly System.Reflection.MethodInfo descend = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABMouseDescend"), "Descend", new[] { typeof(IntVec3) });
+    // Where the pointer is on the map, for the game's own two mouse methods.
+    private static Vector3? supplied;
+    private static bool Supply(ref Vector3 __result)
+    {
+        if (supplied == null) return true;
+        __result = supplied.Value;
+        return false;
+    }
+
+    /// <summary>The cell the pointer lands on from here. Both mouse methods have to agree.</summary>
+    private IntVec3 Pointer(string name, Vector3 at)
+    {
+        supplied = at;
+        try
+        {
+            var raw = ABMouseDescend.RawMouseMapPosition();
+            IntVec3 cell = UI.MouseCell(), position = UI.MouseMapPosition().ToIntVec3();
+            if (raw != at || cell != position) c.Check("pointer supplied, and both mouse methods agree: " + name, false, new { at = at.ToString(), raw = raw.ToString(), cell = Rel(cell), position = Rel(position) });
+            return cell;
+        }
+        finally { supplied = null; }
+    }
+
+    private IntVec3 Look(string name, IntVec3 at)
+    {
+        ABBandView.SetBand(map, bands.BandOf(at), false);
+        AccessTools.Field(typeof(ABMouseDescend), "memoFrame").SetValue(null, -1);
+        return Pointer(name, at.ToVector3Shifted());
+    }
 
     /// <summary>What a click on this cell lands on, by the pointer and by a right-click order.</summary>
     private void Click(string name, IntVec3 at, IntVec3 want, Pawn pawn)
     {
-        ABBandView.SetBand(map, bands.BandOf(at), false);
-        AccessTools.Field(descend.DeclaringType, "memoFrame").SetValue(null, -1);
-        var pointer = (IntVec3)descend.Invoke(null, new object[] { at });
+        var pointer = Look(name, at);
         FloatMenuMakerMap.GetOptions(new List<Pawn> { pawn }, at.ToVector3Shifted(), out var order);
         c.Check($"click {name}", pointer == want, new { at = at.ToString(), want = want.ToString(), pointer = pointer.ToString() });
-        // The pawn can't leave its floor here, so an order lands beside the same column on that floor.
+        // No stairs in this part, so an order lands beside the same column on the pawn's own floor.
         var column = bands.Translate(at, bands.BandOf(pawn.Position));
-        c.Check($"order {name}", bands.BandOf(order.ClickedCell) == bands.BandOf(pawn.Position) && (order.ClickedCell - column).LengthHorizontal <= 8f,
-            new { at = at.ToString(), got = order.ClickedCell.ToString(), column = column.ToString() });
+        bool stuck = bands.BandOf(at) == bands.BandOf(pawn.Position) || !pawn.CanReach(at, PathEndMode.Touch, Danger.Deadly);
+        c.Check($"order {name}", stuck && bands.BandOf(order.ClickedCell) == bands.BandOf(pawn.Position) && (order.ClickedCell - column).LengthHorizontal <= 8f,
+            new { at = at.ToString(), got = order.ClickedCell.ToString(), column = column.ToString(), stuck });
+    }
+
+    private void Ladders(int lowest, params (IntVec3 up, int level)[] ladders)
+    {
+        foreach (var (x, level) in ladders)
+        {
+            if (level < lowest) continue;
+            c.Check($"ladder from level {level} links the floors", ((Building_ABStairs2)Build(c.Def<ThingDef>("AB2_LadderUp"), Shift(x, level))).AnyLiveCounterpart);
+        }
+    }
+
+    // Something in the clicked cell is clicked, whatever shows below it, as on a one-floor map.
+    private IEnumerable<bool> Over()
+    {
+        int lowest = Orbit ? -bands.surfaceBand : 0;
+        var plate = CellRect.FromLimits(At(-18, -19), At(-3, -8));
+        IntVec3 hole = At(-9, -16), topped = At(-6, -16);
+        foreach (int level in new[] { 1, 2 })
+            foreach (var x in plate.Cells)
+                if (x != hole && x != topped) Grid.SetFoundation(Shift(x, level), Orbit ? TerrainDefOf.Substructure : Bridge);
+        if (Orbit) { Grid.SetTerrain(hole, TerrainDefOf.Space); }
+        Build(ThingDefOf.Wall, topped);
+        foreach (var w in Ticks(5)) yield return w;
+        Ladders(lowest, (At(-9, -10), -1), (At(-13, -10), 0), (At(-16, -10), 1));
+        foreach (var w in Ticks(5)) yield return w;
+        c.Check("the wall below shows as a wall top", Grid.TerrainAt(Shift(topped, 1)) == ABDefOf.AB_WallTop);
+        // One on each floor in view: an order from a pawn on another floor keeps the clicked cell.
+        var whos = new[] { 0, 1, 2 }.Select(l => Fighter(At(-12, -13, l))).ToArray();
+        foreach (var p in whos)
+        {
+            p.drafter.Drafted = false;
+            foreach (var d in DefDatabase<WorkTypeDef>.AllDefs) if (!p.WorkTypeIsDisabled(d)) p.workSettings.SetPriority(d, 3);
+        }
+        foreach (var stuff in new[] { ThingDefOf.Steel, ThingDefOf.WoodLog })
+        {
+            var pile = ThingMaker.MakeThing(stuff);
+            pile.stackCount = 75;
+            GenPlace.TryPlaceThing(pile, At(-12, -12), map, ThingPlaceMode.Near);
+        }
+        Thing Order(BuildableDef def, IntVec3 x, bool frame)
+        {
+            if (!frame) return GenConstruct.PlaceBlueprintForBuild(def, x, map, Rot4.North, Faction.OfPlayer, def.MadeFromStuff ? ThingDefOf.Steel : null);
+            var f = ThingMaker.MakeThing(def.frameDef, def.MadeFromStuff ? ThingDefOf.Steel : null);
+            f.SetFactionDirect(Faction.OfPlayer);
+            return GenSpawn.Spawn(f, x, map);
+        }
+        // The mod moves things that rest on the ground off open tiles upstairs, and on the ground a finished lamp too.
+        var lamp = c.Def<ThingDef>("WallLamp");
+        var puts = new (string name, IntVec3 at, bool work, Func<IntVec3, Thing> make)[]
+        {
+            ("a bridge blueprint", hole, true, x => Order(Bridge, x, false)), ("a bridge frame", hole, true, x => Order(Bridge, x, true)),
+            ("a wall lamp", hole, false, x => Build(lamp, x)), ("a wall lamp blueprint", hole, true, x => Order(lamp, x, false)), ("an item", hole, false, x => GenSpawn.Spawn(ThingDefOf.Steel, x, map)),
+            ("a wall blueprint on a wall top", topped, true, x => Order(ThingDefOf.Wall, x, false)), ("an item on a wall top", topped, false, x => GenSpawn.Spawn(ThingDefOf.Steel, x, map))
+        };
+        foreach (var (name, x, work, make) in puts)
+            foreach (int level in new[] { 0, 1, 2 })
+            {
+                if (level == 0 && (!Orbit || lowest == 0 || x != hole)) continue;
+                if (level == 2 && x == topped || level > 0 && name == "an item" || !Orbit && name == "a wall lamp") continue;
+                var at = Shift(x, level);
+                if (name.StartsWith("a wall lamp")) Build(ThingDefOf.Wall, at + IntVec3.North);
+                if (name == "a wall lamp blueprint") c.Event("lamp placement", new { level, allowed = GenConstruct.CanPlaceBlueprintAt(lamp, at, Rot4.North, map).Accepted });
+                var thing = make(at);
+                foreach (var w in Ticks(1)) yield return w;
+                if (!thing.Spawned || thing.Position != at) { c.Check($"{name}, level {level}: placed", false, thing.ToString()); continue; }
+                // From its own floor, and from every floor above.
+                for (int from = level; from <= 2; from++)
+                {
+                    var click = Shift(x, from);
+                    string label = $"{name} on level {level}, from level {from}";
+                    var pointer = Look(label, click);
+                    c.Check("aim: " + label, pointer == at, Rel(pointer));
+                    var list = FloatMenuMakerMap.GetOptions(new List<Pawn> { whos[from] }, click.ToVector3Shifted(), out var order);
+                    c.Check("order: " + label, order.ClickedCell == at && order.ClickedThings.Contains(thing), Rel(order.ClickedCell));
+                    if (work) c.Check("construct: " + label, list.Any(o => o.Label.IndexOf("construct", StringComparison.OrdinalIgnoreCase) >= 0 || o.Label.Contains(thing.LabelShort)), list.Select(o => o.Label).ToArray());
+                }
+                // Selecting reaches the things below as well.
+                if (level > 0 && x == hole && (lowest < 0 || !Orbit))
+                {
+                    var under = GenSpawn.Spawn(ThingDefOf.WoodLog, Shift(hole, lowest), map);
+                    c.Check($"select-through still reaches the bottom under {name} on level {level}", ABBelowClickThrough.TryTranslate(map, at.ToVector3Shifted(), out var seen) && seen.ToIntVec3() == under.Position, Rel(seen.ToIntVec3()));
+                    under.Destroy();
+                }
+                if (!thing.Destroyed) thing.Destroy();
+                if (name.StartsWith("a wall lamp")) (at + IntVec3.North).GetEdifice(map).Destroy();
+            }
+        Remove(whos);
+    }
+
+    /// <summary>A pawn beside a hole is clicked within vanilla's 0.8 of it, and no further.</summary>
+    private void Radius(IntVec3 hole, int level, Pawn p, Pawn who)
+    {
+        var at = Shift(hole, level);
+        var drawn = p.DrawPos;
+        float up = at.z - p.Position.z;
+        ABBandView.SetBand(map, bands.BandOf(at), false);
+        AccessTools.Field(typeof(ABMouseDescend), "memoFrame").SetValue(null, -1);
+        // Both in one frame, inside one cell.
+        foreach (float d in new[] { 0.78f, 0.82f, 0.78f })
+        {
+            var point = new Vector3(drawn.x - d, 0f, drawn.z + up);
+            string name = $"{d} from a pawn beside the hole, from level {level}";
+            c.Check("the point is over the hole: " + name, point.ToIntVec3() == at, point.ToString());
+            var pointer = Pointer(name, point);
+            c.Check("aim: " + name, bands.BandOf(pointer) == bands.BandOf(d < 0.8f ? p.Position : at), Rel(pointer));
+            FloatMenuMakerMap.GetOptions(new List<Pawn> { who }, point, out var order);
+            c.Check("order: " + name, bands.BandOf(order.ClickedCell) == bands.BandOf(pointer) && order.ClickedThings.Contains(p) == d < 0.8f, Rel(order.ClickedCell));
+        }
     }
 
     // Space down to the lowest floor. An empty column has nothing to click, so the viewed floor answers, as on a one-floor map.
@@ -341,9 +477,7 @@ public abstract class OrbitShots : OrbitTiles
                     if (put.make != null) c.Check($"{hole}, {put.name}: placed in the bottom cell", there, thing?.ToString());
                     foreach (var w in Ticks(1)) yield return w;
                     string name = $"{hole} from {who}, {put.name}";
-                    ABBandView.SetBand(map, bands.BandOf(at), false);
-                    AccessTools.Field(descend.DeclaringType, "memoFrame").SetValue(null, -1);
-                    var pointer = (IntVec3)descend.Invoke(null, new object[] { at });
+                    var pointer = Look(name, at);
                     c.Check("aim: " + name, pointer == (there ? bottom : at), Rel(pointer));
                     var list = FloatMenuMakerMap.GetOptions(new List<Pawn> { p }, at.ToVector3Shifted(), out var order);
                     c.Check("order: " + name, order.ClickedCell == (there ? bottom : at) && (!there || order.ClickedThings.Contains(thing)), Rel(order.ClickedCell));
@@ -381,6 +515,14 @@ public abstract class OrbitShots : OrbitTiles
                     if (thing != null && !thing.Destroyed) thing.Destroy();
                 }
             }
+        if (lowest < 0)
+        {
+            var beside = Fighter(Shift(one + IntVec3.East, lowest));
+            foreach (var w in Ticks(2)) yield return w;
+            Radius(one, 0, beside, low);
+            Radius(one, 1, beside, up);
+            Remove(beside);
+        }
         Remove(low, up);
         Remove(mates.Values.ToArray());
         mates.Clear();
@@ -410,11 +552,12 @@ public abstract class OrbitShots : OrbitTiles
         if (Part("stops")) foreach (var w in Stops(edge, foot, high, far)) yield return w;
         if (Part("view")) foreach (var w in Views()) yield return w;
         if (Part("edges")) foreach (var w in Edges()) yield return w;
+        if (Part("over")) foreach (var w in Over()) yield return w;
         if (Orbit && Part("bottomless")) foreach (var w in Bottomless()) yield return w;
         harmony.UnpatchAll(harmony.Id);
     }
 
-    /// <summary>part=shots|weapons|stops|view|edges|bottomless runs one part, so a run can be split. All of them by default.</summary>
+    /// <summary>part=shots|weapons|stops|view|edges|over|bottomless runs one part, so a run can be split. All of them by default.</summary>
     private bool Part(string name) => c.Parameter("part", "all") is var part && (part == "all" || part == name);
 
     private IEnumerable<bool> Weapons(IntVec3 edge, IntVec3 foot)
@@ -584,13 +727,18 @@ public abstract class OrbitShots : OrbitTiles
 
         // A surface deck beside Space and beside a wall top; a rooftop on the surface.
         bool deckless = TerrainDefOf.Substructure == null;
-        IntVec3 deck = At(18, 8);
+        IntVec3 deck = At(18, 8), floored = deck + new IntVec3(-3, 0, 2), beside = deck + new IntVec3(3, 0, 0), landing = deck + new IntVec3(0, 0, 3), alone = At(19, -2);
         if (Orbit)
         {
             foreach (var x in CellRect.CenteredOn(deck, 3).Cells) Grid.SetTerrain(x, TerrainDefOf.Space);
             foreach (var x in CellRect.CenteredOn(deck, 1).Cells) Grid.SetFoundation(x, TerrainDefOf.Substructure);
             Build(ThingDefOf.Wall, Shift(deck + new IntVec3(2, 0, 0), -1));
             Roof(Shift(deck + new IntVec3(0, 0, -3), -1), RoofDefOf.RoofConstructed);
+            // Floors laid on a rooftop and on a landing, beside Space; and on a rooftop beside a wall top.
+            foreach (var x in CellRect.CenteredOn(alone, 3).Cells) Grid.SetTerrain(x, TerrainDefOf.Space);
+            foreach (var x in new[] { floored, beside, alone }) Roof(Shift(x, -1), RoofDefOf.RoofConstructed);
+            Grid.SetTerrain(landing, ABDefOf.AB_OrbitalLanding);
+            foreach (var x in new[] { floored, beside, alone, landing, deck }) Grid.SetTerrain(x, TerrainDefOf.MetalTile);
         }
 
         // Walls upstairs: vanilla doesn't join one on a ship's deck to one off it (#354).
@@ -618,6 +766,12 @@ public abstract class OrbitShots : OrbitTiles
         c.Check("a surface deck beside Space and a wall top gets no line of ours",
             Grid.TerrainAt(deck + new IntVec3(2, 0, 0)) == ABDefOf.AB_WallTop && CellRect.CenteredOn(deck, 1).EdgeCells.All(x => Verts(typeof(SectionLayer_ABRoofEdge), x + new IntVec3(0, 0, 0), Line) == 0));
         c.Check("a rooftop on the surface beside Space gets the edge line", Verts(typeof(SectionLayer_ABRoofEdge), deck + new IntVec3(0, 0, -3), Line) > 0, See(deck + new IntVec3(0, 0, -3)));
+        // Nothing but Space around it, so no neighbour's border touches it.
+        c.Check("vanilla draws no border on a floored rooftop", Verts(typeof(SectionLayer_TerrainEdges), alone) == 0 && Verts(typeof(SectionLayer_ABRoofEdge), alone, Line) == 16, new { vanilla = Verts(typeof(SectionLayer_TerrainEdges), alone), ours = Verts(typeof(SectionLayer_ABRoofEdge), alone, Line) });
+        // Four corners for each side with a line.
+        int Sides(IntVec3 x) => GenAdj.CardinalDirections.Count(d => ABBands.SeesThrough(Grid.TerrainAt(x + d)));
+        foreach (var (name, x) in new[] { ("a floored rooftop beside Space", floored), ("a floored rooftop beside a wall top", beside), ("a floored landing beside Space", landing) })
+            c.Check(name + " gets the edge line on every open side", Grid.UnderTerrainAt(x) != null && Sides(x) > 0 && Verts(typeof(SectionLayer_ABRoofEdge), x, Line) == 4 * Sides(x), new { sides = Sides(x), verts = Verts(typeof(SectionLayer_ABRoofEdge), x, Line), tile = See(x) });
     }
 
     public override void AfterReload(Context ctx) { }
