@@ -22,7 +22,7 @@ namespace AsAboveSoBelow
     /// every order type follows automatically, with no per-order patching.
     ///
     /// Only cells that are genuinely see-through translate: the cell's own terrain must be
-    /// AB_OpenAir and the band below unfogged. Rooftops, mountain caps and anything else
+    /// open air, Space or a wall top, and the band below unfogged. Rooftops, mountain caps and anything else
     /// opaque keep their normal click behaviour.
     /// </summary>
     public static class ABBelowClickThrough
