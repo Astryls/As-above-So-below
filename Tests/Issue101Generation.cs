@@ -31,6 +31,7 @@ using Verse.AI.Group;
 // upper and lower (floor counts, default 1 each), start (1 makes it the starting tile, which has vanilla's full ore count).
 // setting=Random saves that choice instead of the one in basement, which is then the expected result: tile "any" takes a
 // tile where the setting gives it.
+// cold=1 makes tile "any" take one that is below freezing up to the start date; pollution sets the tile's pollution.
 // Controls (one per case):
 //   block=extra|below     refuse geyser cells on the extra floors / basements (carry and ground retry).
 //   block=groundfail      refuse ground cells after the first ground geyser in the original pass (vanilla stops early).
@@ -38,7 +39,7 @@ using Verse.AI.Group;
 //   block=floorthrow      throw from ScatterAt on the first floor attempt.
 //   countPatch=double     a last-priority postfix doubles CalculateFinalCount; it must run once, on the ground.
 //   countPatch=negative   a postfix returns -3; the budget and report stay non-negative.
-//   controls=1            add a blocked-name vanilla geyser step and a foreign subclass step (count 0) to the map
+//   controls=1            add a vanilla geyser step near the map centre and a foreign subclass step (count 0) to the map
 //                         generator; neither may get a budget or a floor replay.
 // Pinned cases used for #101: TemperateForest Mountainous tile 13 seed 71001 width 126; TemperateForest Flat tile 4
 // seed 71004 width 200; BorealForest LargeHills tile 12 seed 71003 width 180; TemperateForest Flat tile 4 seed 71006
@@ -70,6 +71,8 @@ public class Issue101Fixture : FixtureProvider
     internal static readonly Dictionary<string, int> controlRuns = new Dictionary<string, int>();
     internal static readonly Dictionary<string, int> controlDressingRuns = new Dictionary<string, int>();
     internal static bool floorThrown;
+    /// <summary>Before generation: the game writes the map's own share back in play.</summary>
+    internal static float tilePollution;
 
     internal static bool Dressing() =>
         (bool)AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABBandDressing"), "Active").GetValue(null);
@@ -239,13 +242,16 @@ public class Issue101Fixture : FixtureProvider
             }
         }
 
+        // Vanilla's snow step counts the freezing twelfths up to the start date, which is the year's third.
+        bool Cold(int i) => c.Parameter("cold", "0") != "1" || Enumerable.Range(0, 3).All(x =>
+            GenTemperature.AverageTemperatureAtTileForTwelfth(Find.WorldGrid[i].tile, (Twelfth)x) < -3f);
         var biome = c.Def<BiomeDef>(c.Parameter("biome", "TemperateForest"));
         var wanted = (Hilliness)Enum.Parse(typeof(Hilliness), c.Parameter("hilliness", "Mountainous"));
         string where = c.Parameter("tile", "13");
         bool search = where == "any" || where == "border";
         int tile = search ? Enumerable.Range(0, Find.WorldGrid.TilesCount).First(i => Find.WorldGrid[i].PrimaryBiome == biome
             && Find.WorldGrid[i].hilliness == wanted && !Find.WorldObjects.AnyWorldObjectAt(i)
-            && (where == "any" || GLTile(i, "BorderingBiomes")?.Count > 0) && Gives(i)) : int.Parse(where);
+            && (where == "any" || GLTile(i, "BorderingBiomes")?.Count > 0) && Gives(i) && Cold(i)) : int.Parse(where);
         string pinned = c.Parameter("worldSeed", "rwtf-finite-no-pawn-v2");
         if (where != "any" && Find.World.info.seedString != pinned)
             throw new Unsupported("World seed " + Find.World.info.seedString + " is not the pinned " + pinned);
@@ -259,6 +265,9 @@ public class Issue101Fixture : FixtureProvider
             SetLandform(tile, c.Parameter("landform", ""));
         if (c.Parameter("mutator", "") != "")
             st.AddMutator(c.Def<TileMutatorDef>(c.Parameter("mutator", "")));
+        if (c.Parameter("pollution", "") != "")
+            st.pollution = float.Parse(c.Parameter("pollution", ""));
+        tilePollution = st.pollution;
         c.Event("world-tile", new
         {
             worldSeed = Find.World.info.seedString, tile, biome = st.PrimaryBiome.defName,
@@ -316,7 +325,7 @@ public class Issue101Fixture : FixtureProvider
             {
                 probe.Patch(AccessTools.Method(typeof(GenStep_ScatterThings), nameof(GenStep_ScatterThings.Generate)),
                     prefix: new HarmonyMethod(typeof(Issue101Fixture), nameof(RecordControlRun)));
-                added.Add(ControlStep("AB101AncientSteamGeysers", new GenStep_ScatterGeysers()));
+                added.Add(ControlStep("AB101CentreGeysers", new GenStep_ScatterGeysers { nearMapCenter = true }));
                 added.Add(ControlStep("AB101ForeignGeysers", new ForeignGeysers()));
                 parent.MapGeneratorDef.genSteps.AddRange(added);
             }
@@ -575,9 +584,9 @@ public sealed class SharedGeysersScenario : Rwtf.Scenario
             var shares = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABSharedGeysers"), "Shares");
             c.Check("only the vanilla SteamGeysers step is shared", shares != null && (bool)shares.Invoke(null, new object[] { step })
                 && !(bool)shares.Invoke(null, new object[] { new ForeignGeysers { def = new GenStepDef { defName = "SteamGeysersForeign" } } })
-                && !(bool)shares.Invoke(null, new object[] { new GenStep_ScatterGeysers { def = new GenStepDef { defName = "AncientSteamGeysers" } } }));
+                && !(bool)shares.Invoke(null, new object[] { new GenStep_ScatterGeysers { nearMapCenter = true, def = new GenStepDef { defName = "CentreGeysers" } } }));
             c.Check("control steps ran on the ground once each",
-                Issue101Fixture.controlRuns.TryGetValue("AB101AncientSteamGeysers", out int a) && a == 1
+                Issue101Fixture.controlRuns.TryGetValue("AB101CentreGeysers", out int a) && a == 1
                 && Issue101Fixture.controlRuns.TryGetValue("AB101ForeignGeysers", out int f) && f == 1,
                 Issue101Fixture.controlRuns);
             c.Check("control steps were never replayed on floors", Issue101Fixture.controlDressingRuns.Count == 0,

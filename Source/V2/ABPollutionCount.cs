@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Verse;
@@ -95,6 +97,14 @@ namespace AsAboveSoBelow
 
         private static bool Prefix(PollutionGrid __instance, Map ___map, ref float __result)
         {
+            if (ABBandScope.AppliesTo(___map))
+            {
+                // Generation pollutes one floor at a time, up to a share of that floor.
+                List<IntVec3> cells = __instance.AllPollutableCells;
+                __result = cells.Count == 0 ? 0f : (float)cells.Count(__instance.IsPolluted) / cells.Count;
+                return false;
+            }
+
             if (cacheDisabled || !ABBands.Banded(___map))
             {
                 return true;
