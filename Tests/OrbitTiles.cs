@@ -161,7 +161,7 @@ public abstract class OrbitTiles : Rwtf.Scenario
                 forceGenerateNewPawn: true, canGeneratePawnRelations: false));
             keeper.Name = new NameSingle("Keeper");
             GenSpawn.Spawn(keeper, pad, mine);
-            foreach (var d in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
+            if (s.Orbit) foreach (var d in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
                 keeper.apparel.Wear((Apparel)ThingMaker.MakeThing(c.Def<ThingDef>(d)), false);
             keeper.drafter.Drafted = true;
         }
