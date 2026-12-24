@@ -9,7 +9,7 @@
 
   <!-- Random also needs a mod that adds a cavern biome. -->
   <AB_BasementBiome>Basement biome: {0}</AB_BasementBiome>
-  <AB_BasementBiomeRandom>Random cavern</AB_BasementBiomeRandom>
+  <AB_BasementBiomeRandom>Default (vanilla caves, rarely a cavern biome)</AB_BasementBiomeRandom>
   <AB_BasementBiomeNone>Solid rock (no caves)</AB_BasementBiomeNone>
   <AB_BasementBiomeVanilla>Vanilla caves</AB_BasementBiomeVanilla>
 

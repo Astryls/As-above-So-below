@@ -340,7 +340,7 @@ public sealed class BasementGenerationFixture : Issue101Fixture
             }
             DefDatabase<ABBasementBiomeDef>.Add(new ABBasementBiomeDef
             {
-                defName = "AB384StandIn", biome = c.Def<BiomeDef>(Choice(c)), randomWeight = 0f,
+                defName = "AB384StandIn", biome = c.Def<BiomeDef>(Choice(c)),
                 formations = Add("AB384Formation", new StandInStep()),
                 // Opted in to the per-floor decoration replay, which must leave it alone on basements.
                 additionalFormations = Add("AB384Scatter", new StandInScatter()),
