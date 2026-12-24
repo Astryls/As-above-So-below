@@ -692,7 +692,7 @@ namespace AsAboveSoBelow
             // this map the noise fields generated for the last one (rule 21).
             string caveChoice = ABMod.Settings?.basementBiomeChoice ?? ABBasementBiomes.RandomChoice;
             bool carveBasements = bands.surfaceBand > 0 && caveChoice != ABBasementBiomes.NoneChoice;
-            bands.basementBiome = carveBasements ? ABBasementBiomes.Resolve(map, caveChoice) : null;
+            bands.basementBiome = carveBasements ? ABBasementBiomes.Resolve(map.Tile, caveChoice) : null;
 
             ABBandRocks.Reset();
             ABBandBiomeTerrain.Reset();

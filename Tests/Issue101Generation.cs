@@ -29,6 +29,8 @@ using Verse.AI.Group;
 // Parameters: biome, hilliness, tile (world tile index in the pinned world; "any" takes the first free tile of any world
 // that fits, "border" the first that Geological Landforms gives a bordering biome), seed (map seed string), width (default 126),
 // upper and lower (floor counts, default 1 each), start (1 makes it the starting tile, which has vanilla's full ore count).
+// setting=Random saves that choice instead of the one in basement, which is then the expected result: tile "any" takes a
+// tile where the setting gives it.
 // Controls (one per case):
 //   block=extra|below     refuse geyser cells on the extra floors / basements (carry and ground retry).
 //   block=groundfail      refuse ground cells after the first ground geyser in the original pass (vanilla stops early).
@@ -216,7 +218,26 @@ public class Issue101Fixture : FixtureProvider
         Map placeholder = c.Map;
         settings.upperLevels = Upper(c);
         settings.lowerLevels = Lower(c);
-        settings.basementBiomeChoice = c.Parameter("basement", "Random");
+        string basement = c.Parameter("basement", "Random");
+        settings.basementBiomeChoice = c.Parameter("setting", basement);
+        var resolve = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBasementBiomes"), "Resolve");
+        bool Gives(int i)
+        {
+            if (settings.basementBiomeChoice == basement)
+                return true;
+            // The map is generated under its own seed below, so ask under that one.
+            string worldSeed = Find.World.info.seedString;
+            Find.World.info.seedString = c.Parameter("seed", "71001");
+            try
+            {
+                var gives = (BiomeDef)resolve.Invoke(null, new object[] { Find.WorldGrid[i].tile, settings.basementBiomeChoice });
+                return (gives?.defName ?? "Vanilla") == basement;
+            }
+            finally
+            {
+                Find.World.info.seedString = worldSeed;
+            }
+        }
 
         var biome = c.Def<BiomeDef>(c.Parameter("biome", "TemperateForest"));
         var wanted = (Hilliness)Enum.Parse(typeof(Hilliness), c.Parameter("hilliness", "Mountainous"));
@@ -224,7 +245,7 @@ public class Issue101Fixture : FixtureProvider
         bool search = where == "any" || where == "border";
         int tile = search ? Enumerable.Range(0, Find.WorldGrid.TilesCount).First(i => Find.WorldGrid[i].PrimaryBiome == biome
             && Find.WorldGrid[i].hilliness == wanted && !Find.WorldObjects.AnyWorldObjectAt(i)
-            && (where == "any" || GLTile(i, "BorderingBiomes")?.Count > 0)) : int.Parse(where);
+            && (where == "any" || GLTile(i, "BorderingBiomes")?.Count > 0) && Gives(i)) : int.Parse(where);
         string pinned = c.Parameter("worldSeed", "rwtf-finite-no-pawn-v2");
         if (where != "any" && Find.World.info.seedString != pinned)
             throw new Unsupported("World seed " + Find.World.info.seedString + " is not the pinned " + pinned);

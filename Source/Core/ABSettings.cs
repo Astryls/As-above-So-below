@@ -230,7 +230,7 @@ namespace AsAboveSoBelow
             {
                 return selected.biome.LabelCap.ToString();
             }
-            return ABBasementBiomes.HasRandomChoice
+            return ABBasementBiomes.AnyLoaded
                 ? "AB_BasementBiomeRandom".Translate()
                 : "AB_BasementBiomeVanilla".Translate();
         }
@@ -595,7 +595,7 @@ namespace AsAboveSoBelow
                     new FloatMenuOption("AB_BasementBiomeNone".Translate(),
                         () => basementBiomeChoice = ABBasementBiomes.NoneChoice)
                 };
-                if (ABBasementBiomes.HasRandomChoice)
+                if (ABBasementBiomes.AnyLoaded)
                 {
                     opts.Insert(0, new FloatMenuOption("AB_BasementBiomeRandom".Translate(),
                         () => basementBiomeChoice = ABBasementBiomes.RandomChoice));
