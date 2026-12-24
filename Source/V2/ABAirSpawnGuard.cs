@@ -8,24 +8,9 @@ namespace AsAboveSoBelow
     /// <summary>
     /// NOTHING COMES TO REST ON OPEN AIR.
     ///
-    /// THE BUG THIS FIXES, and it is worth writing the whole chain down because the shape
-    /// will recur with other mods. Vanilla Vehicles Expanded's map wrecks are not a GenStep.
-    /// They are Vanilla Expanded Framework's `ObjectSpawnsDef` system, driven from
-    /// `VEF.Maps.VanillaExpandedFramework_MapGenerator_GenerateMap_Patch.Postfix`, which
-    /// wraps its work in `LongEventHandler.ExecuteWhenFinished(...)`. That queues the spawn
-    /// to run after the ENTIRE map-generation long event has drained - long after
-    /// ABBandedGeneration's carve (which is a postfix on `GenerateContentsIntoMap`), after
-    /// `Scenario.PostMapGenerate`, after `Map.FinalizeInit`, and after our own GenerateMap
-    /// postfix. The carve therefore cannot see it, and there is no later sweep that would.
-    ///
-    /// ⚠ AND THE SKY BANDS ARE NOT MERELY REACHABLE BY SUCH A SPAWNER, THEY ARE ITS
-    /// FAVOURITE PLACE. VEF picks from `map.AllCells` in random order and its only cell
-    /// tests are: no chunk here, terrain tag allowed, not water, and - the decisive one -
-    /// "no non-Filth thing in this cell". It never asks about passability or standability.
-    /// A generated surface band is dense with rock, plants, chunks and filth, so most
-    /// surface cells FAIL that emptiness test, while a sky band is pristine void and passes
-    /// every time. The result is not a rare misplacement; it is a systematic bias that puts
-    /// the map's one wreck in mid-air above the colony nearly every run.
+    /// Some mods place things after generation has finished and check only that a cell is
+    /// empty, so open air above the colony looks like the best spot on the map. The carve has
+    /// already run by then and cannot clean up after them.
     ///
     /// ⚠ WHY THIS IS NOT ABBandSafety's EXISTING NET, WHICH LOOKS LIKE IT SHOULD COVER IT.
     /// `Patch_GenSpawn_ABNoVoidSpawn` is scoped two ways that both exclude this case, and
@@ -60,9 +45,7 @@ namespace AsAboveSoBelow
     /// Off during generation, on purpose. Gensteps run before the map is banded, so the
     /// `Banded` test turns the guard off for them. The carve and the band dressing run with
     /// `Banded` already true, inside `ABBandedGeneration.CarveInProgress`, and the guard
-    /// returns early for that flag: the carve decides where band content goes. After that,
-    /// only the tick-0 decoration window is handled specially (loose decoration off the
-    /// ground floor moves to it).
+    /// returns early for that flag: the carve decides where band content goes.
     /// </summary>
     public static class ABAirSpawnGuard
     {
@@ -72,93 +55,17 @@ namespace AsAboveSoBelow
 
         public static int relocationFailures;
 
-        public static int decorMoved;
-
         public static string lastIntercept = "none yet";
 
         public static void ResetStats()
         {
             intercepted = 0;
             relocationFailures = 0;
-            decorMoved = 0;
             lastIntercept = "none yet";
         }
 
-        // ---- the post-generation decoration window ---------------------------------
-        //
-        // ⚠ THE AIR RULE ALONE DOES NOT CATCH A WRECK IN THE BASEMENT, AND THAT IS NOT A
-        // BUG IN IT. A basement cave floor is ordinary standable rock: it passes every test
-        // the air guard makes, and passes every test VEF makes too. Nothing is floating and
-        // nothing is wrong with the cell. What is wrong is the LEVEL, and no property of the
-        // cell can tell you that - only knowing who put it there can.
-        //
-        // So this is the second, orthogonal rule: DURING THE DECORATION WINDOW, GROUND-RESTING
-        // THINGS BELONG ON THE SURFACE BAND. The principle behind it is worth stating plainly
-        // because it decides every future case of this shape: a decorator that has no concept
-        // of levels is describing the ONE map it thinks it is decorating, and that map is the
-        // one the player starts on.
-        //
-        // Deferred decorators run after generation. Keep the window open for that
-        // map and tick, even through game finalization. Release it on teardown.
-        //
-        // ⚠ AND IT IS GATED ON FACTION AS WELL AS ON TIME. A brand new colony sits paused at
-        // tick 0, so the window can stay open for as long as the player looks around before
-        // unpausing. Requiring the thing to be unfactioned keeps the rule aimed at scattered
-        // scenery and away from anything the player or a faction owns - which also means dev
-        // mode placement during that pause behaves normally.
-
-        // ⚠⚠ AND IT IS SCOPED TO THE MAP IT WAS ARMED FOR, WHICH THE TICK ALONE CANNOT DO.
-        //
-        // §57: `TicksGame` RESTARTS AT ZERO FOR EVERY NEW GAME, so "the tick I armed at" is
-        // not a unique moment - it collides with every later colony generated in the same
-        // session. Settle one colony (window arms at tick 0, paused), quit to the menu,
-        // settle a second: that second map generates at tick 0 too, so the FIRST colony's
-        // window was still reported open for the whole of the second colony's generation.
-        //
-        // That is not a cosmetic overlap. Since the carve moved INSIDE the generation window
-        // it runs with `bands.Banded == true`, so this guard is live while the carve is
-        // spawning basement rock - and natural rock is unfactioned and rests on ground, so
-        // `IsLooseDecoration` says yes to every single block. Measured at run #46: 18,075
-        // basement rocks relocated onto the surface band, which was left with 512 open cells
-        // out of 36,100 and no standable start cell at all.
-        private static int decorWindowTick = int.MinValue;
-
-        private static Map decorWindowMap;
-
-        internal static void ForgetWindow(Map map)
-        {
-            if (map == null || ReferenceEquals(map, decorWindowMap))
-            {
-                decorWindowMap = null;
-                decorWindowTick = int.MinValue;
-            }
-        }
-
-        internal static void ArmDecorationWindow(Map map)
-        {
-            if (map == null || !ABBands.Banded(map))
-            {
-                return;
-            }
-            decorWindowTick = Find.TickManager?.TicksGame ?? 0;
-            decorWindowMap = map;
-        }
-
-        /// <summary>Is the decoration window open FOR THIS MAP? Both halves are required:
-        /// the tick says when, the map says which (§57).</summary>
-        internal static bool DecorationWindowOpenFor(Map map)
-        {
-            if (decorWindowTick == int.MinValue || map == null
-                || !ReferenceEquals(map, decorWindowMap))
-            {
-                return false;
-            }
-            return (Find.TickManager?.TicksGame ?? int.MinValue) == decorWindowTick;
-        }
-
-        /// <summary>Scenery placed by something that does not know levels exist. Faction-owned
-        /// things are excluded: they belong to somebody, and somebody's property is not
-        /// scenery.</summary>
+        /// <summary>Unused here. The add-on "AASB2: Underground Ore x3" patches this method by name
+        /// and throws at startup when it is missing (#384).</summary>
         internal static bool IsLooseDecoration(Thing t)
         {
             return t != null && t.Faction == null && !IsDerivedLevelSpawn(t) && RestsOnGround(t);
@@ -350,38 +257,6 @@ namespace AsAboveSoBelow
                 ABBandMap aBBandMap2 = ABBands.CompOf(map);
                 if (aBBandMap2 == null || !aBBandMap2.Banded)
                 {
-                    return true;
-                }
-
-                // The first placement on a new map can share its generation tick.
-                // Unfactioned cargo is still part of the ship.
-                if (ABAirSpawnGuard.DecorationWindowOpenFor(map) && ABAirSpawnGuard.IsLooseDecoration(newThing)
-                    && aBBandMap2.BandOf(loc) != aBBandMap2.surfaceBand
-                    && !(GravshipPlacementUtility.placingGravship && Find.CurrentGravship?.ContainsThing(newThing) == true))
-                {
-                    if (ABBandSafety.TryFindSurfaceCell(map, aBBandMap2, loc, needStandable: true, out var result))
-                    {
-                        ABAirSpawnGuard.decorMoved++;
-                        string[] array = new string[6]
-                        {
-                            newThing.def.defName,
-                            " ",
-                            null,
-                            null,
-                            null,
-                            null
-                        };
-                        IntVec3 intVec = loc;
-                        array[2] = intVec.ToString();
-                        array[3] = " -> ";
-                        intVec = result;
-                        array[4] = intVec.ToString();
-                        array[5] = " (off-surface decoration)";
-                        ABAirSpawnGuard.lastIntercept = string.Concat(array);
-                        ABLog.Dev("Decoration spawn moved to the surface band: " + ABAirSpawnGuard.lastIntercept + ".");
-                        loc = result;
-                    }
-
                     return true;
                 }
 

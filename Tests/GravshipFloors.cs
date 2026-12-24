@@ -2833,15 +2833,12 @@ public class GravshipFloors : Rwtf.Scenario
         ClearPad(map, root, TerrainDefOf.Sand);
         ClearPad(map, bands.Translate(root, 2), ABDefOf.AB_OpenAir);
         var canary = GenSpawn.Spawn(ThingDefOf.Silver, root + Rotate(Wing), map);
-        int decorations = ABAirSpawnGuard.decorMoved;
         Traverse.Create(Find.GravshipController).Method("PlaceGravship", ship, root, map).GetValue();
         if (pairedStairs) CheckStairPair(c, map.listerThings.AllThings, "placed", map);
         passengers?.Landed(map, root, rot, "placed");
         var room = (bands.Translate(root, 2) + Rotate(Cabin)).GetRoom(map);
         c.Check("restored cabin", !room.UsesOutdoorTemperature && Math.Abs(room.Temperature - 37f) < .1f,
             new { room.CellCount, room.Temperature });
-        c.Check("cargo not moved as scenery", decorations == ABAirSpawnGuard.decorMoved,
-            new { decorations, ABAirSpawnGuard.decorMoved, ABAirSpawnGuard.lastIntercept });
         c.Check("stationary canary", canary.Spawned && canary.Position == root + Rotate(Wing)
             && map.terrainGrid.FoundationAt(canary.Position) == null
             && map.terrainGrid.FoundationAt(bands.Translate(canary.Position, 2)) == TerrainDefOf.Substructure,

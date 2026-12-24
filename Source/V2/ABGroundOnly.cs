@@ -40,11 +40,9 @@ namespace AsAboveSoBelow
     ///
     ///   1. MAP-GEN SCATTERERS - vanilla flags every one of them <c>isJunk</c>, and
     ///      ABBandDressing refuses eligibility on that flag. This is the primary control.
-    ///   2. VVE / VEHICLE FRAMEWORK PROPS - these are not gensteps at all. They are VEF
-    ///      <c>ObjectSpawnsDef</c> content driven from a <c>LongEventHandler</c> callback
-    ///      after the whole generation event drains, and ABAirSpawnGuard's decoration window
-    ///      already pins every unfactioned ground-resting thing spawned in that window to the
-    ///      surface band. That rule predates this file and needed no change.
+    ///   2. VEHICLE WRECKS from Vanilla Expanded Framework's <c>ObjectSpawnsDef</c>, which run
+    ///      after generation. Patch_VEFObjectSpawns_ABGroundCells keeps them on real ground,
+    ///      upper floors included. The audit below runs before they spawn.
     ///   3. ANYTHING ELSE - caught by the audit below, which is the point of it.
     ///
     /// ⚠ THE AUDIT IS AN ASSERTION, NOT A CLEANUP (rule 15: assert always, narrate on
@@ -141,8 +139,8 @@ namespace AsAboveSoBelow
                     report += (report.Length > 0 ? ", " : "") + kv.Key + " x" + kv.Value;
                 }
                 Log.Warning(ABLog.Tag + " ancient wreckage reached a non-surface band: "
-                    + report + ". Neither the isJunk blocklist nor the decoration window"
-                    + " caught it, so a placement path exists that this mod does not know"
+                    + report + ". The isJunk blocklist"
+                    + " did not catch it, so a placement path exists that this mod does not know"
                     + " about - find the placer rather than deleting the thing.");
             }
             catch

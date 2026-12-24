@@ -172,7 +172,7 @@ public sealed class MapLifetime : Rwtf.Scenario
         foreach (var (owner, field) in new[] {
             (typeof(Patch_SunShadows_ABStackedRect), "lastMap"),
             (typeof(ABStackedReach), "map"), (typeof(ABStackedCull), "extentMap"),
-            (typeof(ABAirSpawnGuard), "decorWindowMap"), (typeof(ABBands), "memo"),
+            (typeof(ABBands), "memo"),
             (typeof(Patch_MixedBiome_ABBandBiomeAt), "memo"), (typeof(ABRangeOverlay), "cachedMap"),
             (typeof(ABDesignatorClamp), "cachedMap"), (typeof(ABDesignatorClamp), "cachedBands"),
             (typeof(ProgressRendererCompat), "pinnedMap"), (typeof(ProgressRendererCompat), "pinnedMarkers")
@@ -325,8 +325,8 @@ public sealed class MapLifetime : Rwtf.Scenario
             && Count(typeof(ABStairAnim), "clips") == 1 && Count(typeof(ABStairAnim), "pendingWrites") == 1);
         var cells = ABRangeOverlay.ReachSet(map, bands, 1, null, pawn, ground, 4, 0, ABRangeOverlay.Kind.Verb);
         ABWormholePather.QueueRestore(map, new List<ABWormholePather.TransitRecord> { new() });
-        c.Check("outgoing map owns the decoration, biome, range and transit state",
-            Field(typeof(ABAirSpawnGuard), "decorWindowMap") == map && map.BiomeAt(ground) == map.Biome
+        c.Check("outgoing map owns the biome, range and transit state",
+            map.BiomeAt(ground) == map.Biome
             && Field(typeof(Patch_MixedBiome_ABBandBiomeAt), "memo") != null
             && cells.Count > 0 && Field(typeof(ABRangeOverlay), "cachedMap") == map
             && Count(typeof(ABWormholePather), "restoreQueue") > 0);

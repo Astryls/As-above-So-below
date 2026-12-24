@@ -505,7 +505,6 @@ namespace AsAboveSoBelow
         {
             ABBands.ForgetMap(map);
             Patch_MixedBiome_ABBandBiomeAt.ForgetMap(map);
-            ABAirSpawnGuard.ForgetWindow(map);
             ABBandedGeneration.ForgetDiagnostic(map);
             ABDesignatorClamp.ForgetMap(map);
             ProgressRendererCompat.ForgetMap(map);
