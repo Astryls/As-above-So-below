@@ -142,6 +142,7 @@ namespace AsAboveSoBelow
                 }
                 // Without stacked compositing there is nothing under the rooftop to show.
                 bool cut = ABStackedWaylith.Check();
+                bool vacuum = ABOrbitRules.InVacuum(map);
                 float y = SectionLayer_ABMountainCap.Altitude;
                 float lineY = AltitudeLayer.Terrain.AltitudeFor() + 0.02f;
                 TerrainGrid grid = map.terrainGrid;
@@ -172,7 +173,7 @@ namespace AsAboveSoBelow
                     }
                     if (outline && !edge)
                     {
-                        emitted |= EmitOutline(map, bands, cell, lineY);
+                        emitted |= EmitOutline(map, bands, cell, vacuum, lineY);
                     }
                 }
                 roomColours.Clear();
@@ -264,15 +265,18 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        private bool EmitOutline(Map map, ABBandMap bands, IntVec3 cell, float y)
+        private bool EmitOutline(Map map, ABBandMap bands, IntVec3 cell, bool vacuum, float y)
         {
             int drops = ABRoofEdge.DropMask(map, bands, cell);
-            if (drops != 0 && bands.BandOf(cell) <= bands.surfaceBand && ABOrbitRules.InVacuum(map))
+            if (drops != 0 && bands.BandOf(cell) <= bands.surfaceBand && vacuum)
             {
                 // Vanilla draws its own border where rock, a platform or a deck meets Space, and
-                // beside a wall top too. Only the mod's tiles have none.
-                TerrainDef top = map.terrainGrid.TerrainAt(cell);
-                if (!ABBands.IsRooftop(top) && top != ABDefOf.AB_OrbitalLanding)
+                // beside a wall top too. It reads the base terrain, so it draws none on the mod's
+                // tiles, floored or bare. A bridge or deck over them is left without a line too.
+                TerrainGrid grid = map.terrainGrid;
+                TerrainDef ground = grid.BaseTerrainAt(cell);
+                if (grid.FoundationAt(cell) != null
+                    || !ABBands.IsRooftop(ground) && ground != ABDefOf.AB_OrbitalLanding)
                 {
                     return false;
                 }
