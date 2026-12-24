@@ -57,11 +57,14 @@ internal static class HolstersCompat
             return;
 
         facing = clip.facing;
-        // The same transform Patch_PawnRenderer_ABStairPose gives the body, about the same point.
-        Vector3 pivot = pawn.Drawer.renderer.SilhouettePos;
-        pose = Matrix4x4.Translate(pivot)
+        // Holsters places weapons around SilhouettePos, which is still last frame's: on arrival, that is the other floor.
+        // Take them from there to where the body is now, with the transform Patch_PawnRenderer_ABStairPose gives it.
+        Vector3 from = pawn.Drawer.renderer.SilhouettePos;
+        Vector3 to = pawn.DrawPos;
+        to.y = from.y;
+        pose = Matrix4x4.Translate(to)
             * Matrix4x4.TRS(new Vector3(clip.offX, 0f, clip.offZ), Quaternion.Euler(0f, clip.rot, 0f), new Vector3(clip.sx, 1f, clip.sz))
-            * Matrix4x4.Translate(-pivot);
+            * Matrix4x4.Translate(-from);
     }
 
     private static void UsePoseFacing(ref Rot4 pawnRotation)
