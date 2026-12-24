@@ -199,7 +199,7 @@ public class OrbitalFalls : Rwtf.Scenario
             map.roofGrid.SetRoof(x, RoofDefOf.RoofRockThick);
         }
         for (int i = 0; i < 5; i++) yield return false;
-        c.Check("the test plot is as intended", T(Up(open, 1)) == "Space" && T(Up(open, 2)) == "Space" && T(Up(wall, 1)) == "Space"
+        c.Check("the test plot is as intended", T(Up(open, 1)) == "Space" && T(Up(open, 2)) == "Space" && T(Up(wall, 1)) == "AB_WallTop"
             && ABBands.IsRooftop(Up(room.CenterCell, 1).GetTerrain(map)) && T(Up(floored.CenterCell, 1)) == "MetalTile"
             && T(open) == "OrbitalPlatform", new { roof = T(Up(room.CenterCell, 1)), wall = T(Up(wall, 1)), thick = T(Up(thick, 1)) });
 
@@ -300,7 +300,7 @@ public class OrbitalFalls : Rwtf.Scenario
         Rest("an item spawned in ground-floor Space stays, as in vanilla", Steel(46), voidCell, x => x == voidCell, "same cell");
         Rest("an item spawned in basement Space stays", Steel(47), Up(open, -1), x => x == Up(open, -1), "same cell");
         GravshipPlacementUtility.placingGravship = true;
-        try { Rest("gravship placement is left alone", Steel(48), Up(open, 1), x => x == Up(open, 1), "same cell"); }
+        try { Rest("the same while a gravship is placed", Steel(48), Up(open, 1), x => x == open, "ground cell"); }
         finally { GravshipPlacementUtility.placingGravship = false; }
 
         // Wall attachments: the only buildings vanilla lets you place over Space.

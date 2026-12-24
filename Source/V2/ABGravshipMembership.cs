@@ -181,7 +181,7 @@ internal static class ABFoundationFinish
     {
         __state = null;
         if (newTerr?.layerable != true || !c.InBounds(___map) || __instance.FoundationAt(c) == null
-            || __instance.UnderTerrainAt(c) != null || ABBands.CompOf(___map)?.LevelOf(c) is not > 0) return;
+            || __instance.UnderTerrainAt(c) != null || ABBands.CompOf(___map)?.Banded != true) return;
         var ground = __instance.TopTerrainAt(c);
         if (ABBands.SeesThrough(ground)) __state = ground;
     }

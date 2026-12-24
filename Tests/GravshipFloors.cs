@@ -864,14 +864,16 @@ public class GravshipFloors : Rwtf.Scenario
             var def = c.Def<ThingDef>("AB2_" + c.Parameter("LINK", "") + (delta > 0 ? "Up" : "Down"));
             int band = bands.surfaceBand + delta;
             IntVec3 Far(IntVec3 cell) => bands.Translate(cell, band);
+            // An asteroid's ledges are rooftops over its thin rock roof.
+            bool Free(IntVec3 far) => far.GetTerrain(map) == TerrainDefOf.Space || Layers && ABBands.IsRooftop(far.GetTerrain(map));
             bool Suitable(IntVec3 cell)
             {
-                if (Far(cell).GetTerrain(map) != TerrainDefOf.Space || cell.GetEdifice(map) != null
+                if (!Free(Far(cell)) || cell.GetEdifice(map) != null
                     || cell.GetTerrain(map) != (Layers ? TerrainDefOf.Vacstone_Rough : TerrainDefOf.OrbitalPlatform))
                     return false;
                 if (Layers && (Far(cell) + IntVec3.East).GetEdifice(map)?.def != ThingDefOf.Vacstone)
                     return false;
-                return GenAdj.OccupiedRect(cell, Rot4.North, def.Size).Cells.All(x => Far(x).GetTerrain(map) == TerrainDefOf.Space)
+                return GenAdj.OccupiedRect(cell, Rot4.North, def.Size).Cells.All(x => Free(Far(x)))
                     && (environment && delta == 1 ? Shell(cell, def) : CellRect.CenteredOn(cell, 2)).Cells.All(x =>
                         x.GetEdifice(map) == null && x.GetTerrain(map) == cell.GetTerrain(map)
                         && map.terrainGrid.FoundationAt(x) == null && !x.Fogged(map));
@@ -1569,13 +1571,13 @@ public class GravshipFloors : Rwtf.Scenario
                             invalid++;
                         continue;
                     }
-                    // A link up leaves its rooftop.
-                    if (ABBands.IsRooftop(cell.GetTerrain(map)))
+                    // A ledge or a wall top over the floor below, or what a link up left.
+                    if (ABBands.IsRooftop(cell.GetTerrain(map)) || cell.GetTerrain(map) == ABDefOf.AB_WallTop)
                         continue;
                     count++;
                     var nearer = bands.Translate(cell, band - direction);
                     bool intact = things.Count == 1 && things[0] is Mineable && things[0].def == ThingDefOf.Vacstone;
-                    if (cell.GetTerrain(map) != Expected(cell) || cell.Roofed(map)
+                    if (cell.GetTerrain(map) != Expected(cell) || cell.GetRoof(map) != RoofDefOf.RoofRockThin
                         || map.terrainGrid.BaseTerrainAt(nearer) != Expected(nearer)
                         || (mined.Contains(cell) ? cell.GetEdifice(map) != null : !intact))
                         invalid++;

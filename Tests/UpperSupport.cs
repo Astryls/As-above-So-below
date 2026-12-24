@@ -130,8 +130,9 @@ public abstract class UpperSupport : Rwtf.Scenario
             foreach (var low in CellRect.CenteredOn(mid, 46, 40).Cells)
             {
                 var x = bands.Translate(low, bands.surfaceBand + level);
-                foreach (var t in x.GetThingList(map).ToList()) if (t.def.destroyable && t is not Pawn) t.Destroy();
+                // Roofs first: rock mined under a thick roof leaves a mountain top that stays.
                 map.roofGrid.SetRoof(x, null);
+                foreach (var t in x.GetThingList(map).ToList()) if (t.def.destroyable && t is not Pawn) t.Destroy();
                 if (level > 0) map.terrainGrid.SetTerrain(x, Open);
                 else if (level == 0) map.terrainGrid.SetTerrain(x, Orbit ? TerrainDefOf.OrbitalPlatform : TerrainDefOf.Sand);
             }

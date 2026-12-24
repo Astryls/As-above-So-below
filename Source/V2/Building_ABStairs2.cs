@@ -114,6 +114,9 @@ namespace AsAboveSoBelow
         /// each of those DeSpawns must not re-enter the collapse.</summary>
         private static bool collapsingShaft;
 
+        // Footprints of the ends that have gone in the current removal.
+        private static readonly List<CellRect> vacated = new List<CellRect>();
+
         private ABBandStairsExt ext;
 
         public ABBandStairsExt Ext => ext ?? (ext = def.GetModExtension<ABBandStairsExt>());
@@ -348,9 +351,8 @@ namespace AsAboveSoBelow
         internal static CellRect LandingApron(Map map, CellRect footprint, ThingDef connector) =>
             footprint.ClipInsideMap(map);
 
-        /// <summary>Makes the far END (and an apron around it) usable: clears rock below,
-        /// lays a platform above, unfogs, and leaves the roof alone below so the basement
-        /// stays a roofed interior exactly as a mined-out shaft would.
+        /// <summary>Makes the far end's footprint usable: digs out rock, gives an end above the
+        /// surface a roof to stand on, and unfogs. Rock dug out keeps its roof, as mining does.
         ///
         /// TAKES THE FOOTPRINT, NOT THE CENTRE CELL. The original carved
         /// <c>CellRect.CenteredOn(center, 1)</c> - a fixed 3x3 around the building's
@@ -400,16 +402,18 @@ namespace AsAboveSoBelow
                     {
                         map.roofGrid.SetRoof(below, RoofDefOf.RoofConstructed);
                     }
-                    // Sync raised the platform with that roof. A cell still open is over a roof sync
-                    // leaves alone, such as an asteroid's own.
-                    if (ABBands.PassesThrough(map.terrainGrid.TerrainAt(c)))
+                    // Sync leaves the tile under a link alone, so an end that already stood here
+                    // unpaired may still be on an open tile or a wall top. A deck keeps its surface.
+                    TerrainDef top = map.terrainGrid.TerrainAt(c);
+                    if (ABBands.SeesThrough(top))
                     {
-                        map.terrainGrid.SetTerrain(c, ABBands.RooftopFor(map.roofGrid.RoofAt(below), ABRockTops.RockBelow(map, below)));
+                        map.terrainGrid.SetTerrain(c, ABSkySync.Resolve(map, below, top, ABOrbitRules.InVacuum(map)));
                     }
                 }
-                else if (ground == TerrainDefOf.Space)
+                else if (ground == TerrainDefOf.Space || ground == ABDefOf.AB_WallTop)
                 {
-                    // Gravel would stay floating here, so this goes back to Space with the link.
+                    // Gravel would stay floating here, so this goes with the link. The wall top is over
+                    // a basement in orbit: the link's own near end holds one up.
                     map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
                 }
                 else if (ground == ABDefOf.AB_OpenAir)
@@ -439,9 +443,7 @@ namespace AsAboveSoBelow
             }
             CellRect footprint = this.OccupiedRect();
             base.DeSpawn(mode);
-            var landings = ABPlannedLandings.Of(map);
-            foreach (IntVec3 c in footprint)
-                landings.ReleaseLanding(c);
+            vacated.Add(footprint);
             // Collapse the detached ends once, even for a shaft with several stops.
             if (collapsingShaft)
             {
@@ -461,6 +463,15 @@ namespace AsAboveSoBelow
             finally
             {
                 collapsingShaft = false;
+                // Opening a cell can remove another link, so empty the list first.
+                var rects = vacated.ToArray();
+                vacated.Clear();
+                // Not before every end has gone: one still standing holds up a wall top over it,
+                // which a ceiling above would then keep.
+                var landings = ABPlannedLandings.Of(map);
+                foreach (CellRect rect in rects)
+                    foreach (IntVec3 c in rect)
+                        landings.ReleaseLanding(c);
             }
         }
 

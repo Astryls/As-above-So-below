@@ -81,16 +81,13 @@ internal static class ABGravshipRooftop
 }
 
 
-// RemoveFoundation reveals the stored terrain, which may be out of date: sync leaves a floor
-// under its own ceiling alone.
+// RemoveFoundation reveals the stored terrain, which may be out of date: sync keeps a floor under
+// its own ceiling when the roof below goes.
 [HarmonyPatch(typeof(TerrainGrid), "DoTerrainChangedEffects")]
 internal static class ABFoundationRemoval
 {
     private static void Postfix(Map ___map, IntVec3 c, TerrainDef oldFoundation)
     {
-        if (oldFoundation == null) return;
-        var bands = ABBands.CompOf(___map);
-        if (bands == null || !bands.Banded || bands.LevelOf(c) <= 0) return;
-        ABSkySync.SyncAbove(___map, bands.Translate(c, bands.BandOf(c) - 1));
+        if (oldFoundation != null) ABSkySync.SyncCell(___map, c);
     }
 }
