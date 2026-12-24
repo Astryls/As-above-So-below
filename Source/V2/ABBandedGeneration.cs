@@ -296,7 +296,6 @@ namespace AsAboveSoBelow
                     if (!ABOrbitRules.IsSpaceTile(__result.Tile))
                         FixPlayerStartSpot(__result, component);
                     ABGenProfile.Report(__result, carveMs, stopwatch2.Elapsed.TotalMilliseconds);
-                    ABAirSpawnGuard.ArmDecorationWindow(__result);
                 }
                 catch (Exception ex)
                 {

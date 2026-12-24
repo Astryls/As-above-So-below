@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using AsAboveSoBelow;
 using HarmonyLib;
@@ -24,16 +25,80 @@ public sealed class CaravanSurface : CaravanFloorCase
     protected override int Basements => 0;
 }
 
+// Two floors above and none below puts the middle of the whole map on an upper floor.
+public class CaravanMountain : CaravanFloorCase
+{
+    public override string Id => "floors.caravan.mountain";
+    protected override int Basements => int.Parse(Param("below", "0"));
+    protected override int Above => int.Parse(Param("above", "2"));
+    protected override bool ExpectWarning => false;
+    protected override Hilliness? Hills => Hilliness.Mountainous;
+}
+
+// Load Vanilla Expanded Framework as well. Its spawner runs after generation; give it enough
+// wrecks to show where they may go. Parameter "wrecks" sets how many.
+public sealed class CaravanWrecks : CaravanMountain
+{
+    public override string Id => "floors.caravan.wrecks";
+    public override string[] RequiredPackages => new[] { "OskarPotocki.VanillaFactionsExpanded.Core" };
+    private static readonly Stopwatch Spawning = new Stopwatch();
+    private static ThingDef wreck;
+
+    public override void Setup(Context c)
+    {
+        base.Setup(c);
+        wreck = c.Def<ThingDef>("AncientRustedCarFrame");
+        Type type = AccessTools.TypeByName("VEF.Maps.ObjectSpawnsDef");
+        var def = (Def)Activator.CreateInstance(type);
+        def.defName = "Test272Wrecks";
+        AccessTools.Field(type, "thingDef").SetValue(def, wreck);
+        int count = int.Parse(Param("wrecks", "150"));
+        AccessTools.Field(type, "numberToSpawn").SetValue(def, new IntRange(count, count));
+        AccessTools.Method(typeof(DefDatabase<>).MakeGenericType(type), "Add", new[] { type }).Invoke(null, new object[] { def });
+        var spawner = AccessTools.TypeByName("VEF.Maps.VanillaExpandedFramework_MapGenerator_GenerateMap_Patch");
+        new Harmony("test.272").Patch(AccessTools.Method(spawner, "DoMapSpawns"),
+            prefix: new HarmonyMethod(typeof(CaravanWrecks), nameof(Begin)), postfix: new HarmonyMethod(typeof(CaravanWrecks), nameof(End)));
+    }
+
+    private static void Begin() => Spawning.Restart();
+    private static void End() => Spawning.Stop();
+
+    protected override void CheckColony(Context c, string stage)
+    {
+        base.CheckColony(c, stage);
+        var map = Find.Maps.Single(m => m.Tile == destination);
+        var bands = ABBands.CompOf(map);
+        // The surface keeps vanilla's own ancient junk, so upper floors and basements tell the story.
+        var where = map.listerThings.ThingsOfDef(wreck).GroupBy(t => bands.BandOf(t.Position) - bands.surfaceBand)
+            .OrderBy(g => g.Key).ToDictionary(g => g.Key, g => g.Count());
+        var bad = map.listerThings.ThingsOfDef(wreck).SelectMany(t => t.OccupiedRect().Cells).Where(x =>
+            bands.InGutter(x) || bands.BandOf(x) < bands.surfaceBand || ABBands.ShowsBelow(map.terrainGrid.TerrainAt(x))
+            || ABBands.IsRooftop(map.terrainGrid.TerrainAt(x))).ToList();
+        var ground = Enumerable.Range(0, bands.bandCount).ToDictionary(b => b - bands.surfaceBand, b => bands.RectOfBand(b).Cells
+            .Count(x => ABBands.IsSolid(bands, map.terrainGrid, x) && !ABBands.IsRooftop(map.terrainGrid.TerrainAt(x)) && x.GetFirstBuilding(map) == null));
+        c.Event("wrecks", new { stage, perFloor = string.Join(", ", where.Select(p => p.Key + ":" + p.Value)),
+            openGround = string.Join(", ", ground.Select(p => p.Key + ":" + p.Value)), spawnMs = Spawning.Elapsed.TotalMilliseconds });
+        c.Check("every wreck stands on real ground " + stage, where.Values.Sum() > 0 && bad.Count == 0,
+            new { total = where.Values.Sum(), bad = bad.Count, first = string.Join(" ", bad.Take(5)) });
+        if (where.Values.Sum() >= 50) c.Check("mountaintops get wrecks too " + stage, where.Any(p => p.Key > 0),
+            new { perFloor = string.Join(", ", where.Select(p => p.Key + ":" + p.Value)) });
+    }
+}
+
 public abstract class CaravanFloorCase : Rwtf.Scenario
 {
     protected abstract int Basements { get; }
-    private bool ExpectWarning => Basements == 0;
+    protected virtual int Above => 0;
+    protected virtual bool ExpectWarning => Basements == 0;
+    protected virtual Hilliness? Hills => null;
+    protected string Param(string name, string fallback) => context?.Parameter(name, fallback) ?? fallback;
+    private Context context;
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override string ProgressionMode => "native-frames-v1";
     public override FixtureProvider Fixture => new HomeFixture();
 
     private Caravan party;
-    private PlanetTile destination;
+    protected PlanetTile destination;
     private Map home;
     private int travelerId;
     private int frame;
@@ -83,6 +148,7 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
 
     public override void Setup(Context c)
     {
+        context = c;
         home = c.Map;
         Find.World.info.initialMapSize = new IntVec3(150, 1, 150);
         Prefs.MaxNumberOfPlayerSettlements = 5;
@@ -91,7 +157,7 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         var warnings = AccessTools.Method(typeof(SettlementProximityGoodwillUtility), "GetConfirmationDescriptions");
         destination = Enumerable.Range(100, Find.WorldGrid.TilesCount - 100).Select(i => (PlanetTile)i)
             .First(t => t.Tile.PrimaryBiome.defName == "TemperateForest" && TileFinder.IsValidTileForNewSettlement(t)
-                && !Find.WorldObjects.AnyWorldObjectAt(t)
+                && !Find.WorldObjects.AnyWorldObjectAt(t) && (Hills == null || t.Tile.hilliness == Hills)
                 && ((IEnumerable<TaggedString>)warnings.Invoke(null, new object[] { t, null })).Any() == ExpectWarning);
         var pawn = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
         travelerId = pawn.thingIDNumber;
@@ -114,7 +180,8 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         dialog = Find.WindowStack.Windows.Single(IsSelector);
         var state = Traverse.Create(dialog);
         c.Check("fresh default counts", state.Field<int>("above").Value == 1 && state.Field<int>("below").Value == 1);
-        state.Field<int>("above").Value = 0;
+        if (Above > 1 || below > 1) state.Field<bool>("allowMore").Value = true;
+        state.Field<int>("above").Value = Above;
         state.Field<int>("below").Value = below;
     }
 
@@ -160,14 +227,15 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         return frame > 292;
     }
 
-    private void CheckColony(Context c, string stage)
+    protected virtual void CheckColony(Context c, string stage)
     {
         var map = Find.Maps.Single(m => m.Tile == destination);
         var bands = map.GetComponent<ABBandMap>();
         c.Check("second colony and traveler on surface " + stage, map.IsPlayerHome
-            && bands.bandCount == 1 + Basements && bands.surfaceBand == Basements
+            && bands.bandCount == 1 + Basements + Above && bands.surfaceBand == Basements
             && map.mapPawns.FreeColonists.Any(p => p.thingIDNumber == travelerId && bands.BandOf(p.Position) == Basements),
-            new { bands.bandCount, bands.surfaceBand, travelerId });
+            new { bands.bandCount, bands.surfaceBand, travelerId,
+                at = string.Join(" ", map.mapPawns.FreeColonists.Select(p => p.Position + " floor " + (bands.BandOf(p.Position) - bands.surfaceBand))) });
     }
 
     public override void Assert(Context c) => c.Check("global defaults unchanged",

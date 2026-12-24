@@ -18,6 +18,8 @@ public sealed class GravshipDeparture : Rwtf.Scenario
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override string ProgressionMode => "native-frames-v1";
     public override FixtureProvider Fixture => new HomeFixture();
+    // Always anchored. Same rules as Issue273 in GravshipFloors.cs; each adapter file builds alone.
+    public override KnownGameError[] KnownGameErrors => Issue273.Rules;
     private CompPilotConsole console;
     private Building_GravEngine engine;
     private PlanetTile destination;
@@ -71,6 +73,8 @@ public sealed class GravshipDeparture : Rwtf.Scenario
                 pawn.DeSpawn();
                 Find.WorldPawns.PassToWorld(pawn, PawnDiscardDecideMode.KeepForever);
             }
+            // World and map generation can leave relations to pawns vanilla rejected and never saves.
+            c.RemoveRejectedPawnRelations();
         }
 
         public override void Validate(Context c, string stage)
@@ -401,4 +405,27 @@ public sealed class GravshipDeparture : Rwtf.Scenario
 
     public override void Assert(Context c) => Verify(c, "travel");
     public override void AfterReload(Context c) => Verify(c, "reload");
+}
+
+// Known vanilla Odyssey bug, not patched here (#273). #377 tracks why AASB triggers it much more often than vanilla.
+internal static class Issue273
+{
+    private const string Reason = "https://github.com/ZadesSC/As-above-So-below/issues/273";
+
+    public static KnownGameError[] Rules => new[]
+    {
+        new KnownGameError("odyssey-vacuum-collection-modified", Reason, "Error",
+            "Verse.VacuumComponent.MergeRoomsIntoGroups", "Verse.VacuumComponent.RebuildData",
+            "Verse.WorldComponent_GravshipController.OnGravshipCaptureComplete")
+        {
+            ExceptionType = "System.InvalidOperationException",
+            MessagePrefix = "Exception from long event: System.InvalidOperationException: Collection was modified"
+        },
+        new KnownGameError("odyssey-vacuum-border-null", Reason, "Error",
+            "Verse.Room.get_BorderCellsCardinal", "Verse.VacuumComponent.MergeRoomsIntoGroups",
+            "Verse.VacuumComponent.RebuildData", "Verse.WorldComponent_GravshipController.OnGravshipCaptureComplete")
+        {
+            ExceptionType = "System.NullReferenceException"
+        }
+    };
 }
