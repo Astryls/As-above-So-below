@@ -63,7 +63,6 @@ namespace AsAboveSoBelow
             if (bands.basementBiome != null)
             {
                 List<IntVec3> open = floor.Cells.Where(c => c.Standable(map) && c.GetEdifice(map) == null).ToList();
-                SeedFlora(map, biome, open);
                 SeedFauna(map, biome, open);
             }
         }
@@ -100,31 +99,6 @@ namespace AsAboveSoBelow
             finally
             {
                 Rand.PopState();
-            }
-        }
-
-        // Starting plants from the biome's own list. The dressing pass then runs vanilla's plant step.
-        private static void SeedFlora(Map map, BiomeDef biome, List<IntVec3> open)
-        {
-            ABFloraPicker picker = ABFloraPicker.For(map, biome);
-            if (picker == null || picker.PoolCount == 0)
-            {
-                return;
-            }
-            float chanceBase = 0.08f * Mathf.Max(0.5f, biome.plantDensity);
-            foreach (IntVec3 c in open)
-            {
-                TerrainDef terrain = c.GetTerrain(map);
-                float weight = picker.FertilityWeightOn(terrain);
-                if (weight <= 0f || c.GetPlant(map) != null || !Rand.Chance(chanceBase * weight))
-                {
-                    continue;
-                }
-                ThingDef def = picker.Pick(c, terrain, null);
-                if (def != null && GenSpawn.Spawn(def, c, map, WipeMode.Vanish) is Plant plant)
-                {
-                    plant.Growth = Rand.Range(0.2f, 0.95f);
-                }
             }
         }
 

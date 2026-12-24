@@ -32,7 +32,6 @@ namespace AsAboveSoBelow
             Loaded.FirstOrDefault(def => def.biome == biome);
 
         internal static bool HasRandomChoice => Loaded.Any(def => def.randomWeight > 0f);
-        internal static bool HasAdjustableFormations => Loaded.Any(def => def.formations != null);
 
         internal static BiomeDef Resolve(Map map, string choice)
         {

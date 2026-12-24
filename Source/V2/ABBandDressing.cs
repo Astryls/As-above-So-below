@@ -165,7 +165,11 @@ namespace AsAboveSoBelow
                             DressFeatures(map, bands, i, rect, sky);
                         }
 
-                        if (FloraParityEnabled && num > 0f)
+                        if (FloraParityEnabled && !sky && bands.basementBiome != null)
+                        {
+                            DressCavernFlora(map, i, rect, bands.basementBiome);
+                        }
+                        else if (FloraParityEnabled && num > 0f)
                         {
                             DressFlora(map, i, rect, sky, baseDensity, num);
                         }
@@ -314,12 +318,8 @@ namespace AsAboveSoBelow
         /// cell in a thousand unconsidered; keeping it means a band and the ground differ by
         /// nothing at all.
         ///
-        /// Composes with the existing seeders rather than replacing them:
-        /// <c>CheckSpawnWildPlantAt</c> refuses any cell that already holds a plant, so
-        /// ABBasementGen's cave flora stays exactly as it was and this tops it up
-        /// to biome density on the cells it left bare. The sky seeder stands down entirely
-        /// (its alpine rim-thinning is the thing the user asked to drop) and registers itself
-        /// as a fallback in case vanilla declines the whole band.
+        /// The sky seeder stands down for this pass and registers itself as a fallback in case
+        /// vanilla declines the whole band. Cavern biomes use <c>DressCavernFlora</c>.
         /// </summary>
         private static void DressFlora(Map map, int band, CellRect rect, bool sky,
             float baseDensity, float wholeMapDesired)
@@ -425,6 +425,42 @@ namespace AsAboveSoBelow
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Vanilla's plant step (GenStep_Plants) on one basement floor, as if the floor were a
+        /// map of its own biome. The map's own plant spawner knows only the ground biome's
+        /// plants, so it would never pick a cavern plant.
+        /// </summary>
+        private static void DressCavernFlora(Map map, int band, CellRect rect, BiomeDef biome)
+        {
+            int placed = 0;
+            try
+            {
+                using var scope = new ABFloorGenScope(map, rect);
+                scope.MakeUnderground(biome);
+                WildPlantSpawner spawner = map.wildPlantSpawner;
+                float density = spawner.CurrentPlantDensityFactor;
+                // Vanilla compares the plants on the map with the number the map wants. Count the
+                // other floors' plants on both sides, so only this floor's shortage is left.
+                float desired = map.listerThings.ThingsInGroup(ThingRequestGroup.NonStumpPlant).Count;
+                foreach (IntVec3 c in rect)
+                {
+                    desired += spawner.GetDesiredPlantsCountAt(c, density);
+                }
+                foreach (IntVec3 c in map.cellsInRandomOrder.GetAll())
+                {
+                    if (!Rand.Chance(0.001f) && spawner.CheckSpawnWildPlantAt(c, density, desired, true))
+                    {
+                        placed++;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Error(ABLog.Tag + " V2: planting basement floor " + band + " failed: " + e);
+            }
+            plantsPlaced += placed;
         }
 
         // -------------------------------------------------------------------

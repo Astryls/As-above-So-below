@@ -192,20 +192,8 @@ namespace AsAboveSoBelow
 
         // ---- basement generation -------------------------------------------
 
-        /// <summary>Ore lumps per 10k basement cells.</summary>
-        public float basementOreDensity = 6f;
-
         /// <summary>The saved biome defName or a sentinel for random, vanilla or solid rock.</summary>
         public string basementBiomeChoice = ABBasementBiomes.RandomChoice;
-
-        /// <summary>How much of the basement the tunnel network opens up.</summary>
-        public float cavernOpenness = 0.3f;
-
-        /// <summary>Chance per worm step of widening into a chamber.</summary>
-        public float cavernChamberFreq = 0.02f;
-
-        /// <summary>How many passes of Biomes! Caverns' stalagmite scatterer to run.</summary>
-        public float cavernFormations = 1f;
 
         // ---- map edges (arrivals and departures) ------------------------------
         // Which floors' edges are map edges on a banded map: every floor (the default) or
@@ -280,12 +268,8 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref bandFeatures, "bandFeatures", true);
             Scribe_Values.Look(ref bandVegetationParity, "bandVegetationParity", true);
             Scribe_Values.Look(ref bandLandmarks, "bandLandmarks", true);
-            Scribe_Values.Look(ref basementOreDensity, "basementOreDensity", 6f);
             Scribe_Values.Look(ref basementBiomeChoice, "basementBiomeChoice",
                 ABBasementBiomes.RandomChoice);
-            Scribe_Values.Look(ref cavernOpenness, "cavernOpenness", 0.3f);
-            Scribe_Values.Look(ref cavernChamberFreq, "cavernChamberFreq", 0.02f);
-            Scribe_Values.Look(ref cavernFormations, "cavernFormations", 1f);
             Scribe_Values.Look(ref edgeMode, "edgeMode", ABEdgeMode.AllFloors);
             Scribe_Values.Look(ref randomFloorMode, "randomFloorMode", ABRandomFloorMode.AllFloors);
             Scribe_Values.Look(ref depthFalloff, "depthFalloff", true);
@@ -602,16 +586,6 @@ namespace AsAboveSoBelow
             list.Label("AB_BasementHeading".Translate());
             Text.Font = GameFont.Small;
 
-            list.Label("AB_BasementOreDensity".Translate(basementOreDensity.ToString("0.#")));
-            basementOreDensity = list.Slider(basementOreDensity, 0f, 12f);
-
-            // The cave options are ALWAYS shown now. They used to be gated on Biomes!
-            // Caverns being loaded, on the reasoning that dead sliders imply capabilities the
-            // mod does not have - correct in itself, but it hid the whole feature from every
-            // player without that mod and left them with a solid rock basement and no visible
-            // reason why. Vanilla caves need no dependency, so the cave controls are core;
-            // only the cavern BIOMES are conditional.
-            list.Gap(6f);
             if (list.ButtonText("AB_BasementBiome".Translate(LabelForBiomeChoice())))
             {
                 List<FloatMenuOption> opts = new List<FloatMenuOption>
@@ -633,23 +607,6 @@ namespace AsAboveSoBelow
                         () => basementBiomeChoice = biome.defName));
                 }
                 Find.WindowStack.Add(new FloatMenu(opts));
-            }
-
-            if (basementBiomeChoice != ABBasementBiomes.NoneChoice)
-            {
-                list.Label("AB_CavernOpenness".Translate(cavernOpenness.ToString("0.00")));
-                cavernOpenness = list.Slider(cavernOpenness, 0.1f, 0.6f);
-
-                list.Label("AB_CavernChamberFreq".Translate(cavernChamberFreq.ToString("0.000")),
-                    tooltip: "AB_CavernChamberFreqDesc".Translate());
-                cavernChamberFreq = list.Slider(cavernChamberFreq, 0.01f, 0.05f);
-
-                if (ABBasementBiomes.HasAdjustableFormations
-                    && basementBiomeChoice != ABBasementBiomes.VanillaChoice)
-                {
-                    list.Label("AB_CavernFormations".Translate(cavernFormations.ToString("0.0")));
-                    cavernFormations = list.Slider(cavernFormations, 0f, 2f);
-                }
             }
         }
 

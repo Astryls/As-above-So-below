@@ -21,10 +21,10 @@ using Verse.AI.Group;
 //                        supported, and positions survive a save and reload. Also checks the count is unchanged on an
 //                        ordinary map and the split arithmetic.
 //
-//   aasb.native-basements Stock carved basements use vanilla's closed underground tunnel digger: one connected,
-//                        supported, thick-roofed network inside an eight-cell rock margin, with vanilla cave gravel
-//                        and water, and the inherited underground plant density. "fallback" = "1" makes the native
-//                        dig report failure so the worm carver runs instead; basement "None" keeps solid rock.
+//   aasb.native-basements Basements without a cavern biome run vanilla's underground cave worker once per floor: one
+//                        connected, supported, thick-roofed cave of at least vanilla's 2,000 cells, with vanilla cave
+//                        gravel and the inherited underground plant density. basement "None" keeps solid rock.
+//                        BasementGeneration.cs checks the ore, the floor bounds and the restored generator state.
 //
 // Parameters: biome, hilliness, tile (world tile index in the pinned world), seed (map seed string), width (default 126),
 // upper and lower (floor counts, default 1 each).
@@ -160,23 +160,10 @@ public class Issue101Fixture : FixtureProvider
         return true;
     }
 
+    // Open cells of the cave grid each time vanilla's underground cave worker has run on a basement.
     internal static readonly List<int> nativeDigs = new List<int>();
-    internal static bool forceFallback;
 
-    private static bool BeforeDig(ref bool __result)
-    {
-        if (!forceFallback)
-            return true;
-        nativeDigs.Add(-1);
-        __result = false;
-        return false;
-    }
-
-    private static void AfterDig(bool __result, List<IntVec3> cells)
-    {
-        if (!forceFallback)
-            nativeDigs.Add(__result ? cells.Count : 0);
-    }
+    private static void AfterDig(Map map) => nativeDigs.Add(map.AllCells.Count(x => MapGenerator.Caves[x] > 0f));
 
     private static GenStepDef ControlStep(string name, GenStep_ScatterGeysers step)
     {
@@ -228,7 +215,6 @@ public class Issue101Fixture : FixtureProvider
             settings = new
             {
                 settings.upperLevels, settings.lowerLevels, settings.bandFeatures, settings.basementBiomeChoice,
-                settings.cavernOpenness, settings.cavernChamberFreq,
             },
         });
         c.ReleaseEnvironment();
@@ -257,11 +243,8 @@ public class Issue101Fixture : FixtureProvider
         try
         {
             nativeDigs.Clear();
-            forceFallback = c.Parameter("fallback", "0") == "1";
-            var dig = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABCavernGen"), "TryNativeTunnels");
-            if (dig != null)
-                probe.Patch(dig, prefix: new HarmonyMethod(typeof(Issue101Fixture), nameof(BeforeDig)),
-                    postfix: new HarmonyMethod(typeof(Issue101Fixture), nameof(AfterDig)));
+            probe.Patch(AccessTools.Method(typeof(TileMutatorWorker_UndergroundCave), "GeneratePostElevationFertility"),
+                postfix: new HarmonyMethod(typeof(Issue101Fixture), nameof(AfterDig)));
             var countMethod = AccessTools.Method(typeof(GenStep_ScatterGeysers), "CalculateFinalCount");
             probe.Patch(countMethod, postfix: new HarmonyMethod(typeof(Issue101Fixture), nameof(RecordCount)) { priority = Priority.First });
             if (countPatch != "")
@@ -417,7 +400,8 @@ public static class Issue101
             c.Check("no thing straddles floor " + floor + " (" + stage + ")", straddle.Count == 0, straddle.Take(5));
             c.Check("geysers on floor " + floor + " keep native spacing (" + stage + ")", spaced);
             c.Check("geysers on floor " + floor + " stand on that floor's ground (" + stage + ")", ventGround);
-            if (floor < 0)
+            // A biome mod's own caverns can have halls too wide for vanilla's roof support; the survey reports those.
+            if (floor < 0 && b.basementBiome == null)
             {
                 c.Check("basement " + floor + " walkable cells are supported and thick-roofed (" + stage + ")",
                     unsupported == 0 && lost == 0, new { unsupported, lost });
@@ -567,27 +551,15 @@ public sealed class SharedGeysersScenario : Rwtf.Scenario
 public sealed class NativeBasementsScenario : Rwtf.Scenario
 {
     public override string Id => "aasb.native-basements";
-    public override string Intent => "Stock basements are dug by vanilla's closed underground tunnel digger";
+    public override string Intent => "Basements without a cavern biome are dug by vanilla's underground cave worker";
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override FixtureProvider Fixture => new Issue101Fixture();
     public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2" };
 
-    private const string Gen = "AsAboveSoBelow.ABCavernGen";
+    // TileMutatorWorker_UndergroundCave.MinCaveSize
+    private const int MinCaveSize = 2000;
 
-    public override void Assert(Context c)
-    {
-        // Pure helpers.
-        c.Check("native target: default openness asks for vanilla's 2,000 cells",
-            (int)Issue101.Call(Gen, "NativeTarget", 110 * 110, 0.3f) == 2000);
-        c.Check("native target: deeper or more open floors ask for more",
-            (int)Issue101.Call(Gen, "NativeTarget", 110 * 110, 0.405f) == 2700);
-        c.Check("native target: a small floor is capped at 35% of its interior",
-            (int)Issue101.Call(Gen, "NativeTarget", 59 * 59, 0.3f) == 1218);
-        var two = new HashSet<IntVec3> { new IntVec3(0, 0, 0), new IntVec3(1, 0, 0), new IntVec3(5, 0, 5) };
-        c.Check("largest connected part", ((List<IntVec3>)Issue101.Call(Gen, "LargestConnected", two)).Count == 2);
-
-        Check(c, "fresh");
-    }
+    public override void Assert(Context c) => Check(c, "fresh");
 
     public override void AfterReload(Context c)
     {
@@ -595,31 +567,49 @@ public sealed class NativeBasementsScenario : Rwtf.Scenario
         Check(c, "reload");
     }
 
+    private static int LargestPart(Map m, List<IntVec3> cells)
+    {
+        var left = new HashSet<IntVec3>(cells);
+        int largest = 0;
+        while (left.Count > 0)
+        {
+            var queue = new Queue<IntVec3>();
+            queue.Enqueue(left.First());
+            left.Remove(queue.Peek());
+            int n = 0;
+            while (queue.Count > 0)
+            {
+                var x = queue.Dequeue();
+                n++;
+                foreach (var dir in GenAdj.CardinalDirections)
+                    if (left.Remove(x + dir))
+                        queue.Enqueue(x + dir);
+            }
+            largest = Math.Max(largest, n);
+        }
+        return largest;
+    }
+
     private static void Check(Context c, string stage)
     {
         Map m = c.Map;
         var b = ABBands.CompOf(m);
         string basement = c.Parameter("basement", "Random");
-        bool fallback = c.Parameter("fallback", "0") == "1";
         int lower = Issue101Fixture.Lower(c);
         var digs = Issue101Fixture.nativeDigs;
         if (stage == "fresh")
         {
             if (basement == "None")
                 c.Check("solid rock mode never digs", digs.Count == 0, digs);
-            else if (fallback)
-                c.Check("every basement asked for the native dig and fell back", digs.Count == lower && digs.All(d => d == -1), digs);
             else
-                c.Check("every basement was dug natively", digs.Count == lower && digs.All(d => d > 0), digs);
+                c.Check("vanilla's cave worker ran once per basement and reached its size", digs.Count == lower
+                    && digs.All(d => d >= MinCaveSize), digs);
         }
         for (int i = 0; i < b.surfaceBand; i++)
         {
             int floor = i - b.surfaceBand;
             CellRect r = b.RectOfBand(i);
-            CellRect inner = r.ContractedBy(8);
             var open = r.Cells.Where(x => x.Walkable(m)).ToList();
-            var set = new HashSet<IntVec3>(open);
-            var connected = (List<IntVec3>)Issue101.Call(Gen, "LargestConnected", set);
             int gravel = open.Count(x => x.GetTerrain(m) == TerrainDefOf.Gravel);
             int water = r.Cells.Count(x => x.GetTerrain(m).IsWater);
             var biome = m.BiomeAt(r.CenterCell);
@@ -630,24 +620,10 @@ public sealed class NativeBasementsScenario : Rwtf.Scenario
                 c.Check("basement " + floor + " is solid rock (" + stage + ")", open.Count == 0, open.Count);
                 continue;
             }
-            c.Check("basement " + floor + " is one connected network (" + stage + ")",
-                open.Count > 0 && connected.Count == open.Count, new { open = open.Count, connected = connected.Count });
-            // A geyser's clear-space lump (radius under five) may open rock next to it, so cells near one are exempt.
-            var vents = m.listerThings.ThingsOfDef(ThingDefOf.SteamGeyser).Where(v => r.Contains(v.Position)).ToList();
-            var outside = open.Where(x => !inner.Contains(x) && !vents.Any(v => v.Position.InHorDistOf(x, 5f))).ToList();
-            c.Check("basement " + floor + " keeps an eight-cell rock margin (" + stage + ")", outside.Count == 0,
-                outside.Take(5).Select(x => x.ToString()));
-            if (fallback)
-                c.Check("basement " + floor + " fallback keeps rock floors (" + stage + ")", gravel == 0 && water == 0,
-                    new { gravel, water });
-            else
-            {
-                int target = (int)Issue101.Call(Gen, "NativeTarget", inner.Area,
-                    Mathf.Min(0.3f * (1f + 0.35f * (-floor - 1)), 0.8f));
-                c.Check("basement " + floor + " natively reaches its target (" + stage + ")", open.Count >= target,
-                    new { open = open.Count, target });
-                c.Check("basement " + floor + " has vanilla cave gravel (" + stage + ")", gravel > 0, new { gravel, water });
-            }
+            int largest = LargestPart(m, open);
+            c.Check("basement " + floor + " is one connected cave of vanilla's size (" + stage + ")",
+                open.Count >= MinCaveSize && largest == open.Count, new { open = open.Count, largest });
+            c.Check("basement " + floor + " has vanilla cave gravel (" + stage + ")", gravel > 0, new { gravel, water });
         }
     }
 }

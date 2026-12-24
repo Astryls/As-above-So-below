@@ -6,17 +6,12 @@
        a live .Translate() call in the surviving source. -->
 
   <AB_BasementHeading>Basement band</AB_BasementHeading>
-  <AB_BasementOreDensity>Basement ore density: {0} lumps per 10k cells</AB_BasementOreDensity>
 
-  <!-- Biomes! Caverns basement support. These only appear when that mod is loaded. -->
+  <!-- Random also needs a mod that adds a cavern biome. -->
   <AB_BasementBiome>Basement biome: {0}</AB_BasementBiome>
   <AB_BasementBiomeRandom>Random cavern</AB_BasementBiomeRandom>
   <AB_BasementBiomeNone>Solid rock (no caves)</AB_BasementBiomeNone>
   <AB_BasementBiomeVanilla>Vanilla caves</AB_BasementBiomeVanilla>
-  <AB_CavernOpenness>Cavern openness: {0}</AB_CavernOpenness>
-  <AB_CavernChamberFreq>Chamber frequency (cavern biomes and fallback caves): {0}</AB_CavernChamberFreq>
-  <AB_CavernChamberFreqDesc>How often the cave carver opens a wider chamber. It applies to cavern biome basements and to vanilla-cave basements where the game's own tunnel digger falls short and the carver takes over. Vanilla-cave basements dug by the game's tunnel digger don't use it.</AB_CavernChamberFreqDesc>
-  <AB_CavernFormations>Rock formations: {0}</AB_CavernFormations>
 
   <AB_SkyVegetationDensity>Summit vegetation: {0}x</AB_SkyVegetationDensity>
   <AB_BandFeatures>Natural features on every level</AB_BandFeatures>

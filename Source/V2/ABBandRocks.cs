@@ -11,7 +11,7 @@ namespace AsAboveSoBelow
     ///
     /// THE BUG. The carve resolved rock ONCE, from the TILE:
     ///     <c>Find.World.NaturalRockTypesIn(map.Tile)</c>
-    /// and handed that single list to every band - <c>FillRock</c>, <c>ABCavernGen</c>,
+    /// and handed that single list to every band - the basement carve,
     /// <c>ABSkyBandGen</c> and the mountain-cap renderer all shared it. So a basement band
     /// running its own biome was built out of the SURFACE tile's stone, and any
     /// biome-specific rock belonging to the band's own biome could never appear.

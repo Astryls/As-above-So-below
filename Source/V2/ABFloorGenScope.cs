@@ -34,6 +34,7 @@ namespace AsAboveSoBelow
         private readonly bool isPocketMap;
         private readonly Tile pocketTileInfo;
         private readonly List<RockNoises.RockNoise> rockNoises;
+        private readonly WildPlantSpawner wildPlantSpawner;
 
         internal ABFloorGenScope(Map map, CellRect rect)
         {
@@ -43,6 +44,7 @@ namespace AsAboveSoBelow
             isPocketMap = map.info.isPocketMap;
             pocketTileInfo = map.pocketTileInfo;
             rockNoises = RockNoises.rockNoises;
+            wildPlantSpawner = map.wildPlantSpawner;
 
             Dictionary<string, object> data = GeneratorData();
             foreach (string name in GridNames)
@@ -59,18 +61,20 @@ namespace AsAboveSoBelow
             Arm(rect);
         }
 
-        /// <summary>Gives the floor the tile and generator of a vanilla underground map: its own
-        /// biome, no surface mutators and not covered by water.</summary>
+        /// <summary>Gives the floor the tile, generator and wild plants of a vanilla underground map
+        /// of its own biome: no surface mutators and not covered by water.</summary>
         internal void MakeUnderground(BiomeDef biome)
         {
             map.pocketTileInfo = new Tile
             {
                 PrimaryBiome = biome,
                 hilliness = map.TileInfo.hilliness,
-                tile = PlanetTile.Invalid
+                tile = map.Tile
             };
             map.info.isPocketMap = true;
             map.generatorDef = UndergroundGenerator;
+            // It caches how common each plant is from the map's biome, so this floor needs its own.
+            map.wildPlantSpawner = new WildPlantSpawner(map);
             ABBandRocks.InitRockNoises(map, biome);
         }
 
@@ -130,6 +134,7 @@ namespace AsAboveSoBelow
             map.info.isPocketMap = isPocketMap;
             map.pocketTileInfo = pocketTileInfo;
             RockNoises.rockNoises = rockNoises;
+            map.wildPlantSpawner = wildPlantSpawner;
         }
     }
 
@@ -145,6 +150,23 @@ namespace AsAboveSoBelow
             }
             CellRect rect = ABBandScope.Rect;
             __result = new IntVec3(rect.minX + rect.Width / 2, 0, rect.minZ + rect.Height / 2);
+            return false;
+        }
+    }
+
+    // Geological Landforms (priority 400) answers with the ground's biomes on mixed-biome maps. An underground floor has
+    // only its own tile's biome, and plants of any other biome count as having no commonality.
+    [HarmonyPatch(typeof(Map), nameof(Map.Biomes), MethodType.Getter)]
+    [HarmonyPriority(Priority.High)]
+    internal static class Patch_Map_ABFloorBiomes
+    {
+        private static bool Prefix(Map __instance, ref IEnumerable<BiomeDef> __result)
+        {
+            if (!ABBandScope.FloorIsMap || !ABBandScope.AppliesTo(__instance) || __instance.pocketTileInfo == null)
+            {
+                return true;
+            }
+            __result = __instance.pocketTileInfo.Biomes;
             return false;
         }
     }
