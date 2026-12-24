@@ -728,7 +728,7 @@ public abstract class OrbitLinks : Rwtf.Scenario
         var up = Build(LinkDef("LadderUp"), savedUp) as Building_ABStairs2;
         var down = Build(LinkDef("LadderDown"), savedDown) as Building_ABStairs2;
         saved = true;
-        c.Check("links stand for the save", up.AnyLiveCounterpart && down.AnyLiveCounterpart);
+        c.Check("links stand for the save", up.AnyLiveCounterpart && down.AnyLiveCounterpart, new { up = up.GetInspectString(), down = down.GetInspectString() });
         yield return false;
     }
 
