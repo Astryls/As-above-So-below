@@ -73,6 +73,8 @@ public sealed class GravshipDeparture : Rwtf.Scenario
                 pawn.DeSpawn();
                 Find.WorldPawns.PassToWorld(pawn, PawnDiscardDecideMode.KeepForever);
             }
+            // World and map generation can leave relations to pawns vanilla rejected and never saves.
+            c.RemoveRejectedPawnRelations();
         }
 
         public override void Validate(Context c, string stage)
