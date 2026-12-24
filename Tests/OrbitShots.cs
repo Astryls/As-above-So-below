@@ -174,6 +174,12 @@ public abstract class OrbitShots : OrbitTiles
     private Harmony harmony;
     private TerrainDef Bridge => c.Def<TerrainDef>(ModsConfig.OdysseyActive ? "HeavyBridge" : "Bridge");
 
+    // Combat Extended's dialog holds the game at tick 0, so the history is still empty when the home map goes.
+    protected override void Prepare(Map map)
+    {
+        if (CE) foreach (var r in Find.History.Groups().SelectMany(g => g.recorders).Where(r => !r.records.Any())) r.records.Add(0f);
+    }
+
     public override void Setup(Context ctx)
     {
         Bind(ctx);
@@ -293,10 +299,96 @@ public abstract class OrbitShots : OrbitTiles
         AccessTools.Field(descend.DeclaringType, "memoFrame").SetValue(null, -1);
         var pointer = (IntVec3)descend.Invoke(null, new object[] { at });
         FloatMenuMakerMap.GetOptions(new List<Pawn> { pawn }, at.ToVector3Shifted(), out var order);
-        // An order goes to the nearest cell this pawn can reach, so only its floor is fixed here; orbit and ground runs are compared.
         c.Check($"click {name}", pointer == want, new { at = at.ToString(), want = want.ToString(), pointer = pointer.ToString() });
-        c.Event("parity", new { name = "order " + name, cells = (order.ClickedCell - want).ToString() });
+        // The pawn can't leave its floor here, so an order lands beside the same column on that floor.
+        var column = bands.Translate(at, bands.BandOf(pawn.Position));
+        c.Check($"order {name}", bands.BandOf(order.ClickedCell) == bands.BandOf(pawn.Position) && (order.ClickedCell - column).LengthHorizontal <= 8f,
+            new { at = at.ToString(), got = order.ClickedCell.ToString(), column = column.ToString() });
     }
+
+    // Space down to the lowest floor. An empty column has nothing to click, so the viewed floor answers, as on a one-floor map.
+    private IEnumerable<bool> Bottomless()
+    {
+        int lowest = -bands.surfaceBand;
+        foreach (var (n, at) in new[] { ("up", At(-13, -10)), ("down", At(-9, -10)) })
+        {
+            if (n == "down" && lowest == 0) continue;
+            var stairs = (Building_ABStairs2)Build(c.Def<ThingDef>(n == "up" ? "AB2_LadderUp" : "AB2_LadderDown"), at);
+            foreach (var w in Ticks(5)) yield return w;
+            c.Check("ladder " + n + " links the floors", stairs.AnyLiveCounterpart);
+        }
+        // Floor upstairs around the ladder and both holes.
+        IntVec3 one = At(-15, -16), corner = At(-9, -18);
+        var wide = new CellRect(corner.x, corner.z, 5, 5);
+        var plate = CellRect.FromLimits(At(-18, -19), At(-3, -8));
+        foreach (var x in plate.Cells)
+            if (x != one && !wide.Contains(x)) Grid.SetFoundation(Shift(x, 1), TerrainDefOf.Substructure);
+        foreach (var x in wide.Cells.Append(one)) for (int l = lowest; l <= 0; l++) Grid.SetTerrain(Shift(x, l), TerrainDefOf.Space);
+        var low = Fighter(At(-12, -13), false, "Weapon_GrenadeFrag");
+        var up = Fighter(At(-12, -13, 1), false, "Weapon_GrenadeFrag");
+        foreach (var w in Ticks(5)) yield return w;
+        foreach (var (hole, x) in new[] { ("one cell", one), ("the edge of a wide hole", new IntVec3(wide.minX, 0, wide.minZ + 2)) })
+            foreach (var (who, p, level) in new[] { ("surface", low, 0), ("one floor up", up, 1) })
+            {
+                if (level == lowest) continue;
+                IntVec3 at = Shift(x, level), bottom = Shift(x, lowest);
+                foreach (var put in new (string name, Func<Thing> make)[] { ("empty", null), ("an item", () => GenSpawn.Spawn(ThingDefOf.Steel, bottom, map)),
+                    ("a bridge blueprint", () => GenConstruct.PlaceBlueprintForBuild(Bridge, bottom, map, Rot4.North, Faction.OfPlayer, null)),
+                    ("a building", () => Build(ThingDefOf.Wall, bottom)) })
+                {
+                    var thing = put.make?.Invoke();
+                    bool there = thing != null && thing.Spawned && thing.Position == bottom;
+                    if (put.make != null) c.Check($"{hole}, {put.name}: placed in the bottom cell", there, thing?.ToString());
+                    foreach (var w in Ticks(1)) yield return w;
+                    string name = $"{hole} from {who}, {put.name}";
+                    ABBandView.SetBand(map, bands.BandOf(at), false);
+                    AccessTools.Field(descend.DeclaringType, "memoFrame").SetValue(null, -1);
+                    var pointer = (IntVec3)descend.Invoke(null, new object[] { at });
+                    c.Check("aim: " + name, pointer == (there ? bottom : at), Rel(pointer));
+                    var list = FloatMenuMakerMap.GetOptions(new List<Pawn> { p }, at.ToVector3Shifted(), out var order);
+                    c.Check("order: " + name, order.ClickedCell == (there ? bottom : at) && (!there || order.ClickedThings.Contains(thing)), Rel(order.ClickedCell));
+                    if (put.make == null)
+                    {
+                        var go = list.FirstOrDefault(o => o.isGoto && !o.Disabled);
+                        go?.Chosen(true, null);
+                        var to = p.CurJobDef == JobDefOf.Goto ? p.CurJob.targetA.Cell : IntVec3.Invalid;
+                        c.Check("go here: " + name, to.IsValid && bands.BandOf(to) == bands.BandOf(at) && to.InHorDistOf(at, 3f), Rel(to));
+                        p.jobs.StopAll();
+                        // A group: the same click starts the drag.
+                        var goTo = Find.Selector.gotoController;
+                        goTo.StartInteraction(CellFinder.StandableCellNear(order.ClickedCell, map, 2.9f));
+                        goTo.AddPawn(p); goTo.AddPawn(Mate(p));
+                        goTo.RecomputeDestinations();
+                        var dests = ((List<IntVec3>)AccessTools.Field(typeof(MultiPawnGotoController), "dests").GetValue(goTo)).ToList();
+                        goTo.Deactivate();
+                        c.Check("group: " + name, dests.Count == 2 && dests.All(d => d.IsValid && bands.BandOf(d) == bands.BandOf(at)), dests.Select(Rel).ToArray());
+                        if (!CE)
+                        {
+                            // A grenade at the hole goes off on the thrower's floor.
+                            blast.Clear();
+                            var verb = p.equipment.PrimaryEq.PrimaryVerb;
+                            c.Check("grenade can be aimed: " + name, verb.CanHitTarget(pointer), Rel(pointer));
+                            var job = JobMaker.MakeJob(JobDefOf.AttackStatic, pointer);
+                            job.playerForced = true; job.maxNumStaticAttacks = 1; job.verbToUse = verb;
+                            p.jobs.StartJob(job, JobCondition.InterruptForced);
+                            for (int i = 0; i < 900 && blast.Count == 0; i++) yield return false;
+                            c.Check("grenade goes off on that floor: " + name, blast.Count > 0 && blast.All(b => bands.BandOf(b) == bands.BandOf(at)), blast.Select(bands.LevelOf).Distinct().ToArray());
+                            foreach (var w in Ticks(60)) yield return w;
+                            p.jobs.StopAll();
+                            foreach (var h in p.health.hediffSet.hediffs.ToList()) p.health.RemoveHediff(h);
+                        }
+                    }
+                    if (thing != null && !thing.Destroyed) thing.Destroy();
+                }
+            }
+        Remove(low, up);
+        Remove(mates.Values.ToArray());
+        mates.Clear();
+    }
+
+    private readonly Dictionary<Pawn, Pawn> mates = new();
+    private Pawn Mate(Pawn p) => mates.TryGetValue(p, out var m) ? m : mates[p] = Fighter(p.Position + IntVec3.East * 2);
+    private string Rel(IntVec3 x) => x.IsValid ? $"{x.x - mid.x},{bands.Translate(x, bands.surfaceBand).z - mid.z} level {bands.LevelOf(x)}" : "none";
 
     private bool Sees(IntVec3 at, out IntVec3 below) => ABBands.TryResolveVisibleFrom(map, bands, at, true, out below, out _);
 
@@ -318,10 +410,11 @@ public abstract class OrbitShots : OrbitTiles
         if (Part("stops")) foreach (var w in Stops(edge, foot, high, far)) yield return w;
         if (Part("view")) foreach (var w in Views()) yield return w;
         if (Part("edges")) foreach (var w in Edges()) yield return w;
+        if (Orbit && Part("bottomless")) foreach (var w in Bottomless()) yield return w;
         harmony.UnpatchAll(harmony.Id);
     }
 
-    /// <summary>part=shots|weapons|stops|view|edges runs one part, so a run can be split. All of them by default.</summary>
+    /// <summary>part=shots|weapons|stops|view|edges|bottomless runs one part, so a run can be split. All of them by default.</summary>
     private bool Part(string name) => c.Parameter("part", "all") is var part && (part == "all" || part == name);
 
     private IEnumerable<bool> Weapons(IntVec3 edge, IntVec3 foot)
