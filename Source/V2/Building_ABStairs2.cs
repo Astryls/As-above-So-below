@@ -279,8 +279,7 @@ namespace AsAboveSoBelow
         /// <summary>Why the last connection attempt was refused (runtime only, not saved).</summary>
         private string lastBlock;
 
-        /// <summary>Spawn or adopt the far end on a validated footprint. Only terrestrial
-        /// landings clear ruins and excavate rock.</summary>
+        /// <summary>Spawn or adopt the far end on a validated footprint, clearing ruins and digging out rock.</summary>
         private Building_ABStairs2 EstablishEnd(Map map, ABBandMap bands, int targetBand, Building_ABStairs2 adopt)
         {
             IntVec3 intVec = bands.Translate(Position, targetBand);
@@ -298,23 +297,9 @@ namespace AsAboveSoBelow
 
             Building_ABStairs2 building_ABStairs = adopt;
             CellRect footprint = building_ABStairs?.OccupiedRect() ?? GenAdj.OccupiedRect(intVec, Rotation, thingDef.Size);
-            bool orbital = ABOrbitRules.OrbitalLanding(map);
-            if (orbital)
-            {
-                // Only the endpoint itself spans space. Leave existing ground and roofs alone.
-                foreach (IntVec3 c in footprint)
-                {
-                    if (c.GetTerrain(map) == TerrainDefOf.Space)
-                        map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
-                    map.fogGrid.Unfog(c);
-                }
-            }
-            else
-            {
-                if (building_ABStairs == null)
-                    ABLinkLanding.ClearFootprint(map, bands, footprint, targetBand, thingDef, Faction);
-                CarveLanding(map, bands, footprint, targetBand, building_ABStairs?.def ?? thingDef, this.OccupiedRect());
-            }
+            if (building_ABStairs == null)
+                ABLinkLanding.ClearFootprint(map, bands, footprint, targetBand, thingDef, Faction);
+            CarveLanding(map, bands, footprint, targetBand, building_ABStairs?.def ?? thingDef, this.OccupiedRect());
             if (building_ABStairs == null)
             {
                 Thing outer = counterpartInSpawn;
@@ -343,8 +328,8 @@ namespace AsAboveSoBelow
             map.fogGrid.Unfog(intVec);
             try
             {
-                CellRect pocket = orbital ? footprint : footprint.ExpandedBy(2).ClipInsideMap(map);
-                ABFogReveal.RevealBreach(map, bands, targetBand, pocket);
+                // Only the footprint is opened, so a room behind a wall beside it stays hidden.
+                ABFogReveal.RevealBreach(map, bands, targetBand, footprint);
             }
             catch (Exception ex)
             {
@@ -399,13 +384,9 @@ namespace AsAboveSoBelow
                     // chunks (maintainer decision on #28), all kept on this band.
                     ABLinkLanding.Excavate(edifice, map, bands, bandRect, footprint, nearFootprint);
                 }
+                TerrainDef ground = map.terrainGrid.TerrainAt(c);
                 if (sky)
                 {
-                    // A platform to stand on, otherwise the pawn arrives in open air.
-                    if (map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
-                    {
-                        map.terrainGrid.SetTerrain(c, ABDefOf.AB_RoofSurface);
-                    }
                     // §45: ROOF-BACKED. The platform above is a real constructed roof on
                     // the origin apron below, not terrain magic - so the player's vanilla
                     // remove-roof area below trims it, ABSkySync derives it, and it obeys
@@ -419,8 +400,19 @@ namespace AsAboveSoBelow
                     {
                         map.roofGrid.SetRoof(below, RoofDefOf.RoofConstructed);
                     }
+                    // Sync raised the platform with that roof. A cell still open is over a roof sync
+                    // leaves alone, such as an asteroid's own.
+                    if (ABBands.PassesThrough(map.terrainGrid.TerrainAt(c)))
+                    {
+                        map.terrainGrid.SetTerrain(c, ABBands.RooftopFor(map.roofGrid.RoofAt(below), ABRockTops.RockBelow(map, below)));
+                    }
                 }
-                else if (map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
+                else if (ground == TerrainDefOf.Space)
+                {
+                    // Gravel would stay floating here, so this goes back to Space with the link.
+                    map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
+                }
+                else if (ground == ABDefOf.AB_OpenAir)
                 {
                     // §99.A2: the landing takes the ground of the band it lands ON, so a
                     // stair into a volcanic or cavern level does not floor itself in

@@ -266,7 +266,6 @@ namespace AsAboveSoBelow
         // of it outlives the map or the game.
         internal readonly LandingReport UiReport = new LandingReport();
         internal ThingDef uiDef;
-        internal ThingDef uiStuff;
         internal IntVec3 uiOrigin;
         internal Rot4 uiRot;
         internal Thing uiIgnore;
@@ -546,19 +545,6 @@ namespace AsAboveSoBelow
                 return false;
 
             map.terrainGrid.SetTerrain(cell, TerrainDefOf.Space);
-            // A roof built under the landing since raises a rooftop here now (D37).
-            ABBandMap bands = ABBands.CompOf(map);
-            if (bands != null && bands.Banded && bands.BandOf(cell) > 0)
-            {
-                try
-                {
-                    ABSkySync.SyncAbove(map, bands.Translate(cell, bands.BandOf(cell) - 1));
-                }
-                catch (System.Exception e)
-                {
-                    ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky sync after a released landing");
-                }
-            }
             return true;
         }
 

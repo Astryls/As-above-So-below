@@ -46,9 +46,7 @@ namespace AsAboveSoBelow
         /// does not leave a patch of AB_OpenAir in it.</summary>
         private static TerrainDef OpenAirIn(TerrainDef want, bool vacuumSky)
         {
-            // A wall top too: only a built roof raises ground there (BuiltSupport), and a wall
-            // top left by a lifted roof over a link stair would stand its far end on
-            // impassable ground.
+            // A wall top too: only a built roof raises ground there (BuiltSupport).
             return vacuumSky && (want == ABDefOf.AB_OpenAir || want == ABDefOf.AB_WallTop) ? TerrainDefOf.Space : want;
         }
 
@@ -424,9 +422,7 @@ namespace AsAboveSoBelow
         /// The floor below holds a built roof, the one thing that raises ground over a vacuum
         /// map's Space. Natural rock does not: asteroid floors shrink floor by floor
         /// (ABAsteroidLayers) and their rings of Space stay open. Nor does an unroofed roof
-        /// holder: every link stair holds roofs (DoorBase), and a wall top written over a
-        /// new stair took its orbital landing (Building_ABStairs2 lays AB_OrbitalLanding only
-        /// on Space) and left the stair standing on impassable ground.
+        /// holder.
         /// </summary>
         private static bool BuiltSupport(Map map, IntVec3 below)
         {
