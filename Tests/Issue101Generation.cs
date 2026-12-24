@@ -228,9 +228,15 @@ public class Issue101Fixture : FixtureProvider
             // The map is generated under its own seed below, so ask under that one.
             string worldSeed = Find.World.info.seedString;
             Find.World.info.seedString = c.Parameter("seed", "71001");
-            var gives = (BiomeDef)resolve.Invoke(null, new object[] { Find.WorldGrid[i].tile, settings.basementBiomeChoice });
-            Find.World.info.seedString = worldSeed;
-            return (gives?.defName ?? "Vanilla") == basement;
+            try
+            {
+                var gives = (BiomeDef)resolve.Invoke(null, new object[] { Find.WorldGrid[i].tile, settings.basementBiomeChoice });
+                return (gives?.defName ?? "Vanilla") == basement;
+            }
+            finally
+            {
+                Find.World.info.seedString = worldSeed;
+            }
         }
 
         var biome = c.Def<BiomeDef>(c.Parameter("biome", "TemperateForest"));
