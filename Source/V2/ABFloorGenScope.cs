@@ -35,6 +35,8 @@ namespace AsAboveSoBelow
         private readonly Tile pocketTileInfo;
         private readonly List<RockNoises.RockNoise> rockNoises;
         private readonly WildPlantSpawner wildPlantSpawner;
+        private readonly bool[] mixedBiomeGrid;
+        private Action resumeLandforms;
 
         internal ABFloorGenScope(Map map, CellRect rect)
         {
@@ -45,15 +47,19 @@ namespace AsAboveSoBelow
             pocketTileInfo = map.pocketTileInfo;
             rockNoises = RockNoises.rockNoises;
             wildPlantSpawner = map.wildPlantSpawner;
-
-            Dictionary<string, object> data = GeneratorData();
-            foreach (string name in GridNames)
+            mixedBiomeGrid = map.MixedBiomeComp.biomeGrid;
+            foreach (string _ in GridNames)
             {
-                data.TryGetValue(name, out object old);
-                savedVars[name] = old;
-                var grid = new MapGenFloatGrid(map);
-                grids.Add(grid);
-                data[name] = grid;
+                grids.Add(new MapGenFloatGrid(map));
+            }
+
+            // Nothing below can fail, so a scope that was not made leaves nothing changed.
+            Dictionary<string, object> data = GeneratorData();
+            for (int i = 0; i < GridNames.Length; i++)
+            {
+                data.TryGetValue(GridNames[i], out object old);
+                savedVars[GridNames[i]] = old;
+                data[GridNames[i]] = grids[i];
             }
             data.TryGetValue(MapGenerator.UsedRectsName, out object rects);
             savedVars[MapGenerator.UsedRectsName] = rects;
@@ -62,15 +68,23 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>Gives the floor the tile, generator and wild plants of a vanilla underground map
-        /// of its own biome: no surface mutators and not covered by water.</summary>
+        /// of its own biome: no surface mutators, landform or neighbouring biomes, and not covered by water.</summary>
         internal void MakeUnderground(BiomeDef biome)
         {
-            map.pocketTileInfo = new Tile
+            var tile = new Tile
             {
                 PrimaryBiome = biome,
                 hilliness = map.TileInfo.hilliness,
                 tile = map.Tile
             };
+            // Plants ask the tile for its yearly temperatures, which it works out from its ID once and keeps.
+            _ = tile.MinTemperature;
+            _ = tile.MaxTemperature;
+            // Geological Landforms adds the world tile's mutators and bordering biomes to any tile with a valid ID.
+            tile.tile = PlanetTile.Invalid;
+            map.pocketTileInfo = tile;
+            map.MixedBiomeComp.biomeGrid = null;
+            resumeLandforms = GeologicalLandformsCompat.SuspendSurface(map);
             map.info.isPocketMap = true;
             map.generatorDef = UndergroundGenerator;
             // It caches how common each plant is from the map's biome, so this floor needs its own.
@@ -135,11 +149,15 @@ namespace AsAboveSoBelow
             map.pocketTileInfo = pocketTileInfo;
             RockNoises.rockNoises = rockNoises;
             map.wildPlantSpawner = wildPlantSpawner;
+            map.MixedBiomeComp.biomeGrid = mixedBiomeGrid;
+            resumeLandforms?.Invoke();
         }
     }
 
     // Steps measure from the centre of the map, which for them is the floor.
+    // Goes before Patch_Map_ABSurfaceCenter, which answers with the ground floor's centre.
     [HarmonyPatch(typeof(Map), nameof(Map.Center), MethodType.Getter)]
+    [HarmonyPriority(Priority.High)]
     internal static class Patch_Map_ABFloorCenter
     {
         private static bool Prefix(Map __instance, ref IntVec3 __result)
@@ -150,23 +168,6 @@ namespace AsAboveSoBelow
             }
             CellRect rect = ABBandScope.Rect;
             __result = new IntVec3(rect.minX + rect.Width / 2, 0, rect.minZ + rect.Height / 2);
-            return false;
-        }
-    }
-
-    // Geological Landforms (priority 400) answers with the ground's biomes on mixed-biome maps. An underground floor has
-    // only its own tile's biome, and plants of any other biome count as having no commonality.
-    [HarmonyPatch(typeof(Map), nameof(Map.Biomes), MethodType.Getter)]
-    [HarmonyPriority(Priority.High)]
-    internal static class Patch_Map_ABFloorBiomes
-    {
-        private static bool Prefix(Map __instance, ref IEnumerable<BiomeDef> __result)
-        {
-            if (!ABBandScope.FloorIsMap || !ABBandScope.AppliesTo(__instance) || __instance.pocketTileInfo == null)
-            {
-                return true;
-            }
-            __result = __instance.pocketTileInfo.Biomes;
             return false;
         }
     }

@@ -26,8 +26,9 @@ using Verse.AI.Group;
 //                        gravel and the inherited underground plant density. basement "None" keeps solid rock.
 //                        BasementGeneration.cs checks the ore, the floor bounds and the restored generator state.
 //
-// Parameters: biome, hilliness, tile (world tile index in the pinned world), seed (map seed string), width (default 126),
-// upper and lower (floor counts, default 1 each).
+// Parameters: biome, hilliness, tile (world tile index in the pinned world; "any" takes the first free tile of any world
+// that fits, "border" the first that Geological Landforms gives a bordering biome), seed (map seed string), width (default 126),
+// upper and lower (floor counts, default 1 each), start (1 makes it the starting tile, which has vanilla's full ore count).
 // Controls (one per case):
 //   block=extra|below     refuse geyser cells on the extra floors / basements (carry and ground retry).
 //   block=groundfail      refuse ground cells after the first ground geyser in the original pass (vanilla stops early).
@@ -174,6 +175,27 @@ public class Issue101Fixture : FixtureProvider
         return def;
     }
 
+    private static object GLInfo(int tile) => AccessTools.Method(AccessTools.TypeByName("GeologicalLandforms.WorldTileInfo"), "Get",
+        new[] { typeof(int), typeof(bool) }).Invoke(null, new object[] { tile, true });
+
+    private static ICollection GLTile(int tile, string property)
+    {
+        object info = GLInfo(tile);
+        return (ICollection)AccessTools.Property(info.GetType(), property).GetValue(info);
+    }
+
+    // What Geological Landforms' own landform picker does.
+    private static void SetLandform(int tile, string landform)
+    {
+        var world = Find.World.components.First(x => x.GetType().FullName == "GeologicalLandforms.LandformData");
+        var data = AccessTools.TypeByName("GeologicalLandforms.LandformData+TileData");
+        object chosen = Activator.CreateInstance(data, GLInfo(tile));
+        AccessTools.Field(data, "Landforms").SetValue(chosen, new List<string> { landform });
+        AccessTools.Method(world.GetType(), "Commit").Invoke(world, new[] { (object)tile, chosen });
+        AccessTools.Method(AccessTools.TypeByName("GeologicalLandforms.WorldTileInfo"), "InvalidateCache", new[] { typeof(int) })
+            .Invoke(null, new object[] { tile });
+    }
+
     internal static int Width(Context c) => int.Parse(c.Parameter("width", "126"));
     internal static int Upper(Context c) => int.Parse(c.Parameter("upper", "1"));
     internal static int Lower(Context c) => int.Parse(c.Parameter("lower", "1"));
@@ -198,19 +220,30 @@ public class Issue101Fixture : FixtureProvider
 
         var biome = c.Def<BiomeDef>(c.Parameter("biome", "TemperateForest"));
         var wanted = (Hilliness)Enum.Parse(typeof(Hilliness), c.Parameter("hilliness", "Mountainous"));
-        int tile = int.Parse(c.Parameter("tile", "13"));
+        string where = c.Parameter("tile", "13");
+        bool search = where == "any" || where == "border";
+        int tile = search ? Enumerable.Range(0, Find.WorldGrid.TilesCount).First(i => Find.WorldGrid[i].PrimaryBiome == biome
+            && Find.WorldGrid[i].hilliness == wanted && !Find.WorldObjects.AnyWorldObjectAt(i)
+            && (where == "any" || GLTile(i, "BorderingBiomes")?.Count > 0)) : int.Parse(where);
         string pinned = c.Parameter("worldSeed", "rwtf-finite-no-pawn-v2");
-        if (Find.World.info.seedString != pinned)
+        if (where != "any" && Find.World.info.seedString != pinned)
             throw new Unsupported("World seed " + Find.World.info.seedString + " is not the pinned " + pinned);
         var st = Find.WorldGrid[tile];
         if (st.PrimaryBiome != biome || st.hilliness != wanted || Find.WorldObjects.AnyWorldObjectAt(tile))
             throw new Unsupported("Tile " + tile + " is " + st.hilliness + " " + st.PrimaryBiome?.defName + ", not "
                 + wanted + " " + biome.defName);
+        if (c.Parameter("start", "0") == "1")
+            Find.GameInfo.startingTile = tile;
+        if (c.Parameter("landform", "") != "")
+            SetLandform(tile, c.Parameter("landform", ""));
+        if (c.Parameter("mutator", "") != "")
+            st.AddMutator(c.Def<TileMutatorDef>(c.Parameter("mutator", "")));
         c.Event("world-tile", new
         {
             worldSeed = Find.World.info.seedString, tile, biome = st.PrimaryBiome.defName,
             hilliness = st.hilliness.ToString(),
             mutators = st.Mutators?.Select(m => m.defName).ToArray() ?? new string[0],
+            biomes = st.Biomes.Select(x => x.defName).ToArray(), st.PlantDensityFactor,
             activeMods = LoadedModManager.RunningModsListForReading.Select(m => m.PackageId).ToArray(),
             settings = new
             {

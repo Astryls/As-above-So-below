@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using RimWorld;
@@ -62,8 +63,8 @@ namespace AsAboveSoBelow
 
             if (bands.basementBiome != null)
             {
-                List<IntVec3> open = floor.Cells.Where(c => c.Standable(map) && c.GetEdifice(map) == null).ToList();
-                SeedFauna(map, biome, open);
+                Guarded(() => SeedFauna(map, biome,
+                    floor.Cells.Where(c => c.Standable(map) && c.GetEdifice(map) == null).ToList()));
             }
         }
 
@@ -89,16 +90,29 @@ namespace AsAboveSoBelow
         private static void Run(Map map, GenStepDef def, int seed, GenStepParams parms = default) =>
             Seeded(seed, def.genStep.SeedPart, () => def.genStep.Generate(map, parms));
 
-        private static void Seeded(int seed, int part, System.Action action)
+        private static void Seeded(int seed, int part, Action action)
         {
             Rand.PushState(Gen.HashCombineInt(seed, part));
             try
             {
-                action();
+                Guarded(action);
             }
             finally
             {
                 Rand.PopState();
+            }
+        }
+
+        // As in MapGenerator.GenerateContentsIntoMap: a failed step is logged and the next one runs.
+        private static void Guarded(Action step)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception e)
+            {
+                Log.Error(ABLog.Tag + " Error in basement GenStep: " + e);
             }
         }
 

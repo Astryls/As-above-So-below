@@ -17,14 +17,17 @@ using Verse;
 //   aasb.basement-generation  Generates one real stacked colony and checks, per floor: the ore pocket count, spacing and
 //                             edge margin of vanilla's lump step; no ore on cave cells; one connected vanilla cave; caves,
 //                             ore, roof and terrain confined to the floor; upper-floor ore share; and that the ground's
-//                             generator state is back after every basement, also when a step throws. The floors are
-//                             compared cell by cell after a save and reload.
+//                             generator state is back after every basement, also when a step throws. During the steps
+//                             the floor's mutators and biomes must be its own. The floors are compared cell by cell
+//                             after a save and reload.
 //
 // Parameters: those of Issue101Generation.cs (use lower=2). basement is "Vanilla", "None", or
 //   "TropicalRainforest"  a stand-in for a cavern biome mod: the test registers that biome with two decoration steps of
 //                         its own and checks each runs once per basement in that floor's biome. shape=1 also shapes the
 //                         floor's elevation, as such a mod does, and vanilla's cave worker must then stand down.
 //   "BMT_FungalForest", "BMT_CrystalCaverns", "BMT_EarthenDepths"  the real biomes, with the Biomes! mods loaded.
+// throw=1 makes the terrain step of the lowest basement throw in the real run: the other floors must be unaffected.
+// landform=Gorge gives the tile that Geological Landforms landform. mutator=Dunes adds that mutator to the tile.
 // The framework's own start map must hold no pawns, and the cavern mods put animals on every map.
 [StaticConstructorOnStartup]
 public static class NoAnimalsOnStartMap
@@ -72,10 +75,14 @@ public sealed class BasementGenerationFixture : Issue101Fixture
     internal static readonly List<int> cavesOutside = new List<int>();
     /// <summary>Plants on basements that are not their biome's, straight after generation: Biomes! Caverns adds others in play.</summary>
     internal static List<string> strays = new List<string>();
-    internal static int workerRuns, basementsMade, throwsSeen, throwsRestored, shaped;
+    internal static int workerRuns, postTerrainRuns, basementsMade, throwsSeen, throwsRestored, shaped, stepsChecked;
     internal static float groundShare;
-    private static bool throwing, inProbe, shape;
+    private static bool throwing, inProbe, shape, throwInLowest;
+    private static BiomeDef floorBiome;
+    private static float groundMin, groundMax;
     private static State before;
+    /// <summary>Geological Landforms' own biomes for the cells of each basement before it is made: left over from the ground.</summary>
+    internal static readonly Dictionary<int, object> glBiomes = new Dictionary<int, object>();
 
     internal static bool ScopeActive => (bool)AccessTools.Field(Scope, "Active").GetValue(null);
     internal static CellRect ScopeRect => (CellRect)AccessTools.Property(Scope, "Rect").GetValue(null);
@@ -100,6 +107,14 @@ public sealed class BasementGenerationFixture : Issue101Fixture
             values["pocketTileInfo"] = map.pocketTileInfo;
             values["TileInfo"] = map.TileInfo;
             values["wildPlantSpawner"] = map.wildPlantSpawner;
+            values["mixed biome grid"] = map.MixedBiomeComp.biomeGrid;
+            var landform = AccessTools.TypeByName("GeologicalLandforms.GraphEditor.Landform");
+            if (landform != null)
+            {
+                values["GL landforms"] = AccessTools.Property(landform, "GeneratingLandforms").GetValue(null);
+                var grid = map.components.First(x => x.GetType().FullName == "GeologicalLandforms.BiomeGrid");
+                values["GL biome grid enabled"] = AccessTools.Property(grid.GetType(), "Enabled").GetValue(grid);
+            }
             values["regions enabled"] = map.regionAndRoomUpdater.Enabled;
             values["scope active"] = ScopeActive;
             values["floor is map"] = AccessTools.Field(Scope, "FloorIsMap").GetValue(null);
@@ -125,24 +140,45 @@ public sealed class BasementGenerationFixture : Issue101Fixture
     {
         if (inProbe)
             return;
+        floorBiome = bands.basementBiome ?? DefDatabase<BiomeDef>.GetNamed("AB_Underground");
+        groundMin = Find.WorldGrid[map.Tile].MinTemperature;
+        groundMax = Find.WorldGrid[map.Tile].MaxTemperature;
+        var grid = map.components.FirstOrDefault(x => x.GetType().FullName == "GeologicalLandforms.BiomeGrid");
+        if (grid != null)
+        {
+            var at = AccessTools.Method(grid.GetType(), "BiomeAt", new[] { typeof(IntVec3) });
+            glBiomes[band] = new
+            {
+                enabled = AccessTools.Property(grid.GetType(), "Enabled").GetValue(grid),
+                biomes = bands.RectOfBand(band).Cells.GroupBy(x => ((BiomeDef)at.Invoke(grid, new object[] { x })).defName)
+                    .ToDictionary(g => g.Key, g => g.Count()),
+            };
+        }
         before = new State(map, bands.RectOfBand(band));
-        // First a run whose terrain step throws: it must leave nothing behind. The real run then clears the floor.
+        // First a run whose terrain step throws: the later steps must still run, and the ground's state must come back.
+        // The real run then clears the floor.
         inProbe = throwing = true;
+        postTerrainRuns = 0;
+        Rand.PushState(band);
         try
         {
             AccessTools.Method(Gen, "Generate").Invoke(null, new object[] { map, bands, band, caves });
+            if (caves && !shape && bands.basementBiome == null && postTerrainRuns != 1)
+                problems.Add("after a throw on band " + band + ": the next step did not run");
         }
-        catch (TargetInvocationException e) when (e.InnerException?.Message == "test: terrain step throws")
+        catch (TargetInvocationException e)
         {
-            throwsSeen++;
+            problems.Add("a throwing step ended band " + band + ": " + e.InnerException?.Message);
+        }
+        finally
+        {
+            Rand.PopState();
+            inProbe = false;
             var changes = before.Changes(new State(map, bands.RectOfBand(band)));
             if (changes.Count == 0)
                 throwsRestored++;
             problems.AddRange(changes.Select(x => "after a throw on band " + band + ": " + x));
-        }
-        finally
-        {
-            inProbe = throwing = false;
+            throwing = throwInLowest && band == 0;
             foreach (var list in new IList[] { pockets, steps })
                 for (int i = list.Count - 1; i >= 0; i--)
                     if ((list[i] is Pocket p ? p.floor : ((StepRun)list[i]).floor) == bands.RectOfBand(band))
@@ -173,11 +209,36 @@ public sealed class BasementGenerationFixture : Issue101Fixture
 
     private static void ThrowInTerrain()
     {
-        if (throwing && OnFloor)
-            throw new InvalidOperationException("test: terrain step throws");
+        if (!throwing || !OnFloor)
+            return;
+        throwsSeen++;
+        throw new InvalidOperationException("test: terrain step throws");
     }
 
     private static void AfterWorker() => workerRuns++;
+    private static void AfterPostTerrain() => postTerrainRuns++;
+
+    /// <summary>What the steps are told about the tile is the floor's own, whatever the ground's tile holds.</summary>
+    private static void AfterFloorStep(GenStep __instance, Map map)
+    {
+        if (!OnFloor || inProbe)
+            return;
+        stepsChecked++;
+        void Want(bool ok, string what)
+        {
+            if (!ok)
+                problems.Add(__instance.GetType().Name + " on " + ScopeRect + ": " + what);
+        }
+        Want(map.TileInfo.Mutators.Count == 0, "mutators " + string.Join(",", map.TileInfo.Mutators.Select(x => x.defName)));
+        Want(map.TileInfo.PlantDensityFactor == 1f, "plant density factor " + map.TileInfo.PlantDensityFactor);
+        Want(map.TileInfo.Biomes.SequenceEqual(new[] { floorBiome }), "tile biomes " + string.Join(",", map.TileInfo.Biomes));
+        Want(map.Biomes.SequenceEqual(new[] { floorBiome }), "map biomes " + string.Join(",", map.Biomes));
+        var here = ScopeRect.Cells.Select(x => map.BiomeAt(x)).Distinct().ToList();
+        Want(here.Count == 1 && here[0] == floorBiome, "BiomeAt " + string.Join(",", here));
+        Want(!MapGenUtility.IsMixedBiome(map), "counts as a mixed biome map");
+        Want(map.TileInfo.MinTemperature == groundMin && map.TileInfo.MaxTemperature == groundMax, "temperatures "
+            + map.TileInfo.MinTemperature + " to " + map.TileInfo.MaxTemperature);
+    }
 
     private static void AfterRocks(Map map)
     {
@@ -251,13 +312,15 @@ public sealed class BasementGenerationFixture : Issue101Fixture
     }
 
     internal static string Choice(Context c) => c.Parameter("basement", "Vanilla");
+    internal static bool Throws(Context c) => c.Parameter("throw", "0") == "1";
     internal static bool StandIn(Context c) => Choice(c) == "TropicalRainforest";
 
     public override void Setup(Context c)
     {
         pockets.Clear(); steps.Clear(); caves.Clear(); upperWalls.Clear(); problems.Clear(); cavesOutside.Clear();
-        workerRunsPerFloor.Clear();
-        workerRuns = basementsMade = throwsSeen = throwsRestored = 0;
+        workerRunsPerFloor.Clear(); glBiomes.Clear();
+        workerRuns = basementsMade = throwsSeen = throwsRestored = stepsChecked = 0;
+        throwInLowest = Throws(c);
         shape = c.Parameter("shape", "0") == "1";
         var generator = MapGeneratorDefOf.Base_Player;
         var added = new List<GenStepDef>();
@@ -288,6 +351,10 @@ public sealed class BasementGenerationFixture : Issue101Fixture
             probe.Patch(AccessTools.Method(typeof(GenStep_Terrain), "Generate"), Mine(nameof(ThrowInTerrain)));
             probe.Patch(AccessTools.Method(typeof(TileMutatorWorker_UndergroundCave), "GeneratePostElevationFertility"),
                 postfix: Mine(nameof(AfterWorker)));
+            probe.Patch(AccessTools.Method(typeof(TileMutatorWorker_Caves), "GeneratePostTerrain"),
+                postfix: Mine(nameof(AfterPostTerrain)));
+            foreach (var step in new[] { typeof(GenStep_ElevationFertility), typeof(GenStep_RocksFromGrid), typeof(GenStep_Terrain) })
+                probe.Patch(AccessTools.Method(step, "Generate"), postfix: Mine(nameof(AfterFloorStep)));
             probe.Patch(AccessTools.Method(typeof(GenStep_RocksFromGrid), "Generate"), postfix: Mine(nameof(AfterRocks)));
             probe.Patch(AccessTools.Method(typeof(GenStep_ScatterLumpsMineable), "ScatterAt"), postfix: Mine(nameof(AfterLump)));
             probe.Patch(AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABUpperOre"), "Scatter"), Mine(nameof(BeforeUpperOre)));
@@ -330,6 +397,15 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
     public override FixtureProvider Fixture => new BasementGenerationFixture();
     public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2" };
 
+    public override KnownGameError[] KnownGameErrors => new[]
+    {
+        new KnownGameError("test-terrain-step", "The test makes this step throw", "Error", "BasementGenerationFixture.ThrowInTerrain")
+        {
+            ExceptionType = "System.InvalidOperationException",
+            MessagePrefix = "[As above, So below] Error in basement GenStep: System.InvalidOperationException: test: terrain step throws",
+        },
+    };
+
     private const int MinCaveSize = 2000;      // TileMutatorWorker_UndergroundCave.MinCaveSize
     private const float PocketsPer10k = 10f;   // Underground_RocksFromGrid.overrideBlotchesPer10kCells
     private const int EdgeMargin = 5;          // GenStep_Scatterer.TryFindScatterCell
@@ -355,12 +431,16 @@ public sealed class BasementGenerationScenario : Rwtf.Scenario
         bool none = choice == "None", vanilla = choice == "Vanilla", shaped = c.Parameter("shape", "0") == "1";
         var fx = BasementGenerationFixture.problems;
 
+        c.Event("gl-biomes-before", BasementGenerationFixture.glBiomes);
         c.Check("every basement was made", BasementGenerationFixture.basementsMade == b.surfaceBand,
             BasementGenerationFixture.basementsMade);
         c.Check("nothing outside a floor changed and the ground's generator state came back", fx.Count == 0, fx);
+        int throws = b.surfaceBand + (BasementGenerationFixture.Throws(c) ? 1 : 0);
         c.Check("a throwing step left the ground's generator state in place on every basement",
-            BasementGenerationFixture.throwsSeen == b.surfaceBand && BasementGenerationFixture.throwsRestored == b.surfaceBand,
+            BasementGenerationFixture.throwsSeen == throws && BasementGenerationFixture.throwsRestored == b.surfaceBand,
             new { BasementGenerationFixture.throwsSeen, BasementGenerationFixture.throwsRestored });
+        c.Check("every basement step was told of its own floor's tile only", BasementGenerationFixture.stepsChecked >= b.surfaceBand,
+            BasementGenerationFixture.stepsChecked);
         c.Check("no cave cell lies outside its floor", BasementGenerationFixture.cavesOutside.Count > 0
             && BasementGenerationFixture.cavesOutside.All(n => n == 0), BasementGenerationFixture.cavesOutside);
         c.Check("vanilla's cave worker runs once per basement unless the choice or a biome mod rules it out",
