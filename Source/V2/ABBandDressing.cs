@@ -145,6 +145,15 @@ namespace AsAboveSoBelow
                         CellRect rect = bands.RectOfBand(i);
                         bool sky = i > bands.surfaceBand;
                         Stopwatch stopwatch = Stopwatch.StartNew();
+                        if (FeaturesEnabled && sky)
+                        {
+                            DressTerrain(map, bands, i, rect);
+                        }
+                        // Vanilla's order: pollution, scatterers and plants, snow.
+                        if (sky)
+                        {
+                            ABFloorCover.Run<GenStep_Pollution>(map, i, rect);
+                        }
                         if (FeaturesEnabled)
                         {
                             DressFeatures(map, bands, i, rect, sky);
@@ -153,6 +162,10 @@ namespace AsAboveSoBelow
                         if (FloraParityEnabled)
                         {
                             DressFlora(map, bands, i, sky);
+                        }
+                        if (sky)
+                        {
+                            ABFloorCover.Run<GenStep_Snow>(map, i, rect);
                         }
 
                         ABGenProfile.Phase("BandDressing band " + i, stopwatch.Elapsed.TotalMilliseconds);
@@ -178,27 +191,16 @@ namespace AsAboveSoBelow
             }
         }
 
-        private static void DressFeatures(Map map, ABBandMap bands, int band, CellRect rect, bool sky)
+        /// <summary>Biome patches and the tile's mutators on an upper floor, before anything stands on it.
+        /// Basements are vanilla underground floors: ABBasementGen gave them their terrain, and the
+        /// surface tile's mutators do not apply there.</summary>
+        private static void DressTerrain(Map map, ABBandMap bands, int band, CellRect rect)
         {
-            // §99 TIER 2 FIRST. Mutators write TERRAIN and both later passes validate
-            // against terrain, so running them after the scatterers would let a geyser be
-            // placed on ground a hot spring is about to become. The terrain guard is armed
-            // for this scope only - see Patch_TerrainGrid_ABBandScopeGuard for why it is not
-            // armed during ordinary generation.
-            ABBandScope.Push(map, rect, sky, guardTerrain: true);
+            ABBandScope.Push(map, rect, true, guardTerrain: true);
             try
             {
-                // §99.B1 BEFORE the mutators: patch makers lay the biome's ground character
-                // (lava, tar, marsh, obsidian) and a mutator like a hot spring should be
-                // able to cut through it, not be buried under it. Both are terrain, and
-                // terrain order is authorship order (rule 39: last write wins, so decide
-                // deliberately who writes last).
-                BiomeDef biome = ABBandRocks.BiomeOfBand(map, bands, band);
-                // Basements already got their patches from vanilla's terrain step.
-                if (sky)
-                {
-                    ABBandBiomeTerrain.PaintBand(map, rect, biome, band);
-                }
+                // Mutators last, so a hot spring cuts through the biome's lava or marsh.
+                ABBandBiomeTerrain.PaintBand(map, rect, ABBandRocks.BiomeOfBand(map, bands, band), band);
                 ABBandMutators.DressBand(map, band);
             }
             catch (Exception e)
@@ -210,7 +212,10 @@ namespace AsAboveSoBelow
             {
                 ABBandScope.Pop();
             }
+        }
 
+        private static void DressFeatures(Map map, ABBandMap bands, int band, CellRect rect, bool sky)
+        {
             // Native scatterers may reserve a rectangle. Reservations from the ground
             // must survive replay, and each floor needs its own list for step-to-step spacing.
             List<CellRect> groundReservations = MapGenerator.UsedRects;
@@ -397,13 +402,13 @@ namespace AsAboveSoBelow
         // Selection
         // -------------------------------------------------------------------
 
-        // Preserve legacy exclusions for declarative stock scatter defs. Foreign
-        // worker classes require an explicit floor-local contract.
-        private static readonly string[] BlockedDefFragments =
+        /// <summary>Vanilla steps that stay on the ground although their class can be replayed: the
+        /// Ancient Quarry's machines, ancient pipelines and what stands on asteroids.</summary>
+        private static readonly HashSet<string> GroundOnlySteps = new HashSet<string>
         {
-            "Ruin", "Shrine", "Monolith", "Ancient", "Wreck", "Junk", "Mech", "Cluster",
-            "Anima", "Polux", "Exostrider", "Tunneler", "Tuneller", "Crash", "Ship",
-            "Vehicle", "Quarry", "Lumps", "Ore"
+            "AncientMiningCharge", "AncientExplosivesCrate", "AncientExcavator", "AncientDrillPlatform",
+            "AncientPipelineSection", "AncientMiningCharge_Asteroid", "AncientExplosivesCrate_Asteroid",
+            "AncientDrillPlatform_Asteroid", "MechShipChunk_Asteroid"
         };
 
         internal static bool Eligible(GenStepDef def, GenStep step)
@@ -441,8 +446,7 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            return !Array.Exists(BlockedDefFragments,
-                fragment => def.defName.IndexOf(fragment, StringComparison.OrdinalIgnoreCase) >= 0);
+            return !GroundOnlySteps.Contains(def.defName);
         }
 
     }
@@ -484,7 +488,7 @@ namespace AsAboveSoBelow
                 nameof(GenStep_RockChunks.Generate));
         }
 
-        private static void Prefix(Map map, MethodBase __originalMethod, out bool __state)
+        private static void Prefix(GenStep __instance, Map map, MethodBase __originalMethod, out bool __state)
         {
             __state = false;
             // Every scatterer Generate passes through here - vanilla's own pass AND the
@@ -507,6 +511,10 @@ namespace AsAboveSoBelow
                 }
                 ABBandScope.Push(map, surface, false,
                     rockChunkPlacement: __originalMethod.DeclaringType == typeof(GenStep_RockChunks));
+                // Patch_ScatterRuins_ABFloorEdge ends the map at the floor's edge for these two, so
+                // they keep vanilla's search and are cut off or refused there, as at a map edge.
+                ABBandScope.FloorIsMap = __instance.GetType() == typeof(GenStep_ScatterRuinsSimple)
+                    || __instance.GetType() == typeof(GenStep_ScatterShrines);
                 __state = true;
             }
             catch
