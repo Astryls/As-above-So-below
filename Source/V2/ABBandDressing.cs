@@ -498,7 +498,7 @@ namespace AsAboveSoBelow
                 }
                 ABBandScope.Push(map, surface, false,
                     rockChunkPlacement: __originalMethod.DeclaringType == typeof(GenStep_RockChunks));
-                // Patch_ScatterRuins_ABFloorEdge ends the map at the floor's edge for these two, so
+                // Patch_VanillaBounds_ABFloorEdge ends the map at the floor's edge for these two, so
                 // they keep vanilla's search and are cut off or refused there, as at a map edge.
                 ABBandScope.FloorIsMap = __instance.GetType() == typeof(GenStep_ScatterRuinsSimple)
                     || __instance.GetType() == typeof(GenStep_ScatterShrines);

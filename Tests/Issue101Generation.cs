@@ -31,6 +31,7 @@ using Verse.AI.Group;
 // upper and lower (floor counts, default 1 each), start (1 makes it the starting tile, which has vanilla's full ore count).
 // setting=Random saves that choice instead of the one in basement, which is then the expected result: tile "any" takes a
 // tile where the setting gives it.
+// road=NS|EW lays an asphalt road over the tile to the two neighbours nearest those directions; hives=1 allows cave hives.
 // cold=1 makes tile "any" take one that is below freezing up to the start date; pollution sets the tile's pollution.
 // Controls (one per case):
 //   block=extra|below     refuse geyser cells on the extra floors / basements (carry and ground retry).
@@ -268,6 +269,15 @@ public class Issue101Fixture : FixtureProvider
         if (c.Parameter("pollution", "") != "")
             st.pollution = float.Parse(c.Parameter("pollution", ""));
         tilePollution = st.pollution;
+        Find.Storyteller.difficulty.allowCaveHives = c.Parameter("hives", "0") == "1";
+        if (c.Parameter("road", "") != "")
+        {
+            var near = new List<PlanetTile>();
+            Find.WorldGrid.GetTileNeighbors(tile, near);
+            foreach (float heading in c.Parameter("road", "") == "NS" ? new[] { 0f, 180f } : new[] { 90f, 270f })
+                Find.WorldGrid.OverlayRoad(tile, near.MinBy(n => GenGeo.AngleDifferenceBetween(
+                    Find.WorldGrid.GetHeadingFromTo(tile, n), heading)), c.Def<RoadDef>("AncientAsphaltRoad"));
+        }
         c.Event("world-tile", new
         {
             worldSeed = Find.World.info.seedString, tile, biome = st.PrimaryBiome.defName,

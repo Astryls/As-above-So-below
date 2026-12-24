@@ -16,10 +16,16 @@ using Verse;
 //   aasb.floor-steps  Generates one real stacked colony and checks that floors other than the ground get exactly the listed
 //                     vanilla steps; that the tile's mutators run on upper floors only; that snow, thin ice and pollution
 //                     cover each floor above the basements as they cover the ground, and no basement; that the ground's
-//                     ruins may stand as near its edge as on a vanilla map; and that it all survives a reload.
+//                     ruins may stand as near its edge as on a vanilla map; that anima trees, archean trees, large
+//                     ruins, roads, caves and cave hives are counted and placed for the ground alone; and that it all survives a reload.
 //
 // Parameters: those of Issue101Generation.cs. pollution=0.3 sets the tile's pollution (needs Biotech).
 // Cases: tile 13 seed 71001; all expansions with tile=any biome=Tundra pollution=0.3, once with mutator=MineralRich and once with cold=1;
+//   all expansions with tile=any biome=Scarlands hilliness=Flat mutator=ArcheanTrees road=NS (large ruins, trees, road);
+//   tile=any Flat road=NS valley=1 (a valley open only at the ground's top and bottom), and with valley=marsh; tile=any Flat mutator=AncientRuins,
+//   and mutator=AncientRuins_Frozen (ruins of a landmark);
+//   tile=any biome=GlacialPlain hilliness=SmallHills (frozen ruins; vanilla has no roads there); tile=any Mountainous
+//   mutator=Caves hives=1; tile=any Flat width=200 for the anima tree count;
 //   tile 13 seed 71001 lower=2 basement=BMT_CrystalCaverns with the Biomes! mods.
 // Cases with expansions cannot use the pinned world, so they give the game's random world a fixed seed instead.
 [StaticConstructorOnStartup]
@@ -43,12 +49,66 @@ public sealed class FloorStepsFixture : Issue101Fixture
     internal static readonly List<IntVec3> ruinSpots = new List<IntVec3>();
     internal static readonly List<(int floor, IntVec3 cell)> formations = new List<(int, IntVec3)>();
     internal static CellRect ground;
+    internal static readonly List<IntVec3> archean = new List<IntVec3>(), hives = new List<IntVec3>();
+    internal static readonly List<CellRect> largeRuins = new List<CellRect>();
+    internal static List<List<IntVec3>> roads;
+    internal static int groundCaves, otherCaves, startMapHives, dried;
     internal static Dictionary<int, Dictionary<string, object>> cover;
     private static int inFormation;
 
     private static readonly Type Scope = AccessTools.TypeByName("AsAboveSoBelow.ABBandScope");
     private static CellRect ScopeRect => (CellRect)AccessTools.Property(Scope, "Rect").GetValue(null);
     private static bool ScopeActive => (bool)AccessTools.Field(Scope, "Active").GetValue(null);
+
+    private static void Archean(Map map) =>
+        archean.AddRange(map.listerThings.ThingsOfDef(ThingDefOf.Plant_TreeArchean).Select(t => t.Position));
+
+    private static void LargeRuin(CellRect rect) => largeRuins.Add(rect);
+    private static void Roads() => roads = GenStep_Roads.paths.Select(p => p.ToList()).ToList();
+
+    private static TerrainDef pastEdge;
+
+    /// <summary>valley=1: rock along the ground's left and right edges, and water on the rows just past its top and
+    /// bottom edges, or with valley=marsh marshy soil. On a map of its own, the ground would not have those rows.</summary>
+    private static void Valley(Map map)
+    {
+        if (map.Size.z == map.Size.x)
+            return;
+        int slot = map.Size.z / (1 + ABMod.Settings.upperLevels + ABMod.Settings.lowerLevels);
+        var floor = new CellRect(0, ABMod.Settings.lowerLevels * slot, map.Size.x, map.Size.x);
+        foreach (IntVec3 x in floor.Where(x => x.x < 3 || x.x > floor.maxX - 3).ToList())
+            GenSpawn.Spawn(ThingDefOf.Granite, x, map);
+        foreach (IntVec3 x in new CellRect(0, floor.minZ - 8, map.Size.x, floor.Height + 16).Where(x => x.InBounds(map) && !floor.Contains(x)).ToList())
+            map.terrainGrid.SetTerrain(x, pastEdge);
+    }
+
+    /// <summary>One turn of vanilla's loop that dries a road's cell. If it changes nothing, vanilla would never stop.</summary>
+    private static void Dry(Map map, IntVec3 position)
+    {
+        TerrainDef wet = map.terrainGrid.TerrainAt(position);
+        if (wet.driesTo == null)
+            return;
+        map.terrainGrid.SetTerrain(position, wet.driesTo);
+        if (map.terrainGrid.TerrainAt(position) == wet)
+            throw new InvalidOperationException("Vanilla would dry " + wet.defName + " at " + position + " for ever");
+        dried++;
+    }
+
+    // The fixture's small start map has caves of its own.
+    private static void Hive(IntVec3 spawnCell, Map map)
+    {
+        if (map.Size.z > map.Size.x)
+            hives.Add(spawnCell);
+        else
+            startMapHives++;
+    }
+
+    private static void HiveStep(Map map)
+    {
+        int slot = map.Size.z / (1 + ABMod.Settings.upperLevels + ABMod.Settings.lowerLevels);
+        groundCaves = new CellRect(0, ABMod.Settings.lowerLevels * slot, map.Size.x, map.Size.x).Cells.Count(x => MapGenerator.Caves[x] > 0f);
+        otherCaves = CellRect.WholeMap(map).Cells.Count(x => MapGenerator.Caves[x] > 0f) - groundCaves;
+    }
 
     private static void Mutators(int band) => mutatorFloors.Add(band);
 
@@ -110,6 +170,7 @@ public sealed class FloorStepsFixture : Issue101Fixture
     public override void Setup(Context c)
     {
         mutatorFloors.Clear(); pollutionCentres.Clear(); times.Clear(); ruinSpots.Clear(); formations.Clear();
+        archean.Clear(); hives.Clear(); largeRuins.Clear(); roads = null; groundCaves = otherCaves = startMapHives = dried = 0;
         inFormation = 0;
         var probe = new Harmony("aasb.test.floor-steps");
         HarmonyMethod Mine(string name, int priority = Priority.Normal) =>
@@ -121,6 +182,16 @@ public sealed class FloorStepsFixture : Issue101Fixture
                 .Select(d => AccessTools.DeclaredMethod(d.genStep.GetType(), "Generate")
                     ?? AccessTools.Method(d.genStep.GetType(), "Generate").GetBaseDefinitionIn(d.genStep.GetType())).Distinct())
                 probe.Patch(step, Mine(nameof(StepStart), Priority.Last), null, null, Mine(nameof(StepEnd), Priority.First));
+            probe.Patch(AccessTools.Method(typeof(TileMutatorWorker_ArcheanTrees), "GenerateCriticalStructures"), postfix: Mine(nameof(Archean)));
+            probe.Patch(AccessTools.Method(typeof(GenStep_BaseRuins), "GenerateAndSpawn"), Mine(nameof(LargeRuin)));
+            probe.Patch(AccessTools.Method(typeof(GenStep_Roads), "Generate"), postfix: Mine(nameof(Roads)));
+            probe.Patch(AccessTools.Method(typeof(RoadDefGenStep_DryWithFallback), "PlaceWorker"), Mine(nameof(Dry)));
+            string valley = c.Parameter("valley", "0");
+            pastEdge = valley == "marsh" ? c.Def<TerrainDef>("MarshyTerrain") : TerrainDefOf.WaterShallow;
+            if (valley != "0")
+                probe.Patch(AccessTools.Method(typeof(GenStep_Roads), "Generate"), Mine(nameof(Valley), Priority.First + 1));
+            probe.Patch(AccessTools.Method(typeof(GenStep_CaveHives), "Generate"), Mine(nameof(HiveStep)));
+            probe.Patch(AccessTools.Method(typeof(HiveUtility), "SpawnHive"), Mine(nameof(Hive)));
             probe.Patch(AccessTools.Method(typeof(PollutionUtility), "PolluteMapToPercent"), Mine(nameof(Pollute)));
             probe.Patch(AccessTools.Method(typeof(GenStep_Scatterer), "Generate"), Mine(nameof(SampleRuinSpots), Priority.Last - 1));
             var profile = DefDatabase<ABBasementBiomeDef>.AllDefs.FirstOrDefault(d => d.biome?.defName == c.Parameter("basement", "Random"));
@@ -315,8 +386,11 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
         var nearest = new { spots.Count, left = Near(x => x.x - r.minX), right = Near(x => r.maxX - x.x), bottom = Near(x => x.z - r.minZ), top = Near(x => r.maxZ - x.z) };
         c.Event("ruin-spots", nearest);
         // GenStep_Scatterer.TryFindScatterCell: five cells from any edge.
-        c.Check("the ground's ruins may stand as near every edge as on a vanilla map", spots.Count == 3000
-            && new[] { nearest.left, nearest.right, nearest.bottom, nearest.top }.All(d => d >= 5 && d < 10), nearest);
+        if (!m.Biome.preventGenSteps.Any(d => d.defName == "ScatterRuinsSimple"))
+            c.Check("the ground's ruins may stand as near every edge as on a vanilla map", spots.Count == 3000
+                && new[] { nearest.left, nearest.right, nearest.bottom, nearest.top }.All(d => d >= 5 && d < 10), nearest);
+
+        GroundOnly(c, m, b.RectOfBand(b.surfaceBand));
 
         // Formations may stand as near a basement's top and bottom, where the next floor begins, as its sides.
         if (FloorStepsFixture.formations.Count > 0)
@@ -336,6 +410,68 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
                     && strips.bottom > 0 && strips.top > 0, strips);
         }
         saved = Cover(m);
+    }
+
+    private static string Cells(IEnumerable<IntVec3> cells) => string.Join(" ", cells);
+
+    /// <summary>Steps that vanilla sizes by the whole map: here they must see the ground alone.</summary>
+    private static void GroundOnly(Context c, Map m, CellRect ground)
+    {
+        if (DefDatabase<GenStepDef>.GetNamedSilentFail("AnimaTrees")?.genStep is GenStep_AnimaTrees anima)
+        {
+            int wanted = anima.DesiredTreeCountForMap(m), vanilla = Mathf.Max(Mathf.RoundToInt(GenStep_AnimaTrees.Density * ground.Area), 1);
+            c.Check("anima trees are counted for one floor", wanted == vanilla, new { wanted, vanilla, stackArea = m.Area });
+        }
+
+        if (c.Parameter("mutator", "") == "ArcheanTrees")
+        {
+            var trees = FloorStepsFixture.archean;
+            c.Check("10 to 15 archean trees are placed, all on the ground", trees.Count >= 10 && trees.Count <= 15
+                && trees.All(ground.Contains), new { trees.Count, off = trees.Count(x => !ground.Contains(x)) });
+            var kept = m.listerThings.ThingsOfDef(ThingDefOf.Plant_TreeArchean);
+            c.Check("no archean tree stands on another floor", kept.All(t => ground.Contains(t.Position)), kept.Count);
+        }
+
+        bool landmark = c.Parameter("mutator", "").StartsWith("AncientRuins");
+        if (landmark || m.Biome.defName == "Scarlands" || m.Biome.defName == "GlacialPlain")
+        {
+            // GenStep_BaseRuins: 16 cells from every edge, until the share of that area is used up.
+            CellRect inner = ground.ContractedBy(16);
+            var ruins = FloorStepsFixture.largeRuins;
+            float most = landmark ? 0.5f : m.Biome.defName == "Scarlands" ? 0.3f : 0.05f, share = (float)ruins.Sum(r => r.Area) / inner.Area;
+            c.Check("large ruins stand on the ground, 16 cells from its edges", ruins.Count > 0 && ruins.All(r => r.FullyContainedWithin(inner)),
+                new { inner = inner.ToString(), ruins = ruins.Select(r => r.ToString()) });
+            c.Check("large ruins cover vanilla's share of the ground", ruins.Count > 0
+                && share - (float)ruins[ruins.Count - 1].Area / inner.Area < most, new { share, most });
+        }
+
+        string road = c.Parameter("road", "");
+        if (road != "")
+        {
+            var paths = FloorStepsFixture.roads;
+            var edge = m.roadInfo.roadEdgeTiles;
+            c.Event("roads", new { ground = ground.ToString(), paths = paths?.Select(p => p.Count + " cells " + p[0] + " to " + p[p.Count - 1]), edge.Count });
+            if (c.Parameter("valley", "0") == "marsh")
+                c.Check("the road dries marshy soil past the ground's edge", FloorStepsFixture.dried > 0, FloorStepsFixture.dried);
+            c.Check("the road's path stays on the ground", paths?.Count > 0 && paths.All(p => p.All(ground.Contains)));
+            c.Check("the road leaves over the ground's edge at both ends", paths?.Count > 0
+                && paths.All(p => ground.IsOnEdge(p[0]) && ground.IsOnEdge(p[p.Count - 1])));
+            c.Check("the road's edge cells are on the ground's edge", edge.Count > 0 && edge.All(ground.IsOnEdge), Cells(edge));
+            if (road == "NS" && Find.WorldGrid[m.Tile].hilliness == Hilliness.Flat)
+                c.Check("a road between north and south uses the top and bottom edges", edge.Any(x => x.z == ground.minZ)
+                    && edge.Any(x => x.z == ground.maxZ), Cells(edge));
+        }
+
+        if (c.Parameter("hives", "0") == "1")
+        {
+            var hives = FloorStepsFixture.hives;
+            int most = Mathf.CeilToInt(FloorStepsFixture.groundCaves / 1000f);
+            c.Event("hives", new { hives.Count, FloorStepsFixture.groundCaves, FloorStepsFixture.otherCaves, FloorStepsFixture.startMapHives });
+            c.Check("vanilla's caves are dug on the ground alone", FloorStepsFixture.groundCaves > 0 && FloorStepsFixture.otherCaves == 0,
+                new { FloorStepsFixture.groundCaves, FloorStepsFixture.otherCaves });
+            c.Check("cave hives are counted and placed for the ground alone", hives.Count <= most && hives.All(ground.Contains),
+                new { hives = Cells(hives), most });
+        }
     }
 
     public override void AfterReload(Context c)

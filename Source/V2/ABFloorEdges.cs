@@ -602,13 +602,18 @@ namespace AsAboveSoBelow
 
     /// <summary>A pawn on its floor's perimeter is on the map edge. False to true only, and
     /// only on banded maps: vanilla's own edge cells keep their answer. During generation
-    /// the map is not banded yet, so gensteps see vanilla's edge. The Rot4 overload is
-    /// untouched.</summary>
+    /// the map is not banded yet, so gensteps see vanilla's edge unless the scope says a
+    /// floor is their whole map. The Rot4 overload is untouched.</summary>
     [HarmonyPatch(typeof(GenGrid), nameof(GenGrid.OnEdge), new Type[] { typeof(IntVec3), typeof(Map) })]
     public static class Patch_GenGrid_ABFloorOnEdge
     {
         private static void Postfix(IntVec3 c, Map map, ref bool __result)
         {
+            if (ABBandScope.FloorIsMap && ABBandScope.AppliesTo(map))
+            {
+                __result = ABBandScope.Rect.IsOnEdge(c);
+                return;
+            }
             if (__result || map == null)
             {
                 return;
@@ -629,13 +634,16 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>Exclude impassable free-air gutters from vanilla's region roots and links.
-    /// Free-air regions on either side can otherwise be part of the same room.</summary>
+    /// Free-air regions on either side can otherwise be part of the same room. Before the
+    /// gutters are carved they are ordinary ground: a step that treats a floor as its map
+    /// must not reach another floor across them.</summary>
     [HarmonyPatch(typeof(RegionTypeUtility), nameof(RegionTypeUtility.GetExpectedRegionType))]
     public static class Patch_RegionTypeUtility_ABGutterRegions
     {
         private static void Postfix(IntVec3 c, Map map, ref RegionType __result)
         {
-            if (__result != RegionType.ImpassableFreeAirExchange)
+            bool floorIsMap = ABBandScope.FloorIsMap && ABBandScope.AppliesTo(map);
+            if (__result != RegionType.ImpassableFreeAirExchange && !floorIsMap)
             {
                 return;
             }
@@ -664,6 +672,15 @@ namespace AsAboveSoBelow
             }
             try
             {
+                // A step that treats a floor as its map: vanilla only knows the stack's own edges.
+                if (ABGroundSteps.OnFloor(___map))
+                {
+                    CellRect floor = ABBandScope.Rect;
+                    CellRect region = __result.extentsClose;
+                    __result.touchesMapEdge |= region.minX == floor.minX || region.maxX == floor.maxX
+                        || region.minZ == floor.minZ || region.maxZ == floor.maxZ;
+                    return;
+                }
                 // The first load-time region build can run before the band cache is rebound.
                 ABBandMap bands = ___map.GetComponent<ABBandMap>();
                 if (bands == null || !bands.Banded)
