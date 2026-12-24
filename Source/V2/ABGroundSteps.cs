@@ -10,8 +10,8 @@ using Verse.AI;
 
 namespace AsAboveSoBelow
 {
-    /// <summary>Vanilla steps for the ground only: roads, cave hives, large ruins and archean trees run with
-    /// the ground floor as the whole map.</summary>
+    /// <summary>Vanilla steps for the ground only: caves, roads, cave hives, large ruins and archean trees run
+    /// with the ground floor as the whole map.</summary>
     [HarmonyPatch]
     internal static class ABGroundSteps
     {
@@ -22,6 +22,9 @@ namespace AsAboveSoBelow
             yield return AccessTools.Method(typeof(GenStep_BaseRuins), nameof(GenStep_BaseRuins.Generate));
             yield return AccessTools.Method(typeof(TileMutatorWorker_ArcheanTrees),
                 nameof(TileMutatorWorker_ArcheanTrees.GenerateCriticalStructures));
+            yield return AccessTools.Method(typeof(TileMutatorWorker_Caves), "GenerateCaves");
+            yield return AccessTools.Method(typeof(TileMutatorWorker_Cavern),
+                nameof(TileMutatorWorker_Cavern.GeneratePostElevationFertility));
         }
 
         private static void Prefix(Map map, out bool __state)
@@ -58,6 +61,20 @@ namespace AsAboveSoBelow
                 floor = bands.RectOfBand(bands.surfaceBand);
             }
             return new IntVec3(floor.Width, map.Size.y, floor.Height);
+        }
+    }
+
+    // Vanilla smooths each body of rock before digging it, which can grow it a few cells past the floor's edge.
+    [HarmonyPatch(typeof(MapGenCavesUtility), "Trim")]
+    internal static class Patch_CaveRock_ABFloorEdge
+    {
+        private static void Postfix(List<IntVec3> group, Map map)
+        {
+            if (ABGroundSteps.OnFloor(map))
+            {
+                CellRect floor = ABBandScope.Rect;
+                group.RemoveAll(c => !floor.Contains(c));
+            }
         }
     }
 

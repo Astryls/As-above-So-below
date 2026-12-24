@@ -17,7 +17,7 @@ using Verse;
 //                     vanilla steps; that the tile's mutators run on upper floors only; that snow, thin ice and pollution
 //                     cover each floor above the basements as they cover the ground, and no basement; that the ground's
 //                     ruins may stand as near its edge as on a vanilla map; that anima trees, archean trees, large
-//                     ruins, roads and cave hives are counted and placed for the ground alone; and that it all survives a reload.
+//                     ruins, roads, caves and cave hives are counted and placed for the ground alone; and that it all survives a reload.
 //
 // Parameters: those of Issue101Generation.cs. pollution=0.3 sets the tile's pollution (needs Biotech).
 // Cases: tile 13 seed 71001; all expansions with tile=any biome=Tundra pollution=0.3, once with mutator=MineralRich and once with cold=1;
@@ -50,7 +50,7 @@ public sealed class FloorStepsFixture : Issue101Fixture
     internal static readonly List<IntVec3> archean = new List<IntVec3>(), hives = new List<IntVec3>();
     internal static readonly List<CellRect> largeRuins = new List<CellRect>();
     internal static List<List<IntVec3>> roads;
-    internal static int groundCaves, startMapHives;
+    internal static int groundCaves, otherCaves, startMapHives;
     internal static Dictionary<int, Dictionary<string, object>> cover;
     private static int inFormation;
 
@@ -77,6 +77,7 @@ public sealed class FloorStepsFixture : Issue101Fixture
     {
         int slot = map.Size.z / (1 + ABMod.Settings.upperLevels + ABMod.Settings.lowerLevels);
         groundCaves = new CellRect(0, ABMod.Settings.lowerLevels * slot, map.Size.x, map.Size.x).Cells.Count(x => MapGenerator.Caves[x] > 0f);
+        otherCaves = CellRect.WholeMap(map).Cells.Count(x => MapGenerator.Caves[x] > 0f) - groundCaves;
     }
 
     private static void Mutators(int band) => mutatorFloors.Add(band);
@@ -139,7 +140,7 @@ public sealed class FloorStepsFixture : Issue101Fixture
     public override void Setup(Context c)
     {
         mutatorFloors.Clear(); pollutionCentres.Clear(); times.Clear(); ruinSpots.Clear(); formations.Clear();
-        archean.Clear(); hives.Clear(); largeRuins.Clear(); roads = null; groundCaves = startMapHives = 0;
+        archean.Clear(); hives.Clear(); largeRuins.Clear(); roads = null; groundCaves = otherCaves = startMapHives = 0;
         inFormation = 0;
         var probe = new Harmony("aasb.test.floor-steps");
         HarmonyMethod Mine(string name, int priority = Priority.Normal) =>
@@ -427,7 +428,9 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
         {
             var hives = FloorStepsFixture.hives;
             int most = Mathf.CeilToInt(FloorStepsFixture.groundCaves / 1000f);
-            c.Event("hives", new { hives.Count, FloorStepsFixture.groundCaves, FloorStepsFixture.startMapHives });
+            c.Event("hives", new { hives.Count, FloorStepsFixture.groundCaves, FloorStepsFixture.otherCaves, FloorStepsFixture.startMapHives });
+            c.Check("vanilla's caves are dug on the ground alone", FloorStepsFixture.groundCaves > 0 && FloorStepsFixture.otherCaves == 0,
+                new { FloorStepsFixture.groundCaves, FloorStepsFixture.otherCaves });
             c.Check("cave hives are counted and placed for the ground alone", hives.Count <= most && hives.All(ground.Contains),
                 new { hives = Cells(hives), most });
         }
