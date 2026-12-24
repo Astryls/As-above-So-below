@@ -37,6 +37,7 @@ public static class SameWorldEveryRun
 
 public sealed class FloorStepsFixture : Issue101Fixture
 {
+    internal static readonly List<(IntVec3 floor, IntVec3 used)> pollutionCentres = new List<(IntVec3, IntVec3)>();
     internal static readonly List<int> mutatorFloors = new List<int>();
     internal static readonly Dictionary<string, List<double>> times = new Dictionary<string, List<double>>();
     internal static readonly List<IntVec3> ruinSpots = new List<IntVec3>();
@@ -85,6 +86,12 @@ public sealed class FloorStepsFixture : Issue101Fixture
         }
     }
 
+    private static void Pollute(Map map)
+    {
+        if (ScopeActive)
+            pollutionCentres.Add((ScopeRect.CenterCell, map.Center));
+    }
+
     private static void FormationStart() => inFormation++;
     private static void FormationEnd() => inFormation--;
 
@@ -102,7 +109,7 @@ public sealed class FloorStepsFixture : Issue101Fixture
 
     public override void Setup(Context c)
     {
-        mutatorFloors.Clear(); times.Clear(); ruinSpots.Clear(); formations.Clear();
+        mutatorFloors.Clear(); pollutionCentres.Clear(); times.Clear(); ruinSpots.Clear(); formations.Clear();
         inFormation = 0;
         var probe = new Harmony("aasb.test.floor-steps");
         HarmonyMethod Mine(string name, int priority = Priority.Normal) =>
@@ -114,6 +121,7 @@ public sealed class FloorStepsFixture : Issue101Fixture
                 .Select(d => AccessTools.DeclaredMethod(d.genStep.GetType(), "Generate")
                     ?? AccessTools.Method(d.genStep.GetType(), "Generate").GetBaseDefinitionIn(d.genStep.GetType())).Distinct())
                 probe.Patch(step, Mine(nameof(StepStart), Priority.Last), null, null, Mine(nameof(StepEnd), Priority.First));
+            probe.Patch(AccessTools.Method(typeof(PollutionUtility), "PolluteMapToPercent"), Mine(nameof(Pollute)));
             probe.Patch(AccessTools.Method(typeof(GenStep_Scatterer), "Generate"), Mine(nameof(SampleRuinSpots), Priority.Last - 1));
             var profile = DefDatabase<ABBasementBiomeDef>.AllDefs.FirstOrDefault(d => d.biome?.defName == c.Parameter("basement", "Random"));
             if (profile != null)
@@ -157,11 +165,13 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
     public override FixtureProvider Fixture => new FloorStepsFixture();
     public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2" };
 
-    // Every official step that floors other than the ground may repeat.
+    // Every official step that floors other than the ground may repeat. The asteroid ones run only on space maps, which have
+    // no floors made this way.
     private static readonly string[] Repeated =
     {
         "AsteroidBasicTransportPods", "DistressCall_Fleshbulbs", "Fleshbulbs", "InsectLair_GlowPods", "SteamGeysers", "CratersLarge",
         "GeothermalVents", "CratersMedium", "CratersSmall", "ScatterRoadDebris", "ScatterCaveDebris", "MechanoidRemains", "RockChunks",
+        "AncientMiningCharge_Asteroid", "AncientExplosivesCrate_Asteroid", "AncientDrillPlatform_Asteroid", "MechShipChunk_Asteroid",
     };
 
     private static Dictionary<int, Dictionary<string, object>> saved;
@@ -172,7 +182,7 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
         var result = new Dictionary<int, Dictionary<string, object>>();
         for (int i = 0; i < b.bandCount; i++)
         {
-            int open = 0, snowy = 0, roofedSnow = 0, ice = 0, dirty = 0, pollutable = 0, canFreeze = 0;
+            int open = 0, snowy = 0, roofedSnow = 0, ice = 0, dryIce = 0, dirty = 0, pollutable = 0, canFreeze = 0;
             float depth = 0f;
             foreach (IntVec3 x in b.RectOfBand(i))
             {
@@ -187,6 +197,7 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
                     snowy += snow > 0f ? 1 : 0;
                 }
                 ice += m.terrainGrid.TempTerrainAt(x) != null ? 1 : 0;
+                dryIce += m.terrainGrid.TempTerrainAt(x) != null && under?.canFreeze != true ? 1 : 0;
                 canFreeze += under?.canFreeze == true ? 1 : 0;
                 dirty += m.pollutionGrid.IsPolluted(x) ? 1 : 0;
                 pollutable += m.pollutionGrid.EverPollutable(x) ? 1 : 0;
@@ -194,10 +205,36 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
             result[i - b.surfaceBand] = new Dictionary<string, object>
             {
                 { "open", open }, { "snowy", snowy }, { "meanSnow", open == 0 ? 0f : depth / open }, { "roofedSnow", roofedSnow }, { "tempTerrain", ice },
-                { "canFreeze", canFreeze }, { "polluted", dirty }, { "pollutable", pollutable },
+                { "canFreeze", canFreeze }, { "dryIce", dryIce }, { "polluted", dirty }, { "pollutable", pollutable },
+                { "filledLand", FilledLand(m, b.RectOfBand(i)) },
             };
         }
         return result;
+    }
+
+    /// <summary>Pieces of land that are polluted all over, so that pollution cannot spread any further from them.</summary>
+    private static int FilledLand(Map m, CellRect floor)
+    {
+        var left = new HashSet<IntVec3>(floor.Cells.Where(m.pollutionGrid.IsPolluted));
+        int filled = 0;
+        while (left.Count > 0)
+        {
+            var queue = new Queue<IntVec3>(new[] { left.First() });
+            left.Remove(queue.Peek());
+            bool open = false;
+            while (queue.Count > 0)
+            {
+                IntVec3 x = queue.Dequeue();
+                foreach (IntVec3 d in GenAdj.CardinalDirections)
+                {
+                    if (left.Remove(x + d))
+                        queue.Enqueue(x + d);
+                    open |= floor.Contains(x + d) && m.pollutionGrid.CanPollute(x + d);
+                }
+            }
+            filled += open ? 0 : 1;
+        }
+        return filled;
     }
 
     private static void Census(Context c)
@@ -243,6 +280,15 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
         float wanted = Issue101Fixture.tilePollution;
         c.Event("tile-pollution", new { wanted, now = Find.WorldGrid[m.Tile].pollution, m.pollutionGrid.TotalPollutionPercent });
         float groundSnow = (float)cover[0]["meanSnow"];
+        // GenStep_Snow lays full snow when this twelfth and the two before it freeze.
+        int now = (int)GenLocalDate.Twelfth(m);
+        if (Enumerable.Range(now + 10, 3).All(t => GenTemperature.AverageTemperatureAtTileForTwelfth(m.Tile, (Twelfth)(t % 12)) < 0f)
+            && m.mapTemperature.SeasonalTemp <= 0f)
+            c.Check("a freezing map starts with snow", groundSnow > 0.3f, groundSnow);
+        if (wanted > 0f)
+            c.Check("pollution is placed around each floor's own centre", FloorStepsFixture.pollutionCentres.Count == b.bandCount - b.surfaceBand
+                && FloorStepsFixture.pollutionCentres.All(p => (p.floor - p.used).LengthManhattan <= 1),
+                FloorStepsFixture.pollutionCentres.Select(p => p.floor + " " + p.used));
         foreach (var f in cover)
         {
             float snow = (float)f.Value["meanSnow"];
@@ -256,9 +302,11 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
             c.Check("no snow lies under a roof on floor " + f.Key, (int)f.Value["roofedSnow"] == 0, f.Value);
             c.Check("floor " + f.Key + " has the ground's snow", (int)f.Value["open"] < 50 || Mathf.Abs(snow - groundSnow) < 0.1f,
                 new { snow, groundSnow });
-            c.Check("thin ice on floor " + f.Key + " lies on water only", ice <= (int)f.Value["canFreeze"], f.Value);
+            c.Check("thin ice on floor " + f.Key + " lies on water only", (int)f.Value["dryIce"] == 0, f.Value);
             float share = pollutable == 0 ? 0f : (float)dirty / pollutable;
-            c.Check("floor " + f.Key + " has the tile's pollution", Mathf.Abs(share - wanted) < 0.03f, new { share, wanted });
+            // PollutionUtility.GrowPollutionAt stops early when a patch has filled the piece of land it started on.
+            c.Check("floor " + f.Key + " has the tile's pollution", share < wanted + 0.03f
+                && (share > wanted - 0.03f || (int)f.Value["filledLand"] > 0), new { share, wanted, filledLand = f.Value["filledLand"] });
         }
 
         CellRect r = FloorStepsFixture.ground;

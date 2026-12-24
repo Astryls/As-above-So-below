@@ -47,6 +47,8 @@ namespace AsAboveSoBelow
                     continue;
                 }
                 ABBandScope.Push(map, floor, false);
+                // Vanilla places pollution by its distance from the map's centre.
+                ABBandScope.FloorIsMap = true;
                 Rand.PushState(Gen.HashCombineInt(map.Tile.GetHashCode(), Gen.HashCombineInt(step.def.index, band * 7919)));
                 try
                 {

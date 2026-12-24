@@ -38,8 +38,8 @@ namespace AsAboveSoBelow
     /// tell you that, only knowing who put it there can. So wreckage is handled at the three
     /// places that can actually place it, and each was already covered or is covered now:
     ///
-    ///   1. MAP-GEN SCATTERERS - ABBandDressing refuses steps vanilla flags <c>isJunk</c> and
-    ///      those in its GroundOnlySteps. MechanoidRemains is neither, so its slag may lie on any floor.
+    ///   1. MAP-GEN SCATTERERS - ABBandDressing refuses steps vanilla flags <c>isJunk</c>.
+    ///      MechanoidRemains is not flagged, so its slag may lie on any floor.
     ///   2. VEHICLE WRECKS from Vanilla Expanded Framework's <c>ObjectSpawnsDef</c>, which run
     ///      after generation. Patch_VEFObjectSpawns_ABGroundCells keeps them on real ground,
     ///      upper floors included. The audit below runs before they spawn.

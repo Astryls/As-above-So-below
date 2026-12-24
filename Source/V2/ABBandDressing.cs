@@ -402,15 +402,6 @@ namespace AsAboveSoBelow
         // Selection
         // -------------------------------------------------------------------
 
-        /// <summary>Vanilla steps that stay on the ground although their class can be replayed: the
-        /// Ancient Quarry's machines, ancient pipelines and what stands on asteroids.</summary>
-        private static readonly HashSet<string> GroundOnlySteps = new HashSet<string>
-        {
-            "AncientMiningCharge", "AncientExplosivesCrate", "AncientExcavator", "AncientDrillPlatform",
-            "AncientPipelineSection", "AncientMiningCharge_Asteroid", "AncientExplosivesCrate_Asteroid",
-            "AncientDrillPlatform_Asteroid", "MechShipChunk_Asteroid"
-        };
-
         internal static bool Eligible(GenStepDef def, GenStep step)
         {
             if (def == null || step == null)
@@ -442,11 +433,7 @@ namespace AsAboveSoBelow
 
             // Item placement can merge with a stack through GenPlace without going through
             // GenSpawn. The native routines above cover buildings, plants and floor filth.
-            if (step is GenStep_ScatterThings single && single.thingDef?.category == ThingCategory.Item)
-            {
-                return false;
-            }
-            return !GroundOnlySteps.Contains(def.defName);
+            return !(step is GenStep_ScatterThings single && single.thingDef?.category == ThingCategory.Item);
         }
 
     }

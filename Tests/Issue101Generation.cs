@@ -584,7 +584,7 @@ public sealed class SharedGeysersScenario : Rwtf.Scenario
             var shares = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABSharedGeysers"), "Shares");
             c.Check("only the vanilla SteamGeysers step is shared", shares != null && (bool)shares.Invoke(null, new object[] { step })
                 && !(bool)shares.Invoke(null, new object[] { new ForeignGeysers { def = new GenStepDef { defName = "SteamGeysersForeign" } } })
-                && !(bool)shares.Invoke(null, new object[] { new GenStep_ScatterGeysers { def = new GenStepDef { defName = "AncientPipelineSection" } } }));
+                && !(bool)shares.Invoke(null, new object[] { new GenStep_ScatterGeysers { nearMapCenter = true, def = new GenStepDef { defName = "CentreGeysers" } } }));
             c.Check("control steps ran on the ground once each",
                 Issue101Fixture.controlRuns.TryGetValue("AB101CentreGeysers", out int a) && a == 1
                 && Issue101Fixture.controlRuns.TryGetValue("AB101ForeignGeysers", out int f) && f == 1,
