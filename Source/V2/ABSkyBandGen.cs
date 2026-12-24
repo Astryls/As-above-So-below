@@ -259,7 +259,6 @@ namespace AsAboveSoBelow
             }
 
             CarveTarns(map, cellRect, width, height, array6, edgeDistOut, settings);
-            ScatterRimScree(map, cellRect, width, height, array6, edgeDistOut, rocks, noises);
             if (ABBandDressing.WillDressFlora(map))
             {
                 List<IntVec3> fallbackCells = list3;
@@ -395,83 +394,6 @@ namespace AsAboveSoBelow
                 ABLog.Dev("Sky tarns: " + tarns + " attempted, " + carved
                     + " shallow-water cells (all >= " + MinTarnEdgeDist + " cells from any drop).");
             }
-        }
-
-        private const float RimChunkChance = 0.014f;
-
-        private const int MaxRimChunks = 60;
-
-        /// <summary>
-        /// Rim scree: loose stone chunks along the plateau shoulder, in the local rock
-        /// type, so the edge reads as weathered rather than cut.
-        ///
-        /// These are real haulable chunks, which is a deliberate trade the user chose:
-        /// they look right and give free stone, but every chunk is a Thing that a hauler
-        /// will eventually want to carry down the stairs. Hence the hard cap and the low
-        /// per-cell chance - this is scenery with a side of resource, not a quarry.
-        /// Restricted to the rim shoulder (edgeDist 1-4) so the plateau interior stays
-        /// clean and the chunks read as having tumbled from the edge.
-        /// </summary>
-        private static void ScatterRimScree(Map map, CellRect rect, int w, int h, byte[] kind,
-            int[] edgeDist, List<ThingDef> rocks, List<Perlin> noises)
-        {
-            if (rocks == null || rocks.Count == 0)
-            {
-                return;
-            }
-            int placed = 0;
-            for (int lz = 0; lz < h && placed < MaxRimChunks; lz++)
-            {
-                for (int lx = 0; lx < w && placed < MaxRimChunks; lx++)
-                {
-                    int idx = lz * w + lx;
-                    byte k = kind[idx];
-                    if (k != KindLedge && k != KindPlateau)
-                    {
-                        continue;
-                    }
-                    int ed = edgeDist[idx];
-                    if (ed < 1 || ed > 4 || !Rand.Chance(RimChunkChance))
-                    {
-                        continue;
-                    }
-                    IntVec3 c = new IntVec3(rect.minX + lx, 0, rect.minZ + lz);
-                    if (!c.InBounds(map) || !c.Standable(map) || c.GetEdifice(map) != null)
-                    {
-                        continue;
-                    }
-                    TerrainDef t = c.GetTerrain(map);
-                    if (t == null || t.IsWater)
-                    {
-                        continue;
-                    }
-                    ThingDef chunk = ChunkFor(rocks[ABRockGen.PickIndex(noises, c)]);
-                    if (chunk == null)
-                    {
-                        continue;
-                    }
-                    if (GenSpawn.Spawn(chunk, c, map, WipeMode.Vanish) != null)
-                    {
-                        placed++;
-                    }
-                }
-            }
-            if (placed > 0)
-            {
-                ABLog.Dev("Sky rim scree: " + placed + " stone chunks along the plateau shoulder.");
-            }
-        }
-
-        /// <summary>The chunk def for a rock type, by the "Chunk" + defName convention
-        /// every stone in the game (and every stone-adding mod) follows. Deliberately NOT
-        /// falling back to `building.mineableThing` - for some rocks that is blocks or an
-        /// ore product, and spawning steel bars on a mountain shoulder would be worse than
-        /// spawning nothing.</summary>
-        private static ThingDef ChunkFor(ThingDef rock)
-        {
-            return rock != null
-                ? DefDatabase<ThingDef>.GetNamedSilentFail("Chunk" + rock.defName)
-                : null;
         }
 
         /// <summary>

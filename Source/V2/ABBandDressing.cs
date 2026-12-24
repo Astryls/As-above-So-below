@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -132,22 +133,6 @@ namespace AsAboveSoBelow
                     ABLog.Dev("Band dressing: region rebuild declined (" + ex.Message + "); continuing with whatever regions exist.");
                 }
 
-                float num = 0f;
-                float baseDensity = 1f;
-                if (FloraParityEnabled)
-                {
-                    try
-                    {
-                        baseDensity = map.wildPlantSpawner.CurrentPlantDensityFactor;
-                        num = map.wildPlantSpawner.CurrentWholeMapNumDesiredPlants;
-                    }
-                    catch (Exception ex2)
-                    {
-                        ABLog.Dev("Band dressing: plant demand unavailable (" + ex2.Message + "); flora parity skipped this map.");
-                        num = 0f;
-                    }
-                }
-
                 floorReservations.Clear();
                 if (FeaturesEnabled)
                 {
@@ -165,13 +150,9 @@ namespace AsAboveSoBelow
                             DressFeatures(map, bands, i, rect, sky);
                         }
 
-                        if (FloraParityEnabled && !sky && bands.basementBiome != null)
+                        if (FloraParityEnabled)
                         {
-                            DressCavernFlora(map, i, rect, bands.basementBiome);
-                        }
-                        else if (FloraParityEnabled && num > 0f)
-                        {
-                            DressFlora(map, i, rect, sky, baseDensity, num);
+                            DressFlora(map, bands, i, sky);
                         }
 
                         ABGenProfile.Phase("BandDressing band " + i, stopwatch.Elapsed.TotalMilliseconds);
@@ -259,10 +240,21 @@ namespace AsAboveSoBelow
                 }
                 int before = map.listerThings.AllThings.Count;
                 Patch_GenStep_Scatterer_ABBandScopeCell.ResetSweepBudget();
-                ABBandScope.Push(map, rect, sky, guardTerrain: true,
-                    rockChunkPlacement: step is GenStep_RockChunks);
+                ABFloorGenScope chunks = null;
+                if (step is GenStep_RockChunks)
+                {
+                    chunks = new ABFloorGenScope(map, rect, rejectAir: sky, rockChunks: true);
+                }
+                else
+                {
+                    ABBandScope.Push(map, rect, sky, guardTerrain: true);
+                }
                 try
                 {
+                    if (chunks != null)
+                    {
+                        ShowRock(map, rect, sky, band, chunks);
+                    }
                     // Vanilla reseeds per genstep so two maps with the same seed agree.
                     // Folding the band in keeps that property per band instead of giving
                     // every level of the stack an identical scatter (rule 19-adjacent: a
@@ -297,108 +289,62 @@ namespace AsAboveSoBelow
                 }
                 finally
                 {
-                    ABBandScope.Pop();
+                    if (chunks != null)
+                    {
+                        chunks.Dispose();
+                    }
+                    else
+                    {
+                        ABBandScope.Pop();
+                    }
                 }
                 thingsPlaced += Mathf.Max(0, map.listerThings.AllThings.Count - before);
             }
         }
 
-        /// <summary>
-        /// Vanilla's own initial plant pass, per band - the user's choice over raising our
-        /// seeders' constants, and the only version that can be called parity: it is the same
-        /// method, with the same density factor and the same whole-map demand that
-        /// <c>GenStep_Plants</c> uses, so every mod plant, every biome plant list and every
-        /// <c>wildTerrainTags</c> rule applies exactly as it does on the ground.
-        ///
-        /// ⚠ NO BAND SCOPE HERE, DELIBERATELY. We walk the rect ourselves; arming the scope
-        /// would also redirect the spawner's INTERNAL map-wide reads (saturation is measured
-        /// against the whole map's plant count) and quietly change the answer.
-        ///
-        /// ⚠ THE 0.001 SKIP IS COPIED FROM VANILLA, NOT INVENTED. GenStep_Plants leaves one
-        /// cell in a thousand unconsidered; keeping it means a band and the ground differ by
-        /// nothing at all.
-        ///
-        /// The sky seeder stands down for this pass and registers itself as a fallback in case
-        /// vanilla declines the whole band. Cavern biomes use <c>DressCavernFlora</c>.
-        /// </summary>
-        private static void DressFlora(Map map, int band, CellRect rect, bool sky,
-            float baseDensity, float wholeMapDesired)
+        /// <summary>Vanilla's plant step (GenStep_Plants) on one floor, with that floor's own plant
+        /// spawner. The sky generator's own seeder runs instead when no plant could be placed.</summary>
+        private static void DressFlora(Map map, ABBandMap bands, int band, bool sky)
         {
-            float density = baseDensity;
-            if (sky)
-            {
-                // The existing sky slider keeps its meaning: it now scales vanilla's density
-                // factor instead of our own constant, so 1.0 is true parity with the ground
-                // and the player's setting still moves it.
-                density *= Mathf.Clamp(ABMod.Settings?.skyVegetationDensity ?? 1f, 0f, 2f);
-            }
-            if (density <= 0f)
-            {
-                return;
-            }
-            WildPlantSpawner spawner = map.wildPlantSpawner;
-            TerrainDef air = ABDefOf.AB_OpenAir;
-            TerrainGrid terrain = map.terrainGrid;
             int placed = 0;
-            int airSkipped = 0;
-            foreach (IntVec3 c in rect)
+            try
             {
-                if (Rand.Chance(0.001f))
+                ABFloorPlants.OnFloor(map, bands, band, spawner =>
                 {
-                    continue;
-                }
-                // ⚠⚠ NOTHING COMES TO REST ON OPEN AIR - AND VANILLA CANNOT ENFORCE THAT.
-                //
-                // The seeders this pass replaced were safe by accident: both required
-                // `c.Standable(map)`, and AB_OpenAir is Impassable. Handing the job to
-                // vanilla dropped that guard, and vanilla has no equivalent.
-                // `CheckSpawnWildPlantAt`'s fertility veto is skipped ENTIRELY whenever the
-                // map holds any plant with `completelyIgnoreFertility`, and
-                // `PlantUtility.CanEverPlantAt` then tests fertility, terrain TAGS and
-                // blocking things - but never passability. So a zero-fertility impassable
-                // void cell is not, in itself, something vanilla refuses to plant.
-                //
-                // ⚠ IT SURVIVES TODAY ONLY BY COINCIDENCE. Every vanilla ignore-fertility
-                // plant also sets `wildPlantUseDistanceToShore`, whose shore weight rolls 0
-                // away from water - so they self-reject. That is two unrelated flags
-                // happening to line up, not a rule, and the first modded cave or alpine
-                // plant that sets one without the other puts trees over the drop. Rule 14:
-                // ask what is at the destination.
-                //
-                // ⚠ AND ABAirSpawnGuard CANNOT BACKSTOP THIS ONE. It stands down for the
-                // whole of CarveInProgress, which is exactly when this pass runs - by
-                // design, since otherwise it would walk our band content upstairs (§57).
-                // This pass is the authority on its own bands, so it carries the invariant
-                // itself.
-                //
-                // Deliberately NOT `!c.Standable(map)`: that would also refuse deep water,
-                // and reeds in a band tarn are correct vanilla behaviour. The invariant is
-                // about the VOID, so the test names the void.
-                if (air != null && terrain.TerrainAt(c) == air)
-                {
-                    airSkipped++;
-                    continue;
-                }
-                try
-                {
-                    if (spawner.CheckSpawnWildPlantAt(c, density, wholeMapDesired, true))
+                    float density = spawner.CurrentPlantDensityFactor;
+                    if (sky)
                     {
-                        placed++;
+                        density *= Mathf.Clamp(ABMod.Settings?.skyVegetationDensity ?? 1f, 0f, 2f);
                     }
-                }
-                catch (Exception e)
-                {
-                    ABLog.Dev("Band dressing: plant pass aborted on band " + band + " at " + c
-                        + " (" + e.Message + ").");
-                    break;
-                }
+                    if (density <= 0f)
+                    {
+                        placed = -1;
+                        return;
+                    }
+                    List<IntVec3> cells = bands.RectOfBand(band).Cells.ToList();
+                    float desired = 0f;
+                    foreach (IntVec3 c in cells)
+                    {
+                        desired += spawner.GetDesiredPlantsCountAt(c, density);
+                    }
+                    cells.Shuffle();
+                    foreach (IntVec3 c in cells)
+                    {
+                        // Vanilla never asks whether a plant can stand on the cell. A plant that
+                        // ignores fertility could end up on open air.
+                        if (!Rand.Chance(0.001f) && map.terrainGrid.TerrainAt(c) != ABDefOf.AB_OpenAir
+                            && spawner.CheckSpawnWildPlantAt(c, density, desired, true))
+                        {
+                            placed++;
+                        }
+                    }
+                });
             }
-            plantsPlaced += placed;
-            if (airSkipped > 0)
+            catch (Exception e)
             {
-                ABLog.Dev("Band dressing: band " + band + " plant pass skipped " + airSkipped
-                    + " open-air cell(s), placed " + placed + ".");
+                Log.Error(ABLog.Tag + " V2: planting floor " + band + " failed: " + e);
             }
+            plantsPlaced += Mathf.Max(0, placed);
 
             if (placed == 0)
             {
@@ -427,40 +373,24 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>
-        /// Vanilla's plant step (GenStep_Plants) on one basement floor, as if the floor were a
-        /// map of its own biome. The map's own plant spawner knows only the ground biome's
-        /// plants, so it would never pick a cavern plant.
-        /// </summary>
-        private static void DressCavernFlora(Map map, int band, CellRect rect, BiomeDef biome)
+        /// <summary>Shows vanilla's rock chunk step this floor's rock. It keeps chunks off cells with
+        /// high elevation, and the generator's elevation grid describes the ground only.</summary>
+        private static void ShowRock(Map map, CellRect rect, bool sky, int band, ABFloorGenScope scope)
         {
-            int placed = 0;
-            try
+            if (!sky)
             {
-                using var scope = new ABFloorGenScope(map, rect);
-                scope.MakeUnderground(biome);
-                WildPlantSpawner spawner = map.wildPlantSpawner;
-                float density = spawner.CurrentPlantDensityFactor;
-                // Vanilla compares the plants on the map with the number the map wants. Count the
-                // other floors' plants on both sides, so only this floor's shortage is left.
-                float desired = map.listerThings.ThingsInGroup(ThingRequestGroup.NonStumpPlant).Count;
-                foreach (IntVec3 c in rect)
+                // Vanilla ignores elevation underground and looks for the rock itself.
+                scope.MakeUnderground(ABBandRocks.BiomeOfBand(map, ABBands.CompOf(map), band));
+                return;
+            }
+            MapGenFloatGrid elevation = MapGenerator.Elevation;
+            foreach (IntVec3 c in rect)
+            {
+                if (c.GetEdifice(map)?.def.building?.isNaturalRock == true)
                 {
-                    desired += spawner.GetDesiredPlantsCountAt(c, density);
-                }
-                foreach (IntVec3 c in map.cellsInRandomOrder.GetAll())
-                {
-                    if (!Rand.Chance(0.001f) && spawner.CheckSpawnWildPlantAt(c, density, desired, true))
-                    {
-                        placed++;
-                    }
+                    elevation[c] = 1f;
                 }
             }
-            catch (Exception e)
-            {
-                Log.Error(ABLog.Tag + " V2: planting basement floor " + band + " failed: " + e);
-            }
-            plantsPlaced += placed;
         }
 
         // -------------------------------------------------------------------
