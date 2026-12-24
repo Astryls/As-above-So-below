@@ -455,7 +455,8 @@ public static class Issue101
             c.Check("geysers on floor " + floor + " keep native spacing (" + stage + ")", spaced);
             c.Check("geysers on floor " + floor + " stand on that floor's ground (" + stage + ")", ventGround);
             // A biome mod's own caverns can have halls too wide for vanilla's roof support; the survey reports those.
-            if (floor < 0 && b.basementBiome == null)
+            // So can BasementGeneration.cs's oversized test ruins.
+            if (floor < 0 && b.basementBiome == null && c.Parameter("ruins", "") != "big")
             {
                 c.Check("basement " + floor + " walkable cells are supported and thick-roofed (" + stage + ")",
                     unsupported == 0 && lost == 0, new { unsupported, lost });
@@ -674,9 +675,11 @@ public sealed class NativeBasementsScenario : Rwtf.Scenario
                 c.Check("basement " + floor + " is solid rock (" + stage + ")", open.Count == 0, open.Count);
                 continue;
             }
-            int largest = LargestPart(m, open);
+            // Vanilla's ruins can wall off a few cells, so they count as part of the cave here.
+            var cave = r.Cells.Where(x => x.Walkable(m) || x.GetEdifice(m)?.def.building.isNaturalRock == false).ToList();
+            int largest = LargestPart(m, cave);
             c.Check("basement " + floor + " is one connected cave of vanilla's size (" + stage + ")",
-                open.Count >= MinCaveSize && largest == open.Count, new { open = open.Count, largest });
+                open.Count >= MinCaveSize && largest == cave.Count, new { open = open.Count, cave = cave.Count, largest });
             c.Check("basement " + floor + " has vanilla cave gravel (" + stage + ")", gravel > 0, new { gravel, water });
         }
     }

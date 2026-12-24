@@ -465,8 +465,8 @@ namespace AsAboveSoBelow
     /// <summary>
     /// A floor under the seam margin, for gensteps that declare none.
     ///
-    /// Every stock scatterer starts its override with `if (!base.CanScatterAt(...)) return
-    /// false;`, so postfixing the base reaches the whole family without naming any of them -
+    /// Most scatterers start their override with `if (!base.CanScatterAt(...)) return false;`
+    /// (the ore lump step does not), so postfixing the base reaches them without naming any -
     /// the same "find the one virtual everything funnels through" move that made one patch
     /// cover nine coastal mutators.
     ///
@@ -526,7 +526,8 @@ namespace AsAboveSoBelow
                     }
                 }
 
-                if (!ABBandSafety.TryBandRectOf(map, loc, out var band))
+                // A step that treats the floor as its map keeps vanilla's own edge rules.
+                if (ABBandScope.FloorIsMap && ABBandScope.AppliesTo(map) || !ABBandSafety.TryBandRectOf(map, loc, out var band))
                 {
                     return;
                 }
