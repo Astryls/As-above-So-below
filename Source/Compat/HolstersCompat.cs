@@ -11,7 +11,8 @@ namespace AsAboveSoBelow;
 /// </summary>
 internal static class HolstersCompat
 {
-    internal const string PackageId = "IwoRosiak.Holsters";
+    // The Workshop copy gets the suffix when a local copy is installed too.
+    internal static bool Active => ModsConfig.IsActive("IwoRosiak.Holsters") || ModsConfig.IsActive("IwoRosiak.Holsters_steam");
 
     // Progression: Verticality's own version of this fix. The build of 2026-11-17 uses a type this mod has removed, so
     // every holstered weapon draw throws. Remove this once Verticality no longer ships the patch.
