@@ -181,8 +181,9 @@ namespace AsAboveSoBelow
     }
 
     // Vanilla's ruin step sizes a ruin to fit inside the map and leaves out parts with only rock around
-    // them; the shrine step drops a shrine that does not fit. On a floor (basements, and the ground's own
-    // ruins and shrines), the map ends at the floor's edge, not in the gap or on the next floor.
+    // them; the shrine step drops a shrine that does not fit; archean trees need 5 cells of soil around them.
+    // On a floor (basements, and the ground's own steps), the map ends at the floor's edge, not in the gap or
+    // on the next floor.
     [HarmonyPatch]
     internal static class Patch_ScatterRuins_ABFloorEdge
     {
@@ -197,6 +198,7 @@ namespace AsAboveSoBelow
             yield return AccessTools.Method(type, "CanScatterAt");
             yield return AccessTools.Method(type, "ScatterAt");
             yield return AccessTools.Method(typeof(GenStep_ScatterShrines), "ScatterAt");
+            yield return AccessTools.Method(typeof(CompTerraformer), nameof(CompTerraformer.CanEverConvertCell));
             // The check ScatterAt passes to Sketch.Spawn for every part of the ruin.
             foreach (MethodInfo check in type.GetNestedTypes(AccessTools.all)
                 .SelectMany(AccessTools.GetDeclaredMethods).Where(m => m.Name.Contains("<ScatterAt>")))
