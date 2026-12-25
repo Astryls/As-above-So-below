@@ -182,6 +182,29 @@ internal static class ABGravshipLanding
         private static bool Prefix(GravshipLandingMarker marker) => Confirm.Fits(marker);
     }
 
+    // Vanilla Gravship Expanded lets a ship crash into what stands in its way. It looks only at the marker's
+    // cells, which are on the surface, so add the cells of the decks above.
+    [HarmonyPatch]
+    private static class CrashExpanded
+    {
+        private static readonly AccessTools.FieldRef<WorldComponent_GravshipController, GravshipLandingMarker> Marker =
+            AccessTools.FieldRefAccess<WorldComponent_GravshipController, GravshipLandingMarker>("landingMarker");
+
+        private static bool Prepare() => Confirm.Expanded != null;
+
+        private static System.Reflection.MethodBase TargetMethod() =>
+            AccessTools.Method("VanillaGravshipExpanded.GravshipMapGenUtility:GetBlockingThings");
+
+        private static void Prefix(ref IEnumerable<IntVec3> cells, Map map)
+        {
+            var marker = Marker(Find.GravshipController);
+            var decks = marker?.gravship?.Foundations.Keys.Where(c => c.y != 0).ToList();
+            if (decks.NullOrEmpty()) return;
+            var root = cells.First() - marker.GravshipCells.First();
+            cells = cells.Concat(decks.Select(c => Physical(root + c, map)));
+        }
+    }
+
     [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.InitiateLanding))]
     private static class Effects
     {

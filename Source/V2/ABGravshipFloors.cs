@@ -49,6 +49,8 @@ internal sealed class ABGravshipFloors
         return true;
     }
 
+    // Vanilla Gravship Expanded replaces settleAction. Wrap its action whichever mod loads first.
+    [HarmonyPriority(Priority.Last)]
     private static bool Prefix(PlanetTile tile, ref Action settleAction, ref Action cancelAction, Building_GravEngine gravEngine)
     {
         if (!ABGravshipDeparture.Guard(gravEngine, ref settleAction, ref cancelAction)) return false;

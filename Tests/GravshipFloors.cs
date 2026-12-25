@@ -269,17 +269,18 @@ public class GravshipFloors : Rwtf.Scenario
     // Probe the confirmation boundary without committing any of these trips.
     private void CheckSelector(Context c, PlanetTile tile, string name, bool expected)
     {
-        bool called = false;
+        bool called = false, warned = false;
         SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => called = true, () => { }, engine);
         for (int i = 0; i < 2 && !called; i++)
         {
             var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().LastOrDefault();
             if (warning == null || warning.GetType().Name == "DestinationDialog") break;
+            warned = true;
             warning.buttonBAction();
             warning.Close();
         }
         var selector = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().SingleOrDefault(w => w.GetType().Name == "DestinationDialog");
-        c.Check(name + " selector", selector != null == expected && called != expected && Choice(engine) == null
+        c.Check(name + " selector", selector != null == expected && called == (!expected && !warned) && Choice(engine) == null
             && (!expected || Traverse.Create(selector).Field("minimum").GetValue<int>() == (transport ? 1 : 0)));
         selector?.Close();
     }
@@ -594,7 +595,8 @@ public class GravshipFloors : Rwtf.Scenario
         if (passengers != null && (passengers.WaitForWarning() || frame == 104 && passengers.Loading())) return false;
         frame++;
         if (FilmFlight) ObserveFlight(c);
-        if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out");
+        if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out with "
+            + string.Join(", ", Find.WindowStack.Windows.Select(w => w.GetType().Name + ((w as Dialog_MessageBox)?.text.ToString() ?? ""))));
         if (frame == 1)
         {
             var pilot = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
