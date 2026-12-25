@@ -490,20 +490,20 @@ namespace AsAboveSoBelow
     /// <summary>
     /// Funnel 2: the shuffled walk (<c>GenStep_Plants</c> and friends).
     ///
-    /// A postfix rather than a prefix so vanilla's own cached list is still built exactly
-    /// once and is still there, untouched, for the rest of the game - we hand back a
-    /// different list for the duration of the scope and never write to theirs.
+    /// Skips vanilla, which builds its list from <c>Map.AllCells</c> once and keeps it for the
+    /// rest of the game. Built here, it would hold only this floor.
     /// </summary>
     [HarmonyPatch(typeof(MapCellsInRandomOrder), nameof(MapCellsInRandomOrder.GetAll))]
     public static class Patch_MapCellsInRandomOrder_ABBandScope
     {
-        private static void Postfix(Map ___map, ref List<IntVec3> __result)
+        private static bool Prefix(Map ___map, ref List<IntVec3> __result)
         {
             if (!ABBandScope.Active || !ABBandScope.AppliesTo(___map))
             {
-                return;
+                return true;
             }
             __result = ABBandScope.RandomOrder();
+            return false;
         }
     }
 

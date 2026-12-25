@@ -1869,6 +1869,8 @@ public class GravshipFloors : Rwtf.Scenario
                 && plan.Field("surfaceBand").GetValue<int>() == 0);
         }
         if (outpost != null) CheckOutpost(c, map, bands);
+        // Vanilla keeps this list and walks it by the area of the whole map.
+        c.Check("random cell order covers every floor", map.cellsInRandomOrder.GetAll().Count == map.Area);
         c.Check("native destination", marker.gravship.Engine == engine && marker.Spawned != existing
             && bands.surfaceBand == 1 && bands.bandHeight == map.Size.x && (outpost != null || map.Size.x == 150) && bands.BandExists(2));
         if (!existing)

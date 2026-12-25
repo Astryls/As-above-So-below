@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -34,21 +33,6 @@ internal static class ABGenerationBounds
             if (!ABRandomFloors.TryGenerationRect(map, out CellRect ground)) return true;
             __result = ground.ContractedBy(contractedBy);
             return false;
-        }
-    }
-
-    // A flood stops at the edge of the map. Otherwise fog would lift around the outside, off to a pocket
-    // that only opens onto the edge.
-    [HarmonyPatch(typeof(FloodFiller), nameof(FloodFiller.FloodFill), typeof(IntVec3), typeof(Predicate<IntVec3>),
-        typeof(Func<IntVec3, int, bool>), typeof(int), typeof(bool), typeof(IEnumerable<IntVec3>))]
-    private static class Floods
-    {
-        private static void Prefix(Map ___map, ref Predicate<IntVec3> passCheck)
-        {
-            if (!ABBandScope.AppliesTo(___map) || !___map.wasSpawnedViaGravShipLanding) return;
-            CellRect ground = ABBandScope.Rect;
-            Predicate<IntVec3> inner = passCheck;
-            passCheck = cell => ground.Contains(cell) && inner(cell);
         }
     }
 
