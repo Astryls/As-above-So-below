@@ -579,14 +579,16 @@ public abstract class OrbitLinks : Rwtf.Scenario
                     if (!room)
                         c.Check(label + ": the rock around the landing shows",
                             foot.ExpandedBy(1).EdgeCells.All(k => inside.Contains(k) || !k.Fogged(map)));
-                    // A colonist coming off the link reveals by the same rule. On grand stairs they arrive
-                    // in the middle, which touches nothing outside the landing.
+                    // A colonist coming off the link reveals by the same rule. They stop on the cell they land on:
+                    // another step would reveal through vanilla's door code. Grand stairs land them at the middle
+                    // of the north edge, which touches neither cave.
                     if (!room && name != "GrandStairsDown")
                     {
                         sleeper.Destroy();
                         map.fogGrid.Refog(inside);
                         Place(Keeper, at + new IntVec3(-2, 0, 0));
-                        foreach (var w in Walk(far.Position, label + ": a colonist climbs down")) yield return w;
+                        var landing = new IntVec3(foot.CenterCell.x, 0, foot.maxZ);
+                        foreach (var w in Walk(landing, label + ": a colonist climbs down")) yield return w;
                         c.Check(label + (opens ? ": arriving reveals it" : ": it stays hidden on arrival"),
                             inside.Cells.All(k => k.Fogged(map) != opens), new { fogged = inside.Cells.Count(k => k.Fogged(map)) });
                         Place(Keeper, At(20, 17));
@@ -1047,7 +1049,8 @@ public abstract class OrbitLinksFilm : OrbitLinks
         var link = Link("LadderDown", at, "film fog", out var far);
         if (link == null) yield break;
         foreach (var w in Ticks(30)) yield return w;
-        c.Event("film fog", new { caveCells = cave.Area, revealed = cave.Cells.Count(k => !k.Fogged(map)) });
+        c.Check("film fog: the cave stays hidden", cave.Cells.All(k => k.Fogged(map)),
+            new { caveCells = cave.Area, revealed = cave.Cells.Count(k => !k.Fogged(map)) });
         foreach (var w in Shot("corner-cave", foot)) yield return w;
     }
 
