@@ -151,7 +151,8 @@ public sealed class OverhangScenario : Rwtf.Scenario
     {
         foreach (var w in Frames(settle)) yield return w;
         ScreenCapture.CaptureScreenshot(P(name));
-        for (int i = 0; i < 240 && !(File.Exists(P(name)) && new FileInfo(P(name)).Length > 0); i++) yield return true;
+        double asked = Time.realtimeSinceStartupAsDouble;
+        while (!StackedPixels.Written(P(name)) && Time.realtimeSinceStartupAsDouble - asked < StackedPixels.WriteSeconds) yield return true;
         foreach (var w in Frames(4)) yield return w;
         shot = StackedPixels.Load(P(name));
     }
