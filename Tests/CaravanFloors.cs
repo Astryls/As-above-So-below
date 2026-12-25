@@ -108,9 +108,9 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
     private static string press, tick;
     private static int skip;
 
-    private static void Press(string label, ref bool __result)
+    private static void Press(string label, bool active, ref bool __result)
     {
-        if (UnityEngine.Event.current.type != UnityEngine.EventType.Repaint || label != press || skip-- > 0) return;
+        if (UnityEngine.Event.current.type != UnityEngine.EventType.Repaint || !active || label != press || skip-- > 0) return;
         press = null;
         __result = true;
     }
