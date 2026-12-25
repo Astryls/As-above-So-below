@@ -110,22 +110,4 @@ namespace AsAboveSoBelow
             return WindFactorForLevel(null, level);
         }
     }
-
-    // REMOVED 2026-07-28: Patch_WildPlantSpawner_ABBandDensity.
-    //
-    // It postfixed GetBaseDesiredPlantsCountAt to scale by the band biome's plantDensity
-    // and to hard-zero the basement. Both jobs are now done correctly upstream by
-    // ABBandBiome, and keeping it would actively cause bugs:
-    //
-    //  - DOUBLE COUNTING. GetBaseDesiredPlantsCountAt is FERTILITY only (it returns
-    //    fertilityGrid.FertilityAt). Vanilla applies biome density separately, in
-    //    CalculateDesiredPlants, as `map.BiomeAt(forCell).plantDensity * ...`. Once
-    //    BiomeAt is band-aware that multiply is already band-correct, so scaling here too
-    //    squared the density factor.
-    //  - THE BASEMENT HARD-ZERO blocked the whole point of cavern support: flora would be
-    //    seeded at generation and could then never regrow. Plain rock still yields no
-    //    plants without it, because rough stone terrain has zero fertility.
-    //    AB_Underground inherits vanilla's underground plant density.
-    //
-    // Net: one fewer patch, and the sky band's vegetation now regrows on its own.
 }

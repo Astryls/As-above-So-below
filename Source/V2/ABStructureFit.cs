@@ -8,59 +8,9 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// V2 - A STRUCTURE IS NOT A CELL.
-    ///
-    /// §53a said a cell-local invariant cannot express a level-local mistake. This file is
-    /// that lesson one size up: a generated STRUCTURE is an indivisible rect, and no
-    /// per-cell guard can protect one. ABAirSpawnGuard can relocate a wreck because a wreck
-    /// is a thing; it cannot relocate a vault, because moving a vault one wall at a time
-    /// produces a demolished vault. The only correct unit of relocation is the whole rect.
-    ///
-    /// THE BUG THIS EXISTS FOR. Vanilla and modded generators express "where does my
-    /// structure go" in one of three ways:
-    ///
-    ///   1. a scatterer with a declared margin  - already fixed, band-locally, by
-    ///      Patch_GenGrid_ABBandCloseToEdge and Patch_GenStep_Scatterer_ABBandSeam;
-    ///   2. the player start spot               - already fixed by
-    ///      Patch_GenStep_FindPlayerStartSpot_ABSurfaceBand;
-    ///   3. "the middle of the map"             - fixed by Patch_Map_ABSurfaceCenter below,
-    ///      and by nothing before it.
-    ///
-    /// Category 3 asks exactly one question and takes the answer literally, so it slips past
-    /// every net we had. The worked example is a scenario that lays a vault down with
-    /// <c>CellRect.CenteredOn(map.Center, layout.Sizes)</c> and no validator of any kind.
-    ///
-    /// ⚠ AND THE ARITHMETIC IS A TRAP, because the naive test passes. Map centre is
-    /// <c>Size.z / 2</c> = <c>bandCount * Slot / 2</c>. Write the plan as U levels up and L
-    /// down, so bandCount = U + L + 1 and surfaceBand = L:
-    ///
-    ///   U == L (symmetric)  -> centre = L*Slot + Slot/2  -> the MIDDLE of the surface band.
-    ///                          Correct, and correct entirely by accident.
-    ///   U + L odd           -> bandCount even -> centre = (bandCount/2)*Slot exactly, which
-    ///                          is the FIRST ROW of a band. A structure centred there is
-    ///                          sawn precisely in half by the seam below it.
-    ///   otherwise           -> centre lands mid-band, in the WRONG band, and the carve
-    ///                          replaces that whole band with rock or sky. The structure is
-    ///                          not damaged, it is erased.
-    ///
-    /// So the default symmetric plan hides the bug completely and every asymmetric plan
-    /// exposes it. That is why this reads as "works for me" on one colony and "the vault is
-    /// cut in half" on the next, with no setting in between that looks relevant.
-    ///
-    /// TWO LAYERS, in the file's usual order of desperation:
-    ///   ANCHOR  - Map.Center means the surface band's centre, during generation. Fixes the
-    ///             placement before it happens, for every generator that asks the question.
-    ///   RESCUE  - before the carve, any registered structure rect not wholly inside the
-    ///             surface band is SLID into it, contents and all. This one works on the
-    ///             RESULT rather than on which helper the mod happened to call, so it covers
-    ///             generators we have never heard of and never named.
-    ///
-    /// ⚠ AND A THIRD THING THE RESCUE OWES: THE GRIDS THAT ARE NOT IN THE CELL. See
-    /// RefogRelocation. Moving a structure moves its terrain, its roofs, its things and its
-    /// pawns, and every one of those is visible in the destination cell - so a slide LOOKS
-    /// complete the moment those four are carried. The fog grid is a parallel grid derived
-    /// once, by GenStep_Fog, from the walls that stood at that moment, and it is not carried
-    /// by anything. §58.
+    /// Keeps large structures whole on the ground floor. While a map generates, the middle of the map is the middle of the
+    /// ground. A structure that another mod still placed past the ground's edge is moved back in one piece before the
+    /// other floors are built over it. Vanilla's own structures are placed on the ground to begin with (ABGroundSteps).
     /// </summary>
     public static class ABStructureFit
     {

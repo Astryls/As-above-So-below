@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
@@ -118,6 +119,61 @@ namespace AsAboveSoBelow
 
         private static CellRect FloorBounds(Map map, int contractedBy) =>
             ABGroundSteps.OnFloor(map) ? ABBandScope.Rect.ContractedBy(contractedBy) : map.BoundsRect(contractedBy);
+    }
+
+    // Vanilla and mods look for open ground for a structure here, and vanilla compares the result with the map's bounds.
+    [HarmonyPatch(typeof(MapGenUtility), nameof(MapGenUtility.GetClearRects))]
+    internal static class Patch_ClearRects_ABGroundOnly
+    {
+        // Raises everything outside the ground, and the usual margin inside it, above any height a caller accepts.
+        private static void Prefix(int mapBorderPadding, out float[] __state)
+        {
+            __state = null;
+            Map map = MapGenerator.mapBeingGenerated;
+            if (map == null || !ABRandomFloors.TryGenerationRect(map, out CellRect ground))
+            {
+                return;
+            }
+            MapGenFloatGrid elevation = MapGenerator.Elevation;
+            CellIndices indices = map.cellIndices;
+            // Vanilla's margin is one cell narrower at the far edges.
+            CellRect open = CellRect.FromLimits(ground.minX, ground.minZ + mapBorderPadding, ground.maxX, ground.maxZ + 1 - mapBorderPadding)
+                .ClipInsideRect(ground);
+            __state = new float[indices.NumGridCells];
+            for (int i = 0; i < __state.Length; i++)
+            {
+                IntVec3 c = indices.IndexToCell(i);
+                __state[i] = elevation[c];
+                if (!open.Contains(c))
+                {
+                    elevation[c] = float.PositiveInfinity;
+                }
+            }
+        }
+
+        private static void Finalizer(float[] __state)
+        {
+            for (int i = 0; i < __state?.Length; i++)
+            {
+                MapGenerator.Elevation[MapGenerator.mapBeingGenerated.cellIndices.IndexToCell(i)] = __state[i];
+            }
+        }
+    }
+
+    [HarmonyPatch]
+    internal static class Patch_StructureRect_ABGroundBounds
+    {
+        private static MethodBase TargetMethod() => typeof(MapGenUtility).GetNestedTypes(AccessTools.all)
+            .Append(typeof(MapGenUtility)).SelectMany(AccessTools.GetDeclaredMethods)
+            .First(m => m.Name.Contains("<" + nameof(MapGenUtility.TryGetStructureRect) + ">") && m.Name.Contains("Validator"));
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            instructions.MethodReplacer(
+                AccessTools.Method(typeof(GenGrid), nameof(GenGrid.BoundsRect), new[] { typeof(Map), typeof(int) }),
+                AccessTools.Method(typeof(Patch_StructureRect_ABGroundBounds), nameof(GroundBounds)));
+
+        private static CellRect GroundBounds(Map map, int contractedBy) =>
+            ABRandomFloors.TryGenerationRect(map, out CellRect ground) ? ground.ContractedBy(contractedBy) : map.BoundsRect(contractedBy);
     }
 
     // Roads look for their paths with this grid, where 10000 blocks a cell.

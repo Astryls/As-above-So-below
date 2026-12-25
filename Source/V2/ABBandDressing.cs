@@ -24,14 +24,7 @@ namespace AsAboveSoBelow
         // still filter these before running them.
         private static readonly List<GenStepWithParams> ranSteps = new List<GenStepWithParams>();
 
-        /// <summary>Registered by a band generator that stood down in favour of the vanilla
-        /// plant pass, to be invoked ONLY if that pass yields nothing (rule 33).</summary>
-        private static readonly List<KeyValuePair<int, Action>> floraFallbacks
-            = new List<KeyValuePair<int, Action>>();
-
-        /// <summary>Stands down <c>Patch_WildPlantSpawner_ABSkipDoomedBands</c>: during the
-        /// dressing pass the "doomed" bands are the ones we are deliberately planting, and
-        /// the carve that doomed them has already finished.</summary>
+        /// <summary>True while the other floors get their steps and plants.</summary>
         internal static bool Active;
 
         // ---- reporting (rule 29: report outcomes) ------------------------------------
@@ -50,7 +43,6 @@ namespace AsAboveSoBelow
         internal static void ClearGeneration()
         {
             ranSteps.Clear();
-            floraFallbacks.Clear();
             floorReservations.Clear();
             ABSharedGeysers.ClearGeneration();
         }
@@ -71,26 +63,6 @@ namespace AsAboveSoBelow
         internal static IReadOnlyList<GenStepWithParams> CapturedSteps => ranSteps;
 
         internal static bool FeaturesEnabled => ABMod.Settings?.bandFeatures ?? true;
-
-        internal static bool FloraParityEnabled => ABMod.Settings?.bandVegetationParity ?? true;
-
-        /// <summary>Asked by a band generator before it seeds its own flora. When true the
-        /// generator should skip and register a fallback instead.</summary>
-        internal static bool WillDressFlora(Map map)
-        {
-            return FloraParityEnabled
-                && ABBandedGeneration.TryPendingSurfaceRect(map, out _, out _);
-        }
-
-        internal static void ClearFloraFallbacks() => floraFallbacks.Clear();
-
-        internal static void RegisterFloraFallback(int band, Action fallback)
-        {
-            if (fallback != null)
-            {
-                floraFallbacks.Add(new KeyValuePair<int, Action>(band, fallback));
-            }
-        }
 
         // -------------------------------------------------------------------
         // The pass
@@ -159,10 +131,7 @@ namespace AsAboveSoBelow
                             DressFeatures(map, bands, i, rect, sky);
                         }
 
-                        if (FloraParityEnabled)
-                        {
-                            DressFlora(map, bands, i, sky);
-                        }
+                        DressFlora(map, bands, i, sky);
                         if (sky)
                         {
                             ABFloorCover.Run<GenStep_Snow>(map, i, rect);
@@ -178,7 +147,6 @@ namespace AsAboveSoBelow
 
                 lastSummary = stepsRun + " genstep run(s), " + ABBandMutators.workersRun + " mutator run(s), " + ABBandBiomeTerrain.cellsPainted + " biome terrain cell(s) on " + ABBandBiomeTerrain.bandsPainted + " band(s), " + thingsPlaced + " thing(s), " + plantsPlaced + " plant(s), " + ABBandScope.airRejections + " open-air cell(s) refused, " + ABBandScope.roofRejections + " rooftop spawn(s) refused, terrain writes refused: " + ABBandScope.terrainRefusedVoid + " void / " + ABBandScope.terrainRefusedOutOfBand + " out-of-band / " + ABBandScope.terrainRefusedWaterAtDrop + " water-at-drop / " + ABBandScope.terrainRefusedMountainTopOrRooftop + " mountain top, rooftop or wall top";
                 ABLog.Dev("Band dressing complete: " + lastSummary + ".");
-                ABGroundOnly.AuditBands(map, bands);
             }
             catch (Exception ex3)
             {
@@ -308,7 +276,7 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>Vanilla's plant step (GenStep_Plants) on one floor, with that floor's own plant
-        /// spawner. The sky generator's own seeder runs instead when no plant could be placed.</summary>
+        /// spawner.</summary>
         private static void DressFlora(Map map, ABBandMap bands, int band, bool sky)
         {
             int placed = 0;
@@ -350,32 +318,6 @@ namespace AsAboveSoBelow
                 Log.Error(ABLog.Tag + " V2: planting floor " + band + " failed: " + e);
             }
             plantsPlaced += Mathf.Max(0, placed);
-
-            if (placed == 0)
-            {
-                // Rule 33: a filter that can reject everything must say so - and here it must
-                // also do something about it. A band whose biome offers no legal species (a
-                // cave biome with no cave plants, an extreme sky biome) falls back to the
-                // generator's own seeder rather than shipping bare ground.
-                for (int i = 0; i < floraFallbacks.Count; i++)
-                {
-                    if (floraFallbacks[i].Key != band)
-                    {
-                        continue;
-                    }
-                    ABLog.Dev("Band dressing: vanilla plant pass placed nothing on band "
-                        + band + "; falling back to the band generator's own seeder.");
-                    try
-                    {
-                        floraFallbacks[i].Value();
-                    }
-                    catch (Exception e)
-                    {
-                        ABLog.Dev("Band dressing: flora fallback for band " + band
-                            + " failed: " + e.Message);
-                    }
-                }
-            }
         }
 
         /// <summary>Shows vanilla's rock chunk step this floor's rock. It keeps chunks off cells with
@@ -439,30 +381,9 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// ⚠⚠ THE GROUND LEVEL'S OWN SHARE, which is the half of the report nobody filed.
-    ///
-    /// Confines the ORIGINAL generation-time scatter pass to the surface band on a banded map.
-    /// Two effects, and the first is a bug fix rather than an optimisation:
-    ///
-    ///   * THE COUNT BECOMES RIGHT. <c>CountFromPer10kCells</c> issues a count derived from
-    ///     <c>Size.x</c> squared - already exactly one band's worth - and vanilla was spraying
-    ///     it over seven bands, six of which the carve then erased. The ground level was
-    ///     getting a seventh of its chunks. Confining the pass hands it the whole count it
-    ///     was always being issued. Steam geysers are the exception: the colony shares one
-    ///     count across floors (ABSharedGeysers).
-    ///   * THE WASTE DISAPPEARS. Everything this pass used to place outside the surface band
-    ///     was carve fodder, and every one of those spawns was paid for at generation prices.
-    ///     This is the same argument <c>Patch_WildPlantSpawner_ABSkipDoomedBands</c> makes for
-    ///     plants, arriving four windows later for scatterers.
-    ///
-    /// ⚠ SUBCLASSES THAT OVERRIDE <c>Generate</c> WITHOUT CALLING BASE ARE NOT COVERED, and
-    /// that is a deliberate non-fix. They keep vanilla's map-wide behaviour, which is what
-    /// they had before this patch existed - so the failure mode is "no improvement", never
-    /// "new breakage". Rule 6: a vanilla helper can be a no-op, and so can a patch site.
-    ///
-    /// ⚠ IT MUST NOT ARM INSIDE THE DRESSING PASS. Dressing runs these same gensteps under a
-    /// band scope; pushing a surface scope on top would be a nested scope, and ABBandScope
-    /// treats that as a hard error precisely so this cannot happen quietly.
+    /// Runs vanilla's scatterers and rock chunks on the ground alone. Vanilla works out their number from the
+    /// map's width, which is already right for one floor; the other floors get their own run in <see cref="ABBandDressing"/>.
+    /// A step that replaces Generate without calling the base is not covered.
     /// </summary>
     [HarmonyPatch]
     public static class Patch_GenStep_ABSurfaceBandScope
@@ -487,10 +408,6 @@ namespace AsAboveSoBelow
                 if (ABBandScope.Active || map == null)
                 {
                     return; // dressing pass in flight, or nothing to scope
-                }
-                if (!(ABMod.Settings?.bandFeatures ?? true))
-                {
-                    return;
                 }
                 if (!ABRandomFloors.TryGenerationRect(map, out CellRect surface))
                 {

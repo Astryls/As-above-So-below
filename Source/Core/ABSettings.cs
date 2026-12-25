@@ -178,11 +178,6 @@ namespace AsAboveSoBelow
         /// ABBandDressing for why it was only ever receiving a seventh of it.</summary>
         public bool bandFeatures = true;
 
-        /// <summary>Run vanilla's own initial plant pass on every band, at the band biome's
-        /// real density, instead of our thinner hand-rolled seeders. Off falls back to the
-        /// pre-§99 behaviour (sparse, with an alpine rim curve on summits).</summary>
-        public bool bandVegetationParity = true;
-
         /// <summary>Re-run the tile's SAFE landmark mutators (hot springs, terrain patch
         /// families, obsidian) on every level, so a landmark tile reads as a landmark from
         /// top to bottom. Water, coast, river, cave-shape, elevation-shape and man-made
@@ -266,7 +261,6 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref peakTerraceMax, "peakTerraceMax", 4);
             Scribe_Values.Look(ref skyVegetationDensity, "skyVegetationDensity", 1f);
             Scribe_Values.Look(ref bandFeatures, "bandFeatures", true);
-            Scribe_Values.Look(ref bandVegetationParity, "bandVegetationParity", true);
             Scribe_Values.Look(ref bandLandmarks, "bandLandmarks", true);
             Scribe_Values.Look(ref basementBiomeChoice, "basementBiomeChoice",
                 ABBasementBiomes.RandomChoice);
@@ -572,8 +566,6 @@ namespace AsAboveSoBelow
             list.GapLine();
             list.CheckboxLabeled("AB_BandFeatures".Translate(), ref bandFeatures,
                 "AB_BandFeaturesDesc".Translate());
-            list.CheckboxLabeled("AB_BandVegetationParity".Translate(), ref bandVegetationParity,
-                "AB_BandVegetationParityDesc".Translate());
             list.CheckboxLabeled("AB_BandLandmarks".Translate(), ref bandLandmarks,
                 "AB_BandLandmarksDesc".Translate());
         }

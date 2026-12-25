@@ -17,15 +17,18 @@ using Verse;
 //                     vanilla steps; that the tile's mutators run on upper floors only; that snow, thin ice and pollution
 //                     cover each floor above the basements as they cover the ground, and no basement; that the ground's
 //                     ruins may stand as near its edge as on a vanilla map; that anima trees, archean trees, large
-//                     ruins, roads, caves and cave hives are counted and placed for the ground alone; and that it all survives a reload.
+//                     ruins, roads, caves and cave hives are counted and placed for the ground alone; that landmark structures
+//                     are placed on the ground to begin with; and that it all survives a reload.
 //
-// Parameters: those of Issue101Generation.cs. pollution=0.3 sets the tile's pollution (needs Biotech).
+// Parameters: those of Issue101Generation.cs. pollution=0.3 sets the tile's pollution (needs Biotech). features=0 turns off
+//   "Natural features on every level", which must not change the ground.
 // Cases: tile 13 seed 71001; all expansions with tile=any biome=Tundra pollution=0.3, once with mutator=MineralRich and once with cold=1;
 //   all expansions with tile=any biome=Scarlands hilliness=Flat mutator=ArcheanTrees road=NS (large ruins, trees, road);
 //   tile=any Flat road=NS valley=1 (a valley open only at the ground's top and bottom), and with valley=marsh, also with roadDef=AncientAsphaltHighway; tile=any Flat mutator=AncientRuins,
 //   and mutator=AncientRuins_Frozen (ruins of a landmark);
 //   tile=any biome=GlacialPlain hilliness=SmallHills (frozen ruins; vanilla has no roads there); tile=any Mountainous
-//   mutator=Caves hives=1; tile=any Flat width=200 for the anima tree count;
+//   mutator=Caves hives=1; tile=any Flat upper=2 mutator=AncientGarrison, and Mountainous with seed=71003 (vanilla used to pick a place partly
+//   off the ground for both); tile=any Flat width=200 for the anima tree count;
 //   tile 13 seed 71001 lower=2 basement=BMT_CrystalCaverns with the Biomes! mods.
 // Cases with expansions cannot use the pinned world, so they give the game's random world a fixed seed instead.
 [StaticConstructorOnStartup]
@@ -49,6 +52,8 @@ public sealed class FloorStepsFixture : Issue101Fixture
     internal static readonly List<IntVec3> ruinSpots = new List<IntVec3>();
     internal static readonly List<(int floor, IntVec3 cell)> formations = new List<(int, IntVec3)>();
     internal static CellRect ground;
+    internal static readonly List<CellRect> openAreas = new List<CellRect>(), landmarks = new List<CellRect>();
+    internal static int moved;
     internal static readonly List<IntVec3> archean = new List<IntVec3>(), hives = new List<IntVec3>();
     internal static readonly List<CellRect> largeRuins = new List<CellRect>();
     internal static List<List<IntVec3>> roads;
@@ -63,6 +68,22 @@ public sealed class FloorStepsFixture : Issue101Fixture
 
     private static void Archean(Map map) =>
         archean.AddRange(map.listerThings.ThingsOfDef(ThingDefOf.Plant_TreeArchean).Select(t => t.Position));
+
+    private static void OpenAreas(List<CellRect> __result)
+    {
+        if (Stacked)
+            openAreas.AddRange(__result);
+    }
+
+    private static void Landmark(CellRect rect)
+    {
+        if (Stacked)
+            landmarks.Add(rect);
+    }
+
+    private static bool Stacked => MapGenerator.mapBeingGenerated.Size.z > MapGenerator.mapBeingGenerated.Size.x;
+
+    private static void Moved() => moved++;
 
     private static void LargeRuin(CellRect rect) => largeRuins.Add(rect);
     private static void Roads() => roads = GenStep_Roads.paths.Select(p => p.ToList()).ToList();
@@ -181,7 +202,8 @@ public sealed class FloorStepsFixture : Issue101Fixture
     {
         mutatorFloors.Clear(); pollutionCentres.Clear(); times.Clear(); ruinSpots.Clear(); formations.Clear();
         archean.Clear(); hives.Clear(); largeRuins.Clear(); roads = null; groundCaves = otherCaves = startMapHives = 0; roadCells.Clear();
-        inFormation = 0;
+        openAreas.Clear(); landmarks.Clear(); inFormation = moved = 0;
+        ABMod.Settings.bandFeatures = c.Parameter("features", "1") != "0";
         var probe = new Harmony("aasb.test.floor-steps");
         HarmonyMethod Mine(string name, int priority = Priority.Normal) =>
             new HarmonyMethod(typeof(FloorStepsFixture), name) { priority = priority };
@@ -195,6 +217,9 @@ public sealed class FloorStepsFixture : Issue101Fixture
             probe.Patch(AccessTools.Method(typeof(TileMutatorWorker_ArcheanTrees), "GenerateCriticalStructures"), postfix: Mine(nameof(Archean)));
             probe.Patch(AccessTools.Method(typeof(GenStep_BaseRuins), "GenerateAndSpawn"), Mine(nameof(LargeRuin)));
             probe.Patch(AccessTools.Method(typeof(GenStep_Roads), "Generate"), postfix: Mine(nameof(Roads)));
+            probe.Patch(AccessTools.Method(typeof(MapGenUtility), "GetClearRects"), postfix: Mine(nameof(OpenAreas)));
+            probe.Patch(AccessTools.Method(typeof(MapGenUtility), "TryGetStructureRect"), postfix: Mine(nameof(Landmark)));
+            probe.Patch(AccessTools.Method(typeof(ABStructureFit), "Slide"), Mine(nameof(Moved)));
             probe.Patch(AccessTools.Method(typeof(RoadDefGenStep_DryWithFallback), "PlaceWorker"), Mine(nameof(Dry)));
             probe.Patch(AccessTools.Method(typeof(RoadDefGenStep_Place), "Place"), Mine(nameof(RoadCell)));
             string valley = c.Parameter("valley", "0");
@@ -355,7 +380,14 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
         Census(c);
 
         c.Check("the tile's mutators run on every upper floor and on no basement", FloorStepsFixture.mutatorFloors.OrderBy(x => x)
-            .SequenceEqual(Enumerable.Range(b.surfaceBand + 1, b.bandCount - b.surfaceBand - 1)), FloorStepsFixture.mutatorFloors);
+            .SequenceEqual(Enumerable.Range(b.surfaceBand + 1, ABMod.Settings.bandFeatures ? b.bandCount - b.surfaceBand - 1 : 0)), FloorStepsFixture.mutatorFloors);
+        var mutators = AccessTools.TypeByName("AsAboveSoBelow.ABBandMutators");
+        var upstairs = DefDatabase<TileMutatorDef>.AllDefs.Where(d => d.modContentPack?.IsOfficialMod == true && d.Worker != null
+            && new[] { "Cleared", "ImplementsPostTerrain" }.All(x => (bool)AccessTools.Method(mutators, x).Invoke(null, new object[] { d.Worker })))
+            .Select(d => d.Worker.GetType().Name.Replace("TileMutatorWorker_", "")).Distinct().OrderBy(x => x).ToList();
+        if (ModsConfig.OdysseyActive)
+            c.Check("of the official mutators, only those that do not shape the ground run upstairs", upstairs
+                .SequenceEqual(new[] { "HotSprings", "LavaFlow", "MineralRich", "ObsidianDeposits", "Patches", "Wetland" }), upstairs);
 
         var cover = FloorStepsFixture.cover;
         c.Event("cover", cover);
@@ -455,6 +487,15 @@ public sealed class FloorStepsScenario : Rwtf.Scenario
             c.Check("large ruins cover vanilla's share of the ground", ruins.Count > 0
                 && share - (float)ruins[ruins.Count - 1].Area / inner.Area < most, new { share, most });
         }
+
+        var open = FloorStepsFixture.openAreas;
+        c.Check("open ground for structures is looked for on the ground alone", open.All(x => x.FullyContainedWithin(ground)),
+            open.Where(x => !x.FullyContainedWithin(ground)).Select(x => x.ToString()));
+        c.Check("no official structure had to be moved onto the ground", FloorStepsFixture.moved == 0, FloorStepsFixture.moved);
+        if (new[] { "AncientGarrison", "AncientWarehouse", "AncientChemfuelRefinery", "AncientLaunchSite" }.Contains(c.Parameter("mutator", "")))
+            c.Check("the landmark stands on the ground, 10 cells from its edges as in vanilla", FloorStepsFixture.landmarks.Count == 1
+                && FloorStepsFixture.landmarks[0].FullyContainedWithin(ground.ContractedBy(10)),
+                new { ground = ground.ToString(), landmarks = FloorStepsFixture.landmarks.Select(x => x.ToString()), open.Count });
 
         string road = c.Parameter("road", "");
         if (road != "")
