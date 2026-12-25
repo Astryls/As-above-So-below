@@ -93,7 +93,7 @@ internal sealed class ABGravshipFloors
     private sealed class DestinationDialog : Dialog_MessageBox
     {
         private readonly int minimum;
-        private readonly int limit;
+        private readonly int? limit;
         private bool allowMore;
         private int above;
         private int below;
@@ -109,29 +109,40 @@ internal sealed class ABGravshipFloors
             minimum = request.top;
             bool requiredExtra = !settings.allowMoreFloors && minimum >= ABFloorPlan.StandardLimit;
             allowMore = settings.allowMoreFloors || requiredExtra;
-            limit = requiredExtra ? minimum + 1 : ABFloorPlan.Limit(allowMore);
+            limit = requiredExtra ? minimum + 1 : null;
             (above, below) = requiredExtra ? (minimum, 0)
                 : ABFloorPlan.Normalize(Math.Max(above, minimum), below, allowMore);
             buttonAAction = acceptAction = () => request.Confirm(above, below);
         }
 
-        private float ControlsHeight => ABFloorChooser.ControlsHeight(ABFloorChooser.FloorWidth, allowMore, false) + 52f;
+        private static float ControlsHeight => ABFloorChooser.ControlsHeight(ABFloorChooser.FloorWidth);
+
+        private float MinimumHeight
+        {
+            get
+            {
+                if (minimum == 0) return 0f;
+                Text.Font = GameFont.Small;
+                return Text.CalcHeight("AB_GravshipMissingLevel".Translate(minimum), ABFloorChooser.FloorWidth);
+            }
+        }
+
+        private float TopHeight => ControlsHeight + MinimumHeight + 12f;
 
         public override Vector2 InitialSize => new(
             hasWarning ? base.InitialSize.x : ABFloorChooser.FloorWidth + 2 * StandardMargin,
-            Mathf.Min(UI.screenHeight - 16f, ControlsHeight + (hasWarning ? base.InitialSize.y : 2 * StandardMargin + ButtonHeight + 6f)));
+            // Vanilla draws its empty text in a scroll view. Leave a line for it, or a scrollbar shows.
+            Mathf.Min(UI.screenHeight - 16f, TopHeight + (hasWarning ? base.InitialSize.y
+                : 2 * StandardMargin + ButtonHeight + 5f + Text.LineHeightOf(GameFont.Small))));
 
         public override void DoWindowContents(Rect inRect)
         {
             float width = ABFloorChooser.FloorWidth;
-            float height = ControlsHeight;
+            float height = TopHeight;
             Widgets.BeginGroup(new Rect((inRect.width - width) / 2, 0, width, height));
-            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, configureLimit: false, minAbove: minimum, maxFloors: limit);
-            var bottom = new Rect(0, height - 48, width, 42);
+            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, minAbove: minimum, maxFloors: limit);
             if (minimum > 0)
-                Widgets.Label(bottom, "AB_GravshipMissingLevel".Translate(minimum));
-            else if (Widgets.ButtonText(bottom, "AB_SurfaceOnly".Translate()))
-                above = below = 0;
+                Widgets.Label(new Rect(0, ControlsHeight, width, MinimumHeight), "AB_GravshipMissingLevel".Translate(minimum));
             Widgets.EndGroup();
 
             // Keep vanilla's scrollable warning, buttons and keyboard handling.

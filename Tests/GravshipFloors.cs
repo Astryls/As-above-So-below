@@ -764,8 +764,10 @@ public class GravshipFloors : Rwtf.Scenario
         {
             if (Find.TilePicker.Active || Find.WindowStack.Windows.Count(w => w.GetType().Name == "DestinationDialog") != 1)
                 throw new InvalidOperationException("Expected a single floor prompt on frame " + frame);
-            if (!secondLeg) press = SurfaceOnly ? "AB_SurfaceOnly".Translate() : "−";
+            if (!secondLeg) press = "−";
         }
+        // The first press took the only upper floor, so this one takes the basement.
+        if (!Direct && SurfaceOnly && !secondLeg && (frame == 47 || frame == 101)) press = "−";
         if (!Direct && (frame == 52 || frame == 80))
             ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, (secondLeg ? "again-" : "") + (frame == 52 ? "prompt.png" : "back.png")));
         if (!Direct && frame == 60)

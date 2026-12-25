@@ -37,6 +37,15 @@ public sealed class CaravanDefault : CaravanFloorCase
     protected override bool Ask => false;
 }
 
+// Allow more than seven floors in the dialog, for this map only. Assert checks that the setting stays off.
+public sealed class CaravanTall : CaravanFloorCase
+{
+    public override string Id => "floors.caravan.tall";
+    protected override int Basements => 0;
+    protected override int Above => 7;
+    protected override bool ExpectWarning => false;
+}
+
 // Two floors above and none below puts the middle of the whole map on an upper floor.
 public class CaravanMountain : CaravanFloorCase
 {
@@ -230,8 +239,7 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         buttons.Patch(AccessTools.Method(typeof(Widgets), "ButtonText", new[] { typeof(UnityEngine.Rect), typeof(string),
             typeof(bool), typeof(bool), typeof(bool), typeof(UnityEngine.TextAnchor?) }),
             postfix: new HarmonyMethod(typeof(CaravanFloorCase), nameof(Press)));
-        buttons.Patch(AccessTools.GetDeclaredMethods(typeof(Listing_Standard)).Single(m =>
-                m.Name == "CheckboxLabeled" && m.GetParameters().Any(p => p.Name == "tooltip")),
+        buttons.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.CheckboxLabeled)),
             prefix: new HarmonyMethod(typeof(CaravanFloorCase), nameof(Tick)));
         ShowTab("Floors");
         Prefs.UIScale = 1f;

@@ -70,7 +70,7 @@ internal static class ABFloorChooser
         var (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
         var initial = (above, below, allowMore);
         Widgets.DrawLineHorizontal(0f, FloorsTop, inRect.width);
-        DrawControls(FloorsTop, inRect.width, ref above, ref below, ref allowMore, configureLimit: true);
+        DrawControls(FloorsTop, inRect.width, ref above, ref below, ref allowMore);
         if ((above, below, allowMore) != initial)
         {
             settings.upperLevels = above;
@@ -81,19 +81,19 @@ internal static class ABFloorChooser
         }
     }
 
-    internal static float ControlsHeight(float width, bool allowMore, bool configureLimit)
+    // Always leave room for the performance warning, so ticking the checkbox moves nothing.
+    internal static float ControlsHeight(float width)
     {
         GameFont font = Text.Font;
         Text.Font = GameFont.Small;
-        float height = HeadingHeight + (configureLimit ? 4f : 3f) * FloorRowHeight();
-        if (allowMore)
-            height += 2f + Text.CalcHeight("AB_FloorsPerformanceWarning".Translate(), width);
+        float height = HeadingHeight + 4f * FloorRowHeight()
+            + 2f + Text.CalcHeight("AB_FloorsPerformanceWarning".Translate(), width);
         Text.Font = font;
         return height;
     }
 
     internal static void DrawControls(float y, float width, ref int above, ref int below,
-        ref bool allowMore, bool configureLimit, int minAbove = 0, int? maxFloors = null)
+        ref bool allowMore, int minAbove = 0, int? maxFloors = null)
     {
         int limit = maxFloors ?? ABFloorPlan.Limit(allowMore);
         GameFont font = Text.Font;
@@ -111,14 +111,12 @@ internal static class ABFloorChooser
 
         y += row;
 
-        if (configureLimit)
-        {
-            // Center the vanilla 24px checkbox under the count.
-            float center = FloorWidth - ControlsWidth / 2f;
-            Widgets.CheckboxLabeled(new Rect(0f, y + row, center + 12f, row),
-                "AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMore);
-            (above, below) = ABFloorPlan.Normalize(above, below, allowMore);
-        }
+        // Center the vanilla 24px checkbox under the count. It stays on when the minimum needs it.
+        float center = FloorWidth - ControlsWidth / 2f;
+        Widgets.CheckboxLabeled(new Rect(0f, y + row, center + 12f, row),
+            "AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMore,
+            disabled: minAbove >= ABFloorPlan.StandardLimit);
+        (above, below) = ABFloorPlan.Normalize(above, below, allowMore);
 
         int total = above + below + 1;
         Widgets.Label(new Rect(0f, y, FloorWidth - ControlsWidth, row),
@@ -131,7 +129,7 @@ internal static class ABFloorChooser
         {
             Color original = GUI.color;
             GUI.color = new Color(1f, 0.78f, 0.47f);
-            DrawLabel(0f, y + (configureLimit ? 2f : 1f) * row + 2f, width, "AB_FloorsPerformanceWarning".Translate());
+            DrawLabel(0f, y + 2f * row + 2f, width, "AB_FloorsPerformanceWarning".Translate());
             GUI.color = original;
         }
 
@@ -147,7 +145,7 @@ internal static class ABFloorChooser
     }
 
     private static float ContentHeight(float width) =>
-        FloorsTop + ControlsHeight(width, allowMore: true, configureLimit: true);
+        FloorsTop + ControlsHeight(width);
 
     private static float FloorRowHeight()
     {

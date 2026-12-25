@@ -607,28 +607,26 @@ namespace AsAboveSoBelow
         private void DoFloors(Listing_Standard list)
         {
             list.CheckboxLabeled("AB_AskFloors".Translate(), ref askFloors, "AB_AskFloorsTip".Translate());
-            bool allowMore = allowMoreFloors;
-            list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMore,
-                "AB_FloorsPerformanceWarning".Translate());
-            if (allowMore != allowMoreFloors)
-            {
-                allowMoreFloors = allowMore;
-                MapPreviewCompat.RefreshFloorPlan();
-            }
             if (Current.ProgramState != ProgramState.Playing)
             {
+                bool before = allowMoreFloors;
+                list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMoreFloors,
+                    "AB_FloorsPerformanceWarning".Translate());
+                if (allowMoreFloors != before)
+                    MapPreviewCompat.RefreshFloorPlan();
                 return;
             }
             list.Gap(18f);
             list.Label("AB_GameFloorsNote".Translate());
             var game = Current.Game.GetComponent<ABGameComp>();
+            bool allowMore = allowMoreFloors;
             var (above, below) = ABFloorPlan.Normalize(game.Floors.above, game.Floors.below, allowMore);
-            var shown = (above, below);
-            Rect controls = list.GetRect(ABFloorChooser.ControlsHeight(list.ColumnWidth, allowMore, false));
-            ABFloorChooser.DrawControls(controls.y, controls.width, ref above, ref below, ref allowMore,
-                configureLimit: false);
-            if ((above, below) != shown)
+            var shown = (above, below, allowMore);
+            Rect controls = list.GetRect(ABFloorChooser.ControlsHeight(list.ColumnWidth));
+            ABFloorChooser.DrawControls(controls.y, controls.width, ref above, ref below, ref allowMore);
+            if ((above, below, allowMore) != shown)
             {
+                allowMoreFloors = allowMore;
                 game.Floors = (above, below);
                 MapPreviewCompat.RefreshFloorPlan();
             }
