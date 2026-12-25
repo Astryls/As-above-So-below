@@ -24,7 +24,9 @@ namespace AsAboveSoBelow
     /// apart keeps each rationale readable, and Harmony runs both prefixes happily.
     ///
     /// THE INVARIANT, stated once so future work can lean on it: a Thing that rests on the
-    /// ground may not occupy a cell whose terrain is `AB_OpenAir`. That is a property of
+    /// ground may not occupy a cell whose terrain is `AB_OpenAir`, or `Space` on a floor above
+    /// the ground floor. The exception over `Space` is buildings whose terrain needs vanilla
+    /// finds met there, such as wall attachments. That is a property of
     /// the MAP, not of any one mod, so enforcing it here fixes every present and future
     /// scatterer that reaches the normal spawn API - which is the same argument
     /// ABBandedGeneration makes for carving after the gensteps rather than constraining
@@ -98,29 +100,40 @@ namespace AsAboveSoBelow
                 || cat == ThingCategory.Plant;
         }
 
-        /// <summary>True when ANY cell of the footprint is open air.
+        /// <summary>Whether vanilla's terrain check alone passes for this building, frame or reinstalled building
+        /// at <paramref name="loc"/>. Other placement rules are not checked. In Space it passes for wall attachments,
+        /// which need no terrain affordance. Terrain frames and all blueprints are Ethereal, so they never reach this.</summary>
+        private static bool VanillaTerrainAllows(Map map, IntVec3 loc, Rot4 rot, Thing t)
+        {
+            return t.def.category == ThingCategory.Building
+                && GenConstruct.BuiltDefOf(t.def) is ThingDef built
+                && (built.blueprintDef != null || built.installBlueprintDef != null || built.building?.isAttachment == true)
+                && GenConstruct.CanBuildOnTerrain(built, loc, map, rot, t, t.Stuff);
+        }
+
+        /// <summary>True when ANY cell of the footprint is open air. On floors above the ground that
+        /// includes Space, except where vanilla allows the building.
         ///
         /// "Any" rather than "all" because a 2x4 wreck half on a rooftop and half over the
         /// void is exactly as wrong as one entirely over the void, and reads worse.</summary>
         internal static bool Floating(Map map, IntVec3 loc, Rot4 rot, Thing t)
         {
-            TerrainDef air = ABDefOf.AB_OpenAir;
-            if (air == null)
-            {
-                return false;
-            }
+            ABBandMap bands = ABBands.CompOf(map);
+            bool space = false;
             foreach (IntVec3 c in GenAdj.OccupiedRect(loc, rot, t.def.Size))
             {
                 if (!c.InBounds(map))
                 {
                     continue; // out of bounds is ABBandSafety's problem, not ours
                 }
-                if (map.terrainGrid.TerrainAt(c) == air)
+                TerrainDef terrain = map.terrainGrid.TerrainAt(c);
+                if (terrain == ABDefOf.AB_OpenAir)
                 {
                     return true;
                 }
+                space |= ABBands.OpenOnFloor(bands, bands.BandOf(c), terrain);
             }
-            return false;
+            return space && !VanillaTerrainAllows(map, loc, rot, t);
         }
 
         /// <summary>Every cell of the footprint is standable and not open air.</summary>

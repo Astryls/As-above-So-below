@@ -49,8 +49,6 @@
   <AB_LinkConnected>{0} is connected.</AB_LinkConnected>
   <AB_RetryConnection>Retry connection</AB_RetryConnection>
   <AB_RetryConnectionDesc>Try again to connect this link to the other level. Its landing must be clear of buildings, protected structures, other links and steam geysers.</AB_RetryConnectionDesc>
-  <AB_OrbitLinkNeedsPlatform>In orbit, choose terrain that supports this link. Gravship decks and open space cannot support a link.</AB_OrbitLinkNeedsPlatform>
-  <AB_OrbitLandingUnsupported>The landing on level {0} needs open space or terrain that supports the link. Gravship decks cannot support a landing.</AB_OrbitLandingUnsupported>
 
   <AB_GoDown>Go down the stairs</AB_GoDown>
   <AB_GoUp>Go up the stairs</AB_GoUp>

@@ -243,12 +243,11 @@ namespace AsAboveSoBelow
 
         private static int CountOpenAir(Map map)
         {
-            TerrainDef air = ABDefOf.AB_OpenAir;
             TerrainGrid grid = map.terrainGrid;
             int n = 0;
             foreach (IntVec3 c in map.AllCells)
             {
-                if (grid.TerrainAt(c) == air)
+                if (ABBands.PassesThrough(grid.TerrainAt(c)))
                 {
                     n++;
                 }

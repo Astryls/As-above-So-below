@@ -310,7 +310,7 @@ namespace AsAboveSoBelow
                             num2++;
                         }
 
-                        if (ABBands.ShowsBelow(terrainDef))
+                        if (ABBands.SeesThrough(terrainDef))
                         {
                             num3++;
                         }

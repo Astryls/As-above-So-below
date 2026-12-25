@@ -149,12 +149,12 @@ namespace AsAboveSoBelow
                 return c;
             }
             TerrainGrid terrain = map.terrainGrid;
-            TerrainDef air = ABDefOf.AB_OpenAir;
-            for (int i = 0; i < OpenAirRedraws && terrain.TerrainAt(c) == air; i++)
+            int band = bands.BandOf(c);
+            for (int i = 0; i < OpenAirRedraws && ABBands.OpenOnFloor(bands, band, terrain.TerrainAt(c)); i++)
             {
                 c = CellIn(r);
             }
-            if (terrain.TerrainAt(c) == air)
+            if (ABBands.OpenOnFloor(bands, band, terrain.TerrainAt(c)))
             {
                 c = CellIn(bands.RectOfBand(bands.surfaceBand));
             }
@@ -177,12 +177,12 @@ namespace AsAboveSoBelow
                 return c;
             }
             TerrainGrid terrain = map.terrainGrid;
-            TerrainDef air = ABDefOf.AB_OpenAir;
-            for (int i = 0; i < OpenAirRedraws && terrain.TerrainAt(c) == air; i++)
+            int band = bands.BandOf(c);
+            for (int i = 0; i < OpenAirRedraws && ABBands.OpenOnFloor(bands, band, terrain.TerrainAt(c)); i++)
             {
                 c = NotEdgeCellIn(r, margin);
             }
-            if (terrain.TerrainAt(c) == air)
+            if (ABBands.OpenOnFloor(bands, band, terrain.TerrainAt(c)))
             {
                 c = NotEdgeCellIn(bands.RectOfBand(bands.surfaceBand), margin);
             }

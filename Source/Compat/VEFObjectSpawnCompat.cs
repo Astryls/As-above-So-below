@@ -32,9 +32,11 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            __result = bands.BandOf(__0) >= bands.surfaceBand
-                && ABBands.IsSolid(bands, __1.terrainGrid, __0)
-                && !ABBands.IsRooftop(__1.terrainGrid.TerrainAt(__0));
+            int band = bands.BandOf(__0);
+            TerrainDef terrain = __1.terrainGrid.TerrainAt(__0);
+            __result = band >= bands.surfaceBand && !bands.InGutter(__0)
+                && !ABBands.OpenOnFloor(bands, band, terrain) && terrain != ABDefOf.AB_WallTop
+                && !ABBands.IsRooftop(terrain);
         }
     }
 }

@@ -113,7 +113,7 @@ namespace AsAboveSoBelow
                 if (cellRect.Contains(intVec2) && intVec2.InBounds(map))
                 {
                     TerrainDef terrainDef = map.terrainGrid.TerrainAt(intVec2);
-                    if (terrainDef != null && (terrainDef.exposesToVacuum || ABBands.ShowsBelow(terrainDef)) && map.roofGrid.RoofAt(intVec2) == null && intVec2.GetEdifice(map) == null)
+                    if (terrainDef != null && (terrainDef.exposesToVacuum || ABBands.SeesThrough(terrainDef)) && map.roofGrid.RoofAt(intVec2) == null && intVec2.GetEdifice(map) == null)
                     {
                         return intVec2;
                     }
@@ -600,7 +600,7 @@ namespace AsAboveSoBelow
             }
 
             stringBuilder.AppendLine();
-            stringBuilder.Append("  terrain=").Append(terrainGrid.TerrainAt(intVec)?.defName ?? "null").Append(" roof=").Append(currentMap.roofGrid.RoofAt(intVec)?.defName ?? "none").Append(" fogged=").Append(currentMap.fogGrid.IsFogged(intVec)).Append(" showsBelow=").Append(ABBands.ShowsBelow(terrainGrid.TerrainAt(intVec))).AppendLine();
+            stringBuilder.Append("  terrain=").Append(terrainGrid.TerrainAt(intVec)?.defName ?? "null").Append(" roof=").Append(currentMap.roofGrid.RoofAt(intVec)?.defName ?? "none").Append(" fogged=").Append(currentMap.fogGrid.IsFogged(intVec)).Append(" showsBelow=").Append(ABBands.SeesThrough(terrainGrid.TerrainAt(intVec))).AppendLine();
             Building edifice = intVec.GetEdifice(currentMap);
             if (edifice != null)
             {
@@ -714,7 +714,7 @@ namespace AsAboveSoBelow
                 stringBuilder.AppendLine();
             }
 
-            if (flag && ABBands.ShowsBelow(terrainGrid.TerrainAt(intVec)))
+            if (flag && ABBands.SeesThrough(terrainGrid.TerrainAt(intVec)))
             {
                 stringBuilder.AppendLine("  see-below column:");
                 IntVec3 intVec3 = intVec;
@@ -729,7 +729,7 @@ namespace AsAboveSoBelow
                     TerrainDef terrainDef = terrainGrid.TerrainAt(intVec3);
                     Building edifice2 = intVec3.GetEdifice(currentMap);
                     stringBuilder.Append("    -").Append(j).Append(' ').Append(intVec3).Append(" level=").Append(aBBandMap.LevelOf(intVec3)).Append(" terrain=").Append(terrainDef?.defName ?? "null").Append(" edifice=").Append(edifice2?.def.defName ?? "none").Append(" fogged=").Append(currentMap.fogGrid.IsFogged(intVec3)).Append(" mass=").Append(SectionLayer_ABMountainCap.IsMassCell(currentMap, terrainGrid, intVec3)).Append(" capMask=").Append(MaskText(CapMask(currentMap, terrainGrid, intVec3))).AppendLine();
-                    if (!ABBands.ShowsBelow(terrainDef))
+                    if (!ABBands.SeesThrough(terrainDef))
                     {
                         break;
                     }
@@ -793,7 +793,7 @@ namespace AsAboveSoBelow
             }
             else
             {
-                text = (ABBands.ShowsBelow(terrainDef) ? "A" : "G");
+                text = (ABBands.SeesThrough(terrainDef) ? "A" : "G");
             }
 
             if (map.fogGrid.IsFogged(n))

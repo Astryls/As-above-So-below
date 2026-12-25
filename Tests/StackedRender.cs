@@ -872,7 +872,7 @@ public sealed class StackedRender : Rwtf.Scenario
         for (int z = vr.minZ; z <= vr.maxZ; z++)
         {
             sb.Clear();
-            for (int x = vr.minX; x <= vr.maxX; x++) sb.Append(ABBands.ShowsBelow(m.terrainGrid.TerrainAt(new IntVec3(x, 0, z))) ? '1' : '0');
+            for (int x = vr.minX; x <= vr.maxX; x++) sb.Append(ABBands.SeesThrough(m.terrainGrid.TerrainAt(new IntVec3(x, 0, z))) ? '1' : '0');
             rows.Add(sb.ToString());
         }
         Vector3 p = cam.transform.position;
@@ -8210,7 +8210,7 @@ public sealed class StackedRender : Rwtf.Scenario
                 {
                     int filled = 0;
                     foreach (var p in CellRect.CenteredOn(Up(at, 3), 92, 60))
-                        if (ABBands.ShowsBelow(p.GetTerrain(m))) { m.terrainGrid.SetTerrain(p, TerrainDefOf.WoodPlankFloor); filled++; }
+                        if (ABBands.SeesThrough(p.GetTerrain(m))) { m.terrainGrid.SetTerrain(p, TerrainDefOf.WoodPlankFloor); filled++; }
                     Check("sealed fixture", filled == 196, new { filled });
                 }
                 Hour(12);
@@ -8225,7 +8225,7 @@ public sealed class StackedRender : Rwtf.Scenario
             Step("idle-" + floor, 30, () => Reference.Idle(Up(at, floor), s0 + floor),
                 () => Check("idle preflight", ABStacked.On && SW.PassCount == 0 && SW.Requests.Count == 0 &&
                     SW.KeptEntries == 0 && SW.KeptSetsAlive == 0 &&
-                    (!sealedView || !Find.CameraDriver.CurrentViewRect.Cells.Any(p => ABBands.ShowsBelow(p.GetTerrain(m))))));
+                    (!sealedView || !Find.CameraDriver.CurrentViewRect.Cells.Any(p => ABBands.SeesThrough(p.GetTerrain(m))))));
             int order = 0;
             void Block(string mode, int cycle = 0, string fault = "", bool shot = false, bool hold = false)
             {

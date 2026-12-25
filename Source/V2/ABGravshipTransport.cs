@@ -87,8 +87,8 @@ internal static class ABGravshipTransport
         }
     }
 
-    // Departure bypasses both RemoveFoundation and SetRoof. Re-derive
-    // exposed backing and the cells above removed roofs after all removals.
+    // Departure bypasses both RemoveFoundation and SetRoof. Once everything is gone, derive
+    // each cell the ship left and the one above it again.
     [HarmonyPatch(typeof(GravshipUtility), nameof(GravshipUtility.GenerateGravship))]
     private static class Departure
     {
@@ -99,14 +99,11 @@ internal static class ABGravshipTransport
             var bands = ABBands.CompOf(__state);
             if (__result == null || bands?.Banded != true) return;
             var root = bands.Translate(__result.originalPosition, bands.surfaceBand);
-            // CopyCellContents records a roof entry (even null) for every
-            // occupied cell until ExposeData removes nulls on save.
-            foreach (var (local, roof) in __result.Roofs)
+            foreach (var local in __result.Foundations.Keys)
             {
                 var cell = Unpack(root, local, __state);
-                if (local.y > 0)
-                    ABSkySync.SyncAbove(__state, bands.Translate(cell, bands.BandForLevel(local.y - 1)));
-                if (roof != null) ABSkySync.SyncAbove(__state, cell);
+                ABSkySync.SyncCell(__state, cell);
+                ABSkySync.SyncAbove(__state, cell);
             }
         }
     }
