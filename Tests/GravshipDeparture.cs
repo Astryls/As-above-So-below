@@ -349,7 +349,7 @@ public sealed class GravshipDeparture : Rwtf.Scenario
         pad.SetTerrain(Up(mountain, 2), ABDefOf.AB_MountainTop);
         Accept();
         var choices = AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors"), "Choices").GetValue(null);
-        object[] args = { engine.launchInfo, null };
+        object[] args = { engine, null };
         c.Check("new obstacle before confirmation", tree.Spawned && engine.TotalFuel == fuel
             && !WorldComponent_GravshipController.CutsceneInProgress && engine.ValidSubstructure.Count == count
             && !(bool)AccessTools.Method(choices.GetType(), "TryGetValue").Invoke(choices, args));

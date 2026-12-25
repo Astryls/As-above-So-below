@@ -103,7 +103,7 @@ namespace AsAboveSoBelow
         private static bool OriginalStackedPass(Map map, out bool real)
         {
             real = false;
-            if (map == null || ABBandDressing.Active || ABBandScope.Active
+            if (map == null || ABBandDressing.Active
                 || !ABBandDressing.FeaturesEnabled
                 || !ReferenceEquals(map, MapGenerator.mapBeingGenerated))
             {
@@ -163,7 +163,7 @@ namespace AsAboveSoBelow
         {
             state = -1;
             if (step is GenStep_ScatterGeysers && forcedStep == null && map != null
-                && !ABBandDressing.Active && !ABBandScope.Active
+                && !ABBandDressing.Active
                 && ABBandedGeneration.RealGenerationInFlight(map))
             {
                 state = map.listerThings.ThingsOfDef(step.thingDef).Count;

@@ -65,6 +65,9 @@ internal static class ABGravshipLanding
         var physical = Physical(cell, map);
         bool old = upper;
         upper = cell.y != 0;
+        var blockers = map.landingBlockers;
+        if (upper && blockers != null && ABOrbitRules.IsSpaceTile(map.Tile))
+            map.landingBlockers = UpperBlockers(map);
         try
         {
             var result = NativeCell(physical, map);
@@ -72,7 +75,11 @@ internal static class ABGravshipLanding
                 return "AB_GravshipObstruction".Translate(cell.y, physical.ToString(), result.Reason);
             return result;
         }
-        finally { upper = old; }
+        finally
+        {
+            upper = old;
+            map.landingBlockers = blockers;
+        }
     }
 
     [HarmonyPatch(typeof(Designator_MoveGravship), "ValidGravshipLocation")]
@@ -112,35 +119,29 @@ internal static class ABGravshipLanding
 
     // Orbit has two full-width blockers to constrain the marker to the
     // surface. A carried upper deck still checks every other blocker.
-    [HarmonyPatch(typeof(Designator_MoveGravship), "IsValidCell")]
-    private static class Orbit
+    private static List<CellRect> UpperBlockers(Map map)
     {
-        private static List<CellRect> Blockers(Map map)
-        {
-            if (!upper || !ABOrbitRules.IsSpaceTile(map.Tile) || map.landingBlockers == null) return map.landingBlockers;
-            var bands = ABBands.CompOf(map);
-            var surface = bands.RectOfBand(bands.surfaceBand);
-            var south = new CellRect(0, 0, map.Size.x, surface.minZ);
-            int z = surface.maxZ + 1;
-            var north = new CellRect(0, z, map.Size.x, map.Size.z - z);
-            var actual = new List<CellRect>(map.landingBlockers);
-            actual.Remove(south);
-            actual.Remove(north);
-            return actual;
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-        {
-            var field = AccessTools.Field(typeof(Map), nameof(Map.landingBlockers));
-            foreach (var i in instructions)
-                yield return i.LoadsField(field) ? CodeInstruction.Call(typeof(Orbit), nameof(Blockers)).MoveLabelsFrom(i) : i;
-        }
+        var bands = ABBands.CompOf(map);
+        var surface = bands.RectOfBand(bands.surfaceBand);
+        var south = new CellRect(0, 0, map.Size.x, surface.minZ);
+        int z = surface.maxZ + 1;
+        var north = new CellRect(0, z, map.Size.x, map.Size.z - z);
+        var actual = new List<CellRect>(map.landingBlockers);
+        actual.Remove(south);
+        actual.Remove(north);
+        return actual;
     }
 
     [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.WorldComponentOnGUI))]
     private static class Confirm
     {
-        private static bool TryBegin(GravshipLandingMarker marker, WorldComponent_GravshipController controller)
+        // Vanilla Gravship Expanded replaces vanilla's confirmation with this method.
+        internal static readonly System.Reflection.MethodInfo Expanded = AccessTools.Method(
+            "VanillaGravshipExpanded.WorldComponent_GravshipController_WorldComponentOnGUI_Patch:TryBeginLanding");
+
+        private static bool Prepare() => Expanded == null;
+
+        internal static bool Fits(GravshipLandingMarker marker)
         {
             var cells = marker.gravship.Foundations.Keys;
             if (cells.Any(c => c.y != 0))
@@ -151,6 +152,12 @@ internal static class ABGravshipLanding
                     Messages.Message(report.Reason, MessageTypeDefOf.RejectInput, false);
                     return false;
                 }
+            return true;
+        }
+
+        private static bool TryBegin(GravshipLandingMarker marker, WorldComponent_GravshipController controller)
+        {
+            if (!Fits(marker)) return false;
             marker.BeginLanding(controller);
             return true;
         }
@@ -165,6 +172,14 @@ internal static class ABGravshipLanding
                 .Insert(new CodeInstruction(OpCodes.Brtrue, next), new CodeInstruction(OpCodes.Ret))
                 .Advance(2).AddLabels(new[] { next }).InstructionEnumeration();
         }
+    }
+
+    [HarmonyPatch]
+    private static class ConfirmExpanded
+    {
+        private static bool Prepare() => Confirm.Expanded != null;
+        private static System.Reflection.MethodBase TargetMethod() => Confirm.Expanded;
+        private static bool Prefix(GravshipLandingMarker marker) => Confirm.Fits(marker);
     }
 
     [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.InitiateLanding))]

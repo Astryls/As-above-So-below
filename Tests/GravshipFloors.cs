@@ -258,35 +258,32 @@ public class GravshipFloors : Rwtf.Scenario
             .Skip(FilmFlight ? 100 : 0).First();
 
     // Probe the confirmation boundary without committing any of these trips.
-    private void CheckExcluded(Context c, PlanetTile tile, string name)
+    private void CheckSelector(Context c, PlanetTile tile, string name, bool expected)
     {
-        bool called = false, returned = false;
-        SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => called = true, () => returned = true, engine);
-        if (transport && tile != home.Tile)
+        bool called = false;
+        SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => called = true, () => { }, engine);
+        for (int i = 0; i < 2 && !called; i++)
         {
-            c.Check(name + " no unsafe stacked trip", !called && returned && Choice(engine.launchInfo) == null);
-            return;
-        }
-        if (!called)
-        {
-            var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Last();
-            c.Check(name + " vanilla warning", warning.GetType() == typeof(Dialog_MessageBox));
+            var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().LastOrDefault();
+            if (warning == null || warning.GetType().Name == "DestinationDialog") break;
             warning.buttonBAction();
             warning.Close();
         }
-        c.Check(name + " no selector", !Find.WindowStack.Windows.Any(w => w.GetType().Name == "DestinationDialog")
-            && Choice(engine.launchInfo) == null);
+        var selector = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().SingleOrDefault(w => w.GetType().Name == "DestinationDialog");
+        c.Check(name + " selector", selector != null == expected && called != expected && Choice(engine) == null
+            && (!expected || Traverse.Create(selector).Field("minimum").GetValue<int>() == (transport ? 1 : 0)));
+        selector?.Close();
     }
 
-    private void Exclusions(Context c)
+    private void Destinations(Context c)
     {
-        CheckExcluded(c, home.Tile, "existing map");
+        CheckSelector(c, home.Tile, "existing map", false);
         var stash = (MapParent)WorldObjectMaker.MakeWorldObject(c.Def<WorldObjectDef>("OrbitalItemStash"));
         stash.Tile = EmptyOrbitTile();
         Find.WorldObjects.Add(stash);
         try
         {
-            CheckExcluded(c, stash.Tile, "orbital item stash");
+            CheckSelector(c, stash.Tile, "orbital item stash", true);
         }
         finally
         {
@@ -302,7 +299,7 @@ public class GravshipFloors : Rwtf.Scenario
             Find.WorldObjects.Add(parent);
             try
             {
-                CheckExcluded(c, destination, parent.def.defName);
+                CheckSelector(c, destination, parent.def.defName, true);
             }
             finally
             {
@@ -368,7 +365,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
         catch (InvalidOperationException e) when (e == expected)
         {
-            c.Check("failed launch cleared", Choice(engine.launchInfo) == null);
+            c.Check("failed launch cleared", Choice(engine) == null);
         }
         finally
         {
@@ -558,7 +555,7 @@ public class GravshipFloors : Rwtf.Scenario
         boarding = people.Select(p => p.Position - engine.Position).ToArray();
         warning.buttonAAction();
         warning.Close();
-        c.Check("ritual opens picker", Find.TilePicker.Active && Choice(engine.launchInfo) == null);
+        c.Check("ritual opens picker", Find.TilePicker.Active && Choice(engine) == null);
         destination = NearbySettlement(map);
         fuel = engine.TotalFuel;
         if (!GravshipUtility.TryGetPathFuelCost(map.Tile, destination, out float cost, out _, 10f, engine.FuelUseageFactor))
@@ -626,7 +623,7 @@ public class GravshipFloors : Rwtf.Scenario
                 CheckShortTrip(c);
             }
             if (capacity) CheckCapacity(c);
-            Exclusions(c);
+            Destinations(c);
             CheckFailure(c);
             PrepareTarget(c);
             if (existing)
@@ -720,7 +717,7 @@ public class GravshipFloors : Rwtf.Scenario
         {
             c.Check("Back returns to picker without fuel or map", Find.TilePicker.Active && engine.TotalFuel == fuel
                 && Current.Game.FindMap(destination) == null && (Find.WorldObjects.MapParentAt(destination)?.ID ?? 0) == siteId
-                && engine.Spawned && Choice(engine.launchInfo) == null);
+                && engine.Spawned && Choice(engine) == null);
         }
         if (!existing && frame == 105)
         {
@@ -1613,11 +1610,11 @@ public class GravshipFloors : Rwtf.Scenario
         }
     }
 
-    private static object Choice(LaunchInfo launch)
+    private static object Choice(Building_GravEngine engine)
     {
         var type = AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors");
         var choices = AccessTools.Field(type, "Choices").GetValue(null);
-        object[] args = { launch, null };
+        object[] args = { engine, null };
         AccessTools.Method(choices.GetType(), "TryGetValue").Invoke(choices, args);
         return args[1];
     }
@@ -1652,12 +1649,12 @@ public class GravshipFloors : Rwtf.Scenario
             float original = engine.TotalFuel;
             SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => invoked = true, () => returned = true, engine);
             c.Check("existing missing +1 returns before fuel", !invoked && returned && !ABBands.CompOf(shortMap).BandExists(2)
-                && engine.TotalFuel == original && engine.Spawned && Choice(engine.launchInfo) == null);
+                && engine.TotalFuel == original && engine.Spawned && Choice(engine) == null);
             returned = false;
         }
         var request = Activator.CreateInstance(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors"),
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
-            new object[] { engine.launchInfo, 7, destination, null, (Action)(() => { }), (Action)(() => { }) }, null);
+            new object[] { engine, 7, destination, (Action)(() => { }), (Action)(() => { }) }, null);
         Traverse.Create(request).Method("Prompt").GetValue();
         var tall = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single(w => w.GetType().Name == "DestinationDialog");
         var controls = Traverse.Create(tall);
@@ -1672,7 +1669,7 @@ public class GravshipFloors : Rwtf.Scenario
         Traverse.Create(dialog).Field("above").SetValue(0);
         dialog.buttonAAction();
         dialog.Close();
-        c.Check("insufficient floors return before departure", !invoked && returned && Choice(engine.launchInfo) == null);
+        c.Check("insufficient floors return before departure", !invoked && returned && Choice(engine) == null);
     }
 
     // Extend only the reservation geometry. Keep the transported ship unchanged.
@@ -1901,7 +1898,7 @@ public class GravshipFloors : Rwtf.Scenario
                     press = "GoBack".Translate();
                     for (int n = 0; n < 6; n++) yield return true;
                     c.Check("abort cancellation retains marker", marker.Spawned && Find.GravshipController.landingMap == map
-                        && marker.gravship.destinationTile == destination && Choice(engine.launchInfo) == null);
+                        && marker.gravship.destinationTile == destination && Choice(engine) == null);
                 }
                 else
                 {
@@ -2876,10 +2873,9 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check(stage + " in transit", ship.Spawned && ship.destinationTile == destination && map == null
                 && ship.Engine.thingIDNumber == engineId && ship.Pawns.Any(p => p.thingIDNumber == pilotId));
             if (transport) CheckDecks(c, ship, stage);
-            var choice = Choice(ship.Engine.launchInfo);
+            var choice = Choice(ship.Engine);
             c.Check(stage + " trip selection", choice != null
                 && Traverse.Create(choice).Field("tile").GetValue<PlanetTile>() == destination
-                && Traverse.Create(choice).Field("parentId").GetValue<int>() == (siteId == 0 ? -1 : siteId)
                 && Traverse.Create(choice).Field("above").GetValue<int>() == (transport ? 1 : 0)
                 && Traverse.Create(choice).Field("below").GetValue<int>() == 1);
             return;
@@ -2897,7 +2893,7 @@ public class GravshipFloors : Rwtf.Scenario
                     roof = map.roofGrid.RoofAt(cargo.Position)?.defName });
         }
         var landed = map.listerThings.AllThings.OfType<Building_GravEngine>().Single();
-        c.Check(stage + " choice consumed", Choice(landed.launchInfo) == null);
+        c.Check(stage + " choice consumed", Choice(landed) == null);
         var bands = map.GetComponent<ABBandMap>();
         if (LandDecks) VerifyLanding(c, map, landed, stage);
         if (BlockedStairs)
