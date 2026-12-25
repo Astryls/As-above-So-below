@@ -10,7 +10,7 @@ namespace AsAboveSoBelow
     /// <summary>
     /// Keeps large structures whole on the ground floor. While a map generates, the middle of the map is the middle of the
     /// ground. A structure that another mod still placed past the ground's edge is moved back in one piece before the
-    /// other floors are built over it. Vanilla's own structures are placed on the ground to begin with (ABGroundSteps).
+    /// other floors are built over it. Vanilla's own structures are placed on the ground to begin with (ABGenerationBounds).
     /// </summary>
     public static class ABStructureFit
     {

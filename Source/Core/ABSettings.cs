@@ -174,18 +174,11 @@ namespace AsAboveSoBelow
 
         // ---- band dressing (§99) --------------------------------------------
 
-        /// <summary>Re-run the map's own feature gensteps once per non-surface band, so
-        /// upper and lower levels get the geysers, gas vents, rock chunks and boulders the
-        /// ground level gets. Also confines the ORIGINAL generation-time pass to the surface
-        /// band, which is what finally gives the ground level its full count - see
-        /// ABBandDressing for why it was only ever receiving a seventh of it.</summary>
+        /// <summary>Run the map's own scatter and rock chunk steps on the other floors too.</summary>
         public bool bandFeatures = true;
 
-        /// <summary>Re-run the tile's SAFE landmark mutators (hot springs, terrain patch
-        /// families, obsidian) on every level, so a landmark tile reads as a landmark from
-        /// top to bottom. Water, coast, river, cave-shape, elevation-shape and man-made
-        /// families are deliberately never re-run - see ABBandMutators for the per-family
-        /// reasoning.</summary>
+        /// <summary>Run the tile's landmark mutators on the upper floors too, except those that
+        /// belong on the ground (see ABBandMutators).</summary>
         public bool bandLandmarks = true;
 
         // ---- basement generation -------------------------------------------
