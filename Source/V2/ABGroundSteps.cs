@@ -37,8 +37,8 @@ namespace AsAboveSoBelow
             if (!ABBandScope.Active && ABRandomFloors.TryGenerationRect(map, out CellRect ground))
             {
                 __state = true;
-                // Terrain past the floor's edge is not guarded: roads draw a few cells over it and vanilla repeats
-                // a write until it holds. Those rows are rebuilt later.
+                // Terrain past the floor's edge is not guarded: vanilla repeats some writes until they hold.
+                // Those rows are rebuilt later.
                 ABBandScope.Push(map, ground, false);
                 ABBandScope.FloorIsMap = true;
             }
@@ -175,6 +175,38 @@ namespace AsAboveSoBelow
                 size.z = end - floor.minZ <= 5 ? end : floor.maxZ + 1;
             }
             return size;
+        }
+    }
+
+    // Vanilla draws a road a few cells past its path, up to the map's edge. Bridges past the floor's edge would
+    // outlast the rebuilding of those rows, which replaces the terrain under them.
+    [HarmonyPatch(typeof(GenStep_Roads), "ApplyDistanceField")]
+    internal static class Patch_RoadDrawing_ABFloorOnly
+    {
+        private static void Prefix(GenStep_Roads.DistanceElement[,] distance, Map map)
+        {
+            if (!ABGroundSteps.OnFloor(map))
+            {
+                return;
+            }
+            CellRect floor = ABBandScope.Rect;
+            for (int x = 0; x < distance.GetLength(0); x++)
+            {
+                for (int z = 0; z < distance.GetLength(1); z++)
+                {
+                    ref GenStep_Roads.DistanceElement cell = ref distance[x, z];
+                    if (!cell.touched)
+                    {
+                        continue;
+                    }
+                    cell.origin = cell.origin.ClampInsideRect(floor);
+                    if (!floor.Contains(new IntVec3(x, 0, z)))
+                    {
+                        cell.touched = false;
+                        cell.fromRoad = float.MaxValue;
+                    }
+                }
+            }
         }
     }
 

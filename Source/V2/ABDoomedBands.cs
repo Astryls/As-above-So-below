@@ -16,7 +16,7 @@ namespace AsAboveSoBelow
     /// </summary>
     public static class ABDoomedBands
     {
-        /// <summary>Master switch for the sky-band rock suppression, exposed as a dev
+        /// <summary>Master switch for skipping rock on every floor but the ground, exposed as a dev
         /// toggle so the fix can be A/B'd against a baseline on the same tile.
         ///
         /// Its state is STAMPED INTO THE PROFILE REPORT deliberately. Bisect toggles

@@ -866,7 +866,7 @@ namespace AsAboveSoBelow
         /// it (into a band). A straddler cannot be half-kept: clearing its gutter cells
         /// destroys the whole Building, so the band side loses an edifice to a phase that
         /// swore not to touch bands. Runs before the carve baseline; see the §68b call
-        /// site. Same destroy discipline as ClearCellExcept: destroyable=false things are
+        /// site. Same destroy discipline as ClearCellHard: destroyable=false things are
         /// DeSpawned (Destroy would log an error, §62.4).</summary>
         private static void SweepSeamStraddlers(Map map, ABBandMap bands)
         {
@@ -920,14 +920,14 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>ClearCellHard, minus one thing worth keeping.</summary>
-        private static void ClearCellExcept(Map map, IntVec3 c, Thing keep)
+        /// <summary>Removes everything from a cell, pawns included. Generation-time only.</summary>
+        internal static void ClearCellHard(Map map, IntVec3 c)
         {
             List<Thing> things = c.GetThingList(map);
             for (int i = things.Count - 1; i >= 0; i--)
             {
                 Thing t = things[i];
-                if (t == null || t == keep || t.Destroyed)
+                if (t == null || t.Destroyed)
                 {
                     continue;
                 }
@@ -945,19 +945,6 @@ namespace AsAboveSoBelow
                 t.Destroy(DestroyMode.Vanish);
                 ABGenProfile.thingsDestroyed++;
             }
-        }
-
-        /// <summary>Removes everything from a cell, pawns included. Generation-time only.
-        ///
-        /// Was a second, near-identical ~25-line copy of ClearCellExcept. It is exactly that
-        /// method with nothing kept: the loop's `t == keep` test is already `t == null` when
-        /// keep is null, and the null case is skipped one clause earlier anyway. Two copies
-        /// of a destroy loop that has to stay bit-identical (the geyser DeSpawn special case,
-        /// the two profile counters) is a maintenance trap for no benefit - a fix applied to
-        /// one and not the other would show up as a census that no longer conserves.</summary>
-        internal static void ClearCellHard(Map map, IntVec3 c)
-        {
-            ClearCellExcept(map, c, null);
         }
 
         /// <summary>
