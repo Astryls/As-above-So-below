@@ -120,7 +120,7 @@ namespace AsAboveSoBelow
 
         private static readonly Func<GenStep_Scatterer, Map, int> CalculateFinalCount =
             AccessTools.MethodDelegate<Func<GenStep_Scatterer, Map, int>>(
-                AccessTools.Method(typeof(GenStep_Scatterer), "CalculateFinalCount"), null, true);
+                AccessTools.Method(typeof(GenStep_Scatterer), "CalculateFinalCount"), virtualCall: true);
 
         /// <summary>True once the count call in <c>GenStep_ScatterThings.Generate</c> is routed
         /// through <see cref="Count"/>. Without it no budget is made, so the ground keeps
