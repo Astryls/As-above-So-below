@@ -61,7 +61,7 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Inflates player colony maps into a stack of floor bands. The pending layout guides
+    /// Inflates colony maps and gravship destinations into a stack of floor bands. The pending layout guides
     /// GenSteps until the in-window carve sets up the map component and fills the basement,
     /// sky and gutter rows. Vanilla then finalizes the carved map.
     /// </summary>
@@ -195,38 +195,43 @@ namespace AsAboveSoBelow
             return new ABBandPlan(x, z, above + below + 1, below);
         }
 
-        private static ABBandPlan LayoutFor(MapParent parent, IntVec3 size, MapGeneratorDef generator, bool isPocketMap)
+        private static ABBandPlan LayoutFor(MapParent parent, IntVec3 size, MapGeneratorDef generator, bool isPocketMap,
+            IEnumerable<GenStepWithParams> extraSteps)
         {
             if (!ABV2.Enabled || isPocketMap || parent == null)
             {
                 return null;
+            }
+            // Vanilla recognises a gravship landing by the same step.
+            Gravship ship = extraSteps?.FirstOrDefault(step => step.def == GenStepDefOf.ReserveGravshipArea).parms.gravship;
+            if (ship != null)
+            {
+                return ABGravshipFloors.LayoutFor(ship, parent.Tile, size);
             }
             bool colony = parent is Settlement && parent.Faction?.IsPlayer == true;
             if (ABOrbitRules.IsSpaceTile(parent.Tile))
             {
                 if (colony && generator == MapGeneratorDefOf.OrbitalRelay && Find.GameInitData?.startingTile == parent.Tile)
                     return PlanLayout(parent.Tile, size.x, size.z);
-
-                // Only a confirmed trip authorizes banding a non-settlement.
-                return ABGravshipFloors.TakeLayout(parent, size);
+                return null;
             }
             if (!colony)
                 return null;
 
             return ABCaravanFloors.TakeLayout(parent, size)
-                ?? ABGravshipFloors.TakeLayout(parent, size)
                 ?? PlanLayout(parent.Tile, size.x, size.z);
         }
 
         [HarmonyPatch(typeof(MapGenerator), "GenerateMap")]
         public static class Patch_MapGenerator_GenerateMap
         {
-            private static void Prefix(ref IntVec3 mapSize, MapParent parent, MapGeneratorDef mapGenerator, bool isPocketMap)
+            private static void Prefix(ref IntVec3 mapSize, MapParent parent, MapGeneratorDef mapGenerator, bool isPocketMap,
+                IEnumerable<GenStepWithParams> extraGenStepDefs)
             {
                 pending = null;
                 try
                 {
-                    ABBandPlan layout = LayoutFor(parent, mapSize, mapGenerator, isPocketMap);
+                    ABBandPlan layout = LayoutFor(parent, mapSize, mapGenerator, isPocketMap, extraGenStepDefs);
                     if (layout != null)
                     {
                         if (!layout.Banded)
@@ -242,7 +247,7 @@ namespace AsAboveSoBelow
                             surfaceBand = layout.surfaceBand
                         };
                         mapSize = new IntVec3(layout.width, mapSize.y, layout.StackedZ);
-                        ABLog.Dev($"V2: banding new colony map -> {mapSize} ({layout.bandCount} floors of "
+                        ABLog.Dev($"V2: banding new map -> {mapSize} ({layout.bandCount} floors of "
                             + $"{layout.bandHeight} rows, slot {layout.Slot}, surface band {layout.surfaceBand}).");
                     }
                 }
@@ -310,6 +315,7 @@ namespace AsAboveSoBelow
                 carved = false;
                 carveMs = 0.0;
                 ABBandDressing.ClearGeneration();
+                ABBandScope.AssertNoneOutstanding("map generation");
             }
         }
 
@@ -367,6 +373,9 @@ namespace AsAboveSoBelow
                 if (pending == null)
                     return;
 
+                if (map.wasSpawnedViaGravShipLanding)
+                    ABGenerationBounds.ConfineToGround(map);
+
                 if (!ABOrbitRules.IsSpaceTile(map.Tile))
                 {
                     ABBandDressing.CaptureSteps(genStepDefs);
@@ -387,6 +396,9 @@ namespace AsAboveSoBelow
 
             private static void Postfix(Map map)
             {
+                if (ABBandScope.AppliesTo(map))
+                    ABBandScope.Pop();
+
                 PendingLayout pending = ABBandedGeneration.pending;
                 if (pending == null || map == null || carved)
                 {
@@ -472,7 +484,9 @@ namespace AsAboveSoBelow
             {
                 try
                 {
-                    if (!TryPendingSurfaceRect(map, out CellRect surface, out int slot))
+                    // For a gravship this step does nothing: the ship's own step has already picked its spot.
+                    if (map.wasSpawnedViaGravShipLanding
+                        || !TryPendingSurfaceRect(map, out CellRect surface, out int slot))
                     {
                         return; // not a banded generation
                     }

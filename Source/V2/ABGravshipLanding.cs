@@ -65,6 +65,9 @@ internal static class ABGravshipLanding
         var physical = Physical(cell, map);
         bool old = upper;
         upper = cell.y != 0;
+        var blockers = map.landingBlockers;
+        if (upper && blockers != null && ABOrbitRules.IsSpaceTile(map.Tile))
+            map.landingBlockers = UpperBlockers(map);
         try
         {
             var result = NativeCell(physical, map);
@@ -72,7 +75,11 @@ internal static class ABGravshipLanding
                 return "AB_GravshipObstruction".Translate(cell.y, physical.ToString(), result.Reason);
             return result;
         }
-        finally { upper = old; }
+        finally
+        {
+            upper = old;
+            map.landingBlockers = blockers;
+        }
     }
 
     [HarmonyPatch(typeof(Designator_MoveGravship), "ValidGravshipLocation")]
@@ -112,35 +119,29 @@ internal static class ABGravshipLanding
 
     // Orbit has two full-width blockers to constrain the marker to the
     // surface. A carried upper deck still checks every other blocker.
-    [HarmonyPatch(typeof(Designator_MoveGravship), "IsValidCell")]
-    private static class Orbit
+    private static List<CellRect> UpperBlockers(Map map)
     {
-        private static List<CellRect> Blockers(Map map)
-        {
-            if (!upper || !ABOrbitRules.IsSpaceTile(map.Tile) || map.landingBlockers == null) return map.landingBlockers;
-            var bands = ABBands.CompOf(map);
-            var surface = bands.RectOfBand(bands.surfaceBand);
-            var south = new CellRect(0, 0, map.Size.x, surface.minZ);
-            int z = surface.maxZ + 1;
-            var north = new CellRect(0, z, map.Size.x, map.Size.z - z);
-            var actual = new List<CellRect>(map.landingBlockers);
-            actual.Remove(south);
-            actual.Remove(north);
-            return actual;
-        }
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-        {
-            var field = AccessTools.Field(typeof(Map), nameof(Map.landingBlockers));
-            foreach (var i in instructions)
-                yield return i.LoadsField(field) ? CodeInstruction.Call(typeof(Orbit), nameof(Blockers)).MoveLabelsFrom(i) : i;
-        }
+        var bands = ABBands.CompOf(map);
+        var surface = bands.RectOfBand(bands.surfaceBand);
+        var south = new CellRect(0, 0, map.Size.x, surface.minZ);
+        int z = surface.maxZ + 1;
+        var north = new CellRect(0, z, map.Size.x, map.Size.z - z);
+        var actual = new List<CellRect>(map.landingBlockers);
+        actual.Remove(south);
+        actual.Remove(north);
+        return actual;
     }
 
     [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.WorldComponentOnGUI))]
     private static class Confirm
     {
-        private static bool TryBegin(GravshipLandingMarker marker, WorldComponent_GravshipController controller)
+        // Vanilla Gravship Expanded replaces vanilla's confirmation with this method.
+        internal static readonly System.Reflection.MethodInfo Expanded = AccessTools.Method(
+            "VanillaGravshipExpanded.WorldComponent_GravshipController_WorldComponentOnGUI_Patch:TryBeginLanding");
+
+        private static bool Prepare() => Expanded == null;
+
+        internal static bool Fits(GravshipLandingMarker marker)
         {
             var cells = marker.gravship.Foundations.Keys;
             if (cells.Any(c => c.y != 0))
@@ -151,6 +152,12 @@ internal static class ABGravshipLanding
                     Messages.Message(report.Reason, MessageTypeDefOf.RejectInput, false);
                     return false;
                 }
+            return true;
+        }
+
+        private static bool TryBegin(GravshipLandingMarker marker, WorldComponent_GravshipController controller)
+        {
+            if (!Fits(marker)) return false;
             marker.BeginLanding(controller);
             return true;
         }
@@ -165,6 +172,97 @@ internal static class ABGravshipLanding
                 .Insert(new CodeInstruction(OpCodes.Brtrue, next), new CodeInstruction(OpCodes.Ret))
                 .Advance(2).AddLabels(new[] { next }).InstructionEnumeration();
         }
+    }
+
+    [HarmonyPatch]
+    private static class ConfirmExpanded
+    {
+        private static bool Prepare() => Confirm.Expanded != null;
+        private static System.Reflection.MethodBase TargetMethod() => Confirm.Expanded;
+        private static bool Prefix(GravshipLandingMarker marker) => Confirm.Fits(marker);
+    }
+
+    // Vanilla Gravship Expanded lets a ship crash into what stands in its way, but looks for it only under the
+    // marker. Give it the cells each deck really lands on.
+    [HarmonyPatch]
+    private static class CrashExpanded
+    {
+        private static bool Prepare() => Confirm.Expanded != null;
+
+        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new[]
+        {
+            Confirm.Expanded,
+            AccessTools.Method("VanillaGravshipExpanded.Designator_MoveGravship_DesignateSingleCell_Patch:Prefix")
+        };
+
+        private static IEnumerable<IntVec3> Footprint(GravshipLandingMarker marker)
+        {
+            var map = marker.Map ?? Find.CurrentMap;
+            return marker.gravship.Foundations.Keys.Select(c => ABGravshipTransport.Unpack(IntVec3.Zero, c, map));
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            new CodeMatcher(instructions)
+                .MatchStartForward(new CodeMatch(i => i.Calls(AccessTools.PropertyGetter(typeof(GravshipLandingMarker), "GravshipCells"))))
+                .ThrowIfInvalid("Missing Vanilla Gravship Expanded landing cells")
+                .SetInstruction(CodeInstruction.Call(typeof(CrashExpanded), nameof(Footprint)))
+                .InstructionEnumeration();
+    }
+
+    // Its marker highlights what the ship would crash into.
+    [HarmonyPatch]
+    private static class HighlightExpanded
+    {
+        private static readonly System.Reflection.MethodInfo InCell =
+            AccessTools.Method("VanillaGravshipExpanded.GravshipMapGenUtility:GetBlockingThingsInCell");
+
+        private static readonly Func<IntVec3, Map, IEnumerable<Thing>> BlockingInCell =
+            InCell == null ? null : AccessTools.MethodDelegate<Func<IntVec3, Map, IEnumerable<Thing>>>(InCell);
+
+        private static bool Prepare() => Confirm.Expanded != null;
+
+        private static System.Reflection.MethodBase TargetMethod() =>
+            AccessTools.Method("VanillaGravshipExpanded.GravshipLandingMarker_DrawAt_Patch:DrawCustomDiagonalStripes");
+
+        private static IEnumerable<Thing> Blocking(IntVec3 cell, Map map, GravshipLandingMarker marker)
+        {
+            int level = 0;
+            do
+            {
+                var deck = cell + new IntVec3(0, level, 0);
+                if (marker.gravship.Foundations.ContainsKey(deck - marker.Position))
+                    foreach (var thing in BlockingInCell(Physical(deck, map), map)) yield return thing;
+            }
+            while (++level < (ABBands.CompOf(map)?.bandCount ?? 1));
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            new CodeMatcher(instructions)
+                .MatchStartForward(new CodeMatch(i => i.Calls(InCell)))
+                .ThrowIfInvalid("Missing Vanilla Gravship Expanded crash highlight")
+                .InsertAndAdvance(new CodeInstruction(OpCodes.Ldarg_S, 4))
+                .SetInstruction(CodeInstruction.Call(typeof(HighlightExpanded), nameof(Blocking)))
+                .InstructionEnumeration();
+    }
+
+    // It also moves people out from under the ship.
+    [HarmonyPatch]
+    private static class EvacuateExpanded
+    {
+        private static bool Prepare() => Confirm.Expanded != null;
+
+        private static System.Reflection.MethodBase TargetMethod() =>
+            AccessTools.Method("VanillaGravshipExpanded.GravshipPlacementUtility_PlaceGravshipInMap_Patch:Prefix");
+
+        private static HashSet<IntVec3> Decks(IEnumerable<IntVec3> cells, Map map) => cells.Select(c => Physical(c, map)).ToHashSet();
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            new CodeMatcher(instructions)
+                .MatchStartForward(new CodeMatch(i => i.operand is System.Reflection.MethodInfo { Name: "ToHashSet" }))
+                .ThrowIfInvalid("Missing Vanilla Gravship Expanded landing cells")
+                .InsertAndAdvance(new CodeInstruction(OpCodes.Ldarg_1))
+                .SetInstruction(CodeInstruction.Call(typeof(EvacuateExpanded), nameof(Decks)))
+                .InstructionEnumeration();
     }
 
     [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.InitiateLanding))]

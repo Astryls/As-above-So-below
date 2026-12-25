@@ -49,6 +49,7 @@ public sealed class GravshipDeparture : Rwtf.Scenario
         public override void Setup(Context c)
         {
             ABMod.Settings.upperLevels = 2;
+            ABMod.Settings.askFloors = true;
             ABMod.Settings.lowerLevels = 0;
             PlanetTile tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
                     .First(t => t.Tile.PrimaryBiome == BiomeDefOf.Desert && t.Tile.hilliness == Hilliness.Flat
@@ -349,7 +350,7 @@ public sealed class GravshipDeparture : Rwtf.Scenario
         pad.SetTerrain(Up(mountain, 2), ABDefOf.AB_MountainTop);
         Accept();
         var choices = AccessTools.Field(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors"), "Choices").GetValue(null);
-        object[] args = { engine.launchInfo, null };
+        object[] args = { engine, null };
         c.Check("new obstacle before confirmation", tree.Spawned && engine.TotalFuel == fuel
             && !WorldComponent_GravshipController.CutsceneInProgress && engine.ValidSubstructure.Count == count
             && !(bool)AccessTools.Method(choices.GetType(), "TryGetValue").Invoke(choices, args));
