@@ -61,7 +61,7 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Inflates player colony maps into a stack of floor bands. The pending layout guides
+    /// Inflates colony maps and gravship destinations into a stack of floor bands. The pending layout guides
     /// GenSteps until the in-window carve sets up the map component and fills the basement,
     /// sky and gutter rows. Vanilla then finalizes the carved map.
     /// </summary>
@@ -247,7 +247,7 @@ namespace AsAboveSoBelow
                             surfaceBand = layout.surfaceBand
                         };
                         mapSize = new IntVec3(layout.width, mapSize.y, layout.StackedZ);
-                        ABLog.Dev($"V2: banding new colony map -> {mapSize} ({layout.bandCount} floors of "
+                        ABLog.Dev($"V2: banding new map -> {mapSize} ({layout.bandCount} floors of "
                             + $"{layout.bandHeight} rows, slot {layout.Slot}, surface band {layout.surfaceBand}).");
                     }
                 }

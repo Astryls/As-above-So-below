@@ -96,6 +96,7 @@ public class GravshipFloors : Rwtf.Scenario
         if (debrisProbe != null) debrisProbe.disabled = false;
         if (debrisStrayLogging is bool previousLogging) ABStackedWaylith.LogStrayNames = previousLogging;
         passengers = null;
+        outpost = null;
         press = null;
         hover = null;
         buttons.UnpatchAll(buttons.Id);
@@ -165,7 +166,7 @@ public class GravshipFloors : Rwtf.Scenario
             if (scenario.abandon && c.Map.Tile == scenario.destination)
             {
                 // Odyssey sizes open space to this ship. Ground uses the configured settlement size.
-                int expectedWidth = scenario.target == "open" ? 100 : 150;
+                int expectedWidth = scenario.target == "open" ? 100 : outpost != null ? 200 : 150;
                 pass = c.Map.Size.x == expectedWidth && bands.Banded == scenario.LandDecks
                     && !Find.Maps.Contains(scenario.home)
                     && c.Map.mapPawns.FreeColonistsSpawned.Select(p => p.thingIDNumber).ToHashSet().SetEquals(
@@ -332,7 +333,16 @@ public class GravshipFloors : Rwtf.Scenario
     private void PrepareTarget(Context c)
     {
         if (target == "ground")
+        {
+            if (c.Parameter("outpost", "false") != "true") return;
+            outpost = SiteMaker.MakeSite(c.Def<SitePartDef>("Outpost"), destination,
+                Find.FactionManager.RandomEnemyFaction(allowNonHumanlike: false), threatPoints: 300);
+            Find.WorldObjects.Add(outpost);
+            siteId = outpost.ID;
+            buttons.Patch(AccessTools.Method(typeof(GenStep_Fog), nameof(GenStep_Fog.Generate)),
+                prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(SeedPocket)));
             return;
+        }
         if (target == "station")
         {
             var slate = new RimWorld.QuestGen.Slate();
@@ -361,6 +371,35 @@ public class GravshipFloors : Rwtf.Scenario
         asteroid.preciousResource = c.Def<ThingDef>("MineableGold");
         Find.WorldObjects.Add(asteroid);
         siteId = asteroid.ID;
+    }
+
+    private static Site outpost;
+    private static IntVec3 pocket;
+
+    // Wall off one cell that opens only onto the edge of the ground floor.
+    private static void SeedPocket(Map map)
+    {
+        var ground = (CellRect)AccessTools.PropertyGetter("AsAboveSoBelow.ABBandScope:Rect").Invoke(null, null);
+        pocket = new IntVec3(ground.minX + 6, 0, ground.maxZ);
+        foreach (var cell in CellRect.CenteredOn(pocket, 3).ClipInsideRect(ground))
+        {
+            foreach (var thing in cell.GetThingList(map).ToList()) if (thing.def.destroyable) thing.Destroy();
+            map.roofGrid.SetRoof(cell, null);
+            if (cell != pocket && cell.AdjacentTo8Way(pocket)) GenSpawn.Spawn(ThingDefOf.Sandstone, cell, map);
+        }
+    }
+
+    private static void CheckOutpost(Context c, Map map, ABBandMap bands)
+    {
+        var ground = bands.RectOfBand(bands.surfaceBand);
+        var theirs = map.listerThings.AllThings.Where(t => t.Faction == outpost.Faction).ToList();
+        c.Check("outpost stands on the ground floor", theirs.OfType<Pawn>().Any() && theirs.OfType<Building>().Any()
+            && theirs.All(t => ground.Contains(t.Position)), new { theirs.Count, off = theirs.Count(t => !ground.Contains(t.Position)) });
+        c.Check("fog stops at the ground's edge", pocket.Fogged(map) && !(pocket + IntVec3.East * 3).Fogged(map),
+            new { cell = pocket.ToString(), pocket = pocket.Fogged(map), beside = (pocket + IntVec3.East * 3).Fogged(map) });
+        c.Check("upper floor starts in view", !bands.RectOfBand(2).Cells.Any(x => x.GetEdifice(map) == null && x.Fogged(map)));
+        // The landing is under test, not the fight.
+        foreach (var thing in theirs) if (!thing.Destroyed) thing.Destroy();
     }
 
     private void CheckFailure(Context c)
@@ -1829,8 +1868,9 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check("eighth floor only without a choice", plan.Field("bandCount").GetValue<int>() == 8
                 && plan.Field("surfaceBand").GetValue<int>() == 0);
         }
+        if (outpost != null) CheckOutpost(c, map, bands);
         c.Check("native destination", marker.gravship.Engine == engine && marker.Spawned != existing
-            && bands.surfaceBand == 1 && bands.bandHeight == 150 && bands.BandExists(2));
+            && bands.surfaceBand == 1 && bands.bandHeight == map.Size.x && (outpost != null || map.Size.x == 150) && bands.BandExists(2));
         if (!existing)
         {
             pad = marker.Position;

@@ -63,7 +63,8 @@ namespace AsAboveSoBelow
     ///
     /// ⚠ INERT BY DEFAULT. <c>Active</c> is a plain static bool checked before anything else
     /// in every patch below, so outside a scoped genstep the cost is one static bool read
-    /// on <c>Map.AllCells</c>. The dressing pass runs inside the real colony carve. Stacked
+    /// on <c>Map.AllCells</c>. The dressing pass runs inside the real colony carve. A
+    /// gravship destination holds the scope through all of its own steps (ABGenerationBounds). Stacked
     /// previews resolve their original placement rectangle through <c>ABRandomFloors</c>.
     /// </summary>
     internal static class ABBandScope
@@ -470,7 +471,7 @@ namespace AsAboveSoBelow
     ///
     /// ⚠ THIS IS A BROAD TARGET AND IT IS SCOPED ACCORDINGLY. AllCells is called from live
     /// gameplay in dozens of places; the guard is a single static bool plus a reference
-    /// compare, and the scope is only ever armed inside the carve.
+    /// compare, and the scope is only armed while a map generates.
     /// </summary>
     [HarmonyPatch(typeof(Map), nameof(Map.AllCells), MethodType.Getter)]
     public static class Patch_Map_ABBandScopeAllCells
