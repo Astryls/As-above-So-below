@@ -241,7 +241,7 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
         {
             IntVec3 Above(IntVec3 p) => bands.Translate(p, 3);
             Observe(stage + " synthetic removal had footing and scatter produced exposed steel",
-                LateSupports.RemovalHadSupport && LateSupports.Steel.Count > 0, LateSupports.Steel.Count);
+                LateSupports.RemovalHadSupport && LateSupports.Steel.Count == 19, LateSupports.Steel.Count);
             Check(Above(LateSupports.Early), "Granite");
             Check(Above(LateSupports.Removed), null);
             Check(Above(LateSupports.Late), "Granite");
@@ -277,7 +277,7 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
         File.WriteAllLines(Path.Combine(c.Output, stage + ".tsv"), rows);
         File.WriteAllLines(Path.Combine(c.Output, stage + ".holders"), found);
         Observe(stage + " support, terrain, placement, pathing and vegetation",
-            errors.Count == 0 && empty > 0 && holders == (mode == "plain" ? 60 : pinned.Length + (mode == "late" ? 2 + LateSupports.Steel.Count : 0)),
+            errors.Count == 0 && empty > 0 && holders == (mode == "plain" ? 60 : pinned.Length + (mode == "late" ? 21 : 0)),
             new { holders, empty, supported, placeable, errors = errors.Count, samples = errors.Values.Take(6).ToArray() });
     }
 
