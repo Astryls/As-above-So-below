@@ -49,6 +49,7 @@ public sealed class GravshipDeparture : Rwtf.Scenario
         public override void Setup(Context c)
         {
             ABMod.Settings.upperLevels = 2;
+            ABMod.Settings.askFloors = true;
             ABMod.Settings.lowerLevels = 0;
             PlanetTile tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).Select(i => new PlanetTile(i))
                     .First(t => t.Tile.PrimaryBiome == BiomeDefOf.Desert && t.Tile.hilliness == Hilliness.Flat
