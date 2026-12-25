@@ -101,7 +101,7 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>Whether vanilla's terrain check alone passes for this building, frame or reinstalled building
-        /// at <paramref name="loc"/>. Other placement rules are not checked. Over an open tile it passes for wall attachments,
+        /// at <paramref name="loc"/>. Other placement rules are not checked. Over an open tile it passes for buildings such as wall attachments,
         /// which need no terrain affordance. Terrain frames and all blueprints are Ethereal, so they never reach this.</summary>
         private static bool VanillaTerrainAllows(Map map, IntVec3 loc, Rot4 rot, Thing t)
         {

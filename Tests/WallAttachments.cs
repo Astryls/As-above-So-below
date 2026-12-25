@@ -18,7 +18,7 @@ using Verse;
 //   aasb.wall-attachments.film               --rendered only, on the ground: a colonist installs the lamp, saved as frames.
 //
 // Colonists can't finish a new attachment here, in vanilla's own Space either: JobDriver_ConstructFinishFrame sends them onto
-// the attachment's tile, which is impassable. Installing one only needs a tile beside it.
+// the attachment's tile, which is impassable. Installing one only needs a walkable tile beside it.
 public abstract class WallAttachments : OrbitTiles
 {
     protected static readonly IntVec3 Lit = new(5, 0, 1);
@@ -156,7 +156,7 @@ public abstract class WallAttachmentsBuilt : WallAttachments
         foreach (var w in Ticks(5)) yield return w;
         c.Check("the wall removed: its lamp goes too", !gone.Spawned, new { gone.Spawned, gone.Destroyed });
 
-        // Everything else still falls to the ground floor.
+        // Things that need ground still fall to the ground floor.
         var open = At(9, -6, 1);
         foreach (var (name, make) in new (string, Func<Thing>)[]
         {
