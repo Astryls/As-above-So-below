@@ -70,7 +70,6 @@
   <AB_GravshipChanged>Launch conditions changed. Start the launch again.</AB_GravshipChanged>
   <AB_GravshipMissingLevel>This gravship needs level +{0} at the destination.</AB_GravshipMissingLevel>
   <AB_GravshipObstruction>Level +{0} at {1}: {2}</AB_GravshipObstruction>
-  <AB_SurfaceOnly>Surface only</AB_SurfaceOnly>
   <AB_FloorsTotal>Total floors (includes surface)</AB_FloorsTotal>
   <AB_FloorsSurfaceOnly>Total floors (surface only)</AB_FloorsSurfaceOnly>
   <AB_FloorsAllowMore>Allow more than {0} floors</AB_FloorsAllowMore>

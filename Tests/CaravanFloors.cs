@@ -37,6 +37,16 @@ public sealed class CaravanDefault : CaravanFloorCase
     protected override bool Ask => false;
 }
 
+// Allow more than seven floors in the dialog, for this map only. Assert checks that the setting stays off.
+public sealed class CaravanTall : CaravanFloorCase
+{
+    public override string Id => "floors.caravan.tall";
+    protected override int Basements => 0;
+    protected override int Above => 7;
+    protected override bool ExpectWarning => false;
+    protected override bool ClickPastLimit => true;
+}
+
 // Two floors above and none below puts the middle of the whole map on an upper floor.
 public class CaravanMountain : CaravanFloorCase
 {
@@ -104,6 +114,8 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
     protected virtual bool ExpectWarning => Basements == 0;
     protected virtual Hilliness? Hills => null;
     protected virtual bool Ask => true;
+    // Tick the checkbox and press "+" for the last floor above, instead of setting the fields.
+    protected virtual bool ClickPastLimit => false;
     private static readonly Harmony buttons = new Harmony("test.caravan.buttons");
     private static string press, tick;
     private static int skip;
@@ -220,19 +232,23 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         dialog = Find.WindowStack.Windows.Single(IsSelector);
         var state = Traverse.Create(dialog);
         c.Check("fresh default counts", state.Field<int>("above").Value == 1 && state.Field<int>("below").Value == 1);
-        if (Above > 1 || below > 1) state.Field<bool>("allowMore").Value = true;
-        state.Field<int>("above").Value = Above;
+        if (!ClickPastLimit && (Above > 1 || below > 1)) state.Field<bool>("allowMore").Value = true;
+        state.Field<int>("above").Value = ClickPastLimit ? Above - 1 : Above;
         state.Field<int>("below").Value = below;
     }
 
-    private void OpenSettings()
+    private static void PatchControls()
     {
         buttons.Patch(AccessTools.Method(typeof(Widgets), "ButtonText", new[] { typeof(UnityEngine.Rect), typeof(string),
             typeof(bool), typeof(bool), typeof(bool), typeof(UnityEngine.TextAnchor?) }),
             postfix: new HarmonyMethod(typeof(CaravanFloorCase), nameof(Press)));
-        buttons.Patch(AccessTools.GetDeclaredMethods(typeof(Listing_Standard)).Single(m =>
-                m.Name == "CheckboxLabeled" && m.GetParameters().Any(p => p.Name == "tooltip")),
+        buttons.Patch(AccessTools.Method(typeof(Widgets), nameof(Widgets.CheckboxLabeled)),
             prefix: new HarmonyMethod(typeof(CaravanFloorCase), nameof(Tick)));
+    }
+
+    private void OpenSettings()
+    {
+        PatchControls();
         ShowTab("Floors");
         Prefs.UIScale = 1f;
         Find.WindowStack.Add(dialog = new Dialog_ModSettings(LoadedModManager.GetMod<ABMod>()));
@@ -313,6 +329,19 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
                 break;
             case 145:
                 Open(c, Basements);
+                break;
+            case 150:
+                if (!ClickPastLimit) break;
+                PatchControls();
+                tick = "AB_FloorsAllowMore".Translate(7);
+                break;
+            case 160:
+                if (ClickPastLimit) (press, skip) = ("+", 0);
+                break;
+            case 170:
+                if (!ClickPastLimit) break;
+                buttons.UnpatchAll(buttons.Id);
+                c.Check("checkbox and + go past seven floors", Traverse.Create(dialog).Field<int>("above").Value == Above && !ABMod.Settings.allowMoreFloors);
                 break;
             case 175:
                 UnityEngine.ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "selector.png"));
