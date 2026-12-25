@@ -7,7 +7,7 @@ public sealed class MapLifetimeFixture : MountainRimFixture
 {
     internal static readonly Harmony Observer = new("aasb.tests.map-lifetime");
     internal static readonly Type Dressing = AccessTools.TypeByName("AsAboveSoBelow.ABBandDressing");
-    internal static int Registrations, DressingSteps;
+    internal static int DressingSteps;
 
     public override FixtureContract Contract
     {
@@ -17,7 +17,7 @@ public sealed class MapLifetimeFixture : MountainRimFixture
             contract.Id = "aasb-map-lifetime";
             contract.Intent = "Check generation, draw and map cache lifetimes across native reload";
             contract.Interventions = contract.Interventions.Concat(new[] {
-                "flora-parity", "nested-draw-fault", "pending-transit-record", "teardown-observer", "two-test-pawns",
+                "nested-draw-fault", "pending-transit-record", "teardown-observer", "two-test-pawns",
                 "interrupted-capture", "transit-buffers", "optional-uninstalled-shadow-memo"
             }).ToArray();
             return contract;
@@ -27,7 +27,6 @@ public sealed class MapLifetimeFixture : MountainRimFixture
     protected override void ConfigureLevels(Context c)
     {
         base.ConfigureLevels(c);
-        ABMod.Settings.bandVegetationParity = true;
     }
 
     public override void Setup(Context c)
@@ -38,11 +37,9 @@ public sealed class MapLifetimeFixture : MountainRimFixture
             Observer.Patch(AccessTools.Method(typeof(ABStackedWaylith), nameof(ABStackedWaylith.Ensure)),
                 prefix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(SkipInstallation)));
         }
-        Registrations = DressingSteps = 0;
+        DressingSteps = 0;
         Observer.Patch(AccessTools.Method(Dressing, "Dress"),
             prefix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(DressingStarted)));
-        Observer.Patch(AccessTools.Method(Dressing, "RegisterFloraFallback"),
-            postfix: new HarmonyMethod(typeof(MapLifetimeFixture), nameof(Registered)));
         base.Setup(c);
     }
 
@@ -54,8 +51,6 @@ public sealed class MapLifetimeFixture : MountainRimFixture
 
     static void DressingStarted() =>
         DressingSteps = ((List<GenStepWithParams>)AccessTools.Field(Dressing, "ranSteps").GetValue(null)).Count;
-
-    static void Registered() => Registrations++;
 
     public override void Teardown(Context c) => Observer.UnpatchAll(Observer.Id);
 }
@@ -304,10 +299,8 @@ public sealed class MapLifetime : Rwtf.Scenario
         c.Event("nested-focus", new { localized, bothLocalized, bothTargets, innerRestored,
             unwound = stance.focusTarg.Thing == target && other.focusTarg.Thing == pawn });
 
-        c.Check("generation registered a real sky fallback", MapLifetimeFixture.Registrations > 0);
         c.Check("dressing saw generation parameters", MapLifetimeFixture.DressingSteps > 0);
-        callbacksReleased = Count(MapLifetimeFixture.Dressing, "floraFallbacks") == 0
-            && Count(MapLifetimeFixture.Dressing, "ranSteps") == 0;
+        callbacksReleased = Count(MapLifetimeFixture.Dressing, "ranSteps") == 0;
 
         new Designator_AreaBuildRoof().CanDesignateCell(ground);
         c.Check("clamp holds the outgoing map and bands", Field(typeof(ABDesignatorClamp), "cachedMap") == map

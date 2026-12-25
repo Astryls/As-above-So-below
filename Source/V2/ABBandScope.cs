@@ -63,7 +63,8 @@ namespace AsAboveSoBelow
     ///
     /// ⚠ INERT BY DEFAULT. <c>Active</c> is a plain static bool checked before anything else
     /// in every patch below, so outside a scoped genstep the cost is one static bool read
-    /// on <c>Map.AllCells</c>. The dressing pass runs inside the real colony carve. Stacked
+    /// on <c>Map.AllCells</c>. The dressing pass runs inside the real colony carve. A
+    /// gravship destination holds the scope through all of its own steps (ABGenerationBounds). Stacked
     /// previews resolve their original placement rectangle through <c>ABRandomFloors</c>.
     /// </summary>
     internal static class ABBandScope
@@ -90,7 +91,7 @@ namespace AsAboveSoBelow
 
         internal static bool ScopeRockChunkTerrain;
 
-        /// <summary>Set by ABFloorGenScope and ABGroundSteps, and for the ground's ruins and shrines: steps
+        /// <summary>Set by ABFloorGenScope, ABGroundSteps and ABGenerationBounds, and for the ground's ruins and shrines: steps
         /// treat the scoped floor as the whole map.</summary>
         internal static bool FloorIsMap;
 
@@ -483,7 +484,7 @@ namespace AsAboveSoBelow
     ///
     /// ⚠ THIS IS A BROAD TARGET AND IT IS SCOPED ACCORDINGLY. AllCells is called from live
     /// gameplay in dozens of places; the guard is a single static bool plus a reference
-    /// compare, and the scope is only ever armed inside the carve.
+    /// compare, and the scope is only armed while a map generates.
     /// </summary>
     [HarmonyPatch(typeof(Map), nameof(Map.AllCells), MethodType.Getter)]
     public static class Patch_Map_ABBandScopeAllCells
@@ -502,20 +503,20 @@ namespace AsAboveSoBelow
     /// <summary>
     /// Funnel 2: the shuffled walk (<c>GenStep_Plants</c> and friends).
     ///
-    /// A postfix rather than a prefix so vanilla's own cached list is still built exactly
-    /// once and is still there, untouched, for the rest of the game - we hand back a
-    /// different list for the duration of the scope and never write to theirs.
+    /// Skips vanilla, which builds its list from <c>Map.AllCells</c> once and keeps it for the
+    /// rest of the game. Built here, it would hold only this floor.
     /// </summary>
     [HarmonyPatch(typeof(MapCellsInRandomOrder), nameof(MapCellsInRandomOrder.GetAll))]
     public static class Patch_MapCellsInRandomOrder_ABBandScope
     {
-        private static void Postfix(Map ___map, ref List<IntVec3> __result)
+        private static bool Prefix(Map ___map, ref List<IntVec3> __result)
         {
             if (!ABBandScope.Active || !ABBandScope.AppliesTo(___map))
             {
-                return;
+                return true;
             }
             __result = ABBandScope.RandomOrder();
+            return false;
         }
     }
 

@@ -42,13 +42,16 @@ namespace AsAboveSoBelow
 
         // ---- level plan ----------------------------------------------------
         //
-        // Chosen per colony on the advanced-config screen; stored here so the choice
-        // persists as the default for the next colony. The GENERATED layout is scribed on
-        // ABBandMap, so an existing save never depends on these.
+        // The starting choice for new colonies, made on the advanced-config screen. Each game
+        // keeps its own default floors for later maps (ABGameComp.Floors), and each map its
+        // own layout (ABBandMap).
 
         public int upperLevels = 1;
         public int lowerLevels = 1;
         public bool allowMoreFloors;
+
+        /// <summary>Ask for the floors of each new map instead of using the game's default.</summary>
+        public bool askFloors;
 
         // ---- camera ---------------------------------------------------------
         //
@@ -171,23 +174,11 @@ namespace AsAboveSoBelow
 
         // ---- band dressing (§99) --------------------------------------------
 
-        /// <summary>Re-run the map's own feature gensteps once per non-surface band, so
-        /// upper and lower levels get the geysers, gas vents, rock chunks and boulders the
-        /// ground level gets. Also confines the ORIGINAL generation-time pass to the surface
-        /// band, which is what finally gives the ground level its full count - see
-        /// ABBandDressing for why it was only ever receiving a seventh of it.</summary>
+        /// <summary>Run the map's own scatter and rock chunk steps on the other floors too.</summary>
         public bool bandFeatures = true;
 
-        /// <summary>Run vanilla's own initial plant pass on every band, at the band biome's
-        /// real density, instead of our thinner hand-rolled seeders. Off falls back to the
-        /// pre-§99 behaviour (sparse, with an alpine rim curve on summits).</summary>
-        public bool bandVegetationParity = true;
-
-        /// <summary>Re-run the tile's SAFE landmark mutators (hot springs, terrain patch
-        /// families, obsidian) on every level, so a landmark tile reads as a landmark from
-        /// top to bottom. Water, coast, river, cave-shape, elevation-shape and man-made
-        /// families are deliberately never re-run - see ABBandMutators for the per-family
-        /// reasoning.</summary>
+        /// <summary>Run the tile's landmark mutators on the upper floors too, except those that
+        /// belong on the ground (see ABBandMutators).</summary>
         public bool bandLandmarks = true;
 
         // ---- basement generation -------------------------------------------
@@ -246,6 +237,7 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref upperLevels, "upperLevels", 1);
             Scribe_Values.Look(ref lowerLevels, "lowerLevels", 1);
             Scribe_Values.Look(ref allowMoreFloors, "allowMoreFloors", false);
+            Scribe_Values.Look(ref askFloors, "askFloors", false);
             if (Scribe.mode == LoadSaveMode.LoadingVars)
             {
                 bool legacyEnabled = true;
@@ -266,7 +258,6 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref peakTerraceMax, "peakTerraceMax", 4);
             Scribe_Values.Look(ref skyVegetationDensity, "skyVegetationDensity", 1f);
             Scribe_Values.Look(ref bandFeatures, "bandFeatures", true);
-            Scribe_Values.Look(ref bandVegetationParity, "bandVegetationParity", true);
             Scribe_Values.Look(ref bandLandmarks, "bandLandmarks", true);
             Scribe_Values.Look(ref basementBiomeChoice, "basementBiomeChoice",
                 ABBasementBiomes.RandomChoice);
@@ -303,6 +294,7 @@ namespace AsAboveSoBelow
         private enum Tab
         {
             Performance,
+            Floors,
             Visuals,
             Wind,
             Sky,
@@ -320,11 +312,11 @@ namespace AsAboveSoBelow
         /// how tall it was after drawing, so the value always lags a frame. Kept per tab
         /// rather than shared: one shared value meant switching from a short tab to a tall
         /// one sized the scroll region from the WRONG tab for a frame.</summary>
-        private readonly float[] viewHeights = { 600f, 600f, 600f, 600f, 600f, 600f, 600f };
+        private readonly float[] viewHeights = { 600f, 600f, 600f, 600f, 600f, 600f, 600f, 600f };
 
         /// <summary>Rebuilt every frame because <see cref="TabRecord.selected"/> is captured
-        /// by value at construction. One reused list rather than seven allocations a frame.</summary>
-        private readonly List<TabRecord> tabRecords = new List<TabRecord>(7);
+        /// by value at construction. One reused list rather than eight allocations a frame.</summary>
+        private readonly List<TabRecord> tabRecords = new List<TabRecord>(8);
 
         /// <summary>
         /// VANILLA TABS, DRAWN THE WAY EVERY VANILLA WINDOW DRAWS THEM.
@@ -353,6 +345,7 @@ namespace AsAboveSoBelow
 
             tabRecords.Clear();
             AddTab("AB_TabPerformance", Tab.Performance);
+            AddTab("AB_FloorsHeading", Tab.Floors);
             AddTab("AB_TabVisuals", Tab.Visuals);
             AddTab("AB_TabWind", Tab.Wind);
             AddTab("AB_TabSky", Tab.Sky);
@@ -378,6 +371,7 @@ namespace AsAboveSoBelow
                 switch (tab)
                 {
                     case Tab.Performance: DoPerformance(list); break;
+                    case Tab.Floors: DoFloors(list); break;
                     case Tab.Visuals: DoVisuals(list); break;
                     case Tab.Wind: DoWind(list); break;
                     case Tab.Sky: DoSky(list); break;
@@ -572,8 +566,6 @@ namespace AsAboveSoBelow
             list.GapLine();
             list.CheckboxLabeled("AB_BandFeatures".Translate(), ref bandFeatures,
                 "AB_BandFeaturesDesc".Translate());
-            list.CheckboxLabeled("AB_BandVegetationParity".Translate(), ref bandVegetationParity,
-                "AB_BandVegetationParityDesc".Translate());
             list.CheckboxLabeled("AB_BandLandmarks".Translate(), ref bandLandmarks,
                 "AB_BandLandmarksDesc".Translate());
         }
@@ -607,6 +599,38 @@ namespace AsAboveSoBelow
                         () => basementBiomeChoice = biome.defName));
                 }
                 Find.WindowStack.Add(new FloatMenu(opts));
+            }
+        }
+
+        // ---- floors tab ------------------------------------------------------
+
+        private void DoFloors(Listing_Standard list)
+        {
+            list.CheckboxLabeled("AB_AskFloors".Translate(), ref askFloors, "AB_AskFloorsTip".Translate());
+            bool allowMore = allowMoreFloors;
+            list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMore,
+                "AB_FloorsPerformanceWarning".Translate());
+            if (allowMore != allowMoreFloors)
+            {
+                allowMoreFloors = allowMore;
+                MapPreviewCompat.RefreshFloorPlan();
+            }
+            if (Current.ProgramState != ProgramState.Playing)
+            {
+                return;
+            }
+            list.Gap(18f);
+            list.Label("AB_GameFloorsNote".Translate());
+            var game = Current.Game.GetComponent<ABGameComp>();
+            var (above, below) = ABFloorPlan.Normalize(game.Floors.above, game.Floors.below, allowMore);
+            var shown = (above, below);
+            Rect controls = list.GetRect(ABFloorChooser.ControlsHeight(list.ColumnWidth, allowMore, false));
+            ABFloorChooser.DrawControls(controls.y, controls.width, ref above, ref below, ref allowMore,
+                configureLimit: false);
+            if ((above, below) != shown)
+            {
+                game.Floors = (above, below);
+                MapPreviewCompat.RefreshFloorPlan();
             }
         }
 
@@ -671,12 +695,6 @@ namespace AsAboveSoBelow
             Text.Font = GameFont.Medium;
             list.Label("AB_TabDiagnostics".Translate());
             Text.Font = GameFont.Small;
-
-            if (ModsConfig.OdysseyActive)
-            {
-                list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMoreFloors,
-                    "AB_FloorsPerformanceWarning".Translate());
-            }
 
             list.CheckboxLabeled("AB_VerboseLogging".Translate(), ref verboseLogging,
                 "AB_VerboseLoggingTip".Translate());

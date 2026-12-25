@@ -158,7 +158,6 @@ namespace AsAboveSoBelow
             TerrainDef terrainDef = ArableTerrainFor(biomeDef ?? map.Biome);
             TerrainDef terrainDef2 = ABBandRocks.GravelFor(map, biomeDef);
             List<IntVec3> walls = new List<IntVec3>();
-            List<IntVec3> list3 = new List<IntVec3>();
             for (int num11 = 0; num11 < height; num11++)
             {
                 for (int num12 = 0; num12 < width; num12++)
@@ -214,7 +213,6 @@ namespace AsAboveSoBelow
                             }
 
                             terrainGrid.SetTerrain(intVec3, terrainDef3 ?? terrainDef2);
-                            list3.Add(intVec3);
                             continue;
                         }
                     }
@@ -257,21 +255,6 @@ namespace AsAboveSoBelow
             }
 
             CarveTarns(map, cellRect, width, height, array6, edgeDistOut, settings);
-            if (ABBandDressing.WillDressFlora(map))
-            {
-                List<IntVec3> fallbackCells = list3;
-                int[] fallbackEdge = edgeDistOut;
-                CellRect fallbackRect = cellRect;
-                int fallbackWidth = width;
-                ABBandDressing.RegisterFloraFallback(band, () =>
-                {
-                    SeedFlora(map, fallbackCells, settings, fallbackEdge, fallbackRect, fallbackWidth);
-                });
-            }
-            else
-            {
-                SeedFlora(map, list3, settings, edgeDistOut, cellRect, width);
-            }
         }
 
         /// <summary>The rock of a top written at generation: the rock in the column below,
@@ -392,99 +375,6 @@ namespace AsAboveSoBelow
                 ABLog.Dev("Sky tarns: " + tarns + " attempted, " + carved
                     + " shallow-water cells (all >= " + MinTarnEdgeDist + " cells from any drop).");
             }
-        }
-
-        /// <summary>
-        /// Starting vegetation for the plateau.
-        ///
-        /// Without this the sky band generated completely barren: nothing here spawned a
-        /// single plant, so the only vegetation was whatever WildPlantSpawner trickled in
-        /// over subsequent in-game months. A player climbing to a brand-new summit found
-        /// bare soil and gravel.
-        ///
-        /// The species list comes from ABBandEnv.BiomeOf, which for the sky band resolves
-        /// to the SURFACE biome - a plateau above a boreal forest should read boreal. The
-        /// filtering that keeps that honest is per-cell and already vanilla's own:
-        /// ABFloraPicker runs every candidate through CanEverPlantAt, so lowland and water
-        /// species simply have nowhere to land on soil and gravel, and open air and roof
-        /// surfaces are never candidates because they are not plateau cells at all.
-        ///
-        /// ⚠ THAT USED TO BE A FERTILITY TEST ONLY, WHICH WAS NOT VANILLA'S GATE. It let
-        /// through anything whose fertilityMin cleared the terrain and ignored
-        /// wildTerrainTags entirely, so a tagged species could be planted somewhere it
-        /// immediately starts dying. The cavern band is where that was reported, but this
-        /// seeder had the identical hole and is fixed the same way.
-        /// </summary>
-        private static void SeedFlora(Map map, List<IntVec3> plateauCells, ABSettings settings,
-            int[] edgeDist, CellRect rect, int w)
-        {
-            if (plateauCells == null || plateauCells.Count == 0)
-            {
-                return;
-            }
-            float density = Mathf.Clamp(settings?.skyVegetationDensity ?? 1f, 0f, 2f);
-            if (density <= 0f)
-            {
-                return;
-            }
-            BiomeDef biome = ABBandEnv.BiomeOf(map, plateauCells[0]);
-            ABFloraPicker picker = ABFloraPicker.For(map, biome);
-            if (picker == null || picker.PoolCount == 0)
-            {
-                return;
-            }
-
-            // Scaled by the biome's own plantDensity so a desert summit stays sparse and a
-            // temperate one comes in thick, then by the player's setting.
-            float chanceBase = 0.16f * Mathf.Max(0.15f, biome.plantDensity) * density;
-            int placed = 0;
-            for (int i = 0; i < plateauCells.Count; i++)
-            {
-                IntVec3 c = plateauCells[i];
-                if (!c.Standable(map) || c.GetPlant(map) != null || c.GetEdifice(map) != null)
-                {
-                    continue;
-                }
-                TerrainDef t = c.GetTerrain(map);
-                // Vanilla's terrain weighting: fertility, floored to 0.1 on water when the
-                // biome has anything that ignores fertility, so a summit tarn can hold reeds
-                // instead of being discarded for having fertility 0.
-                float fertWeight = picker.FertilityWeightOn(t);
-                if (fertWeight <= 0f)
-                {
-                    continue; // bare rock and mud flats fall out here
-                }
-                // ALPINE CHARACTER (option D): exposure falls off inland, so growth
-                // thins toward the rim and trees effectively refuse to stand there.
-                // rim01 = 0 at the shoulder, 1 well inside the plateau.
-                int idx = (c.z - rect.minZ) * w + (c.x - rect.minX);
-                int ed = idx >= 0 && idx < edgeDist.Length ? edgeDist[idx] : 99;
-                float rim01 = Mathf.Clamp01((ed - 1) / 8f);
-                float exposure = Mathf.Lerp(0.30f, 1f, rim01);
-                if (!Rand.Chance(chanceBase * fertWeight * exposure))
-                {
-                    continue;
-                }
-                float treeWeight = Mathf.Lerp(0.05f, 1f, rim01);
-                // The rim bias rides on the picker's weighting instead of replacing it, so
-                // a thinned tree can still lose to a legal shrub rather than wasting the cell.
-                ThingDef plantDef = picker.Pick(c, t, p => p.plant.IsTree ? treeWeight : 1f);
-                if (plantDef == null)
-                {
-                    continue;
-                }
-                Plant plant = GenSpawn.Spawn(plantDef, c, map, WipeMode.Vanish) as Plant;
-                if (plant != null)
-                {
-                    // Staggered growth so the summit does not look planted all at once.
-                    plant.Growth = Rand.Range(0.15f, 0.95f);
-                    placed++;
-                }
-            }
-            ABLog.Dev("Sky flora: " + placed + " plants seeded across " + plateauCells.Count
-                + " plateau cells (biome " + (biome.defName ?? "?") + ", density "
-                + density.ToString("0.0")
-                + (picker.TemperatureGateRelaxed ? ", temperature gate relaxed" : "") + ").");
         }
 
         /// <summary>

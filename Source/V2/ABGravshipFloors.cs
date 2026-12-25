@@ -16,19 +16,17 @@ namespace AsAboveSoBelow;
 [HarmonyPatch(typeof(SettlementProximityGoodwillUtility), nameof(SettlementProximityGoodwillUtility.CheckConfirmSettle))]
 internal sealed class ABGravshipFloors
 {
-    private readonly LaunchInfo trip;
+    private readonly Building_GravEngine engine;
     private readonly int top;
     private readonly PlanetTile tile;
-    private readonly int parentId;
     private readonly Action launch;
     private readonly Action back;
 
-    private ABGravshipFloors(LaunchInfo trip, int top, PlanetTile tile, MapParent parent, Action launch, Action back)
+    private ABGravshipFloors(Building_GravEngine engine, int top, PlanetTile tile, Action launch, Action back)
     {
-        this.trip = trip;
+        this.engine = engine;
         this.top = top;
         this.tile = tile;
-        parentId = parent?.ID ?? -1;
         this.launch = launch;
         this.back = back;
     }
@@ -54,7 +52,7 @@ internal sealed class ABGravshipFloors
     private static bool Prefix(PlanetTile tile, ref Action settleAction, ref Action cancelAction, Building_GravEngine gravEngine)
     {
         if (!ABGravshipDeparture.Guard(gravEngine, ref settleAction, ref cancelAction)) return false;
-        if (!ABV2.Enabled || ABMod.Settings == null || gravEngine?.launchInfo == null || cancelAction == null
+        if (!ABV2.Enabled || ABMod.Settings == null || gravEngine == null || cancelAction == null
             || !tile.Valid)
             return true;
         if (Current.Game.FindMap(tile) is { } existing)
@@ -64,29 +62,15 @@ internal sealed class ABGravshipFloors
             return !TooShort(Top(gravEngine), above, cancelAction);
         }
 
-        MapParent parent = Find.WorldObjects.MapParentAt(tile);
-        if (parent?.HasMap == true)
+        if (!ABMod.Settings.askFloors)
+        {
+            Choices.Remove(gravEngine);
             return true;
-        int top = Top(gravEngine);
-        if (!Supported(tile, parent))
-            return !TooShort(top, 0, cancelAction);
+        }
 
-        settleAction = new ABGravshipFloors(gravEngine.launchInfo, top, tile, parent, settleAction, cancelAction).Prompt;
+        // Vanilla has already accepted the destination, whatever it is.
+        settleAction = new ABGravshipFloors(gravEngine, Top(gravEngine), tile, settleAction, cancelAction).Prompt;
         return true;
-    }
-
-    private static bool Supported(PlanetTile tile, MapParent parent) => tile.Layer.IsRootSurface
-        ? parent == null && tile.LayerDef.DefaultWorldObject == tile.LayerDef.SettlementWorldObjectDef
-        : tile.LayerDef == PlanetLayerDefOf.Orbit && SupportsOrbit(parent);
-
-    private static bool SupportsOrbit(MapParent parent)
-    {
-        // OrbitalItemStash also uses BasicAsteroidMapParent.
-        return parent == null && PlanetLayerDefOf.Orbit.DefaultWorldObject.defName == "Space"
-            || parent is ResourceAsteroidMapParent && parent.def.defName == "AsteroidMiningSite"
-            || parent is BasicAsteroidMapParent && parent.def.defName == "AsteroidBasic"
-            || parent is Site site && site.def == WorldObjectDefOf.ClaimableSpaceSite
-                && site.MainSitePartDef?.defName == "Opportunity_AbandonedPlatform";
     }
 
     private void Prompt() => Find.WindowStack.Add(new DestinationDialog(this, null));
@@ -121,12 +105,13 @@ internal sealed class ABGravshipFloors
         {
             hasWarning = warning != null;
             var settings = ABMod.Settings;
+            (above, below) = ABFloorPlan.Defaults;
             minimum = request.top;
             bool requiredExtra = !settings.allowMoreFloors && minimum >= ABFloorPlan.StandardLimit;
             allowMore = settings.allowMoreFloors || requiredExtra;
             limit = requiredExtra ? minimum + 1 : ABFloorPlan.Limit(allowMore);
             (above, below) = requiredExtra ? (minimum, 0)
-                : ABFloorPlan.Normalize(Math.Max(settings.upperLevels, minimum), settings.lowerLevels, allowMore);
+                : ABFloorPlan.Normalize(Math.Max(above, minimum), below, allowMore);
             buttonAAction = acceptAction = () => request.Confirm(above, below);
         }
 
@@ -160,19 +145,15 @@ internal sealed class ABGravshipFloors
     private void Confirm(int above, int below)
     {
         if (TooShort(top, above, back)) return;
-        Choices.Remove(trip);
-        Choices.Add(trip, new Choice
-        {
-            tile = tile, above = above, below = below,
-            parentId = this.parentId
-        });
+        Choices.Remove(engine);
+        Choices.Add(engine, new Choice { tile = tile, above = above, below = below });
         try
         {
             launch();
         }
         catch
         {
-            Choices.Remove(trip);
+            Choices.Remove(engine);
             throw;
         }
     }
@@ -190,15 +171,15 @@ internal sealed class ABGravshipFloors
         {
             if (confirmed != null) return false;
             var ship = Find.CurrentGravship;
-            int top = ship.Foundations.Keys.Max(c => c.y);
-            if (top == 0) return false;
-            var parent = Find.WorldObjects.MapParentAt(tile);
-            if (parent?.HasMap == true || !Supported(tile, parent))
+            int top = Top(ship);
+            if (Find.WorldObjects.MapParentAt(tile)?.HasMap == true)
             {
+                if (top == 0) return false;
                 Messages.Message("AB_GravshipMissingLevel".Translate(top), MessageTypeDefOf.RejectInput, false);
                 return true;
             }
-            new ABGravshipFloors(ship.Engine.launchInfo, top, tile, parent, Resume, () => { }).Prompt();
+            if (!ABMod.Settings.askFloors) return false;
+            new ABGravshipFloors(ship.Engine, top, tile, Resume, () => { }).Prompt();
             return true;
 
             void Resume()
@@ -228,31 +209,29 @@ internal sealed class ABGravshipFloors
         }
     }
 
-    // Odyssey creates a fresh LaunchInfo per launch and deep-saves it with the engine.
-    private static readonly ConditionalWeakTable<LaunchInfo, Choice> Choices = new();
+    // Kept with the engine because Vanilla Gravship Expanded asks for the destination before the launch exists.
+    private static readonly ConditionalWeakTable<Building_GravEngine, Choice> Choices = new();
 
-    internal static void Cancel(LaunchInfo trip) => Choices.Remove(trip);
+    internal static void Cancel(Building_GravEngine engine) => Choices.Remove(engine);
 
     private sealed class Choice : IExposable
     {
         public PlanetTile tile;
-        public int parentId = -1;
         public int above;
         public int below;
 
         public void ExposeData()
         {
             Scribe_Values.Look(ref tile, "tile", PlanetTile.Invalid);
-            Scribe_Values.Look(ref parentId, "parentId", -1);
             Scribe_Values.Look(ref above, "above");
             Scribe_Values.Look(ref below, "below");
         }
     }
 
-    [HarmonyPatch(typeof(LaunchInfo), nameof(LaunchInfo.ExposeData))]
+    [HarmonyPatch(typeof(Building_GravEngine), nameof(Building_GravEngine.ExposeData))]
     private static class SaveChoice
     {
-        private static void Postfix(LaunchInfo __instance)
+        private static void Postfix(Building_GravEngine __instance)
         {
             if (!Choices.TryGetValue(__instance, out Choice choice) && Scribe.mode != LoadSaveMode.LoadingVars)
                 return;
@@ -262,49 +241,24 @@ internal sealed class ABGravshipFloors
         }
     }
 
-    [ThreadStatic] private static Choice arriving;
+    private static int Top(Gravship ship) => ship.Foundations.Keys.Max(c => c.y);
 
-    [HarmonyPatch]
-    private static class Arrival
+    /// <summary>The floors for a new map this ship lands on: the player's choice for the tile, or the
+    /// default floors if none was made, with enough floors above to hold the ship.</summary>
+    internal static ABBandPlan LayoutFor(Gravship ship, PlanetTile tile, IntVec3 size)
     {
-        private static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        var (above, below) = ABFloorPlan.Defaults;
+        bool allowMore = ABMod.Settings.allowMoreFloors;
+        if (Choices.TryGetValue(ship.Engine, out Choice choice))
         {
-            yield return AccessTools.Method(typeof(GravshipUtility), nameof(GravshipUtility.ArriveNewMap));
-            yield return AccessTools.Method(typeof(GravshipUtility), nameof(GravshipUtility.ArriveExistingMap));
+            Choices.Remove(ship.Engine);
+            if (choice.tile == tile)
+                (above, below, allowMore) = (choice.above, choice.below, true);
         }
-
-        private static void Prefix(Gravship gravship, out Choice __state)
-        {
-            __state = arriving;
-            arriving = null;
-            var trip = gravship.Engine.launchInfo;
-            if (trip != null && Choices.TryGetValue(trip, out Choice choice))
-            {
-                Choices.Remove(trip);
-                if (choice.tile == gravship.destinationTile && Current.Game.FindMap(choice.tile) == null)
-                    arriving = choice;
-            }
-        }
-
-        private static void Finalizer(Choice __state) => arriving = __state;
-    }
-
-    internal static ABBandPlan TakeLayout(MapParent parent, IntVec3 size)
-    {
-        if (arriving is not { } choice || choice.tile != parent.Tile || Find.WorldObjects.MapParentAt(parent.Tile) != parent)
-            return null;
-        arriving = null;
-        if (parent.Tile.LayerDef == PlanetLayerDefOf.Orbit)
-        {
-            if (choice.parentId < 0)
-            {
-                if (parent.def != PlanetLayerDefOf.Orbit.DefaultWorldObject)
-                    return null;
-            }
-            else if (parent.ID != choice.parentId || !SupportsOrbit(parent))
-                return null;
-        }
-        return new ABBandPlan(size.x, size.z, choice.above + choice.below + 1, choice.below);
+        int top = Top(ship);
+        (above, below) = !allowMore && top >= ABFloorPlan.StandardLimit ? (top, 0)
+            : ABFloorPlan.Normalize(Math.Max(above, top), below, allowMore);
+        return new ABBandPlan(size.x, size.z, above + below + 1, below);
     }
 }
 

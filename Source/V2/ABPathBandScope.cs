@@ -45,31 +45,7 @@ namespace AsAboveSoBelow
         public const float MinHeuristic = 1f;
 
         public const float MaxHeuristic = 2.5f;
-
-        /// <summary>
-        /// Heuristic floor for the LEGS OF A SEGMENTED CROSS-ISLAND TRIP, applied even when
-        /// the player's slider is at 1.00 (off).
-        ///
-        /// ⚠ WHY A FLOOR AND NOT A CHANGED DEFAULT. Turning the slider's shipped default up
-        /// would silently make ALL pathing greedier for every user; this instead prices only
-        /// the trips §34 newly enabled - long down-across-up hauls where a slightly longer
-        /// route is invisible but the A* expansion count is not. Vanilla precedent for the
-        /// magnitude: 1.5 for colonists in darkness, 1.75 for animals; 1.35 is milder than
-        /// both.
-        ///
-        /// ⚠ COMPOSED BY MAX(), NEVER MULTIPLIED, with the slider. A player at 2.5 already
-        /// gets more than the floor asks for; 2.5 x 1.35 = 3.4 would be a different (and
-        /// unrequested) trade.
-        /// </summary>
-
-
-        // ---- the cross band test --------------------------------------------
-
     }
-
-    // =====================================================================================
-    // 1. CROSS BAND REQUESTS
-    // =====================================================================================
 
     /// <summary>Counts synchronous path requests (FindPathNow) for the pathing report.</summary>
     [HarmonyPatch]
@@ -110,26 +86,8 @@ namespace AsAboveSoBelow
         }
     }
 
-
-    // =====================================================================================
-    // HEURISTIC STRENGTH
-    // =====================================================================================
-
-    /// <summary>
-    /// A* expansion count is governed by how greedy the heuristic is. PathFinderJob computes
-    /// hCost as `octileDistance * 13 * heuristicStrength`, and 13 is exactly
-    /// DefaultMoveTicksCardinal, so strength 1.0 is admissible for an ordinary pawn on
-    /// cost-free terrain: optimal paths, maximum expansions. Above 1.0 the search is greedier,
-    /// visits far fewer cells and may return a slightly longer route.
-    ///
-    /// ⚠ THIS IS A VANILLA TRADE, NOT A NEW ONE. DetermineHeuristicStrength already returns
-    /// 1.75 for every animal and a distance scaled curve for AI pawns, and 1.5 for colonists
-    /// under unnatural darkness. The slider extends the same dial to colonists.
-    ///
-    /// ⚠ GATED ON A BANDED MAP ON PURPOSE. The mod has no business changing pathfinding on a
-    /// player's ordinary maps, and pawn == null (map generation, GenStep_Roads, world work)
-    /// keeps vanilla's flat 1.0 because there is no map to test.
-    /// </summary>
+    /// <summary>Applies the pathfinding slider on maps with floors. Above 1, a search visits fewer cells but may return
+    /// a slightly longer path. Vanilla does the same for animals (1.75). A search without a pawn, as in map generation, is unchanged.</summary>
     [HarmonyPatch(typeof(PathFinder), "DetermineHeuristicStrength")]
     public static class Patch_PathFinder_ABHeuristicStrength
     {

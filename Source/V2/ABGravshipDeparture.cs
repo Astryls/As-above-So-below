@@ -218,7 +218,7 @@ internal sealed class ABGravshipDeparture
         using var scope = new Scope(this);
         if (!engine.Spawned || engine.launchInfo != trip || console.engine != engine || !Unchanged() || !Viable())
         {
-            ABGravshipFloors.Cancel(trip);
+            ABGravshipFloors.Cancel(engine);
             Messages.Message("AB_GravshipChanged".Translate(), MessageTypeDefOf.RejectInput, false);
             return;
         }

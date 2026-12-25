@@ -61,7 +61,7 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Inflates player colony maps into a stack of floor bands. The pending layout guides
+    /// Inflates colony maps and gravship destinations into a stack of floor bands. The pending layout guides
     /// GenSteps until the in-window carve sets up the map component and fills the basement,
     /// sky and gutter rows. Vanilla then finalizes the carved map.
     /// </summary>
@@ -195,38 +195,43 @@ namespace AsAboveSoBelow
             return new ABBandPlan(x, z, above + below + 1, below);
         }
 
-        private static ABBandPlan LayoutFor(MapParent parent, IntVec3 size, MapGeneratorDef generator, bool isPocketMap)
+        private static ABBandPlan LayoutFor(MapParent parent, IntVec3 size, MapGeneratorDef generator, bool isPocketMap,
+            IEnumerable<GenStepWithParams> extraSteps)
         {
             if (!ABV2.Enabled || isPocketMap || parent == null)
             {
                 return null;
+            }
+            // Vanilla recognises a gravship landing by the same step.
+            Gravship ship = extraSteps?.FirstOrDefault(step => step.def == GenStepDefOf.ReserveGravshipArea).parms.gravship;
+            if (ship != null)
+            {
+                return ABGravshipFloors.LayoutFor(ship, parent.Tile, size);
             }
             bool colony = parent is Settlement && parent.Faction?.IsPlayer == true;
             if (ABOrbitRules.IsSpaceTile(parent.Tile))
             {
                 if (colony && generator == MapGeneratorDefOf.OrbitalRelay && Find.GameInitData?.startingTile == parent.Tile)
                     return PlanLayout(parent.Tile, size.x, size.z);
-
-                // Only a confirmed trip authorizes banding a non-settlement.
-                return ABGravshipFloors.TakeLayout(parent, size);
+                return null;
             }
             if (!colony)
                 return null;
 
             return ABCaravanFloors.TakeLayout(parent, size)
-                ?? ABGravshipFloors.TakeLayout(parent, size)
                 ?? PlanLayout(parent.Tile, size.x, size.z);
         }
 
         [HarmonyPatch(typeof(MapGenerator), "GenerateMap")]
         public static class Patch_MapGenerator_GenerateMap
         {
-            private static void Prefix(ref IntVec3 mapSize, MapParent parent, MapGeneratorDef mapGenerator, bool isPocketMap)
+            private static void Prefix(ref IntVec3 mapSize, MapParent parent, MapGeneratorDef mapGenerator, bool isPocketMap,
+                IEnumerable<GenStepWithParams> extraGenStepDefs)
             {
                 pending = null;
                 try
                 {
-                    ABBandPlan layout = LayoutFor(parent, mapSize, mapGenerator, isPocketMap);
+                    ABBandPlan layout = LayoutFor(parent, mapSize, mapGenerator, isPocketMap, extraGenStepDefs);
                     if (layout != null)
                     {
                         if (!layout.Banded)
@@ -242,7 +247,7 @@ namespace AsAboveSoBelow
                             surfaceBand = layout.surfaceBand
                         };
                         mapSize = new IntVec3(layout.width, mapSize.y, layout.StackedZ);
-                        ABLog.Dev($"V2: banding new colony map -> {mapSize} ({layout.bandCount} floors of "
+                        ABLog.Dev($"V2: banding new map -> {mapSize} ({layout.bandCount} floors of "
                             + $"{layout.bandHeight} rows, slot {layout.Slot}, surface band {layout.surfaceBand}).");
                     }
                 }
@@ -310,6 +315,7 @@ namespace AsAboveSoBelow
                 carved = false;
                 carveMs = 0.0;
                 ABBandDressing.ClearGeneration();
+                ABBandScope.AssertNoneOutstanding("map generation");
             }
         }
 
@@ -367,6 +373,9 @@ namespace AsAboveSoBelow
                 if (pending == null)
                     return;
 
+                if (map.wasSpawnedViaGravShipLanding)
+                    ABGenerationBounds.ConfineToGround(map);
+
                 if (!ABOrbitRules.IsSpaceTile(map.Tile))
                 {
                     ABBandDressing.CaptureSteps(genStepDefs);
@@ -387,6 +396,9 @@ namespace AsAboveSoBelow
 
             private static void Postfix(Map map)
             {
+                if (ABBandScope.AppliesTo(map))
+                    ABBandScope.Pop();
+
                 PendingLayout pending = ABBandedGeneration.pending;
                 if (pending == null || map == null || carved)
                 {
@@ -472,7 +484,9 @@ namespace AsAboveSoBelow
             {
                 try
                 {
-                    if (!TryPendingSurfaceRect(map, out CellRect surface, out int slot))
+                    // For a gravship this step does nothing: the ship's own step has already picked its spot.
+                    if (map.wasSpawnedViaGravShipLanding
+                        || !TryPendingSurfaceRect(map, out CellRect surface, out int slot))
                     {
                         return; // not a banded generation
                     }
@@ -602,29 +616,8 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>
-        /// Stops the initial plant pass from planting the bands the carve will erase.
-        ///
-        /// Found by the generation profiler, in two steps. First profile: the carve cost
-        /// 2.4x all vanilla gensteps combined. Second and third profiles (after cheaper
-        /// fixes): per-operation cost stuck at ~0.19 ms across ~77k spawn/destroy ops with
-        /// our own patches suspended - so the cost is the ENGINE's, and it scales with how
-        /// crowded the map is (ListerThings removal is a linear List.Remove over lists that
-        /// hold ~100k things on a lush 3-band map; every destroy pays it).
-        ///
-        /// GenStep_Plants is the main crowd-maker: 2.7-3.3 s planting all three bands on a
-        /// lush tile, two-thirds of it content the carve immediately destroys - each destroy
-        /// paying that linear removal. Skipping the doomed bands is SAFE here specifically
-        /// because CheckSpawnWildPlantAt is a PER-CELL probabilistic roll: there is no
-        /// fixed count being redistributed, so surface density is untouched. (Contrast
-        /// scatterer gensteps, whose counts derive from map.Area - scoping those without
-        /// scaling the count would concentrate 3x the things into one band. Deliberately
-        /// not attempted.)
-        ///
-        /// Gated on the pending layout, so it costs one null check outside banded
-        /// generation and never fires in normal play - regrowth on the sky band stays
-        /// exactly as the per-band biome system provides.
-        /// </summary>
+        /// <summary>Refuses wild plants on the other floors until their own plant step: they are rebuilt after vanilla's
+        /// steps, which would destroy the plants.</summary>
         [HarmonyPatch(typeof(WildPlantSpawner), nameof(WildPlantSpawner.CheckSpawnWildPlantAt))]
         public static class Patch_WildPlantSpawner_ABSkipDoomedBands
         {
@@ -634,10 +627,6 @@ namespace AsAboveSoBelow
                 {
                     return true; // not generating a banded map - normal play path
                 }
-                // §99: the dressing pass IS the deferred plant pass for these bands. The
-                // carve that doomed them has finished, so "doomed" is no longer true and this
-                // suppressor must stand down or it would veto the very thing it created the
-                // need for (rule 20: earlier work turns on every readiness gate).
                 if (ABBandDressing.Active)
                 {
                     return true;
@@ -648,7 +637,7 @@ namespace AsAboveSoBelow
                     return true;
                 }
                 __result = false;
-                return false; // doomed band: this plant would only ever be carve fodder
+                return false;
             }
         }
 
@@ -677,7 +666,6 @@ namespace AsAboveSoBelow
             }
             finally
             {
-                ABBandDressing.ClearFloraFallbacks();
                 CarvingMap = previousMap;
                 ABSkySync.Suspended = wasSuspended;
             }
