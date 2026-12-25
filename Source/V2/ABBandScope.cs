@@ -91,7 +91,7 @@ namespace AsAboveSoBelow
 
         internal static bool ScopeRockChunkTerrain;
 
-        /// <summary>Set by ABFloorGenScope and ABGroundSteps, and for the ground's ruins and shrines: steps
+        /// <summary>Set by ABFloorGenScope, ABGroundSteps and ABGenerationBounds, and for the ground's ruins and shrines: steps
         /// treat the scoped floor as the whole map.</summary>
         internal static bool FloorIsMap;
 
