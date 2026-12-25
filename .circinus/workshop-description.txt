@@ -19,7 +19,7 @@ As above, So below II adds playable floors above and below ground to a RimWorld 
 [*][b]Seeing other floors.[/b] PageUp and PageDown, or Ctrl and the scroll wheel, step between floors. Lower floors show through every opening, darkened by depth, and you can select pawns, zones and plans on them through the gap.
 [*][b]Fighting across floors.[/b] A pawn can shoot anything it can see through a real opening, up or down, and leans out around wall ends as it does on one floor. Cover counts across floors, AI pawns pick covered firing spots, and beams and lasers hit on every floor they pass through. Misses stay on the shooter's floor.
 [*][b]Arrivals.[/b] Raiders, visitors, traders and animals can arrive on any floor whose open ground connects to the colony, or on the ground floor only, as you choose. Drop pods, shuttles and other skyfallers land on the floor whose roof or ground they reach.
-[*][b]Weather.[/b] Every floor uses vanilla temperature, rain and snow. Snow does not settle under a floor, and a setting per sky floor raises wind turbine output up there.
+[*][b]Weather.[/b] Every floor uses vanilla temperature, wind, rain and snow. Snow does not settle under a floor.
 [*][b]Power and pipes.[/b] Power, pipe, climate and data columns (and wall risers) join the networks on the two floors they connect.
 [*][b]Gravships (Odyssey).[/b] A gravship can carry decks on upper floors. Launch, flight, landing, cargo and passengers work across all of them. A ship lands only where the destination has the floors it needs.
 [*][b]Vehicles (Vehicle Framework).[/b] 5x5 vehicle ramps let drafted ground vehicles drive between floors. Without Vehicle Framework they work as wide stairs.
