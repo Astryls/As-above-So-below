@@ -93,7 +93,6 @@ internal sealed class ABGravshipFloors
     private sealed class DestinationDialog : Dialog_MessageBox
     {
         private readonly int minimum;
-        private readonly int? limit;
         private bool allowMore;
         private int above;
         private int below;
@@ -109,7 +108,6 @@ internal sealed class ABGravshipFloors
             minimum = request.top;
             bool requiredExtra = !settings.allowMoreFloors && minimum >= ABFloorPlan.StandardLimit;
             allowMore = settings.allowMoreFloors || requiredExtra;
-            limit = requiredExtra ? minimum + 1 : null;
             (above, below) = requiredExtra ? (minimum, 0)
                 : ABFloorPlan.Normalize(Math.Max(above, minimum), below, allowMore);
             buttonAAction = acceptAction = () => request.Confirm(above, below);
@@ -122,8 +120,11 @@ internal sealed class ABGravshipFloors
             get
             {
                 if (minimum == 0) return 0f;
+                GameFont font = Text.Font;
                 Text.Font = GameFont.Small;
-                return Text.CalcHeight("AB_GravshipMissingLevel".Translate(minimum), ABFloorChooser.FloorWidth);
+                float height = Text.CalcHeight("AB_GravshipMissingLevel".Translate(minimum), ABFloorChooser.FloorWidth);
+                Text.Font = font;
+                return height;
             }
         }
 
@@ -140,9 +141,12 @@ internal sealed class ABGravshipFloors
             float width = ABFloorChooser.FloorWidth;
             float height = TopHeight;
             Widgets.BeginGroup(new Rect((inRect.width - width) / 2, 0, width, height));
-            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, minAbove: minimum, maxFloors: limit);
+            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, minAbove: minimum);
             if (minimum > 0)
+            {
+                Text.Font = GameFont.Small;
                 Widgets.Label(new Rect(0, ControlsHeight, width, MinimumHeight), "AB_GravshipMissingLevel".Translate(minimum));
+            }
             Widgets.EndGroup();
 
             // Keep vanilla's scrollable warning, buttons and keyboard handling.

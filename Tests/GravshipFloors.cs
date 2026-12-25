@@ -1717,8 +1717,8 @@ public class GravshipFloors : Rwtf.Scenario
         Traverse.Create(request).Method("Prompt").GetValue();
         var tall = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single(w => w.GetType().Name == "DestinationDialog");
         var controls = Traverse.Create(tall);
-        c.Check("required eighth floor only", controls.Field("above").GetValue<int>() == 7
-            && controls.Field("below").GetValue<int>() == 0 && controls.Field("limit").GetValue<int>() == 8
+        c.Check("starts at the required eighth floor", controls.Field("above").GetValue<int>() == 7
+            && controls.Field("below").GetValue<int>() == 0
             && controls.Field("allowMore").GetValue<bool>() && !ABMod.Settings.allowMoreFloors);
         tall.Close();
         SettlementProximityGoodwillUtility.CheckConfirmSettle(destination, () => invoked = true, () => returned = true, engine);

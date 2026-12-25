@@ -93,9 +93,9 @@ internal static class ABFloorChooser
     }
 
     internal static void DrawControls(float y, float width, ref int above, ref int below,
-        ref bool allowMore, int minAbove = 0, int? maxFloors = null)
+        ref bool allowMore, int minAbove = 0)
     {
-        int limit = maxFloors ?? ABFloorPlan.Limit(allowMore);
+        int limit = ABFloorPlan.Limit(allowMore);
         GameFont font = Text.Font;
         Text.Font = GameFont.Medium;
         DrawLabel(0f, y + 6f, FloorWidth, "AB_FloorsHeading".Translate());
@@ -123,7 +123,7 @@ internal static class ABFloorChooser
             (total == 1 ? "AB_FloorsSurfaceOnly" : "AB_FloorsTotal").Translate());
         Text.Anchor = TextAnchor.MiddleCenter;
         Widgets.Label(new Rect(FloorWidth - ControlsWidth, y, ControlsWidth, row),
-            total == 1 ? "1" : $"{total} / {maxFloors ?? ABFloorPlan.Limit(allowMore)}");
+            total == 1 ? "1" : $"{total} / {ABFloorPlan.Limit(allowMore)}");
         Text.Anchor = anchor;
         if (allowMore)
         {
