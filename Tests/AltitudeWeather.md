@@ -165,8 +165,8 @@ its colonist and the 0.8 snow depth at `(42, 0, 558)` before advancing time.
 After the next native room temperature update, compare outdoor temperatures on
 all seven floors to the map's outdoor temperature. Let the game tick in
 above-freezing weather until the existing snow starts to melt. Save under a
-new name and reload it. Verify the same settlement and colonist, the new snow
-depth. The rewritten map XML should omit `AB2_climateWind`, `AB2_climateSky`
+new name and reload it. Verify the same settlement and colonist, and the new
+snow depth. The rewritten map XML should omit `AB2_climateWind`, `AB2_climateSky`
 and `AB2_climateDeep`. Verify the original
 file's SHA-256 again after the run.
 
