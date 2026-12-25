@@ -206,13 +206,18 @@ namespace AsAboveSoBelow
     [HarmonyPriority(Priority.High)]
     internal static class Patch_EdgeCell_ABFloorIsMap
     {
-        private static bool Prefix(Predicate<IntVec3> validator, Map map, ref IntVec3 result, ref bool __result)
+        private static bool Prefix(Predicate<IntVec3> validator, Map map, float roadChance, ref IntVec3 result, ref bool __result)
         {
             if (!ABGroundSteps.OnFloor(map))
             {
                 return true;
             }
-            // Vanilla's search: 100 random picks, then every edge cell. No roads have reached the edge yet.
+            // Vanilla's search: where a road leaves the map, 100 random picks, then every edge cell.
+            if (Rand.Chance(roadChance) && map.roadInfo.roadEdgeTiles.Where(c => validator(c)).TryRandomElement(out result))
+            {
+                __result = true;
+                return false;
+            }
             for (int i = 0; i < 100; i++)
             {
                 result = ABFloorEdgeCells.RandomEdgeCellOf(ABBandScope.Rect);
