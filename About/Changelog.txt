@@ -21,6 +21,7 @@ Changes
 - Pawns choosing between stairs, ladders and elevators compare the walking distance through each, up to 32 of them.
 - Vehicle ramps work with both region search versions of Vehicle Framework for 1.7.
 - Orbital debris is drawn once instead of on every floor.
+- Wind turbines make the same power on every floor, as in vanilla. The bonus on upper floors and its Wind settings tab are gone.
 
 Under the hood
 - Two new shaders ship in 1.7/Shaders: AB_OverhangMask and AB_HeightOffset. The stacked floor view needs both and turns itself off if one fails to load.

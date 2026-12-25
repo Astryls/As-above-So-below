@@ -48,19 +48,6 @@ namespace AsAboveSoBelow
         /// <summary>Made on first use; null on a map with one floor.</summary>
         internal ABFloorPlants floorPlants;
 
-        public List<float> climateWind;
-
-        /// <summary>Store the colony's wind factors at map generation.</summary>
-        public void SnapshotWind(ABSettings settings)
-        {
-            if (settings == null)
-            {
-                return;
-            }
-            settings.EnsureWindFactors();
-            climateWind = new List<float>(settings.skyWindFactors);
-        }
-
         // ---- see-below resolve cache (session-only, never scribed) ----------------
         //
         // Memoizes ABBands.TryResolveVisibleBelow per cell: value array holds
@@ -541,7 +528,6 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref bandCount, "AB2_bandCount", 1);
             Scribe_Values.Look(ref bandHeight, "AB2_bandHeight", 0);
             Scribe_Values.Look(ref surfaceBand, "AB2_surfaceBand", 0);
-            Scribe_Collections.Look(ref climateWind, "AB2_climateWind", LookMode.Value);
             Scribe_Defs.Look(ref basementBiome, "AB2_basementBiome");
             Scribe_Collections.Look(ref openedBands, "AB2_openedBands", LookMode.Value);
             if (Banded)

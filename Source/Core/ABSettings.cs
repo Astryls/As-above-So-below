@@ -20,26 +20,6 @@ namespace AsAboveSoBelow
         /// be slightly longer. See ABPathBandScope for the heuristic policy.</summary>
         public float pathHeuristic = 1f;
 
-        public List<float> skyWindFactors;
-
-        public void EnsureWindFactors()
-        {
-            var defaults = ABBandEnv.DefaultSkyWindFactors;
-            if (skyWindFactors == null)
-            {
-                skyWindFactors = new List<float>(defaults);
-                return;
-            }
-            while (skyWindFactors.Count < defaults.Length)
-            {
-                skyWindFactors.Add(defaults[skyWindFactors.Count]);
-            }
-            if (skyWindFactors.Count > defaults.Length)
-            {
-                skyWindFactors.RemoveRange(defaults.Length, skyWindFactors.Count - defaults.Length);
-            }
-        }
-
         // ---- level plan ----------------------------------------------------
         //
         // The starting choice for new colonies, made on the advanced-config screen. Each game
@@ -282,11 +262,6 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref ioStackTour, "ioStackTour", false);
             Scribe_Values.Look(ref psFreezeAvatarWhilePeeking, "psFreezeAvatarWhilePeeking",
                 true);
-            Scribe_Collections.Look(ref skyWindFactors, "skyWindFactors", LookMode.Value);
-            if (Scribe.mode == LoadSaveMode.PostLoadInit || Scribe.mode == LoadSaveMode.LoadingVars)
-            {
-                EnsureWindFactors();
-            }
         }
 
         // ---- window ---------------------------------------------------------
@@ -296,7 +271,6 @@ namespace AsAboveSoBelow
             Performance,
             Floors,
             Visuals,
-            Wind,
             Sky,
             Basement,
             Arrivals,
@@ -312,11 +286,11 @@ namespace AsAboveSoBelow
         /// how tall it was after drawing, so the value always lags a frame. Kept per tab
         /// rather than shared: one shared value meant switching from a short tab to a tall
         /// one sized the scroll region from the WRONG tab for a frame.</summary>
-        private readonly float[] viewHeights = { 600f, 600f, 600f, 600f, 600f, 600f, 600f, 600f };
+        private readonly float[] viewHeights = { 600f, 600f, 600f, 600f, 600f, 600f, 600f };
 
         /// <summary>Rebuilt every frame because <see cref="TabRecord.selected"/> is captured
-        /// by value at construction. One reused list rather than eight allocations a frame.</summary>
-        private readonly List<TabRecord> tabRecords = new List<TabRecord>(8);
+        /// by value at construction. One reused list rather than seven allocations a frame.</summary>
+        private readonly List<TabRecord> tabRecords = new List<TabRecord>(7);
 
         /// <summary>
         /// VANILLA TABS, DRAWN THE WAY EVERY VANILLA WINDOW DRAWS THEM.
@@ -337,8 +311,6 @@ namespace AsAboveSoBelow
         /// </summary>
         public void DoWindowContents(Rect inRect)
         {
-            EnsureWindFactors();
-
             Rect body = new Rect(inRect.x, inRect.y + TabDrawer.TabHeight,
                 inRect.width, inRect.height - TabDrawer.TabHeight);
             Widgets.DrawMenuSection(body);
@@ -347,7 +319,6 @@ namespace AsAboveSoBelow
             AddTab("AB_TabPerformance", Tab.Performance);
             AddTab("AB_FloorsHeading", Tab.Floors);
             AddTab("AB_TabVisuals", Tab.Visuals);
-            AddTab("AB_TabWind", Tab.Wind);
             AddTab("AB_TabSky", Tab.Sky);
             AddTab("AB_TabBasement", Tab.Basement);
             AddTab("AB_TabArrivals", Tab.Arrivals);
@@ -373,7 +344,6 @@ namespace AsAboveSoBelow
                     case Tab.Performance: DoPerformance(list); break;
                     case Tab.Floors: DoFloors(list); break;
                     case Tab.Visuals: DoVisuals(list); break;
-                    case Tab.Wind: DoWind(list); break;
                     case Tab.Sky: DoSky(list); break;
                     case Tab.Basement: DoBasement(list); break;
                     case Tab.Arrivals: DoArrivals(list); break;
@@ -510,25 +480,6 @@ namespace AsAboveSoBelow
             {
                 list.CheckboxLabeled("AB_IOStackTour".Translate(), ref ioStackTour,
                     "AB_IOStackTourTip".Translate());
-            }
-        }
-
-        // ---- wind tab --------------------------------------------------------
-
-        private void DoWind(Listing_Standard list)
-        {
-            Color old = GUI.color;
-            GUI.color = NoteDim;
-            list.Label("AB_WindNewColonyNote".Translate());
-            list.Label("AB_WindNote".Translate());
-            GUI.color = old;
-            list.Gap(6f);
-
-            for (int i = 0; i < skyWindFactors.Count; i++)
-            {
-                list.Label("AB_WindLevel".Translate("+" + (i + 1),
-                    Mathf.RoundToInt((skyWindFactors[i] - 1f) * 100f).ToString()));
-                skyWindFactors[i] = Mathf.Round(list.Slider(skyWindFactors[i], 1f, 3f) * 20f) / 20f;
             }
         }
 
