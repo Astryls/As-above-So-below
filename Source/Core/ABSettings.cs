@@ -660,7 +660,7 @@ namespace AsAboveSoBelow
             }
         }
 
-        // ---- diagnostics tab -------------------------------------------------
+        // ---- floors tab ------------------------------------------------------
 
         private void DoFloors(Listing_Standard list)
         {
@@ -684,6 +684,8 @@ namespace AsAboveSoBelow
                 MapPreviewCompat.RefreshFloorPlan();
             }
         }
+
+        // ---- diagnostics tab -------------------------------------------------
 
         /// <summary>
         /// Map edges: which floors' edges raiders, visitors, traders and animals may walk in
