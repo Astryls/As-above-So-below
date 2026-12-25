@@ -1818,6 +1818,17 @@ public class GravshipFloors : Rwtf.Scenario
             for (int n = 0; n < 5; n++) yield return true;
             yield break;
         }
+        if (!existing)
+        {
+            // Give the ship a seventh upper deck. Without a choice, it alone goes past the usual limit.
+            var deck = new IntVec3(0, 7, 0);
+            marker.gravship.Foundations.Add(deck, TerrainDefOf.Substructure);
+            var plan = Traverse.Create(AccessTools.Method("AsAboveSoBelow.ABGravshipFloors:LayoutFor")
+                .Invoke(null, new object[] { marker.gravship, destination, map.Size }));
+            marker.gravship.Foundations.Remove(deck);
+            c.Check("eighth floor only without a choice", plan.Field("bandCount").GetValue<int>() == 8
+                && plan.Field("surfaceBand").GetValue<int>() == 0);
+        }
         c.Check("native destination", marker.gravship.Engine == engine && marker.Spawned != existing
             && bands.surfaceBand == 1 && bands.bandHeight == 150 && bands.BandExists(2));
         if (!existing)
@@ -1902,8 +1913,11 @@ public class GravshipFloors : Rwtf.Scenario
         for (int n = 0; n < 4; n++) yield return true;
         if (existing && c.Parameter("abort", "false") == "true")
         {
-            for (int attempt = ask ? 0 : 1; attempt < 2; attempt++)
+            // The first attempt leaves out the upper deck. Even a ship with one deck chooses its floors.
+            var upper = marker.gravship.Foundations.Where(f => f.Key.y != 0).ToList();
+            for (int attempt = ask ? -1 : 1; attempt < 2; attempt++)
             {
+                if (attempt < 0) upper.ForEach(f => marker.gravship.Foundations.Remove(f.Key));
                 press = "AbortLandGravship".Translate();
                 for (int n = 0; n < 5; n++) yield return true;
                 press = "Confirm".Translate();
@@ -1911,13 +1925,14 @@ public class GravshipFloors : Rwtf.Scenario
                 var prompt = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().SingleOrDefault(w => w.GetType().Name == "DestinationDialog");
                 if (ask)
                     c.Check("abort selector before redirect " + attempt, marker.Spawned && Find.GravshipController.landingMap == map
-                        && marker.gravship.destinationTile == destination && Traverse.Create(prompt).Field("minimum").GetValue<int>() == 1);
+                        && marker.gravship.destinationTile == destination && Traverse.Create(prompt).Field("minimum").GetValue<int>() == (attempt < 0 ? 0 : 1));
                 else
                     c.Check("abort without selector", prompt == null);
-                if (attempt == 0)
+                if (attempt < 1)
                 {
                     press = "GoBack".Translate();
                     for (int n = 0; n < 6; n++) yield return true;
+                    if (attempt < 0) upper.ForEach(f => marker.gravship.Foundations.Add(f.Key, f.Value));
                     c.Check("abort cancellation retains marker", marker.Spawned && Find.GravshipController.landingMap == map
                         && marker.gravship.destinationTile == destination && Choice(engine) == null);
                 }

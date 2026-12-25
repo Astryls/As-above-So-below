@@ -174,9 +174,9 @@ internal sealed class ABGravshipFloors
             if (confirmed != null) return false;
             var ship = Find.CurrentGravship;
             int top = Top(ship);
-            if (top == 0) return false;
             if (Find.WorldObjects.MapParentAt(tile)?.HasMap == true)
             {
+                if (top == 0) return false;
                 Messages.Message("AB_GravshipMissingLevel".Translate(top), MessageTypeDefOf.RejectInput, false);
                 return true;
             }
@@ -258,7 +258,8 @@ internal sealed class ABGravshipFloors
                 (above, below, allowMore) = (choice.above, choice.below, true);
         }
         int top = Top(ship);
-        (above, below) = ABFloorPlan.Normalize(Math.Max(above, top), below, allowMore || top >= ABFloorPlan.StandardLimit);
+        (above, below) = !allowMore && top >= ABFloorPlan.StandardLimit ? (top, 0)
+            : ABFloorPlan.Normalize(Math.Max(above, top), below, allowMore);
         return new ABBandPlan(size.x, size.z, above + below + 1, below);
     }
 }

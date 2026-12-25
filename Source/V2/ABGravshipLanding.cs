@@ -182,27 +182,31 @@ internal static class ABGravshipLanding
         private static bool Prefix(GravshipLandingMarker marker) => Confirm.Fits(marker);
     }
 
-    // Vanilla Gravship Expanded lets a ship crash into what stands in its way. It looks only at the marker's
-    // cells, which are on the surface, so add the cells of the decks above.
+    // Vanilla Gravship Expanded lets a ship crash into what stands in its way, but looks for it only under the
+    // marker. Give it the cells each deck really lands on.
     [HarmonyPatch]
     private static class CrashExpanded
     {
-        private static readonly AccessTools.FieldRef<WorldComponent_GravshipController, GravshipLandingMarker> Marker =
-            AccessTools.FieldRefAccess<WorldComponent_GravshipController, GravshipLandingMarker>("landingMarker");
-
         private static bool Prepare() => Confirm.Expanded != null;
 
-        private static System.Reflection.MethodBase TargetMethod() =>
-            AccessTools.Method("VanillaGravshipExpanded.GravshipMapGenUtility:GetBlockingThings");
-
-        private static void Prefix(ref IEnumerable<IntVec3> cells, Map map)
+        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new[]
         {
-            var marker = Marker(Find.GravshipController);
-            var decks = marker?.gravship?.Foundations.Keys.Where(c => c.y != 0).ToList();
-            if (decks.NullOrEmpty()) return;
-            var root = cells.First() - marker.GravshipCells.First();
-            cells = cells.Concat(decks.Select(c => Physical(root + c, map)));
+            Confirm.Expanded,
+            AccessTools.Method("VanillaGravshipExpanded.Designator_MoveGravship_DesignateSingleCell_Patch:Prefix")
+        };
+
+        private static IEnumerable<IntVec3> Footprint(GravshipLandingMarker marker)
+        {
+            var map = marker.Map ?? Find.CurrentMap;
+            return marker.gravship.Foundations.Keys.Select(c => ABGravshipTransport.Unpack(IntVec3.Zero, c, map));
         }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
+            new CodeMatcher(instructions)
+                .MatchStartForward(new CodeMatch(i => i.Calls(AccessTools.PropertyGetter(typeof(GravshipLandingMarker), "GravshipCells"))))
+                .ThrowIfInvalid("Missing Vanilla Gravship Expanded landing cells")
+                .SetInstruction(CodeInstruction.Call(typeof(CrashExpanded), nameof(Footprint)))
+                .InstructionEnumeration();
     }
 
     [HarmonyPatch(typeof(WorldComponent_GravshipController), nameof(WorldComponent_GravshipController.InitiateLanding))]
