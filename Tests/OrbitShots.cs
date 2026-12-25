@@ -378,7 +378,7 @@ public abstract class OrbitShots : OrbitTiles
             f.SetFactionDirect(Faction.OfPlayer);
             return GenSpawn.Spawn(f, x, map);
         }
-        // The mod moves things that rest on the ground off open tiles upstairs, and on the ground a finished lamp too.
+        // The mod moves things that rest on the ground off open tiles upstairs.
         var lamp = c.Def<ThingDef>("WallLamp");
         var puts = new (string name, IntVec3 at, bool work, Func<IntVec3, Thing> make)[]
         {
@@ -390,7 +390,7 @@ public abstract class OrbitShots : OrbitTiles
             foreach (int level in new[] { 0, 1, 2 })
             {
                 if (level == 0 && (!Orbit || lowest == 0 || x != hole)) continue;
-                if (level == 2 && x == topped || level > 0 && name == "an item" || !Orbit && name == "a wall lamp") continue;
+                if (level == 2 && x == topped || level > 0 && name == "an item") continue;
                 var at = Shift(x, level);
                 if (name.StartsWith("a wall lamp")) Build(ThingDefOf.Wall, at + IntVec3.North);
                 if (name == "a wall lamp blueprint") c.Event("lamp placement", new { level, allowed = GenConstruct.CanPlaceBlueprintAt(lamp, at, Rot4.North, map).Accepted });
