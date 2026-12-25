@@ -318,7 +318,7 @@ public abstract class OrbitLinks : Rwtf.Scenario
     private int Count(ThingDef def, IntVec3 near) => map.listerThings.ThingsOfDef(def)
         .Where(t => bands.BandOf(t.Position) == bands.BandOf(near) && t.Position.InHorDistOf(near, 8f)).Sum(t => t.stackCount);
 
-    private void Plant(IntVec3 x, ThingDef rock)
+    protected void Plant(IntVec3 x, ThingDef rock)
     {
         Grid.SetTerrain(x, Rock.building.naturalTerrain);
         GenSpawn.Spawn(rock, x, map);
@@ -529,10 +529,11 @@ public abstract class OrbitLinks : Rwtf.Scenario
     // Only what the landing opens is revealed.
     private IEnumerable<bool> Fog()
     {
-        foreach (bool cave in new[] { false, true })
+        foreach (string kind in new[] { "room", "cave", "corner" })
             foreach (string name in new[] { "LadderDown", "StairsDown", "GrandStairsDown" })
             {
-                string label = name + (cave ? " into a cave" : " beside a sealed room");
+                bool room = kind == "room", opens = kind == "cave";
+                string label = name + (room ? " beside a sealed room" : opens ? " into a cave" : " touching a cave at a corner");
                 var at = At(-12, 0);
                 var foot = GenAdj.OccupiedRect(Shift(at, -1), Rot4.North, LinkDef(name).Size);
                 var area = foot.ExpandedBy(6);
@@ -547,11 +548,11 @@ public abstract class OrbitLinks : Rwtf.Scenario
                     }
                 }
                 Reset();
-                // The room's wall touches the footprint. The cave has no wall there.
-                var inside = new CellRect(foot.maxX + (cave ? 1 : 2), foot.minZ, 3, 3);
+                // The room's wall touches the footprint. The cave has no wall there, or meets it only diagonally.
+                var inside = new CellRect(foot.maxX + (room ? 2 : 1), kind == "corner" ? foot.maxZ + 1 : foot.minZ, 3, 3);
                 var walls = inside.ExpandedBy(1);
                 CellRect hidden;
-                if (cave)
+                if (!room)
                 {
                     hidden = foot.ExpandedBy(4);
                     foreach (var k in hidden.Cells) if (!inside.Contains(k)) Plant(k, Rock);
@@ -572,9 +573,26 @@ public abstract class OrbitLinks : Rwtf.Scenario
                 {
                     foreach (var w in Ticks(30)) yield return w;
                     c.Check(label + ": the landing is explored", foot.Cells.All(k => !k.Fogged(map)));
-                    c.Check(label + (cave ? ": it is revealed and the pawn wakes" : ": it stays hidden and the pawn asleep"),
-                        inside.Cells.All(k => k.Fogged(map) != cave) && sleeper.mindState.Active == cave,
+                    c.Check(label + (opens ? ": it is revealed and the pawn wakes" : ": it stays hidden and the pawn asleep"),
+                        inside.Cells.All(k => k.Fogged(map) != opens) && sleeper.mindState.Active == opens,
                         new { fogged = inside.Cells.Count(k => k.Fogged(map)), sleeper.mindState.Active });
+                    if (!room)
+                        c.Check(label + ": the rock around the landing shows",
+                            foot.ExpandedBy(1).EdgeCells.All(k => inside.Contains(k) || !k.Fogged(map)));
+                    // A colonist coming off the link reveals by the same rule. They stop on the cell they land on:
+                    // another step would reveal through vanilla's door code. Grand stairs land them at the middle
+                    // of the north edge, which touches neither cave.
+                    if (!room && name != "GrandStairsDown")
+                    {
+                        sleeper.Destroy();
+                        map.fogGrid.Refog(inside);
+                        Place(Keeper, at + new IntVec3(-2, 0, 0));
+                        var landing = new IntVec3(foot.CenterCell.x, 0, foot.maxZ);
+                        foreach (var w in Walk(landing, label + ": a colonist climbs down")) yield return w;
+                        c.Check(label + (opens ? ": arriving reveals it" : ": it stays hidden on arrival"),
+                            inside.Cells.All(k => k.Fogged(map) != opens), new { fogged = inside.Cells.Count(k => k.Fogged(map)) });
+                        Place(Keeper, At(20, 17));
+                    }
                     near.Destroy();
                 }
                 Reset();
@@ -1014,6 +1032,26 @@ public abstract class OrbitLinksFilm : OrbitLinks
     protected override IEnumerable<(string name, IEnumerable<bool> steps)> Cases()
     {
         yield return ("film", Film());
+        yield return ("film fog", FilmFog());
+    }
+
+    // A ladder dug down beside a hidden cave that meets it only at a corner.
+    private IEnumerable<bool> FilmFog()
+    {
+        Current.Game.CurrentMap = map;
+        Place(Keeper, At(20, 17));
+        var at = At(0, 0);
+        var foot = Shift(at, -1);
+        var cave = new CellRect(foot.x + 1, foot.z + 1, 7, 5);
+        var hidden = CellRect.CenteredOn(foot, 21, 15);
+        foreach (var k in hidden.Cells) if (!cave.Contains(k)) Plant(k, Rock);
+        map.fogGrid.Refog(hidden);
+        var link = Link("LadderDown", at, "film fog", out var far);
+        if (link == null) yield break;
+        foreach (var w in Ticks(30)) yield return w;
+        c.Check("film fog: the cave stays hidden", cave.Cells.All(k => k.Fogged(map)),
+            new { caveCells = cave.Area, revealed = cave.Cells.Count(k => !k.Fogged(map)) });
+        foreach (var w in Shot("corner-cave", foot)) yield return w;
     }
 
     private IEnumerable<bool> Film()
