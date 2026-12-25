@@ -22,7 +22,10 @@ internal static class ABGenerationBounds
             foreach (IntVec3 cell in map.AllCells)
                 map.terrainGrid.SetTerrain(cell, filler);
         if (ABRandomFloors.TryGenerationRect(map, out CellRect ground))
+        {
             ABBandScope.Push(map, ground, false);
+            ABBandScope.FloorIsMap = true;
+        }
     }
 
     [HarmonyPatch(typeof(GenGrid), nameof(GenGrid.BoundsRect), typeof(Map), typeof(int))]
@@ -83,28 +86,6 @@ internal static class ABGenerationBounds
             }
             if (!found) Log.Error(ABLog.Tag + " V2: no map rectangle in " + original.FullDescription());
         }
-    }
-
-    // These counts are per 10,000 cells of map, and everything they place goes on the ground.
-    [HarmonyPatch]
-    private static class Density
-    {
-        private static IEnumerable<MethodBase> TargetMethods() => new[]
-        {
-            AccessTools.Method(typeof(MapGenUtility), nameof(MapGenUtility.SpawnScatter)),
-            AccessTools.Method(typeof(MapGenUtility), nameof(MapGenUtility.SpawnExteriorLumps))
-        };
-
-        private static int Height(int height, Map map) =>
-            ABRandomFloors.TryGenerationRect(map, out CellRect ground) ? ground.Height : height;
-
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) =>
-            new CodeMatcher(instructions)
-                .MatchStartForward(new CodeMatch(i => i.LoadsField(AccessTools.Field(typeof(IntVec3), nameof(IntVec3.z)))))
-                .ThrowIfInvalid("Missing map height")
-                .Advance(1)
-                .Insert(new CodeInstruction(OpCodes.Ldarg_0), CodeInstruction.Call(typeof(Density), nameof(Height)))
-                .InstructionEnumeration();
     }
 
     // Vanilla's search for open rectangles, given only the ground's slice of the elevation grid.

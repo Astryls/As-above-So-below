@@ -29,9 +29,9 @@ public sealed class UpperFloorFixture : MountainRimFixture
         var settings = ABMod.Settings;
         settings.upperLevels = mode == "single" ? 0 : mode == "upper3" ? 3 : mode == "late" ? 2 : 1;
         settings.lowerLevels = mode == "single" ? 0 : 1;
-        settings.bandFeatures = settings.bandLandmarks = settings.bandVegetationParity = mode != "plain";
+        settings.bandFeatures = settings.bandLandmarks = mode != "plain";
         c.Event("level-settings", new { mode, settings.upperLevels, settings.lowerLevels,
-            settings.bandFeatures, settings.bandLandmarks, settings.bandVegetationParity });
+            settings.bandFeatures, settings.bandLandmarks });
     }
 
     public override void Setup(Context c)
@@ -68,7 +68,7 @@ public sealed class UpperFloorFixture : MountainRimFixture
 // the mountain mass on +2. Exercise both edifice hooks inside the real dressing terrain scope.
 static class LateSupports
 {
-    internal static readonly IntVec3 Early = new(101, 0, 268), Removed = new(108, 0, 268), Late = new(35, 0, 319);
+    internal static readonly IntVec3 Early = new(30, 0, 319), Removed = new(40, 0, 319), Late = new(35, 0, 319);
     internal static readonly List<IntVec3> Steel = new();
     internal static bool RemovalHadSupport;
     static readonly Harmony Patches = new("aasb.tests.late-supports");
@@ -125,37 +125,34 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
     public override string[] RequiredCapabilities => new[] { "save-reload", "generated-map" };
     public override FixtureProvider Fixture => new UpperFloorFixture();
 
-    // Absolute upper (x,z) observations from 521082d's first reload, grouped by support below.
+    // Upper-floor cells above every bare wall, column, door and boulder of the pinned maps, as generated since #384.
+    // When generation changes, take them from the run's first.holders file.
     // A census restricted to surviving wall tops or air misses stable repainting by soil or moss.
     static readonly (string def, int x, int z)[] Tile13 = {
         ("Slate", 110, 258), ("Slate", 104, 259), ("Slate", 105, 259), ("Slate", 106, 259),
         ("Slate", 107, 259), ("Slate", 108, 259), ("Slate", 109, 259), ("Slate", 103, 260),
         ("Slate", 104, 260), ("Slate", 105, 260), ("Slate", 106, 260), ("Slate", 107, 260),
-        ("Slate", 108, 260), ("Wall", 12, 275), ("Wall", 11, 276), ("Wall", 12, 277),
-        ("Wall", 12, 278), ("Wall", 13, 278), ("Wall", 13, 279), ("Wall", 12, 280),
-        ("Wall", 13, 280), ("Wall", 10, 281), ("Wall", 11, 281), ("Wall", 12, 281),
-        ("Slate", 92, 317), ("Slate", 93, 317), ("Slate", 93, 319), ("Slate", 93, 320),
-        ("Wall", 101, 329), ("Wall", 102, 329), ("Wall", 103, 329), ("Wall", 104, 329),
-        ("Wall", 105, 329), ("Wall", 106, 329), ("Wall", 107, 329), ("Wall", 108, 329),
-        ("Wall", 109, 329), ("Wall", 110, 329), ("Wall", 111, 329), ("Wall", 101, 330),
-        ("Wall", 111, 330), ("Wall", 100, 331), ("Wall", 101, 331), ("Column", 104, 331),
-        ("Column", 108, 331), ("Wall", 111, 331), ("Wall", 112, 331), ("Wall", 99, 332),
-        ("Wall", 100, 332), ("Wall", 112, 332), ("Wall", 113, 332), ("Wall", 99, 333),
-        ("Wall", 101, 333), ("Wall", 111, 333), ("Wall", 113, 333), ("Wall", 99, 334),
-        ("Wall", 101, 334), ("Column", 104, 334), ("Column", 108, 334), ("Wall", 111, 334),
-        ("Wall", 113, 334), ("Wall", 99, 335), ("Wall", 113, 335), ("Wall", 113, 336),
-        ("Slate", 119, 336), ("Wall", 99, 337), ("Column", 104, 337), ("Column", 108, 337),
-        ("Slate", 119, 337), ("Slate", 120, 337), ("Wall", 100, 338), ("Slate", 120, 338),
-        ("Slate", 121, 338), ("Slate", 122, 338), ("Slate", 123, 338), ("Slate", 124, 338),
-        ("Door", 100, 339), ("Slate", 120, 339), ("Wall", 101, 340), ("Wall", 111, 340),
-        ("Wall", 103, 341), ("Wall", 105, 341), ("Slate", 121, 341), ("Slate", 122, 341),
-        ("Wall", 105, 342), ("Slate", 122, 342), ("Slate", 123, 342), ("Slate", 121, 343),
-        ("Slate", 122, 343), ("Slate", 123, 343), ("Slate", 124, 343), ("Slate", 122, 344),
-        ("Slate", 124, 344), ("Slate", 124, 347),
+        ("Slate", 108, 260), ("Slate", 92, 317), ("Slate", 93, 317), ("Slate", 93, 319),
+        ("Slate", 93, 320), ("Wall", 92, 329), ("Wall", 92, 330), ("Wall", 99, 330), ("Wall", 92, 331),
+        ("Wall", 98, 331), ("Wall", 92, 332), ("Wall", 99, 332), ("Door", 92, 333), ("Wall", 99, 333),
+        ("Wall", 100, 333), ("Wall", 92, 334), ("Wall", 100, 334), ("Wall", 92, 335), ("Wall", 99, 335),
+        ("Wall", 100, 335), ("Wall", 92, 336), ("Wall", 93, 336), ("Wall", 94, 336), ("Wall", 95, 336),
+        ("Wall", 96, 336), ("Wall", 97, 336), ("Wall", 98, 336), ("Wall", 99, 336), ("Slate", 119, 336),
+        ("Slate", 119, 337), ("Slate", 120, 337), ("Slate", 120, 338), ("Slate", 121, 338),
+        ("Slate", 122, 338), ("Slate", 123, 338), ("Slate", 124, 338), ("Slate", 120, 339),
+        ("Slate", 121, 341), ("Slate", 122, 341), ("Slate", 122, 342), ("Slate", 123, 342),
+        ("Slate", 121, 343), ("Slate", 122, 343), ("Slate", 123, 343), ("Slate", 124, 343),
+        ("Slate", 122, 344), ("Slate", 124, 344), ("Slate", 124, 347),
     };
     static readonly (string def, int x, int z)[] Tile107 = {
-        ("Marble", 66, 367), ("Marble", 66, 368), ("Marble", 71, 379), ("Marble", 70, 380),
-        ("Marble", 71, 380), ("Marble", 69, 381),
+        ("Wall", 111, 335), ("Wall", 111, 336), ("Wall", 105, 337), ("Column", 108, 337),
+        ("Wall", 114, 337), ("Wall", 114, 338), ("Wall", 105, 339), ("Wall", 113, 340), ("Wall", 114, 340),
+        ("Wall", 113, 342), ("Column", 108, 343), ("Column", 108, 345), ("Wall", 105, 346),
+        ("Wall", 111, 346), ("Wall", 105, 347), ("Wall", 108, 347), ("Wall", 109, 347), ("Wall", 110, 347),
+        ("Wall", 111, 347), ("Wall", 112, 347), ("Wall", 113, 347), ("Wall", 115, 347), ("Wall", 105, 348),
+        ("Wall", 106, 348), ("Wall", 107, 348), ("Wall", 108, 348), ("Marble", 66, 367),
+        ("Marble", 66, 368), ("Marble", 71, 379), ("Marble", 70, 380), ("Marble", 71, 380),
+        ("Marble", 69, 381),
     };
 
     // Raw terrain support. AB_WallTop keeps its affordances so existing orders survive a roof
@@ -244,7 +241,7 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
         {
             IntVec3 Above(IntVec3 p) => bands.Translate(p, 3);
             Observe(stage + " synthetic removal had footing and scatter produced exposed steel",
-                LateSupports.RemovalHadSupport && LateSupports.Steel.Count == 54, LateSupports.Steel.Count);
+                LateSupports.RemovalHadSupport && LateSupports.Steel.Count == 19, LateSupports.Steel.Count);
             Check(Above(LateSupports.Early), "Granite");
             Check(Above(LateSupports.Removed), null);
             Check(Above(LateSupports.Late), "Granite");
@@ -254,6 +251,7 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
         // Also check empty columns, extra floors and the alternate layout with dressing off.
         // Mountain terrain and player-owned cells have independent rules.
         int holders = 0, empty = 0;
+        var found = new List<string>();
         for (int band = bands.surfaceBand + 1; band < bands.bandCount; ++band)
         {
             foreach (var p in bands.RectOfBand(band))
@@ -264,6 +262,7 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
                 if (below.GetEdifice(m)?.def.holdsRoof == true)
                 {
                     holders++;
+                    found.Add($"{p.x}\t{p.z}\t{below.GetEdifice(m).def.defName}");
                     if (mode == "plain") Check(p, below.GetEdifice(m).def.defName);
                     else if (p.GetTerrain(m) != ABDefOf.AB_WallTop) errors.TryAdd(p, "missing top " + p);
                 }
@@ -276,8 +275,9 @@ public sealed class UpperFloorTerrain : Rwtf.Scenario
             }
         }
         File.WriteAllLines(Path.Combine(c.Output, stage + ".tsv"), rows);
+        File.WriteAllLines(Path.Combine(c.Output, stage + ".holders"), found);
         Observe(stage + " support, terrain, placement, pathing and vegetation",
-            errors.Count == 0 && empty > 0 && holders == (mode == "plain" ? 60 : pinned.Length + (mode == "late" ? 56 : 0)),
+            errors.Count == 0 && empty > 0 && holders == (mode == "plain" ? 60 : pinned.Length + (mode == "late" ? 21 : 0)),
             new { holders, empty, supported, placeable, errors = errors.Count, samples = errors.Values.Take(6).ToArray() });
     }
 

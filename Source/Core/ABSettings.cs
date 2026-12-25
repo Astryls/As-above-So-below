@@ -174,41 +174,17 @@ namespace AsAboveSoBelow
 
         // ---- band dressing (§99) --------------------------------------------
 
-        /// <summary>Re-run the map's own feature gensteps once per non-surface band, so
-        /// upper and lower levels get the geysers, gas vents, rock chunks and boulders the
-        /// ground level gets. Also confines the ORIGINAL generation-time pass to the surface
-        /// band, which is what finally gives the ground level its full count - see
-        /// ABBandDressing for why it was only ever receiving a seventh of it.</summary>
+        /// <summary>Run the map's own scatter and rock chunk steps on the other floors too.</summary>
         public bool bandFeatures = true;
 
-        /// <summary>Run vanilla's own initial plant pass on every band, at the band biome's
-        /// real density, instead of our thinner hand-rolled seeders. Off falls back to the
-        /// pre-§99 behaviour (sparse, with an alpine rim curve on summits).</summary>
-        public bool bandVegetationParity = true;
-
-        /// <summary>Re-run the tile's SAFE landmark mutators (hot springs, terrain patch
-        /// families, obsidian) on every level, so a landmark tile reads as a landmark from
-        /// top to bottom. Water, coast, river, cave-shape, elevation-shape and man-made
-        /// families are deliberately never re-run - see ABBandMutators for the per-family
-        /// reasoning.</summary>
+        /// <summary>Run the tile's landmark mutators on the upper floors too, except those that
+        /// belong on the ground (see ABBandMutators).</summary>
         public bool bandLandmarks = true;
 
         // ---- basement generation -------------------------------------------
 
-        /// <summary>Ore lumps per 10k basement cells.</summary>
-        public float basementOreDensity = 6f;
-
         /// <summary>The saved biome defName or a sentinel for random, vanilla or solid rock.</summary>
         public string basementBiomeChoice = ABBasementBiomes.RandomChoice;
-
-        /// <summary>How much of the basement the tunnel network opens up.</summary>
-        public float cavernOpenness = 0.3f;
-
-        /// <summary>Chance per worm step of widening into a chamber.</summary>
-        public float cavernChamberFreq = 0.02f;
-
-        /// <summary>How many passes of Biomes! Caverns' stalagmite scatterer to run.</summary>
-        public float cavernFormations = 1f;
 
         // ---- map edges (arrivals and departures) ------------------------------
         // Which floors' edges are map edges on a banded map: every floor (the default) or
@@ -245,7 +221,7 @@ namespace AsAboveSoBelow
             {
                 return selected.biome.LabelCap.ToString();
             }
-            return ABBasementBiomes.HasRandomChoice
+            return ABBasementBiomes.AnyLoaded
                 ? "AB_BasementBiomeRandom".Translate()
                 : "AB_BasementBiomeVanilla".Translate();
         }
@@ -282,14 +258,9 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref peakTerraceMax, "peakTerraceMax", 4);
             Scribe_Values.Look(ref skyVegetationDensity, "skyVegetationDensity", 1f);
             Scribe_Values.Look(ref bandFeatures, "bandFeatures", true);
-            Scribe_Values.Look(ref bandVegetationParity, "bandVegetationParity", true);
             Scribe_Values.Look(ref bandLandmarks, "bandLandmarks", true);
-            Scribe_Values.Look(ref basementOreDensity, "basementOreDensity", 6f);
             Scribe_Values.Look(ref basementBiomeChoice, "basementBiomeChoice",
                 ABBasementBiomes.RandomChoice);
-            Scribe_Values.Look(ref cavernOpenness, "cavernOpenness", 0.3f);
-            Scribe_Values.Look(ref cavernChamberFreq, "cavernChamberFreq", 0.02f);
-            Scribe_Values.Look(ref cavernFormations, "cavernFormations", 1f);
             Scribe_Values.Look(ref edgeMode, "edgeMode", ABEdgeMode.AllFloors);
             Scribe_Values.Look(ref randomFloorMode, "randomFloorMode", ABRandomFloorMode.AllFloors);
             Scribe_Values.Look(ref depthFalloff, "depthFalloff", true);
@@ -595,8 +566,6 @@ namespace AsAboveSoBelow
             list.GapLine();
             list.CheckboxLabeled("AB_BandFeatures".Translate(), ref bandFeatures,
                 "AB_BandFeaturesDesc".Translate());
-            list.CheckboxLabeled("AB_BandVegetationParity".Translate(), ref bandVegetationParity,
-                "AB_BandVegetationParityDesc".Translate());
             list.CheckboxLabeled("AB_BandLandmarks".Translate(), ref bandLandmarks,
                 "AB_BandLandmarksDesc".Translate());
         }
@@ -609,16 +578,6 @@ namespace AsAboveSoBelow
             list.Label("AB_BasementHeading".Translate());
             Text.Font = GameFont.Small;
 
-            list.Label("AB_BasementOreDensity".Translate(basementOreDensity.ToString("0.#")));
-            basementOreDensity = list.Slider(basementOreDensity, 0f, 12f);
-
-            // The cave options are ALWAYS shown now. They used to be gated on Biomes!
-            // Caverns being loaded, on the reasoning that dead sliders imply capabilities the
-            // mod does not have - correct in itself, but it hid the whole feature from every
-            // player without that mod and left them with a solid rock basement and no visible
-            // reason why. Vanilla caves need no dependency, so the cave controls are core;
-            // only the cavern BIOMES are conditional.
-            list.Gap(6f);
             if (list.ButtonText("AB_BasementBiome".Translate(LabelForBiomeChoice())))
             {
                 List<FloatMenuOption> opts = new List<FloatMenuOption>
@@ -628,7 +587,7 @@ namespace AsAboveSoBelow
                     new FloatMenuOption("AB_BasementBiomeNone".Translate(),
                         () => basementBiomeChoice = ABBasementBiomes.NoneChoice)
                 };
-                if (ABBasementBiomes.HasRandomChoice)
+                if (ABBasementBiomes.AnyLoaded)
                 {
                     opts.Insert(0, new FloatMenuOption("AB_BasementBiomeRandom".Translate(),
                         () => basementBiomeChoice = ABBasementBiomes.RandomChoice));
@@ -640,23 +599,6 @@ namespace AsAboveSoBelow
                         () => basementBiomeChoice = biome.defName));
                 }
                 Find.WindowStack.Add(new FloatMenu(opts));
-            }
-
-            if (basementBiomeChoice != ABBasementBiomes.NoneChoice)
-            {
-                list.Label("AB_CavernOpenness".Translate(cavernOpenness.ToString("0.00")));
-                cavernOpenness = list.Slider(cavernOpenness, 0.1f, 0.6f);
-
-                list.Label("AB_CavernChamberFreq".Translate(cavernChamberFreq.ToString("0.000")),
-                    tooltip: "AB_CavernChamberFreqDesc".Translate());
-                cavernChamberFreq = list.Slider(cavernChamberFreq, 0.01f, 0.05f);
-
-                if (ABBasementBiomes.HasAdjustableFormations
-                    && basementBiomeChoice != ABBasementBiomes.VanillaChoice)
-                {
-                    list.Label("AB_CavernFormations".Translate(cavernFormations.ToString("0.0")));
-                    cavernFormations = list.Slider(cavernFormations, 0f, 2f);
-                }
             }
         }
 

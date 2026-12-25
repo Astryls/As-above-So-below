@@ -6,23 +6,16 @@
        a live .Translate() call in the surviving source. -->
 
   <AB_BasementHeading>Basement band</AB_BasementHeading>
-  <AB_BasementOreDensity>Basement ore density: {0} lumps per 10k cells</AB_BasementOreDensity>
 
-  <!-- Biomes! Caverns basement support. These only appear when that mod is loaded. -->
+  <!-- Random also needs a mod that adds a cavern biome. -->
   <AB_BasementBiome>Basement biome: {0}</AB_BasementBiome>
-  <AB_BasementBiomeRandom>Random cavern</AB_BasementBiomeRandom>
+  <AB_BasementBiomeRandom>Default (vanilla caves, rarely a cavern biome)</AB_BasementBiomeRandom>
   <AB_BasementBiomeNone>Solid rock (no caves)</AB_BasementBiomeNone>
   <AB_BasementBiomeVanilla>Vanilla caves</AB_BasementBiomeVanilla>
-  <AB_CavernOpenness>Cavern openness: {0}</AB_CavernOpenness>
-  <AB_CavernChamberFreq>Chamber frequency (cavern biomes and fallback caves): {0}</AB_CavernChamberFreq>
-  <AB_CavernChamberFreqDesc>How often the cave carver opens a wider chamber. It applies to cavern biome basements and to vanilla-cave basements where the game's own tunnel digger falls short and the carver takes over. Vanilla-cave basements dug by the game's tunnel digger don't use it.</AB_CavernChamberFreqDesc>
-  <AB_CavernFormations>Rock formations: {0}</AB_CavernFormations>
 
   <AB_SkyVegetationDensity>Summit vegetation: {0}x</AB_SkyVegetationDensity>
   <AB_BandFeatures>Natural features on every level</AB_BandFeatures>
-  <AB_BandFeaturesDesc>Runs the map's own feature generators once per level, so upper and lower levels get the steam geysers, gas vents, rock chunks and boulders the ground level gets - including ones added by other mods. Also gives the ground level its full share, which it was not previously getting. Ancient wreckage and anima trees stay on the ground level.</AB_BandFeaturesDesc>
-  <AB_BandVegetationParity>Full biome vegetation on every level</AB_BandVegetationParity>
-  <AB_BandVegetationParityDesc>Plants every level using the game's own wild plant system at the level's real biome density, instead of a thinner approximation. Turn off for sparser, faster-generating upper and lower levels.</AB_BandVegetationParityDesc>
+  <AB_BandFeaturesDesc>Runs the map's own feature generators once per level, so upper and lower levels get the steam geysers, gas vents, rock chunks and boulders the ground level gets - including ones added by other mods. Ancient wreckage and anima trees stay on the ground level.</AB_BandFeaturesDesc>
   <AB_BandLandmarks>Landmark features on every level</AB_BandLandmarks>
   <AB_BandLandmarksDesc>Re-runs the safe parts of the tile's landmark on every level - hot springs, marshy/sandy/fertile/muddy ground patches, obsidian deposits - so a landmark tile reads as one from top to bottom. Lakes, coasts, rivers, cave shaping and ruins are never copied upward: they need the ground level's geography to make sense.</AB_BandLandmarksDesc>
 
