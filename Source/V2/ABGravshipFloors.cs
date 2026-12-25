@@ -62,6 +62,12 @@ internal sealed class ABGravshipFloors
             return !TooShort(Top(gravEngine), above, cancelAction);
         }
 
+        if (!ABMod.Settings.askFloors)
+        {
+            Choices.Remove(gravEngine);
+            return true;
+        }
+
         // Vanilla has already accepted the destination, whatever it is.
         settleAction = new ABGravshipFloors(gravEngine, Top(gravEngine), tile, settleAction, cancelAction).Prompt;
         return true;
@@ -99,12 +105,13 @@ internal sealed class ABGravshipFloors
         {
             hasWarning = warning != null;
             var settings = ABMod.Settings;
+            (above, below) = ABFloorPlan.Defaults;
             minimum = request.top;
             bool requiredExtra = !settings.allowMoreFloors && minimum >= ABFloorPlan.StandardLimit;
             allowMore = settings.allowMoreFloors || requiredExtra;
             limit = requiredExtra ? minimum + 1 : ABFloorPlan.Limit(allowMore);
             (above, below) = requiredExtra ? (minimum, 0)
-                : ABFloorPlan.Normalize(Math.Max(settings.upperLevels, minimum), settings.lowerLevels, allowMore);
+                : ABFloorPlan.Normalize(Math.Max(above, minimum), below, allowMore);
             buttonAAction = acceptAction = () => request.Confirm(above, below);
         }
 
@@ -171,6 +178,7 @@ internal sealed class ABGravshipFloors
                 Messages.Message("AB_GravshipMissingLevel".Translate(top), MessageTypeDefOf.RejectInput, false);
                 return true;
             }
+            if (!ABMod.Settings.askFloors) return false;
             new ABGravshipFloors(ship.Engine, top, tile, Resume, () => { }).Prompt();
             return true;
 
@@ -236,12 +244,11 @@ internal sealed class ABGravshipFloors
     private static int Top(Gravship ship) => ship.Foundations.Keys.Max(c => c.y);
 
     /// <summary>The floors for a new map this ship lands on: the player's choice for the tile, or the
-    /// default settings if none was made, with enough floors above to hold the ship.</summary>
+    /// default floors if none was made, with enough floors above to hold the ship.</summary>
     internal static ABBandPlan LayoutFor(Gravship ship, PlanetTile tile, IntVec3 size)
     {
-        ABSettings settings = ABMod.Settings;
-        (int above, int below) = (settings.upperLevels, settings.lowerLevels);
-        bool allowMore = settings.allowMoreFloors;
+        var (above, below) = ABFloorPlan.Defaults;
+        bool allowMore = ABMod.Settings.allowMoreFloors;
         if (Choices.TryGetValue(ship.Engine, out Choice choice))
         {
             Choices.Remove(ship.Engine);

@@ -42,13 +42,16 @@ namespace AsAboveSoBelow
 
         // ---- level plan ----------------------------------------------------
         //
-        // Chosen per colony on the advanced-config screen; stored here so the choice
-        // persists as the default for the next colony. The GENERATED layout is scribed on
-        // ABBandMap, so an existing save never depends on these.
+        // The starting choice for new colonies, made on the advanced-config screen. Each game
+        // keeps its own default floors for later maps (ABGameComp.Floors), and each map its
+        // own layout (ABBandMap).
 
         public int upperLevels = 1;
         public int lowerLevels = 1;
         public bool allowMoreFloors;
+
+        /// <summary>Ask for the floors of each new map instead of using the game's default.</summary>
+        public bool askFloors;
 
         // ---- camera ---------------------------------------------------------
         //
@@ -258,6 +261,7 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref upperLevels, "upperLevels", 1);
             Scribe_Values.Look(ref lowerLevels, "lowerLevels", 1);
             Scribe_Values.Look(ref allowMoreFloors, "allowMoreFloors", false);
+            Scribe_Values.Look(ref askFloors, "askFloors", false);
             if (Scribe.mode == LoadSaveMode.LoadingVars)
             {
                 bool legacyEnabled = true;
@@ -319,6 +323,7 @@ namespace AsAboveSoBelow
         private enum Tab
         {
             Performance,
+            Floors,
             Visuals,
             Wind,
             Sky,
@@ -336,11 +341,11 @@ namespace AsAboveSoBelow
         /// how tall it was after drawing, so the value always lags a frame. Kept per tab
         /// rather than shared: one shared value meant switching from a short tab to a tall
         /// one sized the scroll region from the WRONG tab for a frame.</summary>
-        private readonly float[] viewHeights = { 600f, 600f, 600f, 600f, 600f, 600f, 600f };
+        private readonly float[] viewHeights = { 600f, 600f, 600f, 600f, 600f, 600f, 600f, 600f };
 
         /// <summary>Rebuilt every frame because <see cref="TabRecord.selected"/> is captured
-        /// by value at construction. One reused list rather than seven allocations a frame.</summary>
-        private readonly List<TabRecord> tabRecords = new List<TabRecord>(7);
+        /// by value at construction. One reused list rather than eight allocations a frame.</summary>
+        private readonly List<TabRecord> tabRecords = new List<TabRecord>(8);
 
         /// <summary>
         /// VANILLA TABS, DRAWN THE WAY EVERY VANILLA WINDOW DRAWS THEM.
@@ -369,6 +374,7 @@ namespace AsAboveSoBelow
 
             tabRecords.Clear();
             AddTab("AB_TabPerformance", Tab.Performance);
+            AddTab("AB_FloorsHeading", Tab.Floors);
             AddTab("AB_TabVisuals", Tab.Visuals);
             AddTab("AB_TabWind", Tab.Wind);
             AddTab("AB_TabSky", Tab.Sky);
@@ -394,6 +400,7 @@ namespace AsAboveSoBelow
                 switch (tab)
                 {
                     case Tab.Performance: DoPerformance(list); break;
+                    case Tab.Floors: DoFloors(list); break;
                     case Tab.Visuals: DoVisuals(list); break;
                     case Tab.Wind: DoWind(list); break;
                     case Tab.Sky: DoSky(list); break;
@@ -654,6 +661,29 @@ namespace AsAboveSoBelow
         }
 
         // ---- diagnostics tab -------------------------------------------------
+
+        private void DoFloors(Listing_Standard list)
+        {
+            list.CheckboxLabeled("AB_AskFloors".Translate(), ref askFloors, "AB_AskFloorsTip".Translate());
+            if (Current.ProgramState != ProgramState.Playing)
+            {
+                return;
+            }
+            list.Gap(18f);
+            list.Label("AB_GameFloorsNote".Translate());
+            var game = Current.Game.GetComponent<ABGameComp>();
+            bool allowMore = allowMoreFloors;
+            var (above, below) = ABFloorPlan.Normalize(game.Floors.above, game.Floors.below, allowMore);
+            var shown = (above, below);
+            Rect controls = list.GetRect(ABFloorChooser.ControlsHeight(list.ColumnWidth, allowMore, false));
+            ABFloorChooser.DrawControls(controls.y, controls.width, ref above, ref below, ref allowMore,
+                configureLimit: false);
+            if ((above, below) != shown)
+            {
+                game.Floors = (above, below);
+                MapPreviewCompat.RefreshFloorPlan();
+            }
+        }
 
         /// <summary>
         /// Map edges: which floors' edges raiders, visitors, traders and animals may walk in
