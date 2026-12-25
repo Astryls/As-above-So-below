@@ -13,7 +13,6 @@ public class AltitudeWeatherFixture : FixtureProvider
 {
     internal const float SurfaceC = 12f;
     internal const float ColdC = -12f;
-    internal static readonly float[] WindFactors = { 1.25f, 1.6f, 2f };
     internal const int MinLevel = -3;
     internal const int MaxLevel = 3;
     internal static readonly int[] Levels = Enumerable.Range(MinLevel, 7).ToArray();
@@ -30,7 +29,7 @@ public class AltitudeWeatherFixture : FixtureProvider
             "controlled-generation-temperature", "prepared-floor-and-roof-probes", "isolated-weather-and-wildlife",
             "controlled-outdoor-temperature",
             "controlled-room-temperature", "controlled-hud-mouse-cell", "observed-overlay-dispatch",
-            "prepared-melt-depth", "direct-weather-transitions", "configured-generation-wind",
+            "prepared-melt-depth", "direct-weather-transitions",
         },
         Invariants = new Dictionary<string, double> { { "bandCount", 7 }, { "surfaceBand", 3 }, { "surfaceC", SurfaceC }, { "coldC", ColdC } },
     };
@@ -53,9 +52,6 @@ public class AltitudeWeatherFixture : FixtureProvider
         var settings = ABMod.Settings;
         var biome = c.Def<BiomeDef>("Desert");
         var floors = (settings.upperLevels, settings.lowerLevels, settings.allowMoreFloors);
-        var windFactors = settings.skyWindFactors;
-        c.Check("default wind factors", Enumerable.Range(1, MaxLevel)
-            .Select(ABBandEnv.WindFactorForLevel).SequenceEqual(new[] { 1.15f, 1.3f, 1.5f }));
         float? oldTemperature = biome.constantOutdoorTemperature;
         var tile = Enumerable.Range(0, Find.WorldGrid.TilesCount).First(i =>
             Find.WorldGrid[i].PrimaryBiome == biome && Find.WorldGrid[i].hilliness == Hilliness.Mountainous
@@ -72,7 +68,6 @@ public class AltitudeWeatherFixture : FixtureProvider
         {
             settings.upperLevels = settings.lowerLevels = MaxLevel;
             settings.allowMoreFloors = false;
-            settings.skyWindFactors = new List<float>(WindFactors);
             biome.constantOutdoorTemperature = ColdC;
             map = MapGenerator.GenerateMap(new IntVec3(84, 1, 84), parent, parent.MapGeneratorDef);
             actualGenerationC = map.mapTemperature.OutdoorTemp;
@@ -80,7 +75,6 @@ public class AltitudeWeatherFixture : FixtureProvider
         finally
         {
             (settings.upperLevels, settings.lowerLevels, settings.allowMoreFloors) = floors;
-            settings.skyWindFactors = windFactors;
             biome.constantOutdoorTemperature = oldTemperature;
         }
         Current.Game.CurrentMap = map;
@@ -108,7 +102,6 @@ public class AltitudeWeatherFixture : FixtureProvider
                 result);
         c.Check("generated at the requested outdoor temperature", actualGenerationC == ColdC,
             new { actualGenerationC, expected = ColdC });
-        CheckWind(c, bands);
         c.Event("weather-generation", new { tile, bands.bandCount, bands.surfaceBand, actualGenerationC, seeded,
             packages = LoadedModManager.RunningModsListForReading.Select(m => m.PackageId).ToArray() });
 
@@ -174,17 +167,6 @@ public class AltitudeWeatherFixture : FixtureProvider
             map.roofGrid.SetRoof(cell, null);
             map.terrainGrid.SetTerrain(cell, terrain);
             map.fogGrid.Unfog(cell);
-        }
-    }
-
-    internal static void CheckWind(Context c, ABBandMap bands)
-    {
-        c.Check("colony wind snapshot", bands.climateWind?.SequenceEqual(WindFactors) == true);
-        foreach (int level in Levels)
-        {
-            float expected = level < 0 ? 0f : level == 0 ? 1f : WindFactors[level - 1];
-            float actual = ABBandEnv.WindFactorForLevel(bands, level);
-            c.Check($"wind factor at {level}", actual == expected, new { expected, actual });
         }
     }
 
@@ -431,7 +413,6 @@ public sealed class AltitudeWeather : Rwtf.Scenario
         c.Check("weather map and colonist reloaded", map.uniqueID == mapId && colonist.Map == map && colonist.Spawned);
         c.Check("peak snow depth survives reload", Near(map.snowGrid.GetDepth(peak), finalSnow),
             new { before = finalSnow, after = map.snowGrid.GetDepth(peak) });
-        AltitudeWeatherFixture.CheckWind(c, bands);
         bool found = GenTemperature.TryGetTemperatureForCell(peak, map, out float actual);
         float expected = map.mapTemperature.OutdoorTemp;
         c.Check("peak outdoor temperature survives reload", found && Near(actual, expected), new { actual, expected });
@@ -663,5 +644,86 @@ public sealed class SimpleFXWeather : Rwtf.Scenario
             Current.Game.CurrentMap = map;
             ABBandView.SetBand(map, priorBand, preserveXZ: false);
         }
+    }
+}
+
+/// <summary>Wind turbines follow vanilla on every floor, and only their own floor blocks them.</summary>
+public sealed class WindTurbines : Rwtf.Scenario
+{
+    public override string Id => "aasb.wind-turbines";
+    public override string Intent => "Turbine output matches vanilla on every floor and ignores obstacles on other floors";
+    public override string EvidenceLevel => "direct-api";
+    public override string[] SupportedGameVersions => new[] { "1.7" };
+    public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2", "brrainz.harmony" };
+    public override string[] RequiredCapabilities => new[] { "generated-map", "environment", "save-reload" };
+    public override FixtureProvider Fixture => new AltitudeWeatherFixture();
+
+    private const float RatedWatts = 2300f;
+    private static readonly FieldInfo WindSpeed = AccessTools.Field(typeof(WindManager), "cachedWindSpeed");
+    private static readonly FieldInfo SinceUpdate = AccessTools.Field(typeof(CompPowerPlantWind), "ticksSinceWeatherUpdate");
+
+    /// <summary>Clears the wind path on the turbine's own floor and spawns a north-facing turbine.</summary>
+    private static CompPowerPlantWind Spawn(Map map, IntVec3 at)
+    {
+        var bands = AltitudeWeatherFixture.Bands(map);
+        var path = new CellRect(at.x - 4, at.z - 8, 9, 21).ClipInsideRect(bands.RectOfBand(bands.BandOf(at)));
+        foreach (var cell in path)
+        {
+            foreach (var thing in cell.GetThingList(map).ToArray())
+                if (!thing.Destroyed && thing.def.destroyable)
+                    thing.Destroy();
+            map.terrainGrid.SetTerrain(cell, TerrainDefOf.Concrete);
+        }
+        SetRoof(map, path, null);
+        var turbine = ThingMaker.MakeThing(ThingDef.Named("WindTurbine"));
+        turbine.SetFaction(Faction.OfPlayer);
+        GenSpawn.Spawn(turbine, at, map, Rot4.North);
+        return turbine.TryGetComp<CompPowerPlantWind>();
+    }
+
+    private static void SetRoof(Map map, CellRect cells, RoofDef roof)
+    {
+        foreach (var cell in cells)
+            map.roofGrid.SetRoof(cell, roof);
+        map.roofCollapseBuffer.Clear();
+    }
+
+    /// <summary>One vanilla output update at the given wind speed, then one tick to apply it.</summary>
+    private static void Expect(Context c, string name, CompPowerPlantWind comp, float wind, float expected)
+    {
+        WindSpeed.SetValue(comp.parent.Map.windManager, wind);
+        comp.PowerOn = true;
+        SinceUpdate.SetValue(comp, comp.updateWeatherEveryXTicks);
+        comp.CompTick();
+        comp.CompTick();
+        c.Check(name, Math.Abs(comp.PowerOutput - expected) < 0.5f,
+            new { wind, expected, actual = comp.PowerOutput, inspect = comp.CompInspectStringExtra() });
+    }
+
+    public override void Assert(Context c)
+    {
+        var map = c.Map;
+        var bands = AltitudeWeatherFixture.Bands(map);
+        foreach (int level in AltitudeWeatherFixture.Levels)
+        {
+            var at = AltitudeWeatherFixture.Cell(map, level, -25);
+            var comp = Spawn(map, at);
+            Expect(c, $"normal wind at {level}", comp, 1f, RatedWatts);
+            Expect(c, $"wind above vanilla's cap at {level}", comp, 2f, RatedWatts * 1.5f);
+            SetRoof(map, CellRect.SingleCell(at + new IntVec3(0, 0, 5)), RoofDefOf.RoofConstructed);
+            Expect(c, $"one roofed cell at {level}", comp, 1f, RatedWatts * 0.8f);
+            SetRoof(map, new CellRect(at.x - 3, at.z - 6, 7, 18), RoofDefOf.RoofRockThick);
+            Expect(c, $"rock roof at {level}", comp, 1f, 0f);
+            comp.parent.Destroy();
+        }
+
+        // The turbine sits 5 rows below the top of its floor, so its path crosses the seam.
+        var own = bands.RectOfBand(bands.surfaceBand + 1);
+        var next = bands.RectOfBand(bands.surfaceBand + 2);
+        var edge = Spawn(map, new IntVec3(own.CenterCell.x - 25, 0, own.maxZ - 5));
+        SetRoof(map, new CellRect(edge.parent.Position.x - 3, next.minZ, 7, 8), RoofDefOf.RoofConstructed);
+        Expect(c, "roof on the next floor", edge, 1f, RatedWatts);
+        SetRoof(map, CellRect.SingleCell(edge.parent.Position + new IntVec3(0, 0, 4)), RoofDefOf.RoofConstructed);
+        Expect(c, "roof on its own floor", edge, 1f, RatedWatts * 0.8f);
     }
 }

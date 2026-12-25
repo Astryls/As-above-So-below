@@ -21,8 +21,9 @@ The fixture checks these outcomes through the game entry points.
 - In clear weather at 12 °C, outdoor test snow melts at vanilla's map rate per
   cell visit and the upper interior melts by its room temperature. The framework
   reload preserves peak snow and colonist identity.
-- The colony retains the configured wind factors from generation after the
-  settings are restored and after the checkpoint reload.
+- `aasb.wind-turbines` checks that a turbine makes vanilla's output on every
+  floor, that roofs block it on its own floor, and that a roof on the next
+  floor does not.
 
 Vanilla's `DoCellSteadyEffects` checks the local roof before invoking
 `AddFallenSnowAt`. AASB checks for solid overhead terrain only when vanilla
@@ -77,7 +78,7 @@ game, SDK, workspace and mods.
       "controlled-generation-temperature", "prepared-floor-and-roof-probes",
       "isolated-weather-and-wildlife", "controlled-outdoor-temperature", "controlled-room-temperature",
       "controlled-hud-mouse-cell", "observed-overlay-dispatch", "prepared-melt-depth",
-      "direct-weather-transitions", "configured-generation-wind"
+      "direct-weather-transitions"
     ],
     "invariants": {"bandCount": 7, "surfaceBand": 3, "surfaceC": 12, "coldC": -12}
   }
@@ -165,15 +166,14 @@ After the next native room temperature update, compare outdoor temperatures on
 all seven floors to the map's outdoor temperature. Let the game tick in
 above-freezing weather until the existing snow starts to melt. Save under a
 new name and reload it. Verify the same settlement and colonist, the new snow
-depth and the original wind snapshot. The rewritten map XML should contain `AB2_climateWind` with the old
-values and omit `AB2_climateSky` and `AB2_climateDeep`. Verify the original
+depth. The rewritten map XML should omit `AB2_climateWind`, `AB2_climateSky`
+and `AB2_climateDeep`. Verify the original
 file's SHA-256 again after the run.
 
 To check settings compatibility, start the candidate with a disposable
 `Mod_*_ABMod.xml` using the legacy `bandTemperatureOffsets`, `skyTempOffsets`
-and `deepTempOffsets` keys and nondefault `skyWindFactors`. Confirm the Wind
-tab shows those wind factors, then write and reload the settings. The rewritten
-file should preserve `skyWindFactors` and omit the three temperature keys.
+and `deepTempOffsets` keys and nondefault `skyWindFactors`. Write and reload the
+settings. The rewritten file should omit all four keys.
 
 ## SimpleFX compatibility
 
