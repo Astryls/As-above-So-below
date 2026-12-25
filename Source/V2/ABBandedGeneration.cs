@@ -280,7 +280,6 @@ namespace AsAboveSoBelow
                     {
                         Log.Warning("[As above, So below] V2: in-window carve did not run; carving post-init (slow path).");
                         component.Setup(pending.bandCount, pending.bandHeight, pending.surfaceBand);
-                        component.SnapshotWind(ABMod.Settings);
                         Stopwatch stopwatch = Stopwatch.StartNew();
                         ABStructureFit.RescueStraddlingStructures(__result, component);
                         RescueStrandedColonists(__result, component);
@@ -412,7 +411,6 @@ namespace AsAboveSoBelow
                     {
                         ABGenProfile.Disarm();
                         component.Setup(pending.bandCount, pending.bandHeight, pending.surfaceBand);
-                        component.SnapshotWind(ABMod.Settings);
                         Stopwatch stopwatch = Stopwatch.StartNew();
                         Stopwatch stopwatch2 = Stopwatch.StartNew();
                         ABStructureFit.RescueStraddlingStructures(map, component);
