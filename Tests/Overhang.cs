@@ -99,7 +99,9 @@ public sealed class OverhangScenario : Rwtf.Scenario
                 var p = q + step * k;
                 if (!p.InBounds(m)) continue;
                 foreach (var t in p.GetThingList(m).ToArray())
-                    if (!t.Destroyed && (t.def.destroyable || t is Pawn)) t.Destroy(DestroyMode.Vanish);
+                    if (!t.Spawned) continue;
+                    else if (t.def.destroyable || t is Pawn) t.Destroy(DestroyMode.Vanish);
+                    else t.DeSpawn(); // a geyser: its steam would change the screenshots
                 m.roofGrid.SetRoof(p, null); m.fogGrid.Unfog(p); m.snowGrid.SetDepth(p, 0f);
                 m.terrainGrid.SetTerrain(p, k == 0 ? TerrainDefOf.Soil : ABDefOf.AB_OpenAir);
             }
