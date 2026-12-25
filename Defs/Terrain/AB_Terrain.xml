@@ -100,7 +100,7 @@
     <!-- dontRender, exactly like AB_OpenAir, and for the same reason: the top of a wall
          seen from the level above IS the wall, so this cell must show the building below
          rather than paint over it. The terrain carries passability and affordance;
-         ABBands.ShowsBelow marks it see-through, so the floor below shows through it. -->
+         ABBands.SeesThrough marks it see-through, so the floor below shows through it. -->
     <texturePath>Terrain/AB_OpenAir</texturePath>
     <dontRender>true</dontRender>
     <edgeType>Hard</edgeType>

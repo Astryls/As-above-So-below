@@ -114,6 +114,9 @@ namespace AsAboveSoBelow
         /// each of those DeSpawns must not re-enter the collapse.</summary>
         private static bool collapsingShaft;
 
+        // Footprints of the ends that have gone in the current removal.
+        private static readonly List<CellRect> vacated = new List<CellRect>();
+
         private ABBandStairsExt ext;
 
         public ABBandStairsExt Ext => ext ?? (ext = def.GetModExtension<ABBandStairsExt>());
@@ -279,8 +282,7 @@ namespace AsAboveSoBelow
         /// <summary>Why the last connection attempt was refused (runtime only, not saved).</summary>
         private string lastBlock;
 
-        /// <summary>Spawn or adopt the far end on a validated footprint. Only terrestrial
-        /// landings clear ruins and excavate rock.</summary>
+        /// <summary>Spawn or adopt the far end on a validated footprint, clearing ruins and digging out rock.</summary>
         private Building_ABStairs2 EstablishEnd(Map map, ABBandMap bands, int targetBand, Building_ABStairs2 adopt)
         {
             IntVec3 intVec = bands.Translate(Position, targetBand);
@@ -298,23 +300,9 @@ namespace AsAboveSoBelow
 
             Building_ABStairs2 building_ABStairs = adopt;
             CellRect footprint = building_ABStairs?.OccupiedRect() ?? GenAdj.OccupiedRect(intVec, Rotation, thingDef.Size);
-            bool orbital = ABOrbitRules.OrbitalLanding(map);
-            if (orbital)
-            {
-                // Only the endpoint itself spans space. Leave existing ground and roofs alone.
-                foreach (IntVec3 c in footprint)
-                {
-                    if (c.GetTerrain(map) == TerrainDefOf.Space)
-                        map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
-                    map.fogGrid.Unfog(c);
-                }
-            }
-            else
-            {
-                if (building_ABStairs == null)
-                    ABLinkLanding.ClearFootprint(map, bands, footprint, targetBand, thingDef, Faction);
-                CarveLanding(map, bands, footprint, targetBand, building_ABStairs?.def ?? thingDef, this.OccupiedRect());
-            }
+            if (building_ABStairs == null)
+                ABLinkLanding.ClearFootprint(map, bands, footprint, targetBand, thingDef, Faction);
+            CarveLanding(map, bands, footprint, targetBand, building_ABStairs?.def ?? thingDef, this.OccupiedRect());
             if (building_ABStairs == null)
             {
                 Thing outer = counterpartInSpawn;
@@ -343,8 +331,8 @@ namespace AsAboveSoBelow
             map.fogGrid.Unfog(intVec);
             try
             {
-                CellRect pocket = orbital ? footprint : footprint.ExpandedBy(2).ClipInsideMap(map);
-                ABFogReveal.RevealBreach(map, bands, targetBand, pocket);
+                // Only the footprint is opened, so a room behind a wall beside it stays hidden.
+                ABFogReveal.RevealBreach(map, bands, targetBand, footprint);
             }
             catch (Exception ex)
             {
@@ -363,9 +351,8 @@ namespace AsAboveSoBelow
         internal static CellRect LandingApron(Map map, CellRect footprint, ThingDef connector) =>
             footprint.ClipInsideMap(map);
 
-        /// <summary>Makes the far END (and an apron around it) usable: clears rock below,
-        /// lays a platform above, unfogs, and leaves the roof alone below so the basement
-        /// stays a roofed interior exactly as a mined-out shaft would.
+        /// <summary>Makes the far end's footprint usable: digs out rock, gives an end above the
+        /// surface a roof to stand on, and unfogs. Rock dug out keeps its roof, as mining does.
         ///
         /// TAKES THE FOOTPRINT, NOT THE CENTRE CELL. The original carved
         /// <c>CellRect.CenteredOn(center, 1)</c> - a fixed 3x3 around the building's
@@ -399,13 +386,9 @@ namespace AsAboveSoBelow
                     // chunks (maintainer decision on #28), all kept on this band.
                     ABLinkLanding.Excavate(edifice, map, bands, bandRect, footprint, nearFootprint);
                 }
+                TerrainDef ground = map.terrainGrid.TerrainAt(c);
                 if (sky)
                 {
-                    // A platform to stand on, otherwise the pawn arrives in open air.
-                    if (map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
-                    {
-                        map.terrainGrid.SetTerrain(c, ABDefOf.AB_RoofSurface);
-                    }
                     // §45: ROOF-BACKED. The platform above is a real constructed roof on
                     // the origin apron below, not terrain magic - so the player's vanilla
                     // remove-roof area below trims it, ABSkySync derives it, and it obeys
@@ -419,8 +402,21 @@ namespace AsAboveSoBelow
                     {
                         map.roofGrid.SetRoof(below, RoofDefOf.RoofConstructed);
                     }
+                    // Sync leaves the tile under a link alone, so an end that already stood here
+                    // unpaired may still be on an open tile or a wall top. A deck keeps its surface.
+                    TerrainDef top = map.terrainGrid.TerrainAt(c);
+                    if (ABBands.SeesThrough(top))
+                    {
+                        map.terrainGrid.SetTerrain(c, ABSkySync.Resolve(map, below, top, ABOrbitRules.InVacuum(map)));
+                    }
                 }
-                else if (map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
+                else if (ground == TerrainDefOf.Space || ground == ABDefOf.AB_WallTop)
+                {
+                    // Gravel would stay floating here, so this goes with the link. The wall top is over
+                    // a basement in orbit: the link's own near end holds one up.
+                    map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
+                }
+                else if (ground == ABDefOf.AB_OpenAir)
                 {
                     // §99.A2: the landing takes the ground of the band it lands ON, so a
                     // stair into a volcanic or cavern level does not floor itself in
@@ -447,9 +443,7 @@ namespace AsAboveSoBelow
             }
             CellRect footprint = this.OccupiedRect();
             base.DeSpawn(mode);
-            var landings = ABPlannedLandings.Of(map);
-            foreach (IntVec3 c in footprint)
-                landings.ReleaseLanding(c);
+            vacated.Add(footprint);
             // Collapse the detached ends once, even for a shaft with several stops.
             if (collapsingShaft)
             {
@@ -469,6 +463,15 @@ namespace AsAboveSoBelow
             finally
             {
                 collapsingShaft = false;
+                // Opening a cell can remove another link, so empty the list first.
+                var rects = vacated.ToArray();
+                vacated.Clear();
+                // Not before every end has gone: one still standing holds up a wall top over it,
+                // which a ceiling above would then keep.
+                var landings = ABPlannedLandings.Of(map);
+                foreach (CellRect rect in rects)
+                    foreach (IntVec3 c in rect)
+                        landings.ReleaseLanding(c);
             }
         }
 

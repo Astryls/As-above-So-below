@@ -38,7 +38,7 @@ namespace AsAboveSoBelow
     ///   - in play, mining, laid floors and ABSkySync can still change rim cells.
     ///
     /// Outside the mass, the roof below takes precedence. Unroofed cells use
-    /// the same edifice and projection rules as live sky sync.
+    /// the same edifice rule as live sky sync.
     /// </summary>
     internal static class ABSkyBandGen
     {
@@ -58,7 +58,6 @@ namespace AsAboveSoBelow
             int slot = bands.Slot;
             TerrainGrid terrainGrid = map.terrainGrid;
             RoofGrid roofGrid = map.roofGrid;
-            TerrainDef aB_OpenAir = ABDefOf.AB_OpenAir;
             bool[] array = new bool[num];
             bool[] array2 = new bool[num];
             bool[] array3 = new bool[num];
@@ -229,8 +228,7 @@ namespace AsAboveSoBelow
                     }
                     else if (ABSkySync.IsRooftopRoof(roofDef2))
                     {
-                        terrainGrid.SetTerrain(intVec3, ABSkySync.RaisesRooftop(map, intVec4, roofDef2)
-                            ? ABBands.RooftopFor(roofDef2, TopRockIfThin(map, intVec3, slot, roofDef2, rocks, noises)) : aB_OpenAir);
+                        terrainGrid.SetTerrain(intVec3, ABBands.RooftopFor(roofDef2, TopRockIfThin(map, intVec3, slot, roofDef2, rocks, noises)));
                     }
                     else if (roofDef2 != null)
                     {

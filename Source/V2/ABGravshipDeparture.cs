@@ -61,13 +61,13 @@ internal sealed class ABGravshipDeparture
                 return true;
             var terrain = above.GetTerrain(map);
             // A building on the rooftop holds that rooftop up once the ship's roof leaves
-            // (ABSkySync defers the trim under an occupant), and nothing would trim it later.
+            // (ABSkySync trims it only once the building has gone).
             // A connector leaves with its column, or with the wall that holds its riser.
             if (ABBands.IsRooftop(terrain) && above.GetThingList(map).Any(t =>
                     ABColumnNetworks.IsCarrier(t.def) ? RiserStays(bands.Translate(above, band - 1))
                         : t.def.category == ThingCategory.Building))
                 return true;
-            if (terrain == ABDefOf.AB_OpenAir || terrain == TerrainDefOf.Space || terrain == ABDefOf.AB_WallTop
+            if (ABBands.SeesThrough(terrain)
                 || ABBands.IsRooftop(terrain)) return false;
             // A thick roof travels with its own deck. Its bare top represents the same roof.
             var below = bands.Translate(above, band - 1);

@@ -188,8 +188,8 @@ public static class SL
             var resolve = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABSkySync"), "Resolve");
             var derived = new Dictionary<string, string>();
             foreach (var probe in new[] { new IntVec3(128, 0, 86), new IntVec3(122, 0, 85), new IntVec3(160, 0, 108) })
-                derived[probe.ToString()] = ((TerrainDef)resolve.Invoke(null, resolve.GetParameters().Length == 2
-                    ? new object[] { map, probe } : new object[] { map, probe, null }))?.defName;
+                derived[probe.ToString()] = ((TerrainDef)resolve.Invoke(null, resolve.GetParameters().Length == 3
+                    ? new object[] { map, probe, null } : new object[] { map, probe, null, false }))?.defName;
             c.Event("sky-derivation", derived);
         }
     }

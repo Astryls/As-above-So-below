@@ -241,32 +241,33 @@ namespace AsAboveSoBelow
             return c != null && c.Banded ? c.LevelOf(cell) : 0;
         }
 
-        /// <summary>
-        /// Does this terrain let you SEE the band below through it?
-        ///
-        /// AB_OpenAir is the obvious case. AB_WallTop has to be included, and the reason is
-        /// worth stating: the top of a wall, viewed from the level above, IS the wall. When
-        /// wall tops were first added they read as flat grey squares, because turning the
-        /// cell from AB_OpenAir into a solid terrain made every see-below renderer skip it -
-        /// so the wooden wall underneath stopped being drawn and its own terrain was painted
-        /// over the top instead.
-        ///
-        /// Visibility and solidity are separate questions here. AB_WallTop stays impassable
-        /// and buildable; it is only DRAWN through. Deliberately NOT used by the combat
-        /// hole test in ABCombatV2 - being able to see a wall top is not the same as being
-        /// able to shoot through it.
-        /// </summary>
-        public static bool ShowsBelow(TerrainDef t)
+        /// <summary>A thing can pass through this tile: AB_OpenAir, or Space in orbit. Space is null
+        /// without Odyssey, so a null terrain is never open.</summary>
+        public static bool PassesThrough(TerrainDef t)
         {
-            return t != null && (t == ABDefOf.AB_OpenAir || t == ABDefOf.AB_WallTop);
+            return t != null && (t == ABDefOf.AB_OpenAir || t == RimWorld.TerrainDefOf.Space);
+        }
+
+        /// <summary>You can see through this tile: <see cref="PassesThrough"/> or a wall top, which
+        /// shows the wall below but stops shots.</summary>
+        public static bool SeesThrough(TerrainDef t)
+        {
+            return PassesThrough(t) || (t != null && t == ABDefOf.AB_WallTop);
+        }
+
+        /// <summary><see cref="PassesThrough"/> for a cell on <paramref name="band"/>. Space on the ground
+        /// floor or below is vanilla's own, so it doesn't count there.</summary>
+        internal static bool OpenOnFloor(ABBandMap bands, int band, TerrainDef t)
+        {
+            return band > bands.surfaceBand ? PassesThrough(t) : t != null && t == ABDefOf.AB_OpenAir;
         }
 
         /// <summary>A solid cell of a banded map: not a gutter row, and not see-through
-        /// (<see cref="ShowsBelow"/>). Mass, rooftops, plateau ground and laid floors all
+        /// (<see cref="SeesThrough"/>). Mass, rooftops, plateau ground and laid floors all
         /// count. Used for rim art and weather cover.</summary>
         public static bool IsSolid(ABBandMap bands, TerrainGrid grid, IntVec3 c)
         {
-            return !bands.InGutter(c) && !ShowsBelow(grid.TerrainAt(c));
+            return !bands.InGutter(c) && !SeesThrough(grid.TerrainAt(c));
         }
 
         /// <summary>A rooftop: the walkable top of a roof on the level below, built
@@ -291,12 +292,12 @@ namespace AsAboveSoBelow
         /// True when the cell holds its own floor-covering building (a wall, say), so the
         /// cursor should point at that building and not through it at the level below.
         ///
-        /// Issue #21. A wall stacked on a lower wall stands on AB_WallTop, and ShowsBelow is a
+        /// Issue #21. A wall stacked on a lower wall stands on AB_WallTop, and SeesThrough is a
         /// TERRAIN test, so the cell still reads as see-through with the wall standing in it.
         /// Drawing copes (the wall is drawn over the floor below), but pointing descended
         /// straight past the stacked wall: hover readouts,
         /// targeting and right-click orders all landed on the wall below. Kept out of
-        /// ShowsBelow on purpose: the START cell of a view keeps drawing the level below (the
+        /// SeesThrough on purpose: the START cell of a view keeps drawing the level below (the
         /// stacked wall is drawn over it), so only pointing asks about the start cell.
         /// TryResolveVisibleBelow does use it for the levels it passes THROUGH, which is why
         /// building or removing a covering building on a see-through cell bumps the
@@ -350,7 +351,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             // ---- resolve cache -------------------------------------------------
-            // The descent below is pure given terrain (ShowsBelow reads defs only) and
+            // The descent below is pure given terrain (SeesThrough reads defs only) and
             // band geometry (fixed per map), so the answer is memoized per cell under a
             // per-map version stamp bumped by ABSeeBelowDirty on every terrain write.
             // Four section layers ask for the SAME cells in the same regen frame; the
@@ -389,7 +390,7 @@ namespace AsAboveSoBelow
         {
             below = cell;
             drop = 0;
-            if (!ShowsBelow(map.terrainGrid.TerrainAt(cell)))
+            if (!SeesThrough(map.terrainGrid.TerrainAt(cell)))
             {
                 return false; // opaque from here
             }
@@ -404,7 +405,7 @@ namespace AsAboveSoBelow
                 }
                 cur = next;
                 drop += slot;
-                if (!ShowsBelow(map.terrainGrid.TerrainAt(cur)) || CoveredAt(map, cur))
+                if (!SeesThrough(map.terrainGrid.TerrainAt(cur)) || CoveredAt(map, cur))
                 {
                     below = cur;
                     // An opaque floor, or a wall stacked on a wall top on this level (#21):
@@ -457,7 +458,7 @@ namespace AsAboveSoBelow
             {
                 return false; // bottom band, off map, or a seam: nothing to look down at
             }
-            if (!ShowsBelow(map.terrainGrid.TerrainAt(cell)))
+            if (!SeesThrough(map.terrainGrid.TerrainAt(cell)))
             {
                 return false; // opaque from here
             }
