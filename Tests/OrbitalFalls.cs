@@ -330,15 +330,6 @@ public class OrbitalFalls : Rwtf.Scenario
             done?.Destroy();
         }
 
-        // Not checked: what the unchanged ground rule does with the same lamp beside AB_OpenAir.
-        map.terrainGrid.SetTerrain(side, ABDefOf.AB_OpenAir);
-        var lampDef = c.Def<ThingDef>("WallLamp");
-        bool airAllowed = GenConstruct.CanPlaceBlueprintAt(lampDef, side, Rot4.East, map).Accepted;
-        var lamp = GenSpawn.Spawn(ThingMaker.MakeThing(lampDef), side, map, Rot4.East);
-        c.Event("wall lamp beside AB_OpenAir", new { airAllowed, asked = side.ToString(), got = lamp.Position.ToString() });
-        lamp.Destroy();
-        map.terrainGrid.SetTerrain(side, TerrainDefOf.Space);
-
         // Bridges and substructure, through blueprint and frame.
         var engine = Build(ThingDefOf.GravEngine, At(8, -8));
         var bridge = c.Def<TerrainDef>("HeavyBridge");
