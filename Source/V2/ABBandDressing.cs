@@ -63,7 +63,11 @@ namespace AsAboveSoBelow
             }
             foreach (GenStepWithParams s in steps)
             {
-                ranSteps.Add(s);
+                // What belongs to a site stays on the ground floor.
+                if (s.parms.sitePart == null)
+                {
+                    ranSteps.Add(s);
+                }
             }
         }
 
@@ -522,7 +526,12 @@ namespace AsAboveSoBelow
             {
                 if (ABBandScope.Active || map == null)
                 {
-                    return; // dressing pass in flight, or nothing to scope
+                    // Already scoped: a gravship destination, or the dressing pass.
+                    if (ABBandScope.AppliesTo(map) && __originalMethod.DeclaringType == typeof(GenStep_RockChunks))
+                    {
+                        ABBandScope.ScopeRockChunkTerrain = true;
+                    }
+                    return;
                 }
                 if (!(ABMod.Settings?.bandFeatures ?? true))
                 {
@@ -541,8 +550,12 @@ namespace AsAboveSoBelow
                 __state = false;
             }
         }
-        private static Exception Finalizer(Exception __exception, bool __state)
+        private static Exception Finalizer(Exception __exception, Map map, bool __state)
         {
+            if (ABBandScope.AppliesTo(map))
+            {
+                ABBandScope.ScopeRockChunkTerrain = false;
+            }
             if (__state)
             {
                 try

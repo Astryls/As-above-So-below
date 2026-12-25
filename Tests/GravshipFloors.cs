@@ -96,6 +96,7 @@ public class GravshipFloors : Rwtf.Scenario
         if (debrisProbe != null) debrisProbe.disabled = false;
         if (debrisStrayLogging is bool previousLogging) ABStackedWaylith.LogStrayNames = previousLogging;
         passengers = null;
+        outpost = null;
         press = null;
         hover = null;
         buttons.UnpatchAll(buttons.Id);
@@ -165,7 +166,7 @@ public class GravshipFloors : Rwtf.Scenario
             if (scenario.abandon && c.Map.Tile == scenario.destination)
             {
                 // Odyssey sizes open space to this ship. Ground uses the configured settlement size.
-                int expectedWidth = scenario.target == "open" ? 100 : 150;
+                int expectedWidth = scenario.target == "open" ? 100 : outpost != null ? 200 : 150;
                 pass = c.Map.Size.x == expectedWidth && bands.Banded == scenario.LandDecks
                     && !Find.Maps.Contains(scenario.home)
                     && c.Map.mapPawns.FreeColonistsSpawned.Select(p => p.thingIDNumber).ToHashSet().SetEquals(
@@ -206,6 +207,8 @@ public class GravshipFloors : Rwtf.Scenario
         ABMod.Settings.upperLevels = InitialAbove;
         ABMod.Settings.lowerLevels = InitialBelow;
         ABMod.Settings.allowMoreFloors = false;
+        ABMod.Settings.askFloors = true;
+        ask = c.Parameter("ask", "true") == "true";
 
         IntVec3 center = ShipStairs || transport ? home.GetComponent<ABBandMap>().RectOfBand(basementStairs ? 1 : 0).CenterCell : home.Center;
         foreach (var cell in CellRect.CenteredOn(center, 15).Cells)
@@ -257,36 +260,41 @@ public class GravshipFloors : Rwtf.Scenario
                 && t.Tile.hilliness == Hilliness.Flat && TileFinder.IsValidTileForNewSettlement(t, forGravship: true))
             .Skip(FilmFlight ? 100 : 0).First();
 
+    // Parameter "ask=false" makes the trip without floor prompts. The game's default floors then differ from the
+    // starting choice in the settings, which must not be used.
+    private bool ask = true;
+    private bool Direct => existing || !ask;
+    private static Traverse<(int above, int below)> GameFloors =>
+        Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors");
+
     // Probe the confirmation boundary without committing any of these trips.
-    private void CheckExcluded(Context c, PlanetTile tile, string name)
+    private void CheckSelector(Context c, PlanetTile tile, string name, bool expected)
     {
-        bool called = false, returned = false;
-        SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => called = true, () => returned = true, engine);
-        if (transport && tile != home.Tile)
+        bool called = false, warned = false;
+        SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => called = true, () => { }, engine);
+        for (int i = 0; i < 2 && !called; i++)
         {
-            c.Check(name + " no unsafe stacked trip", !called && returned && Choice(engine.launchInfo) == null);
-            return;
-        }
-        if (!called)
-        {
-            var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Last();
-            c.Check(name + " vanilla warning", warning.GetType() == typeof(Dialog_MessageBox));
+            var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().LastOrDefault();
+            if (warning == null || warning.GetType().Name == "DestinationDialog") break;
+            warned = true;
             warning.buttonBAction();
             warning.Close();
         }
-        c.Check(name + " no selector", !Find.WindowStack.Windows.Any(w => w.GetType().Name == "DestinationDialog")
-            && Choice(engine.launchInfo) == null);
+        var selector = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().SingleOrDefault(w => w.GetType().Name == "DestinationDialog");
+        c.Check(name + " selector", selector != null == expected && called == (!expected && !warned) && Choice(engine) == null
+            && (!expected || Traverse.Create(selector).Field("minimum").GetValue<int>() == (transport ? 1 : 0)));
+        selector?.Close();
     }
 
-    private void Exclusions(Context c)
+    private void Destinations(Context c)
     {
-        CheckExcluded(c, home.Tile, "existing map");
+        CheckSelector(c, home.Tile, "existing map", false);
         var stash = (MapParent)WorldObjectMaker.MakeWorldObject(c.Def<WorldObjectDef>("OrbitalItemStash"));
         stash.Tile = EmptyOrbitTile();
         Find.WorldObjects.Add(stash);
         try
         {
-            CheckExcluded(c, stash.Tile, "orbital item stash");
+            CheckSelector(c, stash.Tile, "orbital item stash", true);
         }
         finally
         {
@@ -302,7 +310,7 @@ public class GravshipFloors : Rwtf.Scenario
             Find.WorldObjects.Add(parent);
             try
             {
-                CheckExcluded(c, destination, parent.def.defName);
+                CheckSelector(c, destination, parent.def.defName, true);
             }
             finally
             {
@@ -325,7 +333,16 @@ public class GravshipFloors : Rwtf.Scenario
     private void PrepareTarget(Context c)
     {
         if (target == "ground")
+        {
+            if (c.Parameter("outpost", "false") != "true") return;
+            outpost = SiteMaker.MakeSite(c.Def<SitePartDef>("Outpost"), destination,
+                Find.FactionManager.RandomEnemyFaction(allowNonHumanlike: false), threatPoints: 300);
+            Find.WorldObjects.Add(outpost);
+            siteId = outpost.ID;
+            buttons.Patch(AccessTools.Method(typeof(GenStep_Fog), nameof(GenStep_Fog.Generate)),
+                prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(SeedPocket)));
             return;
+        }
         if (target == "station")
         {
             var slate = new RimWorld.QuestGen.Slate();
@@ -356,6 +373,35 @@ public class GravshipFloors : Rwtf.Scenario
         siteId = asteroid.ID;
     }
 
+    private static Site outpost;
+    private static IntVec3 pocket;
+
+    // Wall off one cell that opens only onto the edge of the ground floor.
+    private static void SeedPocket(Map map)
+    {
+        var ground = (CellRect)AccessTools.PropertyGetter("AsAboveSoBelow.ABBandScope:Rect").Invoke(null, null);
+        pocket = new IntVec3(ground.minX + 6, 0, ground.maxZ);
+        foreach (var cell in CellRect.CenteredOn(pocket, 3).ClipInsideRect(ground))
+        {
+            foreach (var thing in cell.GetThingList(map).ToList()) if (thing.def.destroyable) thing.Destroy();
+            map.roofGrid.SetRoof(cell, null);
+            if (cell != pocket && cell.AdjacentTo8Way(pocket)) GenSpawn.Spawn(ThingDefOf.Sandstone, cell, map);
+        }
+    }
+
+    private static void CheckOutpost(Context c, Map map, ABBandMap bands)
+    {
+        var ground = bands.RectOfBand(bands.surfaceBand);
+        var theirs = map.listerThings.AllThings.Where(t => t.Faction == outpost.Faction).ToList();
+        c.Check("outpost stands on the ground floor", theirs.OfType<Pawn>().Any() && theirs.OfType<Building>().Any()
+            && theirs.All(t => ground.Contains(t.Position)), new { theirs.Count, off = theirs.Count(t => !ground.Contains(t.Position)) });
+        c.Check("fog stops at the ground's edge", pocket.Fogged(map) && !(pocket + IntVec3.East * 3).Fogged(map),
+            new { cell = pocket.ToString(), pocket = pocket.Fogged(map), beside = (pocket + IntVec3.East * 3).Fogged(map) });
+        c.Check("upper floor starts in view", !bands.RectOfBand(2).Cells.Any(x => x.GetEdifice(map) == null && x.Fogged(map)));
+        // The landing is under test, not the fight.
+        foreach (var thing in theirs) if (!thing.Destroyed) thing.Destroy();
+    }
+
     private void CheckFailure(Context c)
     {
         var expected = new InvalidOperationException();
@@ -368,7 +414,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
         catch (InvalidOperationException e) when (e == expected)
         {
-            c.Check("failed launch cleared", Choice(engine.launchInfo) == null);
+            c.Check("failed launch cleared", Choice(engine) == null);
         }
         finally
         {
@@ -558,7 +604,7 @@ public class GravshipFloors : Rwtf.Scenario
         boarding = people.Select(p => p.Position - engine.Position).ToArray();
         warning.buttonAAction();
         warning.Close();
-        c.Check("ritual opens picker", Find.TilePicker.Active && Choice(engine.launchInfo) == null);
+        c.Check("ritual opens picker", Find.TilePicker.Active && Choice(engine) == null);
         destination = NearbySettlement(map);
         fuel = engine.TotalFuel;
         if (!GravshipUtility.TryGetPathFuelCost(map.Tile, destination, out float cost, out _, 10f, engine.FuelUseageFactor))
@@ -588,7 +634,8 @@ public class GravshipFloors : Rwtf.Scenario
         if (passengers != null && (passengers.WaitForWarning() || frame == 104 && passengers.Loading())) return false;
         frame++;
         if (FilmFlight) ObserveFlight(c);
-        if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out");
+        if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out with "
+            + string.Join(", ", Find.WindowStack.Windows.Select(w => w.GetType().Name + ((w as Dialog_MessageBox)?.text.ToString() ?? ""))));
         if (frame == 1)
         {
             var pilot = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
@@ -626,9 +673,14 @@ public class GravshipFloors : Rwtf.Scenario
                 CheckShortTrip(c);
             }
             if (capacity) CheckCapacity(c);
-            Exclusions(c);
+            Destinations(c);
             CheckFailure(c);
             PrepareTarget(c);
+            if (!ask)
+            {
+                ABMod.Settings.askFloors = false;
+                GameFloors.Value = (1, 1);
+            }
             if (existing)
             {
                 ABMod.Settings.upperLevels = 1;
@@ -685,13 +737,15 @@ public class GravshipFloors : Rwtf.Scenario
             warning.Close();
             warning.buttonAAction();
         }
-        if (existing && frame == 35)
+        if (Direct && frame == 35)
         {
             c.ReleaseForNativeTransition();
             press = "Next".Translate();
         }
-        if (existing && frame > 35)
+        if (Direct && frame > 35)
         {
+            if (frame == 43) c.Check("no floor prompt", !Find.TilePicker.Active
+                && !Find.WindowStack.Windows.Any(w => w.GetType().Name == "DestinationDialog"));
             if (frame == 43 && Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Any())
                 press = "Confirm".Translate();
             if (!Find.GravshipController.LandingAreaConfirmationInProgress && !landing && work == null) return false;
@@ -701,28 +755,28 @@ public class GravshipFloors : Rwtf.Scenario
             Find.WorldInterface.SelectedTile = destination;
             Find.WorldCameraDriver.JumpTo(Find.WorldGrid.GetTileCenter(destination));
         }
-        if (existing && frame <= 35) return false;
-        if (!existing && (frame == 35 || frame == 90))
+        if (Direct && frame <= 35) return false;
+        if (!Direct && (frame == 35 || frame == 90))
         {
             press = "Next".Translate();
         }
-        if (!existing && (frame == 43 || frame == 97))
+        if (!Direct && (frame == 43 || frame == 97))
         {
             if (Find.TilePicker.Active || Find.WindowStack.Windows.Count(w => w.GetType().Name == "DestinationDialog") != 1)
                 throw new InvalidOperationException("Expected a single floor prompt on frame " + frame);
             if (!secondLeg) press = SurfaceOnly ? "AB_SurfaceOnly".Translate() : "−";
         }
-        if (!existing && (frame == 52 || frame == 80))
+        if (!Direct && (frame == 52 || frame == 80))
             ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, (secondLeg ? "again-" : "") + (frame == 52 ? "prompt.png" : "back.png")));
-        if (!existing && frame == 60)
+        if (!Direct && frame == 60)
             press = "GoBack".Translate();
-        if (!existing && frame == 65)
+        if (!Direct && frame == 65)
         {
             c.Check("Back returns to picker without fuel or map", Find.TilePicker.Active && engine.TotalFuel == fuel
                 && Current.Game.FindMap(destination) == null && (Find.WorldObjects.MapParentAt(destination)?.ID ?? 0) == siteId
-                && engine.Spawned && Choice(engine.launchInfo) == null);
+                && engine.Spawned && Choice(engine) == null);
         }
-        if (!existing && frame == 105)
+        if (!Direct && frame == 105)
         {
             if (capacity)
                 c.Check("marked deck at launch", engine.ValidSubstructureAt(rock) && !engine.ValidSubstructureAt(rejected)
@@ -733,7 +787,7 @@ public class GravshipFloors : Rwtf.Scenario
             c.ReleaseForNativeTransition();
             press = "Confirm".Translate();
         }
-        if (!existing && frame <= 105)
+        if (!Direct && frame <= 105)
             return false;
 
         if (SaveInFlight)
@@ -1613,11 +1667,11 @@ public class GravshipFloors : Rwtf.Scenario
         }
     }
 
-    private static object Choice(LaunchInfo launch)
+    private static object Choice(Building_GravEngine engine)
     {
         var type = AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors");
         var choices = AccessTools.Field(type, "Choices").GetValue(null);
-        object[] args = { launch, null };
+        object[] args = { engine, null };
         AccessTools.Method(choices.GetType(), "TryGetValue").Invoke(choices, args);
         return args[1];
     }
@@ -1652,12 +1706,12 @@ public class GravshipFloors : Rwtf.Scenario
             float original = engine.TotalFuel;
             SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => invoked = true, () => returned = true, engine);
             c.Check("existing missing +1 returns before fuel", !invoked && returned && !ABBands.CompOf(shortMap).BandExists(2)
-                && engine.TotalFuel == original && engine.Spawned && Choice(engine.launchInfo) == null);
+                && engine.TotalFuel == original && engine.Spawned && Choice(engine) == null);
             returned = false;
         }
         var request = Activator.CreateInstance(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors"),
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
-            new object[] { engine.launchInfo, 7, destination, null, (Action)(() => { }), (Action)(() => { }) }, null);
+            new object[] { engine, 7, destination, (Action)(() => { }), (Action)(() => { }) }, null);
         Traverse.Create(request).Method("Prompt").GetValue();
         var tall = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single(w => w.GetType().Name == "DestinationDialog");
         var controls = Traverse.Create(tall);
@@ -1672,7 +1726,7 @@ public class GravshipFloors : Rwtf.Scenario
         Traverse.Create(dialog).Field("above").SetValue(0);
         dialog.buttonAAction();
         dialog.Close();
-        c.Check("insufficient floors return before departure", !invoked && returned && Choice(engine.launchInfo) == null);
+        c.Check("insufficient floors return before departure", !invoked && returned && Choice(engine) == null);
     }
 
     // Extend only the reservation geometry. Keep the transported ship unchanged.
@@ -1803,8 +1857,22 @@ public class GravshipFloors : Rwtf.Scenario
             for (int n = 0; n < 5; n++) yield return true;
             yield break;
         }
+        if (!existing)
+        {
+            // Give the ship a seventh upper deck. Without a choice, it alone goes past the usual limit.
+            var deck = new IntVec3(0, 7, 0);
+            marker.gravship.Foundations.Add(deck, TerrainDefOf.Substructure);
+            var plan = Traverse.Create(AccessTools.Method("AsAboveSoBelow.ABGravshipFloors:LayoutFor")
+                .Invoke(null, new object[] { marker.gravship, destination, map.Size }));
+            marker.gravship.Foundations.Remove(deck);
+            c.Check("eighth floor only without a choice", plan.Field("bandCount").GetValue<int>() == 8
+                && plan.Field("surfaceBand").GetValue<int>() == 0);
+        }
+        if (outpost != null) CheckOutpost(c, map, bands);
+        // Vanilla keeps this list and walks it by the area of the whole map.
+        c.Check("random cell order covers every floor", map.cellsInRandomOrder.GetAll().Count == map.Area);
         c.Check("native destination", marker.gravship.Engine == engine && marker.Spawned != existing
-            && bands.surfaceBand == 1 && bands.bandHeight == 150 && bands.BandExists(2));
+            && bands.surfaceBand == 1 && bands.bandHeight == map.Size.x && (outpost != null || map.Size.x == 150) && bands.BandExists(2));
         if (!existing)
         {
             pad = marker.Position;
@@ -1887,28 +1955,38 @@ public class GravshipFloors : Rwtf.Scenario
         for (int n = 0; n < 4; n++) yield return true;
         if (existing && c.Parameter("abort", "false") == "true")
         {
-            for (int attempt = 0; attempt < 2; attempt++)
+            // The first attempt leaves out the upper deck. Even a ship with one deck chooses its floors.
+            var upper = marker.gravship.Foundations.Where(f => f.Key.y != 0).ToList();
+            for (int attempt = ask ? -1 : 1; attempt < 2; attempt++)
             {
+                if (attempt < 0) upper.ForEach(f => marker.gravship.Foundations.Remove(f.Key));
                 press = "AbortLandGravship".Translate();
                 for (int n = 0; n < 5; n++) yield return true;
                 press = "Confirm".Translate();
                 for (int n = 0; n < 5; n++) yield return true;
-                var prompt = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single(w => w.GetType().Name == "DestinationDialog");
-                c.Check("abort selector before redirect " + attempt, marker.Spawned && Find.GravshipController.landingMap == map
-                    && marker.gravship.destinationTile == destination && Traverse.Create(prompt).Field("minimum").GetValue<int>() == 1);
-                if (attempt == 0)
+                var prompt = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().SingleOrDefault(w => w.GetType().Name == "DestinationDialog");
+                if (ask)
+                    c.Check("abort selector before redirect " + attempt, marker.Spawned && Find.GravshipController.landingMap == map
+                        && marker.gravship.destinationTile == destination && Traverse.Create(prompt).Field("minimum").GetValue<int>() == (attempt < 0 ? 0 : 1));
+                else
+                    c.Check("abort without selector", prompt == null);
+                if (attempt < 1)
                 {
                     press = "GoBack".Translate();
                     for (int n = 0; n < 6; n++) yield return true;
+                    if (attempt < 0) upper.ForEach(f => marker.gravship.Foundations.Add(f.Key, f.Value));
                     c.Check("abort cancellation retains marker", marker.Spawned && Find.GravshipController.landingMap == map
-                        && marker.gravship.destinationTile == destination && Choice(engine.launchInfo) == null);
+                        && marker.gravship.destinationTile == destination && Choice(engine) == null);
                 }
                 else
                 {
-                    press = "−";
-                    for (int n = 0; n < 6; n++) yield return true;
-                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "redirect.png"));
-                    press = "Confirm".Translate();
+                    if (ask)
+                    {
+                        press = "−";
+                        for (int n = 0; n < 6; n++) yield return true;
+                        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "redirect.png"));
+                        press = "Confirm".Translate();
+                    }
                     for (int n = 0; n < 10; n++) yield return true;
                     destination = marker.gravship.destinationTile;
                     var redirect = Current.Game.FindMap(destination);
@@ -2876,10 +2954,9 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check(stage + " in transit", ship.Spawned && ship.destinationTile == destination && map == null
                 && ship.Engine.thingIDNumber == engineId && ship.Pawns.Any(p => p.thingIDNumber == pilotId));
             if (transport) CheckDecks(c, ship, stage);
-            var choice = Choice(ship.Engine.launchInfo);
+            var choice = Choice(ship.Engine);
             c.Check(stage + " trip selection", choice != null
                 && Traverse.Create(choice).Field("tile").GetValue<PlanetTile>() == destination
-                && Traverse.Create(choice).Field("parentId").GetValue<int>() == (siteId == 0 ? -1 : siteId)
                 && Traverse.Create(choice).Field("above").GetValue<int>() == (transport ? 1 : 0)
                 && Traverse.Create(choice).Field("below").GetValue<int>() == 1);
             return;
@@ -2897,7 +2974,7 @@ public class GravshipFloors : Rwtf.Scenario
                     roof = map.roofGrid.RoofAt(cargo.Position)?.defName });
         }
         var landed = map.listerThings.AllThings.OfType<Building_GravEngine>().Single();
-        c.Check(stage + " choice consumed", Choice(landed.launchInfo) == null);
+        c.Check(stage + " choice consumed", Choice(landed) == null);
         var bands = map.GetComponent<ABBandMap>();
         if (LandDecks) VerifyLanding(c, map, landed, stage);
         if (BlockedStairs)
@@ -2921,6 +2998,7 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check(stage + " selected layout, original settings",
             (SurfaceOnly ? !bands.Banded : bands.bandCount == InitialAbove + InitialBelow + (secondLeg ? 1 : 0) && bands.surfaceBand == InitialBelow)
             && ABMod.Settings.upperLevels == InitialAbove && ABMod.Settings.lowerLevels == InitialBelow);
+        if (!ask) c.Check(stage + " keeps the game's default floors", GameFloors.Value == (1, 1), new { GameFloors.Value.above, GameFloors.Value.below });
         if (target == "station")
         {
             var quest = Find.QuestManager.QuestsListForReading.Single(q => q.id == questId);

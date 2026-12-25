@@ -25,6 +25,18 @@ public sealed class CaravanSurface : CaravanFloorCase
     protected override int Basements => 0;
 }
 
+// On the settings page, raise the seven-floor limit and restore it, then change this game's default
+// floors from 1 above and 1 below to 2 above and 0 below. With the prompt off, settle without a
+// prompt and keep those defaults after a reload.
+public sealed class CaravanDefault : CaravanFloorCase
+{
+    public override string Id => "floors.caravan.default";
+    protected override int Basements => 0;
+    protected override int Above => 2;
+    protected override bool ExpectWarning => false;
+    protected override bool Ask => false;
+}
+
 // Two floors above and none below puts the middle of the whole map on an upper floor.
 public class CaravanMountain : CaravanFloorCase
 {
@@ -91,6 +103,33 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
     protected virtual int Above => 0;
     protected virtual bool ExpectWarning => Basements == 0;
     protected virtual Hilliness? Hills => null;
+    protected virtual bool Ask => true;
+    private static readonly Harmony buttons = new Harmony("test.caravan.buttons");
+    private static string press, tick;
+    private static int skip;
+
+    private static void Press(string label, bool active, ref bool __result)
+    {
+        if (UnityEngine.Event.current.type != UnityEngine.EventType.Repaint || !active || label != press || skip-- > 0) return;
+        press = null;
+        __result = true;
+    }
+
+    private static void Tick(string label, ref bool checkOn)
+    {
+        if (UnityEngine.Event.current.type != UnityEngine.EventType.Repaint || label != tick) return;
+        tick = null;
+        checkOn = !checkOn;
+    }
+
+    private static (int above, int below) GameFloors
+    {
+        get => Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors").Value;
+        set => Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors").Value = value;
+    }
+
+    private (int above, int below) NewMapFloors => ((int above, int below))AccessTools
+        .Method("AsAboveSoBelow.ABFloorPlan:CountsFor").Invoke(null, new object[] { destination });
     protected string Param(string name, string fallback) => context?.Parameter(name, fallback) ?? fallback;
     private Context context;
     public override string[] SupportedGameVersions => new[] { "1.7" };
@@ -154,6 +193,7 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         Prefs.MaxNumberOfPlayerSettlements = 5;
         ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 1;
         ABMod.Settings.allowMoreFloors = false;
+        ABMod.Settings.askFloors = Ask;
         var warnings = AccessTools.Method(typeof(SettlementProximityGoodwillUtility), "GetConfirmationDescriptions");
         destination = Enumerable.Range(100, Find.WorldGrid.TilesCount - 100).Select(i => (PlanetTile)i)
             .First(t => t.Tile.PrimaryBiome.defName == "TemperateForest" && TileFinder.IsValidTileForNewSettlement(t)
@@ -185,10 +225,76 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         state.Field<int>("below").Value = below;
     }
 
+    private void OpenSettings()
+    {
+        buttons.Patch(AccessTools.Method(typeof(Widgets), "ButtonText", new[] { typeof(UnityEngine.Rect), typeof(string),
+            typeof(bool), typeof(bool), typeof(bool), typeof(UnityEngine.TextAnchor?) }),
+            postfix: new HarmonyMethod(typeof(CaravanFloorCase), nameof(Press)));
+        buttons.Patch(AccessTools.GetDeclaredMethods(typeof(Listing_Standard)).Single(m =>
+                m.Name == "CheckboxLabeled" && m.GetParameters().Any(p => p.Name == "tooltip")),
+            prefix: new HarmonyMethod(typeof(CaravanFloorCase), nameof(Tick)));
+        ShowTab("Floors");
+        Prefs.UIScale = 1f;
+        Find.WindowStack.Add(dialog = new Dialog_ModSettings(LoadedModManager.GetMod<ABMod>()));
+    }
+
+    private static void ShowTab(string name)
+    {
+        var tab = AccessTools.Field(typeof(ABSettings), "tab");
+        tab.SetValue(ABMod.Settings, Enum.Parse(tab.FieldType, name));
+    }
+
+    private static void Capture(Context c, string name) =>
+        UnityEngine.ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, name + ".png"));
+
+    // The settings page is open from frame 10 to 65. The first "−" on it is for the floors above.
+    private void UseDefaults(Context c)
+    {
+        switch (frame)
+        {
+            case 10: OpenSettings(); break;
+            case 14: c.Check("starts from the settings", GameFloors == (1, 1)); break;
+            case 15: tick = "AB_FloorsAllowMore".Translate(7); break;
+            case 18: GameFloors = (6, 0); break;
+            case 20: press = "+"; skip = 0; break;
+            case 24:
+                c.Check("more than seven floors", ABMod.Settings.allowMoreFloors && GameFloors == (7, 0) && NewMapFloors == (7, 0),
+                    new { ABMod.Settings.allowMoreFloors, GameFloors.above, map = NewMapFloors.above });
+                Capture(c, "more-floors");
+                break;
+            case 28: tick = "AB_FloorsAllowMore".Translate(7); break;
+            case 32:
+                c.Check("back to seven floors", !ABMod.Settings.allowMoreFloors && NewMapFloors == (6, 0),
+                    new { ABMod.Settings.allowMoreFloors, map = NewMapFloors.above });
+                GameFloors = (1, 1);
+                ShowTab("Diagnostics");
+                break;
+            case 36: Capture(c, "diagnostics"); break;
+            case 42: ShowTab("Floors"); break;
+            case 47: press = "+"; skip = 0; break;
+            case 52: press = "−"; skip = 1; break;
+            case 58: Capture(c, "settings"); break;
+            case 65:
+                dialog.Close();
+                buttons.UnpatchAll(buttons.Id);
+                c.Check("settings page changes this game only", GameFloors == (2, 0) && ABMod.Settings.upperLevels == 1
+                    && ABMod.Settings.lowerLevels == 1, new { GameFloors.above, GameFloors.below });
+                break;
+            case 75:
+                var command = party.GetGizmos().OfType<Command_Settle>().Single();
+                c.ReleaseForNativeTransition();
+                command.ProcessInput(null);
+                c.Check("no selector", !Find.WindowStack.Windows.Any(IsSelector));
+                frame = 200;
+                break;
+        }
+    }
+
     private static bool IsSelector(Window w) => w.GetType().Name == "Dialog_ABSettlementFloors";
 
     public override bool AdvanceNative(Context c)
     {
+        if (!Ask) UseDefaults(c);
         switch (frame++)
         {
             case 0:
@@ -238,8 +344,19 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
                 at = string.Join(" ", map.mapPawns.FreeColonists.Select(p => p.Position + " floor " + (bands.BandOf(p.Position) - bands.surfaceBand))) });
     }
 
-    public override void Assert(Context c) => c.Check("global defaults unchanged",
-        ABMod.Settings.upperLevels == 1 && ABMod.Settings.lowerLevels == 1 && !ABMod.Settings.allowMoreFloors);
+    public override void Assert(Context c)
+    {
+        c.Check("global defaults unchanged",
+            ABMod.Settings.upperLevels == 1 && ABMod.Settings.lowerLevels == 1 && !ABMod.Settings.allowMoreFloors);
+    }
 
-    public override void AfterReload(Context c) => CheckColony(c, "reloaded");
+    public override void AfterReload(Context c)
+    {
+        CheckColony(c, "reloaded");
+        if (Ask) return;
+        // As if another colony had been started with other floors.
+        ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 3;
+        c.Check("saved default floors", GameFloors == (2, 0), new { GameFloors.above, GameFloors.below });
+        ABMod.Settings.upperLevels = ABMod.Settings.lowerLevels = 1;
+    }
 }

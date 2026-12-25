@@ -19,7 +19,8 @@ internal sealed class Dialog_ABSettlementFloors : Window
     {
         this.settle = settle;
         allowMore = settings.allowMoreFloors;
-        (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
+        (above, below) = ABFloorPlan.Defaults;
+        (above, below) = ABFloorPlan.Normalize(above, below, allowMore);
         forcePause = absorbInputAroundWindow = true;
     }
 
@@ -65,7 +66,7 @@ internal static class ABCaravanFloors
     // Vanilla has already handled the command's eligibility and confirmation warnings.
     private static bool Prefix(Caravan caravan)
     {
-        if (!ABV2.Enabled || ABMod.Settings is not ABSettings settings || confirming?.caravan == caravan
+        if (!ABV2.Enabled || ABMod.Settings is not ABSettings { askFloors: true } settings || confirming?.caravan == caravan
             || !caravan.IsPlayerControlled || !caravan.Tile.Layer.IsRootSurface
             || Find.WorldObjects.AnyMapParentAt(caravan.Tile) || Current.Game.FindMap(caravan.Tile) != null)
             return true;
