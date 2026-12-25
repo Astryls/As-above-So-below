@@ -25,8 +25,9 @@ public sealed class CaravanSurface : CaravanFloorCase
     protected override int Basements => 0;
 }
 
-// With the prompt off, change this game's default floors on the settings page from 1 above and 1 below to
-// 2 above and 0 below, settle without a prompt, and keep them after a reload.
+// On the settings page, raise the seven-floor limit and restore it, then change this game's default
+// floors from 1 above and 1 below to 2 above and 0 below. With the prompt off, settle without a
+// prompt and keep those defaults after a reload.
 public sealed class CaravanDefault : CaravanFloorCase
 {
     public override string Id => "floors.caravan.default";
@@ -104,7 +105,7 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
     protected virtual Hilliness? Hills => null;
     protected virtual bool Ask => true;
     private static readonly Harmony buttons = new Harmony("test.caravan.buttons");
-    private static string press;
+    private static string press, tick;
     private static int skip;
 
     private static void Press(string label, ref bool __result)
@@ -114,8 +115,21 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         __result = true;
     }
 
-    private static (int above, int below) GameFloors =>
-        Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors").Value;
+    private static void Tick(string label, ref bool checkOn)
+    {
+        if (UnityEngine.Event.current.type != UnityEngine.EventType.Repaint || label != tick) return;
+        tick = null;
+        checkOn = !checkOn;
+    }
+
+    private static (int above, int below) GameFloors
+    {
+        get => Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors").Value;
+        set => Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors").Value = value;
+    }
+
+    private (int above, int below) NewMapFloors => ((int above, int below))AccessTools
+        .Method("AsAboveSoBelow.ABFloorPlan:CountsFor").Invoke(null, new object[] { destination });
     protected string Param(string name, string fallback) => context?.Parameter(name, fallback) ?? fallback;
     private Context context;
     public override string[] SupportedGameVersions => new[] { "1.7" };
@@ -216,22 +230,50 @@ public abstract class CaravanFloorCase : Rwtf.Scenario
         buttons.Patch(AccessTools.Method(typeof(Widgets), "ButtonText", new[] { typeof(UnityEngine.Rect), typeof(string),
             typeof(bool), typeof(bool), typeof(bool), typeof(UnityEngine.TextAnchor?) }),
             postfix: new HarmonyMethod(typeof(CaravanFloorCase), nameof(Press)));
-        var tab = AccessTools.Field(typeof(ABSettings), "tab");
-        tab.SetValue(ABMod.Settings, Enum.Parse(tab.FieldType, "Floors"));
+        buttons.Patch(AccessTools.GetDeclaredMethods(typeof(Listing_Standard)).Single(m =>
+                m.Name == "CheckboxLabeled" && m.GetParameters().Any(p => p.Name == "tooltip")),
+            prefix: new HarmonyMethod(typeof(CaravanFloorCase), nameof(Tick)));
+        ShowTab("Floors");
         Prefs.UIScale = 1f;
         Find.WindowStack.Add(dialog = new Dialog_ModSettings(LoadedModManager.GetMod<ABMod>()));
     }
 
-    // The settings page is open from frame 41 to 65. The first "−" on it is for the floors above.
+    private static void ShowTab(string name)
+    {
+        var tab = AccessTools.Field(typeof(ABSettings), "tab");
+        tab.SetValue(ABMod.Settings, Enum.Parse(tab.FieldType, name));
+    }
+
+    private static void Capture(Context c, string name) =>
+        UnityEngine.ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, name + ".png"));
+
+    // The settings page is open from frame 10 to 65. The first "−" on it is for the floors above.
     private void UseDefaults(Context c)
     {
         switch (frame)
         {
-            case 41: OpenSettings(); break;
-            case 46: c.Check("starts from the settings", GameFloors == (1, 1)); break;
+            case 10: OpenSettings(); break;
+            case 14: c.Check("starts from the settings", GameFloors == (1, 1)); break;
+            case 15: tick = "AB_FloorsAllowMore".Translate(7); break;
+            case 18: GameFloors = (6, 0); break;
+            case 20: press = "+"; skip = 0; break;
+            case 24:
+                c.Check("more than seven floors", ABMod.Settings.allowMoreFloors && GameFloors == (7, 0) && NewMapFloors == (7, 0),
+                    new { ABMod.Settings.allowMoreFloors, GameFloors.above, map = NewMapFloors.above });
+                Capture(c, "more-floors");
+                break;
+            case 28: tick = "AB_FloorsAllowMore".Translate(7); break;
+            case 32:
+                c.Check("back to seven floors", !ABMod.Settings.allowMoreFloors && NewMapFloors == (6, 0),
+                    new { ABMod.Settings.allowMoreFloors, map = NewMapFloors.above });
+                GameFloors = (1, 1);
+                ShowTab("Diagnostics");
+                break;
+            case 36: Capture(c, "diagnostics"); break;
+            case 42: ShowTab("Floors"); break;
             case 47: press = "+"; skip = 0; break;
             case 52: press = "−"; skip = 1; break;
-            case 58: UnityEngine.ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "settings.png")); break;
+            case 58: Capture(c, "settings"); break;
             case 65:
                 dialog.Close();
                 buttons.UnpatchAll(buttons.Id);

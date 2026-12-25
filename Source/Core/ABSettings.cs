@@ -665,6 +665,14 @@ namespace AsAboveSoBelow
         private void DoFloors(Listing_Standard list)
         {
             list.CheckboxLabeled("AB_AskFloors".Translate(), ref askFloors, "AB_AskFloorsTip".Translate());
+            bool allowMore = allowMoreFloors;
+            list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMore,
+                "AB_FloorsPerformanceWarning".Translate());
+            if (allowMore != allowMoreFloors)
+            {
+                allowMoreFloors = allowMore;
+                MapPreviewCompat.RefreshFloorPlan();
+            }
             if (Current.ProgramState != ProgramState.Playing)
             {
                 return;
@@ -672,7 +680,6 @@ namespace AsAboveSoBelow
             list.Gap(18f);
             list.Label("AB_GameFloorsNote".Translate());
             var game = Current.Game.GetComponent<ABGameComp>();
-            bool allowMore = allowMoreFloors;
             var (above, below) = ABFloorPlan.Normalize(game.Floors.above, game.Floors.below, allowMore);
             var shown = (above, below);
             Rect controls = list.GetRect(ABFloorChooser.ControlsHeight(list.ColumnWidth, allowMore, false));
@@ -746,12 +753,6 @@ namespace AsAboveSoBelow
             Text.Font = GameFont.Medium;
             list.Label("AB_TabDiagnostics".Translate());
             Text.Font = GameFont.Small;
-
-            if (ModsConfig.OdysseyActive)
-            {
-                list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMoreFloors,
-                    "AB_FloorsPerformanceWarning".Translate());
-            }
 
             list.CheckboxLabeled("AB_VerboseLogging".Translate(), ref verboseLogging,
                 "AB_VerboseLoggingTip".Translate());
