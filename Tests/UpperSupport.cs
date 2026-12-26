@@ -17,6 +17,7 @@ using Verse.AI.Group;
 //
 //   aasb.upper-support.orbit    A generated asteroid with a basement and two upper floors.
 //   aasb.upper-support.ground   The same checks on a flat desert map.
+//   aasb.upper-support.falls.*  Issues #189 and #56: floors, orders and pawns on a rooftop whose roof goes.
 //   aasb.upper-support.film     --rendered only, in orbit: screenshots before and after the roofs go.
 public abstract class UpperSupport : Rwtf.Scenario
 {
@@ -32,7 +33,7 @@ public abstract class UpperSupport : Rwtf.Scenario
     protected IntVec3 mid;
     private IEnumerator<bool> run;
     private bool finished;
-    private static IntVec3 reloadCell;
+    protected static IntVec3 reloadCell;
 
     private static void Layout(IntVec3 size, ref object __result)
     {
@@ -104,6 +105,7 @@ public abstract class UpperSupport : Rwtf.Scenario
             foreach (var d in new[] { "Apparel_Vacsuit", "Apparel_VacsuitHelmet" })
                 keeper.apparel.Wear((Apparel)ThingMaker.MakeThing(c.Def<ThingDef>(d)), false);
             keeper.drafter.Drafted = true;
+            c.RemoveRejectedPawnRelations();
         }
 
         public override void Validate(Context c, string stage)
@@ -115,7 +117,7 @@ public abstract class UpperSupport : Rwtf.Scenario
         }
     }
 
-    private void Bind(Context ctx)
+    protected void Bind(Context ctx)
     {
         c = ctx;
         map = c.Map;
@@ -147,7 +149,7 @@ public abstract class UpperSupport : Rwtf.Scenario
     protected void Roof(IntVec3 upper, bool on) => map.roofGrid.SetRoof(Below(upper), on ? RoofDefOf.RoofConstructed : null);
     protected Pawn Keeper => map.mapPawns.FreeColonistsSpawned.First(p => p.Name.ToStringShort == "Keeper");
     protected bool IsOpen(IntVec3 x) => Grid.TerrainAt(x) == Open && Grid.UnderTerrainAt(x) == null && Grid.FoundationAt(x) == null;
-    private object Layers(IntVec3 x) => new { cell = x.ToString(), top = Grid.TerrainAt(x).defName, under = Grid.UnderTerrainAt(x)?.defName,
+    protected object Layers(IntVec3 x) => new { cell = x.ToString(), top = Grid.TerrainAt(x).defName, under = Grid.UnderTerrainAt(x)?.defName,
         foundation = Grid.FoundationAt(x)?.defName, stored = Grid.BaseTerrainAt(x).defName, roofBelow = Below(x).GetRoof(map)?.defName };
 
     protected Thing Build(ThingDef def, IntVec3 x, Rot4 rot = default)
@@ -160,6 +162,20 @@ public abstract class UpperSupport : Rwtf.Scenario
     protected IEnumerable<bool> Until(Func<bool> done, int frames = 2500)
     {
         for (int i = 0; i < frames && !done(); i++) yield return false;
+    }
+
+    protected IEnumerable<bool> Shot(string name, IntVec3 centre)
+    {
+        ABBandView.SetBand(map, bands.BandOf(centre), false);
+        for (int i = 0; i < 60; i++)
+        {
+            Find.CameraDriver.SetRootPosAndSize(centre.ToVector3Shifted(), 11f);
+            Find.UIRoot.screenshotMode.Active = true;
+            yield return false;
+        }
+        ScreenCapture.CaptureScreenshot(Path.Combine(c.Output, name + ".png"));
+        for (int i = 0; i < 10; i++) yield return false;
+        Find.UIRoot.screenshotMode.Active = false;
     }
 
     protected static IEnumerable<bool> Ticks(int n)
@@ -249,7 +265,6 @@ public abstract class UpperSupport : Rwtf.Scenario
         var strip = Enumerable.Range(0, 7).Select(i => At(-20 + i, 6, 1)).ToList();
         foreach (var x in strip) Roof(x, true);
         var keeper = Keeper;
-        // Vanilla moves a pawn off an unwalkable cell when it next walks.
         var deck1 = strip[0] + IntVec3.West;
         Roof(deck1, true);
         Grid.SetFoundation(deck1, kinds[2]);
@@ -257,21 +272,13 @@ public abstract class UpperSupport : Rwtf.Scenario
         Roof(deck1, false);
         Grid.RemoveFoundation(deck1, false);
         c.Check("a foundation removed under a pawn leaves the opening", IsOpen(deck1), Layers(deck1));
-        Walk(keeper, strip[3]); // ends with the move to the next walkable cell
-        foreach (var w in Ticks(5)) yield return w;
-        c.Check("the pawn is moved to the rooftop beside it", keeper.Position == strip[0], new { at = keeper.Position.ToString() });
-        Walk(keeper, strip[3]);
-        foreach (var w in Until(() => keeper.Position == strip[3])) yield return w;
-        c.Check("and the pawn can walk off", keeper.Spawned && keeper.Position == strip[3], new { at = keeper.Position.ToString() });
+        c.Check("the pawn falls to the floor below", keeper.Spawned && keeper.Position == Below(deck1), new { at = keeper.Position.ToString() });
+        keeper.health.RemoveAllHediffs();
         Place(keeper, strip[0]);
         c.Check("a player's roof removal is still refused under a pawn", blocker.Invoke(null, new object[] { map, Below(strip[0]) }) != null);
         Roof(strip[0], false);
-        foreach (var w in Ticks(90)) yield return w;
-        c.Check("the rooftop stays under a pawn", keeper.Position == strip[0] && ABBands.IsRooftop(Grid.TerrainAt(strip[0])), Layers(strip[0]));
-        Walk(keeper, strip[6]);
-        foreach (var w in Until(() => keeper.Position == strip[6])) yield return w;
-        foreach (var w in Ticks(60)) yield return w;
-        c.Check("the cell opens after the pawn walks off", keeper.Position == strip[6] && IsOpen(strip[0]), Layers(strip[0]));
+        c.Check("a rooftop opens under a pawn, which falls", keeper.Position == Below(strip[0]) && IsOpen(strip[0]), Layers(strip[0]));
+        keeper.health.RemoveAllHediffs();
         c.Check("its neighbours stay", strip.Skip(1).All(x => ABBands.IsRooftop(Grid.TerrainAt(x))));
 
         foreach (var (def, x) in new[] { (ThingDefOf.PowerConduit, At(-10, 6, 1)), (ThingDefOf.Wall, At(-7, 6, 1)) })
@@ -330,11 +337,14 @@ public abstract class UpperSupport : Rwtf.Scenario
         c.Check("a room with its own ceiling keeps its floor", room.Cells.All(x => ABBands.IsRooftop(Grid.TerrainAt(x))),
             new { terrain = room.Cells.GroupBy(x => Grid.TerrainAt(x).defName).Select(g => g.Key + " " + g.Count()).ToArray() });
 
-        // Left standing for the save.
-        reloadCell = strip[6];
+        // A wall top with nowhere to step off to waits, through the save too.
+        reloadCell = At(20, -12, 1);
+        Build(ThingDefOf.Wall, Below(reloadCell));
+        Roof(reloadCell, true);
+        Place(keeper, reloadCell);
         Roof(reloadCell, false);
         foreach (var w in Ticks(60)) yield return w;
-        c.Check("the last cell stays under the pawn before the save", keeper.Position == reloadCell && ABBands.IsRooftop(Grid.TerrainAt(reloadCell)), Layers(reloadCell));
+        c.Check("a lone rooftop over a wall stays under the pawn before the save", keeper.Position == reloadCell && ABBands.IsRooftop(Grid.TerrainAt(reloadCell)), Layers(reloadCell));
     }
 
     public override bool AdvanceNative(Context ctx)
@@ -352,13 +362,267 @@ public abstract class UpperSupport : Rwtf.Scenario
         Bind(ctx);
         var keeper = Keeper;
         c.Check("after loading, the cell is still under the pawn", keeper.Position == reloadCell && ABBands.IsRooftop(Grid.TerrainAt(reloadCell)), Layers(reloadCell));
-        var to = reloadCell + IntVec3.West * 3;
-        Walk(keeper, to);
-        for (int i = 0; i < 900 && keeper.Position != to; i++) Find.TickManager.DoSingleTick();
+        var to = reloadCell + IntVec3.West;
+        Roof(to, true);
         for (int i = 0; i < 60; i++) Find.TickManager.DoSingleTick();
-        c.Check("after loading, the cell opens once the pawn walks off", keeper.Position == to && IsOpen(reloadCell),
+        c.Check("after loading, the pawn is moved off once there is a rooftop beside it",
+            keeper.Position == to && Grid.TerrainAt(reloadCell) == ABDefOf.AB_WallTop,
             new { at = keeper.Position.ToString(), layers = Layers(reloadCell) });
     }
+}
+
+public abstract class UpperSupportFalls : UpperSupport
+{
+    private static readonly List<(float amount, BodyPartHeight height, DamageDef def)> Hits = new();
+    private static readonly Harmony Tap = new("aasb.tests.upper-support-falls");
+    private static TerrainDef[] saved;
+
+    private static void Record(Thing __instance, DamageInfo dinfo)
+    {
+        if (__instance is Pawn) Hits.Add((dinfo.Amount, dinfo.Height, dinfo.Def));
+    }
+
+    public override void Setup(Context ctx)
+    {
+        base.Setup(ctx);
+        Tap.Patch(AccessTools.Method(typeof(Thing), nameof(Thing.TakeDamage)), prefix: new HarmonyMethod(typeof(UpperSupportFalls), nameof(Record)));
+    }
+
+    public override void Teardown(Context ctx)
+    {
+        Tap.UnpatchAll(Tap.Id);
+        base.Teardown(ctx);
+    }
+
+    private int Wood() => map.listerThings.ThingsOfDef(ThingDefOf.WoodLog).Sum(t => t.stackCount);
+    private void Collapse(IntVec3 upper) => RoofCollapserImmediate.DropRoofInCells(Below(upper), map);
+    private bool Bare(IntVec3 x) => Grid.TerrainAt(x) == ABDefOf.AB_WallTop && Grid.UnderTerrainAt(x) == null && !x.Walkable(map);
+    private object Now(Pawn p, IntVec3 x) => new { pawn = p.Position.ToString(), p.Downed, p.Dead, hits = Hits.Select(h => h.ToString()).ToArray(), cell = Layers(x) };
+    private bool Hurt(int floors) => Hits.Count == floors && Hits.All(h => h.amount >= 15f && h.amount <= 30f && h.height == BodyPartHeight.Bottom && h.def == DamageDefOf.Crush);
+
+    private void Heal(Pawn p)
+    {
+        p.health.RemoveAllHediffs();
+        Hits.Clear();
+    }
+
+    // A planked rooftop with a second rooftop west of it.
+    private IntVec3 Plank(int x, int z, string holder = null, int level = 1)
+    {
+        var up = At(x, z, level);
+        if (holder != null) Build(c.Def<ThingDef>(holder), Below(up));
+        Roof(up, true);
+        Roof(up + IntVec3.West, true);
+        Grid.SetTerrain(up, TerrainDefOf.WoodPlankFloor);
+        return up;
+    }
+
+    private void Floors()
+    {
+        int n = 0;
+        foreach (var holder in new[] { "Wall", "Column", "Door", "Granite" })
+        {
+            var up = Plank(-20 + 4 * n++, 16, holder);
+            int wood = Wood();
+            Roof(up, false);
+            int back = Wood() - wood;
+            c.Check("over a " + holder + ": the floor goes with the roof", Bare(up), Layers(up));
+            c.Check("over a " + holder + ": it is refunded once", back > 0 && back <= TerrainDefOf.WoodPlankFloor.CostList[0].count, new { back });
+            c.Check("over a " + holder + ": the refund can be hauled", map.listerThings.ThingsOfDef(ThingDefOf.WoodLog).All(t => t.Position != up
+                || map.reachability.CanReach(up + IntVec3.West, t, PathEndMode.ClosestTouch, TraverseParms.For(TraverseMode.PassDoors))), Layers(up));
+            if (holder != "Granite") continue;
+            wood = Wood();
+            SmoothableWallUtility.SmoothWall(Below(up).GetEdifice(map), Keeper);
+            c.Check("smoothing the rock after that changes nothing", Bare(up) && Wood() == wood, Layers(up));
+        }
+        var kept = Plank(-4, 16, "Granite");
+        SmoothableWallUtility.SmoothWall(Below(kept).GetEdifice(map), Keeper);
+        c.Check("smoothing under a roof keeps the floor", Grid.TerrainAt(kept) == TerrainDefOf.WoodPlankFloor, Layers(kept));
+
+        foreach (var holder in new[] { null, "Wall" })
+        {
+            var up = Plank(holder == null ? 0 : 4, 16, holder);
+            int wood = Wood();
+            Collapse(up);
+            c.Check("a collapse over " + (holder ?? "nothing") + " takes the floor without a refund",
+                (holder == null ? IsOpen(up) : Bare(up)) && Wood() == wood, new { refund = Wood() - wood, cell = Layers(up) });
+        }
+        var open = Plank(8, 16);
+        int before = Wood();
+        Roof(open, false);
+        c.Check("a roof removed over nothing refunds the floor", IsOpen(open) && Wood() > before, Layers(open));
+    }
+
+    private void Orders()
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            var up = At(-20 + 4 * i, 11, 1);
+            Build(ThingDefOf.Wall, Below(up));
+            Roof(up, true);
+            BuildableDef what = i == 1 ? ThingDefOf.Wall : TerrainDefOf.WoodPlankFloor;
+            string label = i == 2 ? "a stocked floor frame" : "a planned " + what.label;
+            Thing order = GenConstruct.PlaceBlueprintForBuild(what, up, map, Rot4.North, Faction.OfPlayer, i == 1 ? ThingDefOf.Steel : null);
+            int wood = Wood();
+            if (i == 2)
+            {
+                ((Blueprint)order).TryReplaceWithSolidThing(Keeper, out order, out _);
+                var logs = ThingMaker.MakeThing(ThingDefOf.WoodLog);
+                logs.stackCount = 3;
+                ((Frame)order).resourceContainer.TryAdd(logs);
+            }
+            c.Check(label + " stands on the rooftop", order.Spawned && order.Position == up, Layers(up));
+            Roof(up, false);
+            c.Check(label + " is cancelled with the roof", order.Destroyed && Bare(up) && Wood() - wood == (i == 2 ? 3 : 0),
+                new { returned = Wood() - wood, cell = Layers(up) });
+        }
+    }
+
+    protected override IEnumerable<bool> Script()
+    {
+        Floors();
+        Orders();
+        var keeper = Keeper;
+        var home = keeper.Position;
+
+        var wall = Plank(-20, 6, "Wall");
+        Place(keeper, wall);
+        Heal(keeper);
+        Collapse(wall);
+        c.Check("over a wall: the floor goes and the pawn is moved beside it unhurt",
+            Bare(wall) && keeper.Position == wall + IntVec3.West && Hits.Count == 0, Now(keeper, wall));
+        foreach (var w in Ticks(30)) yield return w;
+
+        foreach (bool downed in new[] { false, true })
+        {
+            var up = Plank(downed ? -12 : -16, 6);
+            Place(keeper, up);
+            Heal(keeper);
+            if (downed) keeper.health.AddHediff(HediffDefOf.Anesthetic);
+            Collapse(up);
+            c.Check("over nothing: a " + (downed ? "downed" : "standing") + " pawn falls one floor and is hurt",
+                IsOpen(up) && keeper.Position == Below(up) && Hurt(1) && keeper.Downed | !downed, Now(keeper, up));
+            foreach (var w in Ticks(30)) yield return w;
+            c.Check("and stays there", keeper.Spawned && bands.BandOf(keeper.Position) == bands.surfaceBand, Now(keeper, up));
+        }
+
+        var high = Plank(-8, 6, level: 2);
+        Place(keeper, high);
+        Heal(keeper);
+        Collapse(high);
+        c.Check("two floors: the pawn falls past the opening and is hit twice", keeper.Position == At(-8, 6) && Hurt(2), Now(keeper, high));
+
+        var above = Plank(-1, 6);
+        var machine = Build(c.Def<ThingDef>("NutrientPasteDispenser"), Below(above));
+        var foot = machine.OccupiedRect();
+        Place(keeper, above);
+        Heal(keeper);
+        keeper.drafter.Drafted = false; // free to start a job the moment it lands
+        c.Check("the machine blocks its cells", !Below(above).Walkable(map));
+        Collapse(above);
+        c.Check("onto a machine: the pawn ends up beside it", keeper.Position.Walkable(map) && !foot.Contains(keeper.Position)
+            && foot.ExpandedBy(3).Contains(keeper.Position) && Hurt(1), Now(keeper, above));
+        keeper.drafter.Drafted = true;
+
+        var dark = Plank(7, 6);
+        map.fogGrid.Refog(CellRect.SingleCell(Below(dark)));
+        Place(keeper, dark);
+        Heal(keeper);
+        c.Check("the landing is unexplored", Below(dark).Fogged(map));
+        Collapse(dark);
+        c.Check("an unexplored landing is revealed", keeper.Position == Below(dark) && !Below(dark).Fogged(map), Now(keeper, dark));
+
+        // Bridges: destroyed, and taken up by the pawn standing on one.
+        var heavy = c.Def<TerrainDef>("HeavyBridge");
+        var bridge = At(11, 6, 1);
+        Grid.SetFoundation(bridge, heavy);
+        Place(keeper, bridge);
+        Heal(keeper);
+        Grid.Notify_FoundationDestroyed(bridge);
+        c.Check("a destroyed bridge drops the pawn", IsOpen(bridge) && keeper.Position == Below(bridge) && Hurt(1), Now(keeper, bridge));
+
+        var own = At(15, 6, 1);
+        Grid.SetFoundation(own, heavy);
+        Roof(own + IntVec3.West, true);
+        Place(keeper, own);
+        Heal(keeper);
+        keeper.drafter.Drafted = false;
+        map.designationManager.AddDesignation(new Designation(own, DesignationDefOf.RemoveFoundation));
+        keeper.jobs.StartJob(JobMaker.MakeJob(JobDefOf.RemoveFoundation, own), JobCondition.InterruptForced);
+        foreach (var w in Until(() => Grid.FoundationAt(own) == null)) yield return w;
+        c.Check("a pawn taking up the bridge under it steps aside unhurt", IsOpen(own) && bands.BandOf(keeper.Position) == bands.BandOf(own) && Hits.Count == 0,
+            Now(keeper, own));
+        keeper.drafter.Drafted = true;
+
+        var hole = At(-20, 0, 1);
+        Place(keeper, hole);
+        Heal(keeper);
+        Walk(keeper, At(-18, 0, 0));
+        c.Check("a pawn that is over an opening for another reason falls when it walks", keeper.Position == Below(hole) && Hurt(1), Now(keeper, hole));
+
+        if (Orbit)
+        {
+            var edge = At(-14, 0, 1);
+            foreach (int level in new[] { 0, -1 }) Grid.SetTerrain(At(-14, 0, level), TerrainDefOf.Space);
+            Roof(edge, true);
+            Roof(edge + IntVec3.West, true);
+            Place(keeper, edge);
+            Heal(keeper);
+            Collapse(edge);
+            c.Check("with Space all the way down the pawn steps aside", IsOpen(edge) && keeper.Position == edge + IntVec3.West && Hits.Count == 0, Now(keeper, edge));
+        }
+
+        // A conduit isn't an edifice, but it keeps its floor over a wall too.
+        var wired = Plank(-10, 0, "Wall");
+        var wire = Build(ThingDefOf.PowerConduit, wired);
+        Collapse(wired);
+        c.Check("a conduit keeps the floor over a wall", Grid.TerrainAt(wired) == TerrainDefOf.WoodPlankFloor && wire.Spawned, Layers(wired));
+        wire.Destroy();
+        foreach (var w in Ticks(60)) yield return w;
+        c.Check("which goes once the conduit is gone", Bare(wired), Layers(wired));
+        // Something for the wall lamp to hang on, so that only the wall top is in its way.
+        Roof(wired + IntVec3.North, true);
+        Build(ThingDefOf.Wall, wired + IntVec3.North);
+        foreach (var def in new BuildableDef[] { ThingDefOf.Wall, TerrainDefOf.WoodPlankFloor, c.Def<ThingDef>("WallLamp") })
+        {
+            var answer = GenConstruct.CanPlaceBlueprintAt_NewTemp(def, wired, Rot4.North, map, stuffDef: def == ThingDefOf.Wall ? ThingDefOf.Steel : null);
+            c.Check("a wall top refuses a " + def.label + " and says why", !answer.Accepted && answer.Reason == "AB_WallTopNeedsRoof".Translate(), new { answer.Reason });
+        }
+
+        var shared = Plank(-6, 0);
+        var conduit = Build(ThingDefOf.PowerConduit, shared);
+        Place(keeper, shared);
+        Heal(keeper);
+        Collapse(shared);
+        c.Check("a cell with a building still waits for it", !IsOpen(shared) && keeper.Position == shared, Now(keeper, shared));
+        conduit.Destroy();
+        foreach (var w in Ticks(60)) yield return w;
+        c.Check("and opens under the pawn once the building is gone", IsOpen(shared) && bands.BandOf(keeper.Position) == bands.surfaceBand && Hurt(1), Now(keeper, shared));
+
+        Heal(keeper);
+        Place(keeper, home);
+        saved = map.AllCells.Select(x => Grid.TerrainAt(x)).ToArray();
+    }
+
+    public override void AfterReload(Context ctx)
+    {
+        Tap.UnpatchAll(Tap.Id);
+        Bind(ctx);
+        var changed = map.AllCells.Where((x, i) => Grid.TerrainAt(x) != saved[i]).ToList();
+        c.Check("after loading, no tile has changed", changed.Count == 0, new { changed.Count, first = changed.Take(6).Select(Layers).ToArray() });
+    }
+}
+
+public sealed class UpperSupportFallsOrbit : UpperSupportFalls
+{
+    public override string Id => "aasb.upper-support.falls.orbit";
+    protected override bool Orbit => true;
+}
+
+public sealed class UpperSupportFallsGround : UpperSupportFalls
+{
+    public override string Id => "aasb.upper-support.falls.ground";
+    protected override bool Orbit => false;
 }
 
 public sealed class UpperSupportOrbit : UpperSupport
@@ -377,20 +641,6 @@ public sealed class UpperSupportFilm : UpperSupport
 {
     public override string Id => "aasb.upper-support.film";
     protected override bool Orbit => true;
-
-    private IEnumerable<bool> Shot(string name, IntVec3 centre)
-    {
-        ABBandView.SetBand(map, bands.BandOf(centre), false);
-        for (int i = 0; i < 60; i++)
-        {
-            Find.CameraDriver.SetRootPosAndSize(centre.ToVector3Shifted(), 11f);
-            Find.UIRoot.screenshotMode.Active = true;
-            yield return false;
-        }
-        ScreenCapture.CaptureScreenshot(Path.Combine(c.Output, name + ".png"));
-        for (int i = 0; i < 10; i++) yield return false;
-        Find.UIRoot.screenshotMode.Active = false;
-    }
 
     protected override IEnumerable<bool> Script()
     {
@@ -421,6 +671,43 @@ public sealed class UpperSupportFilm : UpperSupport
         foreach (var w in Shot("2-roofs-gone", centre)) yield return w;
         c.Check("the carpet stays", bridge.Cells.All(x => Grid.TerrainAt(x).defName == "CarpetRed"));
         c.Check("the cell the pawn left is open", keeper.Position == end && IsOpen(stand));
+    }
+
+    public override void AfterReload(Context ctx) { }
+}
+
+// Planks upstairs: the left patch is over a stone wall, the right one over nothing, each with a colonist on it.
+// Both roofs below collapse.
+public sealed class UpperSupportFallsFilm : UpperSupport
+{
+    public override string Id => "aasb.upper-support.falls.film";
+    protected override bool Orbit => false;
+
+    protected override IEnumerable<bool> Script()
+    {
+        Current.Game.CurrentMap = map;
+        var centre = At(0, 0, 1);
+        var roof = CellRect.CenteredOn(centre, 15, 7);
+        foreach (var x in roof.Corners) Build(ThingDefOf.Column, Below(x));
+        foreach (var x in roof.Cells) Roof(x, true);
+        var left = CellRect.CenteredOn(At(-4, 0, 1), 1);
+        var right = CellRect.CenteredOn(At(4, 0, 1), 1);
+        foreach (var x in left.Cells) Build(ThingDefOf.Wall, Below(x));
+        foreach (var x in left.Cells.Concat(right.Cells)) Grid.SetTerrain(x, TerrainDefOf.WoodPlankFloor);
+        var keeper = Keeper;
+        Place(keeper, left.CenterCell);
+        var other = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            forceGenerateNewPawn: true, canGeneratePawnRelations: false));
+        other.Name = new NameSingle("Faller");
+        GenSpawn.Spawn(other, right.CenterCell, map);
+        other.drafter.Drafted = true;
+        foreach (var w in Shot("1-before", centre)) yield return w;
+        RoofCollapserImmediate.DropRoofInCells(left.Cells.Concat(right.Cells).Select(Below).ToList(), map);
+        foreach (var w in Ticks(60)) yield return w;
+        foreach (var w in Shot("2-upstairs", centre)) yield return w;
+        foreach (var w in Shot("3-ground-floor", At(0, 0))) yield return w;
+        c.Check("both patches of floor are gone", left.Cells.Concat(right.Cells).All(x => Grid.TerrainAt(x) != TerrainDefOf.WoodPlankFloor));
+        c.Check("one colonist stays up, one falls", bands.BandOf(keeper.Position) == bands.BandOf(centre) && bands.BandOf(other.Position) == bands.surfaceBand);
     }
 
     public override void AfterReload(Context ctx) { }

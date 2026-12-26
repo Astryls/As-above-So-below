@@ -339,8 +339,8 @@ namespace AsAboveSoBelow
                 return SyncStep.Keep;
             }
 
-            // Ground is never dissolved out from under a pawn or building. A pawn on a wall top is moved
-            // off, and holds the cell only when there is nowhere for it to go.
+            // Ground is never dissolved out from under a building. Pawns fall or are moved off, and hold
+            // the cell only when there is nowhere for them to go.
             if (!foundation)
             {
                 bool opens = ABBands.PassesThrough(want);
@@ -548,19 +548,26 @@ namespace AsAboveSoBelow
     [HarmonyPatch(typeof(TerrainGrid), nameof(TerrainGrid.RemoveTopLayer))]
     public static class Patch_TerrainGrid_ABSyncBared
     {
-        private static void Postfix(TerrainGrid __instance, Map ___map, IntVec3 c)
+        private static void Postfix(TerrainGrid __instance, Map ___map, IntVec3 c, bool doLeavings)
         {
+            bool outer = ABFalling.Deconstructing;
             try
             {
                 // WriteDerived takes up floors too, but never one that lies on Space.
                 if (__instance.TerrainAt(c) == TerrainDefOf.Space)
                 {
+                    ABFalling.Deconstructing = doLeavings;
                     ABSkySync.SyncCell(___map, c);
+                    ABFalling.Settle(___map, c);
                 }
             }
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky floor removal sync");
+            }
+            finally
+            {
+                ABFalling.Deconstructing = outer;
             }
         }
     }
