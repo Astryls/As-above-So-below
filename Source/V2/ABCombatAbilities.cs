@@ -72,8 +72,8 @@ namespace AsAboveSoBelow
             float range = props.range;
             if (props.requiresLineOfSight)
             {
-                return ABShaft.TrySolveDirect(map, origin, target,
-                    range > 0f ? range : float.MaxValue, out _);
+                return ABShaft.HasDirectLine(map, origin, target,
+                    range > 0f ? range : float.MaxValue);
             }
 
             // Range-only effects measure direct physical distance across the storeys.

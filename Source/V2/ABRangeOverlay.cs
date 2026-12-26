@@ -182,7 +182,6 @@ namespace AsAboveSoBelow
             int sSolves = ABShaft.solves;
             int sCacheHits = ABShaft.cacheHits;
             int sMisses = ABShaft.misses;
-            int sCrossings = ABShaft.crossings;
             int sOverhead = ABShaft.overheadSolves;
             try
             {
@@ -256,7 +255,6 @@ namespace AsAboveSoBelow
                 ABShaft.solves = sSolves;
                 ABShaft.cacheHits = sCacheHits;
                 ABShaft.misses = sMisses;
-                ABShaft.crossings = sCrossings;
                 ABShaft.overheadSolves = sOverhead;
             }
         }

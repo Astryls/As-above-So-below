@@ -73,7 +73,7 @@ namespace AsAboveSoBelow
     /// <summary>
     /// Direct fire uses floor-plane intersections and line of sight in each visited band.
     /// Overhead fire uses band-local range. Jumps and Skip-style
-    /// destinations use the direct-fire line (<see cref="TrySolveDirect"/>).
+    /// destinations use the direct-fire line (<see cref="HasDirectLine"/>).
     /// </summary>
     public static class ABShaft
     {
@@ -235,47 +235,56 @@ namespace AsAboveSoBelow
         }
 
         // Far smaller than the gap between a crossing and the nearest border it does not touch.
-        private const float BorderNudge = 0.01f;
+        private const float BorderReach = 0.01f;
 
         /// <summary>
-        /// The straight line between two cells, for jumps and Skip-style destinations. A line
-        /// between cell centres often crosses a floor exactly on a cell border. Shots settle
-        /// that by leaning; nothing leans here, so any cell touching the border may be used.
-        /// Otherwise stepping off an edge would work north and east but not south and west.
+        /// Is there a clear straight line between two cells on different floors? For jumps and
+        /// Skip-style destinations. A line between cell centres often crosses a floor exactly on
+        /// a cell border. Shots settle that by leaning; nothing leans here, so any cell touching
+        /// the border may be used. Otherwise stepping off an edge would work north and east but
+        /// not south and west.
         /// </summary>
-        public static bool TrySolveDirect(Map map, IntVec3 root, IntVec3 target, float range,
-            out ABShotSolution sol)
+        public static bool HasDirectLine(Map map, IntVec3 root, IntVec3 target, float range)
         {
-            sol = default(ABShotSolution);
             ABBandMap bands = ABBands.CompOf(map);
-            if (!IsCrossBandPair(map, bands, root, target))
+            if (!IsCrossBandPair(map, bands, root, target)
+                || CrossBandDistance(bands, root, target) > range)
             {
                 return false;
             }
-            float distance = CrossBandDistance(bands, root, target);
-            if (distance > range)
+            bool up = bands.BandOf(target) > bands.BandOf(root);
+            IntVec3 upper = up ? target : root;
+            return DirectLineFrom(map, bands, upper, up ? root : target, upper, 0);
+        }
+
+        // Follows the line down from floor k, having reached `from` in that floor's band.
+        private static bool DirectLineFrom(Map map, ABBandMap bands, IntVec3 upper, IntVec3 lower,
+            IntVec3 from, int k)
+        {
+            int upperBand = bands.BandOf(upper);
+            int levels = upperBand - bands.BandOf(lower);
+            if (k == levels)
             {
-                return false;
+                return ClearSegment(map, from, lower);
             }
-            // Across several floors the ends also shift apart, so a line down a one-cell shaft can
-            // use the far side of one border and the near side of the next.
-            int tries = Mathf.Abs(bands.BandOf(target) - bands.BandOf(root)) == 1 ? 4 : 16;
-            for (int i = 0; i < tries; i++)
+            // Both ends are at body height, half a storey up.
+            Vector2 meet = AlongRay(Center(upper), Center(bands.Translate(lower, upperBand)),
+                (2 * k + 1) / (2d * levels));
+            meet.y -= k * bands.Slot;
+            for (int x = Mathf.FloorToInt(meet.x - BorderReach); x <= meet.x + BorderReach; x++)
             {
-                if (TrySolveRay(map, bands, root, target, Center(root) + Nudge(i),
-                    Center(target) + Nudge(i ^ (i >> 2)), BodyHeight, BodyHeight, out sol))
+                for (int z = Mathf.FloorToInt(meet.y - BorderReach); z <= meet.y + BorderReach; z++)
                 {
-                    sol.distance = distance;
-                    return true;
+                    IntVec3 cell = new IntVec3(x, 0, z);
+                    if (FloorOpen(map, bands, cell, upperBand - k) && ClearSegment(map, from, cell)
+                        && DirectLineFrom(map, bands, upper, lower,
+                            bands.Translate(cell, upperBand - k - 1), k + 1))
+                    {
+                        return true;
+                    }
                 }
             }
             return false;
-        }
-
-        private static Vector2 Nudge(int sides)
-        {
-            return new Vector2((sides & 1) == 0 ? BorderNudge : -BorderNudge,
-                (sides & 2) == 0 ? BorderNudge : -BorderNudge);
         }
 
         private static bool TrySolveCore(Map map, IntVec3 root, IntVec3 target, float range,

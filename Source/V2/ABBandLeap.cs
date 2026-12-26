@@ -78,7 +78,7 @@ namespace AsAboveSoBelow
                 {
                     return true; // one level: vanilla's maths is correct and cheaper
                 }
-                __result = ABShaft.TrySolveDirect(pawn.Map, root, targ.Cell, range, out _);
+                __result = ABShaft.HasDirectLine(pawn.Map, root, targ.Cell, range);
                 return false;
             }
             catch (Exception e)
