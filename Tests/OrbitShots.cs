@@ -690,7 +690,7 @@ public abstract class OrbitShots : OrbitTiles
             ("rock", 0, x => Build(ThingDefOf.Granite, x), true),
             ("bridges", 1, x => Grid.SetFoundation(x, Bridge), true),
             ("decks", 1, x => Grid.SetFoundation(x, TerrainDefOf.Substructure), true),
-            ("temporary landings", 1, x => Grid.SetTerrain(x, ABDefOf.AB_OrbitalLanding), true),
+            ("temporary bridges", 1, x => Grid.SetFoundation(x, ABDefOf.AB_TemporaryBridge ?? Bridge), true),
             ("fences", 0, x => Build(c.Def<ThingDef>("Fence"), x), false),
         };
         foreach (var (name, level, put, stops) in blocks)

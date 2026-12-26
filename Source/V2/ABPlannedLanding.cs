@@ -539,14 +539,16 @@ namespace AsAboveSoBelow
         private bool TryReleaseLanding(IntVec3 cell)
         {
             // A replacement link takes ownership even if the pawn is still here.
-            if (cell.GetTerrain(map) != ABDefOf.AB_OrbitalLanding || cell.GetEdifice(map) is Building_ABStairs2)
+            TerrainDef foundation = map.terrainGrid.FoundationAt(cell);
+            if (foundation == null || foundation != ABDefOf.AB_TemporaryBridge || cell.GetEdifice(map) is Building_ABStairs2)
                 return true;
             if (cell.GetFirstPawn(map) != null)
                 return false;
 
+            // The tile under it may still be the top of the link's own stop below. Start from Space;
+            // removing the foundation syncs it to what the floor below holds up.
             map.terrainGrid.SetTerrain(cell, TerrainDefOf.Space);
-            // Over a basement, a roof or wall there holds something up instead.
-            ABSkySync.SyncCell(map, cell);
+            map.terrainGrid.RemoveFoundation(cell, doLeavings: false);
             return true;
         }
 

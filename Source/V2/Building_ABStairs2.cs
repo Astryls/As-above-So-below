@@ -371,6 +371,8 @@ namespace AsAboveSoBelow
             ThingDef connector, CellRect nearFootprint)
         {
             bool sky = targetBand > bands.surfaceBand;
+            bool rising = targetBand > bands.BandOf(nearFootprint.CenterCell);
+            bool vacuum = ABOrbitRules.InVacuum(map);
             CellRect apron = LandingApron(map, footprint, connector);
             CellRect bandRect = bands.RectOfBand(targetBand);
             foreach (IntVec3 c in apron)
@@ -387,15 +389,10 @@ namespace AsAboveSoBelow
                     ABLinkLanding.Excavate(edifice, map, bands, bandRect, footprint, nearFootprint);
                 }
                 TerrainDef ground = map.terrainGrid.TerrainAt(c);
-                if (sky)
+                if (rising && (sky || vacuum && ABBands.SeesThrough(ground)))
                 {
-                    // §45: ROOF-BACKED. The platform above is a real constructed roof on
-                    // the origin apron below, not terrain magic - so the player's vanilla
-                    // remove-roof area below trims it, ABSkySync derives it, and it obeys
-                    // the same rules as every other rooftop. The stair def holdsRoof (via
-                    // DoorBase), and the apron is well inside the 6.9 support
-                    // range, so the apron roof can never collapse while the link stands.
-                    // Existing roofs (a natural roof above all) are never overwritten.
+                    // A real roof on the floor below, so vanilla's remove-roof area trims it. The link's
+                    // lower end holds it up. An existing roof is kept.
                     IntVec3 below = bands.Translate(c, targetBand - 1);
                     if (below.InBounds(map) && !bands.InGutter(below)
                         && map.roofGrid.RoofAt(below) == null)
@@ -407,14 +404,12 @@ namespace AsAboveSoBelow
                     TerrainDef top = map.terrainGrid.TerrainAt(c);
                     if (ABBands.SeesThrough(top))
                     {
-                        map.terrainGrid.SetTerrain(c, ABSkySync.Resolve(map, below, top, ABOrbitRules.InVacuum(map)));
+                        map.terrainGrid.SetTerrain(c, ABSkySync.Resolve(map, below, top, vacuum));
                     }
                 }
-                else if (ground == TerrainDefOf.Space || ground == ABDefOf.AB_WallTop)
+                else if (vacuum && ABBands.SeesThrough(ground))
                 {
-                    // Gravel would stay floating here, so this goes with the link. The wall top is over
-                    // a basement in orbit: the link's own near end holds one up.
-                    map.terrainGrid.SetTerrain(c, ABDefOf.AB_OrbitalLanding);
+                    map.terrainGrid.SetFoundation(c, ABDefOf.AB_TemporaryBridge);
                 }
                 else if (ground == ABDefOf.AB_OpenAir)
                 {

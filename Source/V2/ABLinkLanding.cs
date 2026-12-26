@@ -33,6 +33,10 @@ namespace AsAboveSoBelow
         OutOfBand,
         /// <summary>Another link's planned landing (<see cref="PlannedLanding"/>) is here.</summary>
         Planned,
+
+        /// <summary>A link going down would land on an open tile or a wall top. Not in orbit, where it
+        /// gets a temporary bridge.</summary>
+        NoGround,
     }
 
     /// <summary>The result of <see cref="ABLinkLanding.Check"/>.</summary>
@@ -114,6 +118,8 @@ namespace AsAboveSoBelow
                     return (NoLevelAbove ? "AB_NoLevelAbove" : "AB_NoLevelBelow").Translate();
                 case LandingBlock.Planned:
                     return (Blocker as PlannedLanding)?.Describe() ?? "AB_LandingBlocked".Translate(level, label);
+                case LandingBlock.NoGround:
+                    return "AB_LandingNoGround".Translate(level, level - 1);
                 case LandingBlock.OutOfBand:
                     return "AB_LandingOutOfBand".Translate(level);
                 default:
@@ -407,7 +413,8 @@ namespace AsAboveSoBelow
                     Building_ABStairs2 matchingEnd = null;
                     LandingBlock cellReason = LandingBlock.None;
                     Thing blocker = null;
-                    bool space = map.terrainGrid.TerrainAt(c) == TerrainDefOf.Space;
+                    TerrainDef ground = map.terrainGrid.TerrainAt(c);
+                    bool space = ground == TerrainDefOf.Space;
                     List<Thing> things = c.GetThingList(map);
                     for (int i = 0; i < things.Count; i++)
                     {
@@ -431,6 +438,9 @@ namespace AsAboveSoBelow
                             blocker = t;
                         }
                     }
+                    if (cellReason == LandingBlock.None && band < bands.BandOf(origin) && ABBands.SeesThrough(ground)
+                        && !ABOrbitRules.InVacuum(map))
+                        cellReason = LandingBlock.NoGround;
                     if (matchingEnd != null && (collectAll || cellReason == LandingBlock.None))
                         report.Adopt[band] = matchingEnd;
                     if (cellReason == LandingBlock.None)
