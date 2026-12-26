@@ -214,13 +214,18 @@ namespace AsAboveSoBelow
             base.ExposeData();
             Scribe_Values.Look(ref verboseLogging, "verboseLogging", false);
             Scribe_Values.Look(ref pathHeuristic, "pathHeuristic", 1f);
-            // New keys reset legacy floor counts to 1/1 without overriding later choices.
-            Scribe_Values.Look(ref upperLevels, "startingLevelsAbove", 1);
-            Scribe_Values.Look(ref lowerLevels, "startingLevelsBelow", 1);
+            Scribe_Values.Look(ref upperLevels, "upperLevels", 1);
+            Scribe_Values.Look(ref lowerLevels, "lowerLevels", 1);
+            // Mark new writes so a later surface-only choice survives reload.
+            bool migrated = true;
+            Scribe_Values.Look(ref migrated, "floorDefaultsMigrated", false);
             Scribe_Values.Look(ref allowMoreFloors, "allowMoreFloors", false);
             Scribe_Values.Look(ref askFloors, "askFloors", false);
             if (Scribe.mode == LoadSaveMode.LoadingVars)
             {
+                if (!migrated && upperLevels == 0 && lowerLevels == 0)
+                    upperLevels = lowerLevels = 1;
+
                 // Orbit can change the upper count independently of the saved ground basements.
                 // Apply the shared limit when deriving the active plan.
                 upperLevels = Math.Clamp(upperLevels, 0, ABFloorPlan.Limit(allowMoreFloors) - 1);
