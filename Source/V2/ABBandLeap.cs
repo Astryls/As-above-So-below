@@ -90,148 +90,81 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// REPAIR 2: the arc, the flight time, and the pawn's real cell during transit.
-    ///
-    /// <c>PawnFlyer.MakeFlyer</c> stores <c>startVec = pawn.TrueCenter()</c> and
-    /// <c>flightDistance = pawn.Position.DistanceTo(destCell)</c>; the flyer then lerps from
-    /// that start to the destination. A cross-band leap is one whole Slot apart in raw
-    /// coordinates, so vanilla animates the pawn sailing across the gutter and every level
-    /// between - the same absurdity the projectile origin patch fixes for bullets, and fixed
-    /// the same way. Translating the START into the destination's band makes the pawn arc out
-    /// of the opening at the matching spot, over the short real horizontal distance.
-    ///
-    /// ⚠ THE START IS TRANSLATED, NOT THE DESTINATION. The destination is where the pawn
-    /// genuinely ends up and must not be touched; the start is purely animation state
-    /// (vanilla itself lets callers override it, which is what <c>overrideStartVec</c> is
-    /// for). Moving the real endpoint would be the §33c mistake - putting a cosmetic effect on
-    /// the path that decides an outcome.
-    ///
-    /// ⚠⚠ BUT IT IS NOT ONLY COSMETIC, WHICH IS WHY THIS BEING BROKEN WAS REPORTED AS A
-    /// GAMEPLAY BUG ("they jump across the entirety of the map until they reach the slice the
-    /// target was on"). Two vanilla behaviours hang off those two fields:
-    ///   * <c>RecomputePosition</c> ends with <c>base.Position = groundPos.ToIntVec3()</c>, so
-    ///     the flyer's REAL cell walks the lerp. Unremapped, the pawn is genuinely dragged
-    ///     across the map, through the gutter and through every intervening level.
-    ///   * <c>SpawnSetup</c> turns <c>flightDistance</c> into <c>ticksFlightTime</c>
-    ///     (distance / flightSpeed, floored at flightDurationMin). A Slot-sized distance is a
-    ///     Slot-sized flight, so the leap also took tens of seconds instead of a moment.
-    /// Both are corrected here, from the same band-local geometry.
-    ///
-    /// ⚠⚠⚠ AND THE REASON IT NEVER RAN: **MakeFlyer DESPAWNS THE PAWN BEFORE IT RETURNS.**
-    /// Its last act before handing back the flyer is
-    /// <c>if (pawn.Spawned) pawn.DeSpawn(DestroyMode.WillReplace)</c> followed by
-    /// <c>innerContainer.TryAdd(pawn)</c>. The old code was a lone POSTFIX opening with
-    /// <c>if (!pawn.Spawned) return;</c> - which is false for every single call - and
-    /// <c>pawn.Map</c> is null by then anyway. It shipped from window 8 to window 11 as dead
-    /// code, silently, because a postfix that returns early looks exactly like a postfix with
-    /// nothing to do.
-    ///
-    /// ⚠ THE RULE: A FACTORY THAT HANDS BACK A NEW OBJECT HAS USUALLY CONSUMED THE OLD ONE.
-    /// Anything a postfix wants to know about the INPUT - is it spawned, what map, what cell,
-    /// what band - must be captured in a PREFIX while the input is still alive. `__state` is
-    /// the whole mechanism and it costs one struct.
+    /// Flight time between floors. Vanilla measures the leap in raw map cells, where floors
+    /// lie a whole Slot apart. MakeFlyer despawns the pawn, so the distance is taken before it.
     /// </summary>
     [HarmonyPatch(typeof(PawnFlyer), nameof(PawnFlyer.MakeFlyer))]
-    public static class Patch_PawnFlyer_ABCrossBandArc
+    public static class Patch_PawnFlyer_ABFlightDistance
     {
-        private static readonly AccessTools.FieldRef<PawnFlyer, Vector3> StartVecRef =
-            AccessTools.FieldRefAccess<PawnFlyer, Vector3>("startVec");
-
         private static readonly AccessTools.FieldRef<PawnFlyer, float> FlightDistanceRef =
             AccessTools.FieldRefAccess<PawnFlyer, float>("flightDistance");
 
-        /// <summary>Everything the postfix needs about a pawn that will not exist by then.
-        /// Both values are already in the DESTINATION band.</summary>
-        public struct Origin
+        private static void Prefix(Pawn pawn, IntVec3 destCell, out float __state)
         {
-            public bool valid;
-
-            public Vector3 start;
-
-            public float distance;
-
-            public int fromBand;
-
-            public int toBand;
-
-            public string label;
-        }
-
-        private static bool Prepare()
-        {
-            // Two private vanilla fields. If either is renamed the patch removes itself and
-            // leaps keep vanilla behaviour - ugly across bands, but never thrown.
-            return AccessTools.Field(typeof(PawnFlyer), "startVec") != null
-                && AccessTools.Field(typeof(PawnFlyer), "flightDistance") != null;
-        }
-
-        private static void Prefix(Pawn pawn, IntVec3 destCell, Vector3? overrideStartVec,
-            ref Origin __state)
-        {
-            __state = default(Origin);
-            try
+            __state = 0f;
+            Map map = pawn.Spawned ? pawn.Map : null;
+            ABBandMap bands = map != null ? ABBands.CompOf(map) : null;
+            if (bands != null && bands.Banded && destCell.InBounds(map)
+                && bands.BandOf(pawn.Position) != bands.BandOf(destCell))
             {
-                if (pawn == null || !pawn.Spawned || !ABCombatV2.Enabled)
-                {
-                    return;
-                }
-                Map map = pawn.Map;
-                ABBandMap bands = ABBands.CompOf(map);
-                if (bands == null || !bands.Banded || !destCell.InBounds(map))
-                {
-                    return;
-                }
-                int fromBand = bands.BandOf(pawn.Position);
-                int toBand = bands.BandOf(destCell);
-                if (fromBand == toBand)
-                {
-                    return; // one level: vanilla's numbers are already right
-                }
-                // Vanilla's own choice of start, then moved into the destination's band with
-                // the in-band offset preserved. Reproducing the `??` here rather than reading
-                // the field back means an overridden start (PitBurrow, fleshbeast emergences)
-                // is translated too instead of being quietly overwritten.
-                Vector3 start = overrideStartVec ?? pawn.TrueCenter();
-                float within = start.z - fromBand * bands.Slot;
-                __state.start = new Vector3(start.x, start.y, toBand * bands.Slot + within);
-                // Band-local flight distance, measured between the two ends we will actually
-                // draw. Floored at 1 for the same reason vanilla floors it in SpawnSetup: a
-                // zero-length flight divides into a zero-tick flight.
-                float dx = __state.start.x - (destCell.x + 0.5f);
-                float dz = __state.start.z - (destCell.z + 0.5f);
-                __state.distance = Mathf.Max(Mathf.Sqrt(dx * dx + dz * dz), 1f);
-                __state.fromBand = fromBand;
-                __state.toBand = toBand;
-                __state.label = pawn.LabelShortCap;
-                __state.valid = true;
-            }
-            catch (Exception e)
-            {
-                __state = default(Origin);
-                Log.WarningOnce(ABLog.Tag + " V2: leap origin capture threw: " + e.Message,
-                    762195934);
+                __state = ABShaft.CrossBandDistance(bands, pawn.Position, destCell);
             }
         }
 
-        private static void Postfix(PawnFlyer __result, ref Origin __state)
+        private static void Postfix(float __state, PawnFlyer __result)
         {
-            try
+            if (__state > 0f && __result != null)
             {
-                if (__result == null || !__state.valid)
-                {
-                    return;
-                }
-                StartVecRef(__result) = __state.start;
-                FlightDistanceRef(__result) = __state.distance;
+                FlightDistanceRef(__result) = __state;
                 ABBandLeap.crossBandJumps++;
-                ABV2Debug.Combat("cross-band leap " + __state.label + " band "
-                    + __state.fromBand + " -> " + __state.toBand + ", arc start remapped to "
-                    + __state.start + " over " + __state.distance.ToString("0.0") + " cells");
             }
-            catch (Exception e)
+        }
+    }
+
+    /// <summary>
+    /// A leap between floors stays on its starting floor until its line crosses the opening,
+    /// then carries on from the same spot on the next one. The flyer keeps its real start and
+    /// destination; while it works out its position, both are moved to the floor it is on now.
+    /// </summary>
+    [HarmonyPatch(typeof(PawnFlyer), "RecomputePosition")]
+    public static class Patch_PawnFlyer_ABFlyAcrossFloors
+    {
+        private static void Prefix(PawnFlyer __instance, ref Vector3 ___startVec, ref IntVec3 ___destCell,
+            int ___ticksFlying, int ___ticksFlightTime, int ___positionLastComputedTick,
+            out (Vector3 start, IntVec3 dest)? __state)
+        {
+            __state = null;
+            if (___positionLastComputedTick == ___ticksFlying || !__instance.Spawned)
             {
-                // A wrong arc is ugly; a throw here would strand a pawn inside a flyer.
-                Log.WarningOnce(ABLog.Tag + " V2: leap arc remap threw: " + e.Message, 762195935);
+                return;
+            }
+            ABBandMap bands = ABBands.CompOf(__instance.Map);
+            if (bands == null || !bands.Banded)
+            {
+                return;
+            }
+            int from = bands.BandOf(___startVec.ToIntVec3());
+            int to = bands.BandOf(___destCell);
+            if (from == to)
+            {
+                return;
+            }
+            __state = (___startVec, ___destCell);
+            float progress = __instance.def.pawnFlyer.Worker.AdjustedProgress((float)___ticksFlying / ___ticksFlightTime);
+            // The line crosses floor k of n at (2k + 1) / 2n of the way, as in ABShaft.
+            int levels = Mathf.Abs(to - from);
+            int crossed = Mathf.Clamp(Mathf.FloorToInt(progress * levels + 0.5f), 0, levels);
+            int band = to > from ? from + crossed : from - crossed;
+            ___startVec.z += (band - from) * bands.Slot;
+            ___destCell.z += (band - to) * bands.Slot;
+        }
+
+        private static void Finalizer(ref Vector3 ___startVec, ref IntVec3 ___destCell,
+            (Vector3 start, IntVec3 dest)? __state)
+        {
+            if (__state != null)
+            {
+                (___startVec, ___destCell) = __state.Value;
             }
         }
     }
@@ -265,18 +198,8 @@ namespace AsAboveSoBelow
     /// what our own below-pass gate, the fog test and the landing all read; only the DRAW is a
     /// fiction (rule 28: a fiction installed for one subsystem is read as fact by every other).
     ///
-    /// ⚠⚠ AND UPWARD LEAPS ARE DRAWN TOO - THE ONE PLACE THIS MOD LOOKS UP.
-    /// Everything else here is downward-only: you see your level and whatever the open columns
-    /// show beneath it. A flyer heading UP is the exception that earns itself, because §82b
-    /// remapped its arc into the DESTINATION band, so from the moment it leaves the ground it
-    /// is a band above you and vanishes at takeoff - the player watches a pawn delete itself.
-    ///
-    /// The gate is the same resolver, run the other way round: ask what the FLYER'S OWN column
-    /// shows beneath it, and draw it here only if the answer is a cell on the band you are
-    /// looking at. That is exactly the hole it is flying up through, so nothing is invented -
-    /// and it degrades honestly: the moment the pawn crosses over solid ground on the level
-    /// above, its column stops showing you anything and it leaves the screen, which is what a
-    /// ceiling is for.
+    /// A flyer above the viewed floor is drawn too, when its own column shows that floor: that
+    /// is the opening it is crossing. Over solid ground it is hidden, as by any ceiling.
     /// </summary>
     [HarmonyPatch(typeof(PawnFlyer), "RecomputePosition")]
     public static class Patch_PawnFlyer_ABLiftInTransit
