@@ -27,6 +27,8 @@ namespace AsAboveSoBelow
         private static readonly FieldInfo AoEField = Field(AbilityType, "currentAoETargeting");
         private static readonly FieldInfo MinRangeField = Field(DefField?.FieldType, "minRange");
         private static readonly FieldInfo SightField = Field(DefField?.FieldType, "requireLineOfSight");
+        private static readonly Type ProjectileExtension = AccessTools.TypeByName("VEF.Abilities.AbilityExtension_Projectile");
+        private static readonly FieldInfo ProjectileField = Field(ProjectileExtension, "projectile");
         private static readonly Type CastDriver = AccessTools.TypeByName("VEF.Abilities.JobDriver_CastAbilityOnce");
         private static HashSet<object> localModes;
         internal static bool GeometryPatched { get; private set; }
@@ -286,7 +288,7 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            visible = HasSight(caster.Map, caster.Position, target.Cell);
+            visible = HasSight(caster.Map, caster.Position, target.Cell, Shoots(DefField.GetValue(source)));
             return true;
         }
 
@@ -318,11 +320,18 @@ namespace AsAboveSoBelow
                 && localModes.Contains(modes[index]);
         }
 
-        internal static bool HasSight(Map map, IntVec3 origin, IntVec3 target)
+        // Orbital strikes also name what they spawn in this extension, but it is no projectile.
+        private static bool Shoots(object def) =>
+            ((Def)def).modExtensions?.Any(extension => ProjectileExtension?.IsInstanceOfType(extension) == true
+                && ProjectileField?.GetValue(extension) is ThingDef thing
+                && typeof(Projectile).IsAssignableFrom(thing.thingClass)) == true;
+
+        internal static bool HasSight(Map map, IntVec3 origin, IntVec3 target, bool shoots)
         {
-            // Use the physical straight ray. The strict range check is independent of
-            // sight, so toggling sight never changes the distance budget.
-            return ABShaft.TrySolve(map, origin, target, float.MaxValue, 0f, false, out _);
+            // Range is checked separately. A projectile has to follow the line shots fly, so
+            // only abilities without one may use either side of a cell border.
+            return shoots ? ABShaft.TrySolve(map, origin, target, float.MaxValue, 0f, false, out _)
+                : ABShaft.HasDirectLine(map, origin, target, float.MaxValue);
         }
 
         internal static void DrawRange(IntVec3 origin, float range, Color color,
@@ -343,6 +352,7 @@ namespace AsAboveSoBelow
             int casterBand = bands.BandOf(origin);
             float min = (float)MinRangeField.GetValue(def);
             bool sight = (bool)SightField.GetValue(def);
+            bool shoots = Shoots(def);
             GenDraw.DrawRadiusRing(bands.Translate(origin, viewBand), range, color, cell =>
             {
                 if (!ABCombatAbilities.TryPreviewCell(map, bands, cell, out IntVec3 visible))
@@ -358,7 +368,7 @@ namespace AsAboveSoBelow
                 // still decide whether the thing or cell under the cursor can be cast on.
                 float distance = ABShaft.CrossBandDistance(bands, origin, visible);
                 return distance < range && distance > min
-                    && (!sight || HasSight(map, origin, visible));
+                    && (!sight || HasSight(map, origin, visible, shoots));
             });
         }
     }
@@ -401,7 +411,7 @@ namespace AsAboveSoBelow
                 && ABCombatAbilities.DifferentBands(map, origin, target, out ABBandMap bands))
             {
                 return !bands.InGutter(origin) && !bands.InGutter(target)
-                    && Patch_VEFAbility_ABCrossBand.HasSight(map, origin, target);
+                    && Patch_VEFAbility_ABCrossBand.HasSight(map, origin, target, shoots: false);
             }
             return GenSight.LineOfSight(origin, target, map, skipFirstCell, validator, startOffset, endOffset);
         }
