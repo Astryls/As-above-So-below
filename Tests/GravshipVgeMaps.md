@@ -13,7 +13,7 @@ The sweep generates each map for the ship twice, without floors and then with th
 
 The flight goes through the pilot console, the destination picker and the landing marker. It checks both decks and both people after landing, then both decks after 120 ticks and after a reload. If the suggested spot is refused it moves the marker to the nearest one that fits.
 
-Vanilla Gravship Expanded makes its attack maps when the attack starts, before any ship goes there: `VGE_ActiveWarplatform`, `VGE_ActiveSalvagerStation`, `VGE_ActiveEnemyGravjumper`, `VGE_ActiveOrbitalCluster` and `VGE_ActiveEnemyGravship`. The flight starts those attacks through the mod's own code. The sweep generates the same maps for the ship instead, which does not happen in play.
+Vanilla Gravship Expanded makes its attack maps when the attack starts, before any ship goes there: `VGE_ActiveWarplatform`, `VGE_ActiveSalvagerStation`, `VGE_ActiveEnemyGravjumper`, `VGE_ActiveOrbitalCluster` and `VGE_ActiveEnemyGravship`. This mod gives them the floors of the player's tallest gravship and no more. The flight starts those attacks through the mod's own code. It waits for the enemy's ship to land, where the attack has one. The sweep generates the same maps for the ship instead, which does not happen in play.
 
 `VGE_EmptySpace` comes from a developer tool. Include it in the sweep only.
 
@@ -21,8 +21,7 @@ Vanilla Gravship Expanded makes its attack maps when the attack starts, before a
 
 Checked on 26 December 2026 with RimWorld 1.7.5041.
 
-- The two-deck ship is refused at all five attack maps with "This gravship needs level +1 at the destination." They have no upper floor. The same flights land with `decks=1`.
 - The sweep fails the shuttle pad check on most derelict gravships and some gravship husks. With floors, `ABGenerationBounds.MapRects` drops the two-cell inset at the ground floor's top edge.
-- `VGE_ActiveSalvagerStation`, `VGE_ActiveOrbitalCluster` and `VGE_SalvagerStronghold` log errors from Vanilla Gravship Expanded, with or without floors, so those flights fail even when the ship lands. A crash landing with `tiled=true` does too.
+- `VGE_ActiveSalvagerStation`, `VGE_ActiveOrbitalCluster`, `VGE_ActiveEnemyGravjumper`, `VGE_ActiveEnemyGravship` and `VGE_SalvagerStronghold` log errors from Vanilla Gravship Expanded, with or without floors, so those flights fail even when the ship lands. A crash landing with `tiled=true` does too.
 - Vanilla Gravship Expanded suggests a landing spot without checking the ship's size, so the marker can start partly off the map.
 - A run can be marked invalid by `Could not resolve reference` warnings about pawns left over from the start of the game. Run it again.

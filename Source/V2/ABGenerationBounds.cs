@@ -13,7 +13,7 @@ namespace AsAboveSoBelow;
 /// floor, or they build on floors that are replaced afterwards.</summary>
 internal static class ABGenerationBounds
 {
-    /// <summary>Runs every step of a gravship destination with the ground floor as the whole map.</summary>
+    /// <summary>Runs every step of a gravship destination or attack map with the ground floor as the whole map.</summary>
     internal static void ConfineToGround(Map map)
     {
         // Steps read past the ground's edge, where nothing will write terrain any more.
