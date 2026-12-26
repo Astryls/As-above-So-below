@@ -11,7 +11,7 @@ using Verse;
 
 // Jump packs, Skip and AI jumps between floors (issue #263): the line has to pass through an
 // opening, as it does for shots. Build with Tests/CrossLevelFireShow.cs, Tests/CrossLevelFire.cs
-// and Tests/CrossLevelFire3.cs (the three-level fixture). Needs Royalty. Run with --rendered to
+// and Tests/CrossLevelFire3.cs (the three-level fixture). Needs Royalty; the Devourer check needs Anomaly. Run with --rendered to
 // photograph the targeting rings.
 //
 // Layout (Slot 64, x 40..90, z is floor-local): on both upper floors, roof at z 30..44 and open
@@ -168,7 +168,109 @@ public sealed class CrossLevelJumpScenario : Rwtf.Scenario
         jump.OrderForceTarget(aim);
         for (int i = 0; i < 1500 && !(pawn.Spawned && pawn.Position == aim); i++) yield return false;
         c.Check("an ordered jump lands on its target", pawn.Spawned && pawn.Position == aim, new { pawn.Spawned, at = pawn.PositionHeld.ToString() });
+
+        // The pawn stays on its floor until its line crosses the opening.
+        Fly(c, "down one floor", At(X, Edge, 1), At(X, Edge - 10, 0), 1, 0);
+        Fly(c, "up one floor", At(X, Edge - 10, 0), At(X, Edge, 1), 0, 1);
+        Fly(c, "down two floors", At(X, Edge, 2), At(X, Edge - 16, 0), 2, 1, 0);
+        Fly(c, "up two floors", At(X, Edge - 16, 0), At(X, Edge, 2), 0, 1, 2);
+        Fly(c, "along one floor", At(X, Edge, 1), At(X, Edge + 10, 1), 1);
+
+        // A Devourer faces the way it leapt. Its landing callback gets the takeoff cell.
+        if (ModsConfig.AnomalyActive)
+        {
+            var devourer = GenSpawn.Spawn(PawnGenerator.GeneratePawn(PawnKindDef.Named("Devourer"), Faction.OfEntities), At(X, Edge, 1), map) as Pawn;
+            var prey = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
+            prey.relations.ClearAllRelations();
+            GenSpawn.Spawn(prey, At(X + 8, Edge - 1, 0), map);
+            var leap = devourer.abilities.GetAbility(AbilityDefOf.ConsumeLeap_Devourer);
+            JumpUtility.DoJump(devourer, prey, null, leap.verb.verbProps, leap, prey, ThingDefOf.PawnFlyer_ConsumeLeap);
+            var air = (PawnFlyer)devourer.ParentHolder;
+            Flown(air) = FlightTime(air);
+            AccessTools.Method(typeof(PawnFlyer), "TickInterval").Invoke(air, new object[] { 1 });
+            c.Check("a Devourer that leapt east and down has swallowed its prey and faces east", devourer.Spawned && !prey.Spawned && devourer.Rotation == Rot4.East,
+                new { devourer.Spawned, prey = prey.Spawned, facing = devourer.Rotation.ToString() });
+            devourer.GetComp<CompDevourer>().GetDirectlyHeldThings().ClearAndDestroyContents();
+            devourer.Destroy();
+        }
+
+        // Left in the air for the framework's save and reload. The flight is slowed so that it
+        // has not crossed yet when the save happens.
+        var saved = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
+        saved.relations.ClearAllRelations();
+        GenSpawn.Spawn(saved, At(X + 5, Edge, 2), map);
+        var flyer = Jump(saved, At(X + 5, Edge - 16, 0));
+        FlightTime(flyer) = 60000;
+        c.Check("the saved jump starts on its own floor", flyer.DrawPos.z > 0f && Floor(flyer) == 2);
         CrossLevelFireShow.Daylight(false);
+    }
+
+    private static readonly AccessTools.FieldRef<PawnFlyer, int> FlightTime = AccessTools.FieldRefAccess<PawnFlyer, int>("ticksFlightTime");
+    private static readonly AccessTools.FieldRef<PawnFlyer, int> Flown = AccessTools.FieldRefAccess<PawnFlyer, int>("ticksFlying");
+    private static readonly AccessTools.FieldRef<PawnFlyer, Vector3> Start = AccessTools.FieldRefAccess<PawnFlyer, Vector3>("startVec");
+
+    private static int Floor(Thing t) => t.Position.z / ThreeLevel.Slot;
+
+    private PawnFlyer Jump(Pawn who, IntVec3 to)
+    {
+        JumpUtility.DoJump(who, to, null, jump.verbProps);
+        return (PawnFlyer)who.ParentHolder;
+    }
+
+    /// <summary>One whole jump, a tick at a time: the floors it visits in order, where it changes
+    /// floor, that it never skips sideways, how long it takes and where it lands.</summary>
+    private void Fly(Context c, string what, IntVec3 from, IntVec3 to, params int[] floors)
+    {
+        Place(from);
+        pawn.Drawer.tweener.ResetTweenedPosToRoot();
+        var flyer = Jump(pawn, to);
+        var visited = new List<int>();
+        var changes = new List<float>();
+        float step = 0f, lastX = 0f, lastZ = 0f;
+        int total = FlightTime(flyer);
+        IntVec3 start = Start(flyer).ToIntVec3();
+        for (int i = 0; flyer.Spawned && i < 1000; i++)
+        {
+            _ = flyer.DrawPos;
+            float x = flyer.Position.x, z = flyer.Position.z % ThreeLevel.Slot;
+            if (i > 0) step = Mathf.Max(step, Mathf.Abs(x - lastX), Mathf.Abs(z - lastZ));
+            lastX = x; lastZ = z;
+            if (visited.Count == 0 || visited[visited.Count - 1] != Floor(flyer))
+            {
+                if (visited.Count > 0) changes.Add(flyer.def.pawnFlyer.Worker.AdjustedProgress((float)Flown(flyer) / total));
+                visited.Add(Floor(flyer));
+            }
+            AccessTools.Method(typeof(PawnFlyer), "TickInterval").Invoke(flyer, new object[] { 1 });
+        }
+        int levels = floors.Length - 1;
+        float across = new Vector2(to.x - from.x, to.z % ThreeLevel.Slot - from.z % ThreeLevel.Slot).magnitude;
+        int expected = Mathf.Max(Mathf.Sqrt(across * across + 4f * levels * levels) / flyer.def.pawnFlyer.flightSpeed, flyer.def.pawnFlyer.flightDurationMin).SecondsToTicks();
+        var detail = new { visited = string.Join(",", visited), changes = string.Join(",", changes), step, total, expected, start = start.ToString(), at = pawn.PositionHeld.ToString() };
+        c.Check(what + ": visits each floor in order", visited.SequenceEqual(floors), detail);
+        c.Check(what + ": changes floor where the line crosses", changes.Count == levels
+            && changes.Select((at, k) => at - (2 * k + 1) / (2f * levels)).All(late => late >= 0f && late < 0.05f), detail);
+        c.Check(what + ": moves smoothly across the map", step <= 1f, detail);
+        c.Check(what + ": takes the time its real distance needs", total == expected, detail);
+        c.Check(what + ": remembers where it took off and lands on its target", start == from && pawn.Spawned && pawn.Position == to, detail);
+    }
+
+    public override void AfterReload(Context c)
+    {
+        var flyer = c.Map.listerThings.AllThings.OfType<PawnFlyer>().SingleOrDefault();
+        c.Check("the jump is still in the air after a reload", flyer != null);
+        if (flyer == null) return;
+        var who = flyer.FlyingPawn;
+        var visited = new List<int>();
+        foreach (float t in new[] { 0.05f, 0.5f, 0.95f })
+        {
+            Flown(flyer) = (int)(FlightTime(flyer) * t);
+            _ = flyer.DrawPos;
+            visited.Add(Floor(flyer));
+        }
+        Flown(flyer) = FlightTime(flyer);
+        AccessTools.Method(typeof(PawnFlyer), "TickInterval").Invoke(flyer, new object[] { 1 });
+        c.Check("after a reload it still visits each floor and lands", visited.SequenceEqual(new[] { 2, 1, 0 })
+            && who.Spawned && who.Position == At(X + 5, Edge - 16, 0), new { visited = string.Join(",", visited), at = who.PositionHeld.ToString() });
     }
 
     private IEnumerable<bool> Photograph(Context c, string name, ITargetingSource source)
