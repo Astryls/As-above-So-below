@@ -54,7 +54,8 @@ namespace AsAboveSoBelow
                 }
                 // Nobody falls while a map loads: the cell waits for the first ticks.
                 if (Current.ProgramState != ProgramState.Playing || !Movable(pawn)
-                    || (!(opens && TryLanding(map, ABBands.CompOf(map), cell, out _, out _)) && !TryNeighbour(pawn, out _)))
+                    || !(opens ? TryLanding(map, ABBands.CompOf(map), cell, out _, out _) || TryNearest(pawn, cell, out _)
+                        : TryNeighbour(pawn, out _)))
                 {
                     return false;
                 }
@@ -69,8 +70,8 @@ namespace AsAboveSoBelow
                 && (!(c.GetDoor(pawn.Map) is Building_Door door) || door.PawnCanOpen(pawn) || door.Open);
         }
 
-        /// <summary>The nearest cell to <paramref name="from"/> on its floor, searched as vanilla does for a
-        /// pawn on an unwalkable cell.</summary>
+        /// <summary>The nearest cell to <paramref name="from"/> on its floor other than the pawn's own, searched
+        /// as vanilla does for a pawn on an unwalkable cell.</summary>
         private static bool TryNearest(Pawn pawn, IntVec3 from, out IntVec3 cell)
         {
             ABBandMap bands = ABBands.CompOf(pawn.Map);
@@ -78,7 +79,7 @@ namespace AsAboveSoBelow
             for (int i = 0; i < GenRadial.RadialPattern.Length; i++)
             {
                 cell = from + GenRadial.RadialPattern[i];
-                if (floor.Contains(cell) && CanOccupy(pawn, cell))
+                if (cell != pawn.Position && floor.Contains(cell) && CanOccupy(pawn, cell))
                 {
                     return true;
                 }

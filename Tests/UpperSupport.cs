@@ -613,8 +613,8 @@ public abstract class UpperSupportFalls : UpperSupport
         Heal(keeper);
         c.Check("a lone wall top is below", Bare(Below(post)) && !GenRadial.RadialCellsAround(Below(post), 10f, true).Any(x => x.InBounds(map) && x.Walkable(map)));
         Collapse(post);
-        c.Check("a pawn falling onto it ends up on its feet somewhere", keeper.Position.Walkable(map) && bands.BandOf(keeper.Position) < bands.BandOf(post)
-            && Hurt(bands.BandOf(post) - bands.BandOf(keeper.Position)), Now(keeper, post));
+        c.Check("a pawn falling onto it ends up on the nearest free tile of that floor", keeper.Position.Walkable(map)
+            && bands.BandOf(keeper.Position) == bands.BandOf(post) - 1 && Hurt(1), Now(keeper, post));
 
         var hole = At(-20, 0, 1);
         Place(keeper, hole);
@@ -632,6 +632,15 @@ public abstract class UpperSupportFalls : UpperSupport
             Heal(keeper);
             Collapse(edge);
             c.Check("with Space all the way down the pawn steps aside", IsOpen(edge) && keeper.Position == edge + IntVec3.West && Hits.Count == 0, Now(keeper, edge));
+
+            var lone = At(8, 0, 1);
+            foreach (int level in new[] { 0, -1 }) Grid.SetTerrain(At(8, 0, level), TerrainDefOf.Space);
+            Roof(lone, true);
+            Roof(At(6, 0, 1), true);
+            Place(keeper, lone);
+            Heal(keeper);
+            Collapse(lone);
+            c.Check("across a gap if it has to", IsOpen(lone) && keeper.Position == At(6, 0, 1) && Hits.Count == 0, Now(keeper, lone));
         }
 
         // A conduit isn't an edifice, but it keeps its floor over a wall too.
