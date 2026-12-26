@@ -461,6 +461,9 @@ public abstract class OrbitLinks : Rwtf.Scenario
         // From the basement up to Space on the surface floor, beside the asteroid.
         var hole = At(18, -6);
         Clear(CellRect.CenteredOn(hole, 1).Cells);
+        var planned = GenConstruct.PlaceBlueprintForBuild(c.Def<TerrainDef>("HeavyBridge"), hole, map, Rot4.North, Faction.OfPlayer, null);
+        c.Check("basement up to Space: refused over a planned bridge, which a rooftop can't take", !Can(LinkDef("LadderUp"), Shift(hole, -1)).Accepted);
+        planned.Destroy();
         var near = Link("LadderUp", Shift(hole, -1), "basement up to Space", out var far);
         if (near == null) yield break;
         c.Check("basement up to Space: a rooftop over a real roof", Rooftop(hole) && BuiltRoof(Shift(hole, -1)) && Grid.FoundationAt(hole) == null, See(new[] { hole }));
@@ -471,7 +474,7 @@ public abstract class OrbitLinks : Rwtf.Scenario
         c.Check("no temporary footing left", NoFooting());
     }
 
-    // A bridge planned on the landing would lose the Space it needs, so the link gives way to the plan.
+    // A heavy bridge can be planned on the landing before or after the link. A wooden one can't hold it.
     private IEnumerable<bool> BridgePlan()
     {
         var ladder = LinkDef("LadderDown");
@@ -485,14 +488,20 @@ public abstract class OrbitLinks : Rwtf.Scenario
         var first = At(18, -12);
         Grid.SetTerrain(Shift(first, -1), Open);
         var plan = GenConstruct.PlaceBlueprintForBuild(bridge, Shift(first, -1), map, Rot4.North, Faction.OfPlayer, null);
-        var refusal = CanPlace(ladder, first);
-        c.Check("bridge planned first: the link is refused because of it", !refusal.Accepted
-            && refusal.Reason == "AB_LandingBlocked".Translate(-1, plan.LabelShort), new { refusal.Reason, plan.LabelShort });
-        var forced = Build(ladder, first) as Building_ABStairs2;
+        c.Check("heavy bridge planned first: the link is accepted", CanPlace(ladder, first).Accepted, new { CanPlace(ladder, first).Reason });
+        var over = Build(ladder, first) as Building_ABStairs2;
         foreach (var w in Ticks(30)) yield return w;
-        c.Check("bridge planned first: a link spawned there anyway leaves the plan", plan.Spawned
-            && Grid.TerrainAt(Shift(first, -1)) == Open && !forced.AnyLiveCounterpart, new { inspect = forced.GetInspectString() });
-        forced.Destroy();
+        c.Check("heavy bridge planned first: the link lands and the plan stays", plan.Spawned
+            && Grid.TerrainAt(Shift(first, -1)) == Temporary && over.AnyLiveCounterpart, new { inspect = over.GetInspectString() });
+        over.Destroy();
+        foreach (var w in Ticks(30)) yield return w;
+        c.Check("heavy bridge planned first: the plan outlives the link", plan.Spawned && Grid.TerrainAt(Shift(first, -1)) == Open);
+        plan.Destroy();
+        plan = GenConstruct.PlaceBlueprintForBuild(TerrainDefOf.Bridge, Shift(first, -1), map, Rot4.North, Faction.OfPlayer, null);
+        var refusal = CanPlace(ladder, first);
+        c.Check("wooden bridge planned first: the link is refused because of it", !refusal.Accepted
+            && refusal.Reason == "AB_LandingBlocked".Translate(-1, plan.LabelShort), new { refusal.Reason, plan.LabelShort });
+        plan.Destroy();
 
         var at = At(12, -12);
         var landing = Shift(at, -1);
@@ -509,20 +518,14 @@ public abstract class OrbitLinks : Rwtf.Scenario
             t.stackCount = cost.count;
             frame.resourceContainer.TryAdd(t);
         }
-        int steel = frame.resourceContainer.TotalStackCountOfDef(ThingDefOf.Steel);
         frame.workDone = frame.WorkToBuild;
         frame.CompleteConstruction(Keeper);
-        c.Check("bridge planned second: the frame waits with its steel and the plan stays", frame.Spawned && plan.Spawned && steel > 0
-            && frame.resourceContainer.TotalStackCountOfDef(ThingDefOf.Steel) == steel && at.GetEdifice(map) is not Building_ABStairs2
-            && Grid.TerrainAt(landing) == Open, See(new[] { at, landing }));
-        // Once the bridge is there the link can stand on it.
-        plan.Destroy();
-        Grid.SetFoundation(landing, bridge);
-        ABPlannedLandings.Of(map).RecheckRefused();
-        c.Check("bridge planned second: the frame is released once the bridge is built", !frame.IsForbidden(Faction.OfPlayer));
-        frame.CompleteConstruction(Keeper);
         var link = at.GetEdifice(map) as Building_ABStairs2;
-        c.Check("bridge planned second: the link then connects on the bridge", link?.AnyLiveCounterpart == true
+        c.Check("bridge planned second: the link lands and the plan stays", link?.AnyLiveCounterpart == true && plan.Spawned
+            && Grid.TerrainAt(landing) == Temporary, See(new[] { at, landing }));
+        plan.Destroy();
+        Supplied(bridge, landing).CompleteConstruction(Keeper);
+        c.Check("bridge planned second: built, it replaces the temporary one", link?.AnyLiveCounterpart == true
             && Grid.FoundationAt(landing) == bridge, See(new[] { at, landing }));
         link?.Destroy(DestroyMode.Deconstruct);
         foreach (var w in Ticks(30)) yield return w;
@@ -663,6 +666,17 @@ public abstract class OrbitLinks : Rwtf.Scenario
         ABPlannedLandings.Of(map).RecheckRefused();
         c.Check("upper floor down: it is released once the roof is back", !frame.IsForbidden(Faction.OfPlayer));
         frame.Destroy();
+
+        // The same where the player hasn't looked yet.
+        map.roofGrid.SetRoof(Shift(landing, -1), null);
+        Grid.SetTerrain(landing, Open);
+        map.fogGrid.Refog(CellRect.SingleCell(landing));
+        c.Check("unexplored open landing: placement doesn't give it away", landing.Fogged(map) && Can(LinkDef("LadderDown"), at).Accepted);
+        frame = Supplied("LadderDown", at);
+        frame.CompleteConstruction(Keeper);
+        c.Check("unexplored open landing: refused on completion and revealed", frame.Spawned && frame.IsForbidden(Faction.OfPlayer)
+            && !landing.Fogged(map) && Unroofed(), See(new[] { landing }));
+        frame.Destroy();
     }
 
     private AcceptanceReport Can(BuildableDef def, IntVec3 x)
@@ -706,20 +720,33 @@ public abstract class OrbitLinks : Rwtf.Scenario
             tile = Can(TerrainDefOf.MetalTile, cell).Reason, deck = Can(TerrainDefOf.Substructure, cell).Reason });
         c.Check("temporary bridge: players can't remove it", !Grid.CanRemoveFoundationAt(cell) && !Grid.CanRemoveTopLayerAt(cell));
 
-        // Outward from the landing first, then under it, by the colonist on the lower floor.
-        Place(Keeper, far.Position);
+        // Outward from the landing first, then under it: planned, supplied from upstairs and built by the colonist.
+        Place(Keeper, At(9, 0));
+        var supply = ThingMaker.MakeThing(ThingDefOf.Steel);
+        supply.stackCount = 60;
+        GenSpawn.Spawn(supply, At(9, 1), map);
+        Find.ResearchManager.FinishProject(c.Def<ResearchProjectDef>("HeavyBridges"), doCompletionLetter: false);
         var outward = foot[0] + IntVec3.West;
         foreach (var x in new[] { outward, foot[0], foot[1] })
         {
             var report = Can(bridge, x);
             c.Check("replace in place: a heavy bridge can be planned", report.Accepted, new { x = x.ToString(), report.Reason });
             if (!report.Accepted) yield break;
-            var plan = Supplied(bridge, x);
-            plan.workDone = plan.WorkToBuild - 1f;
-            var giver = (WorkGiver_Scanner)c.Def<WorkGiverDef>("ConstructFinishFrames").Worker;
-            for (int i = 0; i < 1500 && plan.Spawned; i++)
+            GenConstruct.PlaceBlueprintForBuild(bridge, x, map, Rot4.North, Faction.OfPlayer, null);
+            for (int i = 0; i < 5000 && Grid.FoundationAt(x) != bridge; i++)
             {
-                if (i % 20 == 0 && Keeper.CurJobDef != JobDefOf.FinishFrame && giver.JobOnThing(Keeper, plan, true) is Job job) Keeper.jobs.TryTakeOrderedJob(job);
+                var plan = x.GetThingList(map).FirstOrDefault(t => t.def.entityDefToBuild == bridge);
+                if (plan != null && i % 5 == 0 && Keeper.CurJob?.playerForced != true)
+                {
+                    string name = plan is Blueprint ? "ConstructDeliverResourcesToBlueprints"
+                        : ((Frame)plan).IsCompleted() ? "ConstructFinishFrames" : "ConstructDeliverResourcesToFrames";
+                    var giver = (WorkGiver_Scanner)c.Def<WorkGiverDef>(name).Worker;
+                    if (giver.JobOnThing(Keeper, plan, true) is Job job)
+                    {
+                        job.workGiverDef = giver.def;
+                        Keeper.jobs.TryTakeOrderedJob(job);
+                    }
+                }
                 yield return false;
             }
             c.Check("replace in place: a colonist builds it from the landing", Grid.FoundationAt(x) == bridge && near.Spawned && far.Spawned
@@ -744,6 +771,32 @@ public abstract class OrbitLinks : Rwtf.Scenario
         c.Check("move the stairs: only the temporary bridge goes, and leaves nothing", Grid.TerrainAt(oldFoot) == Open && Steel() == steel
             && second.AnyLiveCounterpart && foot.All(x => Grid.FoundationAt(x) == bridge), See(foot.Append(oldFoot)));
         second.Destroy();
+
+        // Stairs facing east: the bridge covers their own footprint.
+        var east = At(12, 6);
+        foreach (var x in CellRect.CenteredOn(Shift(east, -1), 2).Cells) Grid.SetTerrain(x, Open);
+        var turned = Build(LinkDef("StairsDown"), east, Rot4.East) as Building_ABStairs2;
+        var turnedFoot = GenAdj.OccupiedRect(Shift(east, -1), Rot4.East, LinkDef("StairsDown").Size);
+        c.Check("facing east: the bridge covers exactly the landing", turned.AnyLiveCounterpart && turnedFoot.Width == 2
+            && CellRect.CenteredOn(Shift(east, -1), 2).Cells.All(x => Grid.TerrainAt(x) == (turnedFoot.Contains(x) ? Temporary : Open)), See(turnedFoot.Cells));
+        turned.Destroy();
+        foreach (var w in Ticks(30)) yield return w;
+        c.Check("facing east: it all goes", turnedFoot.Cells.All(x => Grid.TerrainAt(x) == Open), See(turnedFoot.Cells));
+
+        // A room whose floor was closed by a roof below keeps it when that roof goes (#371), stairs or not.
+        var sealedTop = At(-3, 0, 2);
+        var sealedHole = Shift(sealedTop, -1);
+        Support(Shift(sealedHole, -1), LinkDef("LadderDown"));
+        map.roofGrid.SetRoof(sealedHole, RoofDefOf.RoofConstructed);
+        var inRoom = Link("LadderDown", sealedTop, "a floor closed under the bridge", out _);
+        if (inRoom != null)
+        {
+            map.roofGrid.SetRoof(Shift(sealedHole, -1), RoofDefOf.RoofConstructed);
+            map.roofGrid.SetRoof(Shift(sealedHole, -1), null);
+            inRoom.Destroy();
+            foreach (var w in Ticks(30)) yield return w;
+            c.Check("a floor closed under the bridge: it stays when the stairs go", Rooftop(sealedHole), See(new[] { sealedHole }));
+        }
 
         // A roof built below while the stairs stand; and a wall below that.
         foreach (bool wall in new[] { false, true })

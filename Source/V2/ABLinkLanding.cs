@@ -139,7 +139,7 @@ namespace AsAboveSoBelow
     /// unpaired end of exactly the right link), leave it (items, pawns, plants, filth, conduits)
     /// or BLOCK.
     ///
-    /// A floor or foundation planned over Space blocks as well: the landing would replace the Space it needs.
+    /// A floor or foundation planned where the landing would leave nothing to build it on blocks as well.
     /// Candidates for blocking are exactly the things vanilla's own spawn would wipe
     /// (<see cref="GenSpawn.SpawningWipes"/>), so modded edifices are covered with no list. Steam
     /// geysers are not edifices and are never wiped, but a link over one wastes it, so they block
@@ -414,7 +414,9 @@ namespace AsAboveSoBelow
                     LandingBlock cellReason = LandingBlock.None;
                     Thing blocker = null;
                     TerrainDef ground = map.terrainGrid.TerrainAt(c);
-                    bool space = ground == TerrainDefOf.Space;
+                    bool open = band < bands.BandOf(origin) && ABBands.SeesThrough(ground);
+                    bool vacuum = ABOrbitRules.InVacuum(map);
+                    bool bridged = open && vacuum || ground == ABDefOf.AB_TemporaryBridge;
                     List<Thing> things = c.GetThingList(map);
                     for (int i = 0; i < things.Count; i++)
                     {
@@ -429,8 +431,11 @@ namespace AsAboveSoBelow
                             matchingEnd = adopt;
                             continue;
                         }
-                        // A bridge planned here needs the Space the landing replaces, and vanilla would cancel it.
-                        if (space && why == LandingBlock.None && t.def.entityDefToBuild is TerrainDef)
+                        // A temporary bridge takes only a bridge that can hold the link. A rooftop takes none of
+                        // the plans Space does, so vanilla would cancel them.
+                        if (why == LandingBlock.None && t.def.entityDefToBuild is TerrainDef plan
+                            && (bridged ? !plan.bridge || !plan.affordances.Contains(cpDef.terrainAffordanceNeeded)
+                                : ground == TerrainDefOf.Space))
                             why = LandingBlock.Protected;
                         if (why != LandingBlock.None && cellReason == LandingBlock.None)
                         {
@@ -438,8 +443,7 @@ namespace AsAboveSoBelow
                             blocker = t;
                         }
                     }
-                    if (cellReason == LandingBlock.None && band < bands.BandOf(origin) && ABBands.SeesThrough(ground)
-                        && !ABOrbitRules.InVacuum(map))
+                    if (cellReason == LandingBlock.None && open && !vacuum)
                         cellReason = LandingBlock.NoGround;
                     if (matchingEnd != null && (collectAll || cellReason == LandingBlock.None))
                         report.Adopt[band] = matchingEnd;

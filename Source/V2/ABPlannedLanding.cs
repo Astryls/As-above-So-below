@@ -251,7 +251,7 @@ namespace AsAboveSoBelow
     /// <summary>
     /// Per map: the planned-landing markers indexed by their source, and the link frames whose
     /// completion was refused (and which this mod therefore forbade). Those few frames are re-checked
-    /// every 250 ticks and released once their landing is clear. Occupied orbital landing cells
+    /// every 250 ticks and released once their landing is clear. Occupied temporary bridges
     /// are tracked separately until the last pawn leaves, and so are rooftops whose roof has gone.
     /// </summary>
     public class ABPlannedLandings : MapComponent
@@ -545,9 +545,10 @@ namespace AsAboveSoBelow
             if (cell.GetFirstPawn(map) != null)
                 return false;
 
-            // The tile under it may still be the top of the link's own stop below. Start from Space;
-            // removing the foundation syncs it to what the floor below holds up.
-            map.terrainGrid.SetTerrain(cell, TerrainDefOf.Space);
+            // A wall top under it may be the link's own stop below, now gone. Under a ceiling sync would
+            // keep it, so start from Space; removing the foundation syncs it with the floor below.
+            if (map.terrainGrid.BaseTerrainAt(cell) == ABDefOf.AB_WallTop)
+                map.terrainGrid.SetTerrain(cell, TerrainDefOf.Space);
             map.terrainGrid.RemoveFoundation(cell, doLeavings: false);
             return true;
         }
