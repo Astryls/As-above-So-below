@@ -55,8 +55,10 @@ internal static class ABGenerationBounds
 
         private static CellRect Make(int x, int z, int width, int height, Map map)
         {
-            var rect = new CellRect(x, z, width, height);
-            return ABRandomFloors.TryGenerationRect(map, out CellRect ground) ? rect.ClipInsideRect(ground) : rect;
+            // These rectangles are the map's size, less a margin on each side. Keep the margin.
+            return ABRandomFloors.TryGenerationRect(map, out CellRect ground)
+                ? new CellRect(x, ground.minZ + z, width, height - map.Size.z + ground.Height)
+                : new CellRect(x, z, width, height);
         }
 
         private static void Set(ref CellRect rect, int x, int z, int width, int height, Map map) =>

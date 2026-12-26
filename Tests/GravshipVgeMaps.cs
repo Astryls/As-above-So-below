@@ -232,6 +232,9 @@ public sealed class VgeSweep : VgeShip
     {
         base.Setup(c);
         engine.launchInfo = new LaunchInfo { quality = 1 };
+        // below=1 gives each map a basement, so the ground floor does not start at the map's bottom edge.
+        Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors").Value =
+            (1, int.Parse(c.Parameter("below", "0")));
         patches.Patch(AccessTools.Method(typeof(Log), nameof(Log.Error), new[] { typeof(string) }),
             prefix: new HarmonyMethod(typeof(VgeSweep), nameof(Collect)));
         work = Sweep(c).GetEnumerator();
@@ -341,7 +344,8 @@ public sealed class VgeSweep : VgeShip
 
     // VGE keeps the shuttle pads of its wrecks two cells inside the map.
     private int plainEdge;
-    private static int PadsOnEdge(Map map) => Ground(map).EdgeCells.Count(x => x.GetTerrain(map).defName == "VGE_AncientSubstructure");
+    private static int PadsOnEdge(Map map) => Ground(map).Cells.Count(x => !Ground(map).ContractedBy(2).Contains(x)
+        && x.GetTerrain(map).defName == "VGE_AncientSubstructure");
 
     private static string Spot(Map map)
     {
@@ -508,7 +512,8 @@ public sealed class VgeFlight : VgeShip
         var ship = marker.gravship;
         var contents = Contents(map);
         var stray = contents.Where(t => !Ground(map).Contains(t.Position)).ToList();
-        c.Event("vge-arrival", new { to, size = map.Size.ToString(), floors = Count(map), contents = contents.Count, bounds = Bounds(contents), parent = map.Parent.def.defName });
+        c.Event("vge-arrival", new { to, size = map.Size.ToString(), floors = Count(map), contents = contents.Count, bounds = Bounds(contents), parent = map.Parent.def.defName,
+            above = bands?.Banded == true ? bands.RectOfBand(bands.BandForLevel(1)).Cells.GroupBy(x => x.GetTerrain(map).defName).Select(g => g.Key + " x" + g.Count()).ToArray() : null });
         c.Check("arrived at the chosen map", map.Parent.def == targetDef || map.Parent is Settlement, new { parent = map.Parent.def.defName });
         if (twoDecks) c.Check("map has a floor for each deck", bands?.Banded == true && bands.BandExists(bands.BandForLevel(1)));
         c.Check("contents on the ground floor", stray.Count == 0, new { stray.Count, things = Describe(stray, map) });
