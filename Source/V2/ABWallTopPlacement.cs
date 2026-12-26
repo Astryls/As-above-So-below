@@ -31,7 +31,7 @@ namespace AsAboveSoBelow
                 return;
             }
             // Keep vanilla's reason unless the ground itself is the problem.
-            if (!__result.Accepted && (!center.InBounds(map) || center.Fogged(map)
+            if (!__result.Accepted && (!GenAdj.OccupiedRect(center, rot, entDef.Size).InBounds(map) || center.Fogged(map)
                 || GenConstruct.CanBuildOnTerrain(entDef, center, map, rot, thingToIgnore, stuffDef)))
             {
                 return;

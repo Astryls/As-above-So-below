@@ -46,7 +46,7 @@ namespace AsAboveSoBelow
             return grid.FoundationAt(c) != null ? grid.BaseTerrainAt(c) : DerivedLayerAt(grid, c);
         }
 
-        /// <summary>True while vanilla drops a collapsing roof. A floor lost that way is destroyed,
+        /// <summary>True while vanilla destroys a roof. A floor lost that way is destroyed,
         /// so it leaves no materials.</summary>
         internal static bool Collapsing;
 
@@ -320,7 +320,12 @@ namespace AsAboveSoBelow
             // may change, and a roofed cell may gain ground, but neither loses any. A link footprint
             // is left alone.
             bool roofed = map.roofGrid.RoofAt(target) != null;
+            // A frame is an order, not a building: when its ground goes, vanilla cancels it.
             Building edifice = foundation ? null : target.GetEdifice(map);
+            if (edifice != null && edifice.def.IsFrame)
+            {
+                edifice = null;
+            }
             if (roofed || edifice != null)
             {
                 if (!(edifice is Building_ABStairs2)
@@ -345,7 +350,7 @@ namespace AsAboveSoBelow
             {
                 bool opens = ABBands.PassesThrough(want);
                 bool clears = opens || (want == ABDefOf.AB_WallTop && ABBands.IsRooftop(current));
-                if (clears && RooftopOccupant(map, target, pawns: false) != null)
+                if (clears && HasBuilding(map, target))
                 {
                     why = "a building stands on the target (retried until it has gone)";
                     return SyncStep.Retry;
@@ -360,16 +365,29 @@ namespace AsAboveSoBelow
             return SyncStep.Write;
         }
 
-        /// <summary>A building, or a pawn unless <paramref name="pawns"/> is false, standing on an upper
-        /// cell. Items don't count.</summary>
-        internal static Thing RooftopOccupant(Map map, IntVec3 target, bool pawns = true)
+        /// <summary>Whether a finished building stands on the cell, edifice or not.</summary>
+        private static bool HasBuilding(Map map, IntVec3 cell)
+        {
+            System.Collections.Generic.List<Thing> things = map.thingGrid.ThingsListAtFast(cell);
+            for (int i = 0; i < things.Count; i++)
+            {
+                if (things[i].def.category == ThingCategory.Building && !things[i].def.IsFrame)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>A pawn, building or building frame on an upper cell. Items don't count.</summary>
+        internal static Thing RooftopOccupant(Map map, IntVec3 target)
         {
             System.Collections.Generic.List<Thing> things =
                 map.thingGrid.ThingsListAtFast(target);
             for (int i = 0; i < things.Count; i++)
             {
                 ThingCategory cat = things[i].def.category;
-                if ((pawns && cat == ThingCategory.Pawn) || cat == ThingCategory.Building)
+                if (cat == ThingCategory.Pawn || cat == ThingCategory.Building)
                 {
                     return things[i];
                 }
@@ -527,10 +545,17 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>The step of a roof collapse that takes the roof away.</summary>
-    [HarmonyPatch(typeof(RoofCollapserImmediate), "DropRoofInCellPhaseTwo")]
-    public static class Patch_RoofCollapserImmediate_ABCollapsing
+    /// <summary>Where vanilla destroys roofs: the step of a collapse that takes the roof away, and a
+    /// tornado, which also removes the roofs it cuts off without a collapse.</summary>
+    [HarmonyPatch]
+    public static class Patch_RoofsDestroyed_ABCollapsing
     {
+        private static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(RoofCollapserImmediate), "DropRoofInCellPhaseTwo");
+            yield return AccessTools.Method(typeof(Tornado), "DestroyRoofs");
+        }
+
         private static void Prefix(out bool __state)
         {
             __state = ABSkySync.Collapsing;

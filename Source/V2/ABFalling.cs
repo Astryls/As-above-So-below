@@ -54,7 +54,7 @@ namespace AsAboveSoBelow
                 }
                 // Nobody falls while a map loads: the cell waits for the first ticks.
                 if (Current.ProgramState != ProgramState.Playing || !Movable(pawn)
-                    || (!(opens && TryLanding(map, ABBands.CompOf(map), cell, out _, out _)) && !CanStepAside(pawn)))
+                    || (!(opens && TryLanding(map, ABBands.CompOf(map), cell, out _, out _)) && !TryNeighbour(pawn, out _)))
                 {
                     return false;
                 }
@@ -62,19 +62,43 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        /// <summary>Whether <see cref="CellFinder.TryFindBestPawnStandCell"/> can leave this cell: its
-        /// search only spreads through walkable neighbours.</summary>
-        private static bool CanStepAside(Pawn pawn)
+        /// <summary>Vanilla's test for a cell a pawn can be put on (Pawn_PathFollower.PawnCanOccupy).</summary>
+        private static bool CanOccupy(Pawn pawn, IntVec3 c)
         {
-            for (int i = 0; i < 4; i++)
+            return c.WalkableBy(pawn.Map, pawn)
+                && (!(c.GetDoor(pawn.Map) is Building_Door door) || door.PawnCanOpen(pawn) || door.Open);
+        }
+
+        /// <summary>The nearest cell to <paramref name="from"/> on its floor, searched as vanilla does for a
+        /// pawn on an unwalkable cell.</summary>
+        private static bool TryNearest(Pawn pawn, IntVec3 from, out IntVec3 cell)
+        {
+            ABBandMap bands = ABBands.CompOf(pawn.Map);
+            CellRect floor = bands.RectOfBand(bands.BandOf(from));
+            for (int i = 0; i < GenRadial.RadialPattern.Length; i++)
             {
-                IntVec3 c = pawn.Position + GenAdj.CardinalDirections[i];
-                if (c.InBounds(pawn.Map) && c.WalkableBy(pawn.Map, pawn)
-                    && (!(c.GetEdifice(pawn.Map) is Building_Door door) || door.CanPhysicallyPass(pawn)))
+                cell = from + GenRadial.RadialPattern[i];
+                if (floor.Contains(cell) && CanOccupy(pawn, cell))
                 {
                     return true;
                 }
             }
+            cell = IntVec3.Invalid;
+            return false;
+        }
+
+        /// <summary>A neighbour the pawn can step to, whoever else stands on it.</summary>
+        private static bool TryNeighbour(Pawn pawn, out IntVec3 cell)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                cell = pawn.Position + GenAdj.CardinalDirections[i];
+                if (cell.InBounds(pawn.Map) && CanOccupy(pawn, cell))
+                {
+                    return true;
+                }
+            }
+            cell = IntVec3.Invalid;
             return false;
         }
 
@@ -124,7 +148,7 @@ namespace AsAboveSoBelow
                     {
                         continue;
                     }
-                    if (!StepAside(pawn) && open)
+                    if (!StepAside(pawn, anywhere: open) && open)
                     {
                         TryFall(pawn);
                     }
@@ -136,7 +160,8 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Drop a pawn to the first solid floor below. False if there is none.</summary>
+        /// <summary>Drop a pawn to the first solid floor below, or the next one down if that floor has
+        /// nowhere to stand. False if there is none.</summary>
         internal static bool TryFall(Pawn pawn)
         {
             Map map = pawn.Map;
@@ -145,20 +170,18 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
+            IntVec3 cell;
+            while (!TryNearest(pawn, landing, out cell))
+            {
+                if (!TryLanding(map, bands, landing, out landing, out int more))
+                {
+                    return false;
+                }
+                floors += more;
+            }
             bool reveal = pawn.Faction == Faction.OfPlayer && map.fogGrid.IsFogged(landing);
             bool ownWork = WorksUnderfoot(pawn);
-            pawn.Position = landing;
-            if (!landing.WalkableBy(map, pawn))
-            {
-                // Vanilla's search needs a walkable neighbour, which the middle of a big machine lacks.
-                CellRect floor = bands.RectOfBand(bands.BandOf(landing));
-                if (CellFinder.TryFindBestPawnStandCell(pawn, out IntVec3 free) && free != landing
-                    || (free = CellFinder.StandableCellNear(landing, map, 10f, c => floor.Contains(c))).IsValid)
-                {
-                    pawn.Position = free;
-                }
-            }
-            // Only now: ending its job can start another from where the pawn stands.
+            pawn.Position = cell;
             pawn.Notify_Teleported(endCurrentJob: !ownWork);
             if (reveal)
             {
@@ -175,9 +198,13 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        private static bool StepAside(Pawn pawn)
+        /// <summary>Move a pawn to the nearest free cell it can walk to, or with <paramref name="anywhere"/>
+        /// to any cell of its floor if there is none.</summary>
+        private static bool StepAside(Pawn pawn, bool anywhere)
         {
-            if (!CellFinder.TryFindBestPawnStandCell(pawn, out IntVec3 cell) || cell == pawn.Position)
+            // Vanilla's search passes over cells other pawns are in the way on, and may find none.
+            if ((!CellFinder.TryFindBestPawnStandCell(pawn, out IntVec3 cell) || cell == pawn.Position)
+                && !TryNeighbour(pawn, out cell) && !(anywhere && TryNearest(pawn, pawn.Position, out cell)))
             {
                 return false;
             }

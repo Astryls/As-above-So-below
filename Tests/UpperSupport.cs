@@ -394,6 +394,7 @@ public abstract class UpperSupportFalls : UpperSupport
         base.Teardown(ctx);
     }
 
+    private int Count(ThingDef def) => map.listerThings.ThingsOfDef(def).Sum(t => t.stackCount);
     private int Wood() => map.listerThings.ThingsOfDef(ThingDefOf.WoodLog).Sum(t => t.stackCount);
     private void Collapse(IntVec3 upper) => RoofCollapserImmediate.DropRoofInCells(Below(upper), map);
     private bool Bare(IntVec3 x) => Grid.TerrainAt(x) == ABDefOf.AB_WallTop && Grid.UnderTerrainAt(x) == null && !x.Walkable(map);
@@ -455,33 +456,56 @@ public abstract class UpperSupportFalls : UpperSupport
 
     private void Orders()
     {
-        for (int i = 0; i < 3; i++)
+        var orders = new (BuildableDef what, bool stocked, bool wall)[]
         {
+            (TerrainDefOf.WoodPlankFloor, false, true), (ThingDefOf.Wall, false, true),
+            (TerrainDefOf.WoodPlankFloor, true, true), (ThingDefOf.Wall, true, true), (ThingDefOf.Wall, true, false),
+        };
+        for (int i = 0; i < orders.Length; i++)
+        {
+            var (what, stocked, wall) = orders[i];
             var up = At(-20 + 4 * i, 11, 1);
-            Build(ThingDefOf.Wall, Below(up));
+            if (wall) Build(ThingDefOf.Wall, Below(up));
             Roof(up, true);
-            BuildableDef what = i == 1 ? ThingDefOf.Wall : TerrainDefOf.WoodPlankFloor;
-            string label = i == 2 ? "a stocked floor frame" : "a planned " + what.label;
-            Thing order = GenConstruct.PlaceBlueprintForBuild(what, up, map, Rot4.North, Faction.OfPlayer, i == 1 ? ThingDefOf.Steel : null);
-            int wood = Wood();
-            if (i == 2)
+            var material = what == ThingDefOf.Wall ? ThingDefOf.Steel : ThingDefOf.WoodLog;
+            string label = (stocked ? "a stocked " : "a planned ") + what.label + (wall ? "" : " over nothing");
+            Thing order = GenConstruct.PlaceBlueprintForBuild(what, up, map, Rot4.North, Faction.OfPlayer, what == ThingDefOf.Wall ? ThingDefOf.Steel : null);
+            int before = Count(material);
+            if (stocked)
             {
                 ((Blueprint)order).TryReplaceWithSolidThing(Keeper, out order, out _);
-                var logs = ThingMaker.MakeThing(ThingDefOf.WoodLog);
-                logs.stackCount = 3;
-                ((Frame)order).resourceContainer.TryAdd(logs);
+                var delivered = ThingMaker.MakeThing(material);
+                delivered.stackCount = 3;
+                ((Frame)order).resourceContainer.TryAdd(delivered);
             }
-            c.Check(label + " stands on the rooftop", order.Spawned && order.Position == up, Layers(up));
+            c.Check(label + " stands on the rooftop", order.Spawned && order.Position == up && (order is Frame) == stocked, Layers(up));
             Roof(up, false);
-            c.Check(label + " is cancelled with the roof", order.Destroyed && Bare(up) && Wood() - wood == (i == 2 ? 3 : 0),
-                new { returned = Wood() - wood, cell = Layers(up) });
+            c.Check(label + " is cancelled with the roof", order.Destroyed && (wall ? Bare(up) : IsOpen(up)) && Count(material) - before == (stocked ? 3 : 0),
+                new { returned = Count(material) - before, cell = Layers(up) });
         }
+    }
+
+    // A tornado takes the middle of a roof held up at one end. Vanilla then removes the far end.
+    private void Tornado()
+    {
+        Build(ThingDefOf.Wall, At(-20, -10));
+        for (int x = -20; x <= -6; x++) Roof(At(x, -10, 1), true);
+        var struck = At(-14, -10, 1);
+        var cutOff = At(-7, -10, 1);
+        foreach (var x in new[] { struck, cutOff }) Grid.SetTerrain(x, TerrainDefOf.WoodPlankFloor);
+        int wood = Wood();
+        var tornado = GenSpawn.Spawn(c.Def<ThingDef>("Tornado"), Below(struck), map);
+        AccessTools.Method(typeof(Tornado), "DestroyRoofs").Invoke(tornado, null);
+        tornado.Destroy();
+        c.Check("a tornado takes the floors it hits and cuts off without a refund", IsOpen(struck) && IsOpen(cutOff) && Wood() == wood,
+            new { refund = Wood() - wood, struck = Layers(struck), cutOff = Layers(cutOff) });
     }
 
     protected override IEnumerable<bool> Script()
     {
         Floors();
         Orders();
+        Tornado();
         var keeper = Keeper;
         var home = keeper.Position;
 
@@ -550,9 +574,45 @@ public abstract class UpperSupportFalls : UpperSupport
         map.designationManager.AddDesignation(new Designation(own, DesignationDefOf.RemoveFoundation));
         keeper.jobs.StartJob(JobMaker.MakeJob(JobDefOf.RemoveFoundation, own), JobCondition.InterruptForced);
         foreach (var w in Until(() => Grid.FoundationAt(own) == null)) yield return w;
-        c.Check("a pawn taking up the bridge under it steps aside unhurt", IsOpen(own) && bands.BandOf(keeper.Position) == bands.BandOf(own) && Hits.Count == 0,
+        c.Check("a pawn taking up the bridge under it steps aside unhurt", IsOpen(own) && keeper.Position == own + IntVec3.West && Hits.Count == 0,
             Now(keeper, own));
         keeper.drafter.Drafted = true;
+
+        // The same with no neighbour left to step to.
+        var last = At(20, 6, 1);
+        Grid.SetFoundation(last, heavy);
+        Place(keeper, last);
+        Heal(keeper);
+        keeper.drafter.Drafted = false;
+        map.designationManager.AddDesignation(new Designation(last, DesignationDefOf.RemoveFoundation));
+        keeper.jobs.StartJob(JobMaker.MakeJob(JobDefOf.RemoveFoundation, last), JobCondition.InterruptForced);
+        foreach (var w in Until(() => Grid.FoundationAt(last) == null)) yield return w;
+        c.Check("one taking up the last bridge under it isn't dropped", IsOpen(last) && bands.BandOf(keeper.Position) == bands.BandOf(last)
+            && keeper.Position.Walkable(map) && Hits.Count == 0, Now(keeper, last));
+        keeper.drafter.Drafted = true;
+
+        // The only way off a wall top is a cell an enemy stands on.
+        var ledge = Plank(-20, -4, "Wall");
+        var enemy = PawnGenerator.GeneratePawn(new PawnGenerationRequest(c.Def<PawnKindDef>("Mech_Lancer"), Faction.OfMechanoids, forceGenerateNewPawn: true));
+        GenSpawn.Spawn(enemy, ledge + IntVec3.West, map);
+        Place(keeper, ledge);
+        Heal(keeper);
+        c.Check("the enemy is in the way", PawnUtility.AnyPawnBlockingPathAt(enemy.Position, keeper));
+        Collapse(ledge);
+        c.Check("a pawn is never left on a wall top", Bare(ledge) && keeper.Position == ledge + IntVec3.West && Hits.Count == 0, Now(keeper, ledge));
+        Place(keeper, home);
+        enemy.Destroy();
+
+        // Onto a wall with nothing to stand on near it.
+        var post = At(20, -16, 2);
+        Build(ThingDefOf.Wall, At(20, -16));
+        Roof(post, true);
+        Place(keeper, post);
+        Heal(keeper);
+        c.Check("a lone wall top is below", Bare(Below(post)) && !GenRadial.RadialCellsAround(Below(post), 10f, true).Any(x => x.InBounds(map) && x.Walkable(map)));
+        Collapse(post);
+        c.Check("a pawn falling onto it ends up on its feet somewhere", keeper.Position.Walkable(map) && bands.BandOf(keeper.Position) < bands.BandOf(post)
+            && Hurt(bands.BandOf(post) - bands.BandOf(keeper.Position)), Now(keeper, post));
 
         var hole = At(-20, 0, 1);
         Place(keeper, hole);
