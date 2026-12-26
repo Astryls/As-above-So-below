@@ -627,7 +627,12 @@ public abstract class OrbitShots : OrbitTiles
         if (Part("view")) foreach (var w in Views()) yield return w;
         if (Part("edges")) foreach (var w in Edges()) yield return w;
         if (Part("over")) foreach (var w in Over()) yield return w;
-        if (Orbit && Part("bottomless")) foreach (var w in Bottomless()) yield return w;
+        if (Orbit && Part("bottomless"))
+        {
+            // The parts before it leave decks and walls where this one needs open tiles.
+            ClearPlots();
+            foreach (var w in Bottomless()) yield return w;
+        }
         harmony.UnpatchAll(harmony.Id);
     }
 
