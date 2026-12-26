@@ -136,6 +136,18 @@ public sealed class CrossLevelJumpScenario : Rwtf.Scenario
         Both(c, "two floors down through a solid middle floor", At(X, Edge, 2), At(X, Edge - 16, 0), false);
         map.terrainGrid.SetTerrain(At(X, Edge - 12, 1), c.Def<TerrainDef>("AB_OpenAir"));
 
+        // A one-cell shaft through both floors: the line meets one edge of it on each floor.
+        var shaft = At(X, Edge + 6, 0);
+        for (int floor = 1; floor < 3; floor++)
+            map.terrainGrid.SetTerrain(At(X, Edge + 6, floor), c.Def<TerrainDef>("AB_OpenAir"));
+        foreach (var d in GenAdj.CardinalDirections)
+        {
+            Both(c, "down a one-cell shaft from " + d, shaft + d + At(0, 0, 2), shaft - d, true);
+            Both(c, "past a one-cell shaft from " + d, shaft + d * 2 + At(0, 0, 2), shaft - d * 2, false);
+        }
+        for (int floor = 1; floor < 3; floor++)
+            map.terrainGrid.SetTerrain(At(X, Edge + 6, floor), c.Def<TerrainDef>("AB_RoofSurface"));
+
         // The AI wants the foot of the wall. The roof hides every cell near it. The nearest one it
         // can jump to is 7 past the edge, where the line crosses the roof's border exactly.
         Place(At(X, Edge + 6, 1));

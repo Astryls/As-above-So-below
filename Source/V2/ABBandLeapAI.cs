@@ -52,7 +52,7 @@ namespace AsAboveSoBelow
     {
         /// <summary>How many jumpable landing cells, nearest the goal first, get the
         /// reachability test.</summary>
-        private const int MaxSolveCandidates = 40;
+        private const int MaxRouteCandidates = 40;
 
         /// <summary>Ticks before a pawn that found nothing may scan again. The scan is behind
         /// a duty that already failed, so it repeats every think until something changes;
@@ -77,9 +77,9 @@ namespace AsAboveSoBelow
 
         public static int vanillaGiverRepairs;
 
-        private static readonly IntVec3[] BestCells = new IntVec3[MaxSolveCandidates];
+        private static readonly IntVec3[] BestCells = new IntVec3[MaxRouteCandidates];
 
-        private static readonly float[] BestScores = new float[MaxSolveCandidates];
+        private static readonly float[] BestScores = new float[MaxRouteCandidates];
 
         /// <summary>
         /// When non-null, every decision point appends the value that caused it, and the
@@ -402,7 +402,7 @@ namespace AsAboveSoBelow
         ///
         /// The jump test runs before a cell takes a slot. Near an edge most cells in range are
         /// hidden by the floor, and the ones closest to the goal could otherwise fill every slot.
-        /// Reachability is the costly test and runs at most MaxSolveCandidates times.
+        /// Reachability is the costly test and runs at most MaxRouteCandidates times.
         /// </summary>
         public static bool TryFindLanding(Pawn pawn, ABBandMap bands, Verb verb,
             LocalTargetInfo goal, int goalBand, out IntVec3 landing)
@@ -436,7 +436,7 @@ namespace AsAboveSoBelow
                     continue;
                 }
                 float score = (c - goalCell).LengthHorizontalSquared;
-                if (filled == MaxSolveCandidates && score >= BestScores[filled - 1])
+                if (filled == MaxRouteCandidates && score >= BestScores[filled - 1])
                 {
                     continue;
                 }
@@ -469,10 +469,10 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>Bounded best-of-K by score, ascending. Avoids sorting (and allocating for)
-        /// a two-thousand-cell candidate list to use twenty-four of them.</summary>
+        /// a two-thousand-cell candidate list to use a few of them.</summary>
         private static int Insert(IntVec3 c, float score, int filled)
         {
-            int at = filled < MaxSolveCandidates ? filled : MaxSolveCandidates - 1;
+            int at = filled < MaxRouteCandidates ? filled : MaxRouteCandidates - 1;
             while (at > 0 && BestScores[at - 1] > score)
             {
                 BestScores[at] = BestScores[at - 1];
@@ -481,7 +481,7 @@ namespace AsAboveSoBelow
             }
             BestScores[at] = score;
             BestCells[at] = c;
-            return Mathf.Min(filled + 1, MaxSolveCandidates);
+            return Mathf.Min(filled + 1, MaxRouteCandidates);
         }
 
         /// <summary>Mirrors what each caster's own order path would build - `Ability.GetJob`

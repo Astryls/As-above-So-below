@@ -257,18 +257,25 @@ namespace AsAboveSoBelow
             {
                 return false;
             }
-            for (int i = 0; i < 4; i++)
+            // Across several floors the ends also shift apart, so a line down a one-cell shaft can
+            // use the far side of one border and the near side of the next.
+            int tries = Mathf.Abs(bands.BandOf(target) - bands.BandOf(root)) == 1 ? 4 : 16;
+            for (int i = 0; i < tries; i++)
             {
-                Vector2 nudge = new Vector2((i & 1) != 0 ? -BorderNudge : 0f,
-                    (i & 2) != 0 ? -BorderNudge : 0f);
-                if (TrySolveRay(map, bands, root, target, Center(root) + nudge,
-                    Center(target) + nudge, BodyHeight, BodyHeight, out sol))
+                if (TrySolveRay(map, bands, root, target, Center(root) + Nudge(i),
+                    Center(target) + Nudge(i ^ (i >> 2)), BodyHeight, BodyHeight, out sol))
                 {
                     sol.distance = distance;
                     return true;
                 }
             }
             return false;
+        }
+
+        private static Vector2 Nudge(int sides)
+        {
+            return new Vector2((sides & 1) == 0 ? BorderNudge : -BorderNudge,
+                (sides & 2) == 0 ? BorderNudge : -BorderNudge);
         }
 
         private static bool TrySolveCore(Map map, IntVec3 root, IntVec3 target, float range,

@@ -78,14 +78,7 @@ namespace AsAboveSoBelow
                 {
                     return true; // one level: vanilla's maths is correct and cheaper
                 }
-                __result = ABShaft.TrySolveDirect(pawn.Map, root, targ.Cell, range,
-                    out ABShotSolution sol);
-                if (__result)
-                {
-                    ABV2Debug.Combat("jump solution " + pawn.LabelShortCap + " " + root + " -> "
-                        + targ.Cell + " via opening " + sol.opening + " dist "
-                        + sol.distance.ToString("0.0"));
-                }
+                __result = ABShaft.TrySolveDirect(pawn.Map, root, targ.Cell, range, out _);
                 return false;
             }
             catch (Exception e)
