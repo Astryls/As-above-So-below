@@ -182,7 +182,8 @@ internal static class ABGravshipTransport
     {
         private static bool Prepare()
         {
-            if (!ModsConfig.IsActive("asunib.GravshipFleet")) return false;
+            if (ModLister.GetActiveModWithIdentifier("asunib.GravshipFleet", ignorePostfix: true) == null)
+                return false;
             if (TargetMethod() != null) return true;
             Log.Warning(ABLog.Tag + " Could not find Gravship Fleet's CapturePipeline.Route. "
                 + "Multi-deck takeoff images may be unreadable.");
