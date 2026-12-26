@@ -200,6 +200,7 @@ public abstract class OrbitTiles : Rwtf.Scenario
                 // Roofs first: rock mined under a thick roof leaves a mountain top that stays.
                 map.roofGrid.SetRoof(x, null);
                 foreach (var t in x.GetThingList(map).ToList()) if (t.def.destroyable && t is not Pawn) t.Destroy();
+                if (Grid.FoundationAt(x) != null) Grid.RemoveFoundation(x, false);
                 if (level > 0) Grid.SetTerrain(x, Open);
                 else Grid.SetTerrain(x, Ground);
             }
