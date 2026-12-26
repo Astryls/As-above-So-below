@@ -78,18 +78,7 @@ namespace AsAboveSoBelow
                 {
                     return true; // one level: vanilla's maths is correct and cheaper
                 }
-                // A leap needs a real hole, so never the overhead rule - a pawn cannot arc
-                // over a ceiling the way a shell arcs over a wall. Minimum range is zero for
-                // every jump verb in the game, and passing it explicitly keeps that assumption
-                // visible rather than inherited.
-                __result = ABShaft.TrySolveArc(pawn.Map, root, targ.Cell, range, 0f,
-                    out ABShotSolution sol);
-                if (__result)
-                {
-                    ABV2Debug.Combat("jump solution " + pawn.LabelShortCap + " " + root + " -> "
-                        + targ.Cell + " via opening " + sol.opening + " dist "
-                        + sol.distance.ToString("0.0"));
-                }
+                __result = ABShaft.HasDirectLine(pawn.Map, root, targ.Cell, range);
                 return false;
             }
             catch (Exception e)
