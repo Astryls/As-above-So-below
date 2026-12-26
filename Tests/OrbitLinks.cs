@@ -853,6 +853,8 @@ public abstract class OrbitLinks : Rwtf.Scenario
             var near = Link("Elevator", at, "elevator from the top", out _);
             if (near == null) yield break;
             c.Check("elevator from the top: a bridge planned at the open stop stays", plan.Spawned, See(middle));
+            c.Check("elevator from the top: stops listed by level", near.Counterparts.Select(x => bands.LevelOf(x.Position)).SequenceEqual(new[] { -1, 0, 1 }),
+                near.Counterparts.Select(x => bands.LevelOf(x.Position)));
             c.Check("elevator from the top: temporary bridge at the open stop", near.Counterparts.Count == 3
                 && middle.All(x => Grid.TerrainAt(x) == Temporary && !Shift(x, -1).Roofed(map)), See(middle));
             near.Destroy();
@@ -884,7 +886,7 @@ public abstract class OrbitLinks : Rwtf.Scenario
         {
             var near = Link("Elevator", at, "elevator", out _);
             if (near == null) yield break;
-            c.Check("elevator: a stop on every floor, listed by level", near.Counterparts.Count == 3
+            c.Check("elevator: a stop on every floor", near.Counterparts.Count == 3
                 && near.Counterparts.Select(x => bands.LevelOf(x.Position)).SequenceEqual(new[] { -1, 1, 2 }), near.Counterparts.Select(x => bands.LevelOf(x.Position)));
             var stops = near.Counterparts.OrderBy(x => bands.BandOf(x.Position)).ToList();
             var upper = stops.Skip(1).SelectMany(x => x.OccupiedRect().Cells).ToList();
