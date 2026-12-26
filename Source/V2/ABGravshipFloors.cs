@@ -275,6 +275,14 @@ internal sealed class ABGravshipFloors
             : ABFloorPlan.Normalize(Math.Max(above, top), below, allowMore);
         return new ABBandPlan(size.x, size.z, above + below + 1, below);
     }
+
+    /// <summary>The fewest floors that hold the player's tallest gravship, so any of them can land there.</summary>
+    internal static ABBandPlan LayoutForAttack(IntVec3 size)
+    {
+        int top = Find.Maps.SelectMany(map => map.listerBuildings.AllBuildingsColonistOfClass<Building_GravEngine>())
+            .Select(Top).DefaultIfEmpty().Max();
+        return new ABBandPlan(size.x, size.z, top + 1, 0);
+    }
 }
 
 // Manual placement has a one-cell inset even in orbit. Automatic reservation

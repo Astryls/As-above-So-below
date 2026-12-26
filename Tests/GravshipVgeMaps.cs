@@ -212,6 +212,10 @@ public abstract class VgeShip : Rwtf.Scenario
         && (t is Pawn || t is Building && t.def.building?.isNaturalRock != true && t.def.building?.isResourceRock != true)
         && (map.Tile.LayerDef.isSpace || t.Faction != null || t.def.defName.StartsWith("VGE_"))).ToList();
 
+    protected static string Bounds(List<Thing> things) => things.Count == 0 ? null
+        : CellRect.FromLimits(things.Min(t => t.Position.x), things.Min(t => t.Position.z),
+            things.Max(t => t.Position.x), things.Max(t => t.Position.z)).ToString();
+
     protected static object Describe(IEnumerable<Thing> things, Map map) => things.Take(12)
         .Select(t => t.def.defName + "@" + t.Position + " level " + ABBands.CompOf(map)?.LevelOf(t.Position)).ToArray();
 }
@@ -228,6 +232,9 @@ public sealed class VgeSweep : VgeShip
     {
         base.Setup(c);
         engine.launchInfo = new LaunchInfo { quality = 1 };
+        // below=1 gives each map a basement, so the ground floor does not start at the map's bottom edge.
+        Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors").Value =
+            (1, int.Parse(c.Parameter("below", "0")));
         patches.Patch(AccessTools.Method(typeof(Log), nameof(Log.Error), new[] { typeof(string) }),
             prefix: new HarmonyMethod(typeof(VgeSweep), nameof(Collect)));
         work = Sweep(c).GetEnumerator();
@@ -337,17 +344,14 @@ public sealed class VgeSweep : VgeShip
 
     // VGE keeps the shuttle pads of its wrecks two cells inside the map.
     private int plainEdge;
-    private static int PadsOnEdge(Map map) => Ground(map).EdgeCells.Count(x => x.GetTerrain(map).defName == "VGE_AncientSubstructure");
+    private static int PadsOnEdge(Map map) => Ground(map).Cells.Count(x => !Ground(map).ContractedBy(2).Contains(x)
+        && x.GetTerrain(map).defName == "VGE_AncientSubstructure");
 
     private static string Spot(Map map)
     {
         if (Pending.Value is not { Spawned: true } marker) return null;
         return marker.Position + " on " + marker.Position.GetTerrain(map).defName;
     }
-
-    private static string Bounds(List<Thing> things) => things.Count == 0 ? null
-        : CellRect.FromLimits(things.Min(t => t.Position.x), things.Min(t => t.Position.z),
-            things.Max(t => t.Position.x), things.Max(t => t.Position.z)).ToString();
 
     public override void Assert(Context c) => c.Check("sweep finished", true);
 }
@@ -436,6 +440,19 @@ public sealed class VgeFlight : VgeShip
             }
             if (target?.HasMap != true) throw new InvalidOperationException("VGE made no map for " + to);
             for (int i = 0; i < 10; i++) yield return true;
+            c.Check("attack map has only the ship's floors", Count(target.Map) == (twoDecks ? 2 : 1), new { floors = Count(target.Map) });
+            // The enemy ships land a little after the attack starts.
+            var landing = AccessTools.TypeByName("VanillaGravshipExpanded.LandingStructureBase");
+            int started = Find.TickManager.TicksGame;
+            while (target.Map.listerThings.AllThings.Any(landing.IsInstanceOfType) && Find.TickManager.TicksGame < started + 4000) yield return true;
+            for (int i = 0; i < 10; i++) yield return true;
+            var enemies = Contents(target.Map);
+            c.Check("the enemy is there", enemies.Count > 0 && !enemies.Any(landing.IsInstanceOfType),
+                new { enemies.Count, bounds = Bounds(enemies), ticks = Find.TickManager.TicksGame - started });
+            Find.CameraDriver.SetRootPosAndSize(Ground(target.Map).CenterCell.ToVector3Shifted(), 40f);
+            for (int i = 0; i < 5; i++) yield return true;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "enemy.png"));
+            for (int i = 0; i < 3; i++) yield return true;
             Current.Game.CurrentMap = home;
         }
         else target = Make(to, int.Parse(c.Parameter("sample", "0")));
@@ -495,7 +512,8 @@ public sealed class VgeFlight : VgeShip
         var ship = marker.gravship;
         var contents = Contents(map);
         var stray = contents.Where(t => !Ground(map).Contains(t.Position)).ToList();
-        c.Event("vge-arrival", new { to, size = map.Size.ToString(), floors = Count(map), contents = contents.Count, parent = map.Parent.def.defName });
+        c.Event("vge-arrival", new { to, size = map.Size.ToString(), floors = Count(map), contents = contents.Count, bounds = Bounds(contents), parent = map.Parent.def.defName,
+            above = bands?.Banded == true ? bands.RectOfBand(bands.BandForLevel(1)).Cells.GroupBy(x => x.GetTerrain(map).defName).Select(g => g.Key + " x" + g.Count()).ToArray() : null });
         c.Check("arrived at the chosen map", map.Parent.def == targetDef || map.Parent is Settlement, new { parent = map.Parent.def.defName });
         if (twoDecks) c.Check("map has a floor for each deck", bands?.Banded == true && bands.BandExists(bands.BandForLevel(1)));
         c.Check("contents on the ground floor", stray.Count == 0, new { stray.Count, things = Describe(stray, map) });
