@@ -211,7 +211,10 @@ namespace AsAboveSoBelow
                     MessageTypeDefOf.RejectInput, historical: false);
                 return false;
             }
-            List<int> targets = report.Bands;
+            // Nearest first: a stop turns the open tile above it into a wall top, which cancels a bridge planned
+            // there unless the temporary bridge is already in place.
+            int from = aBBandMap.BandOf(Position);
+            List<int> targets = report.Bands.OrderBy(band => Math.Abs(band - from)).ToList();
 
             // The far end must land in the rotation its landing was validated for. That is pinned inside
             // GenSpawn.Spawn (Patch_GenSpawn_ABLinkCancelsPlans); if another mod's patch kept the pin from

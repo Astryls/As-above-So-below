@@ -133,7 +133,8 @@ public abstract class OrbitLinks : Rwtf.Scenario
     {
         Bind(ctx);
         // The basement plot is solid floor, so each case lays its own rock or Space.
-        foreach (int level in new[] { 2, 1, 0, -1 })
+        // Lowest first: clearing rock under a thick roof writes a mountain top on the floor above.
+        foreach (int level in new[] { -1, 0, 1, 2 })
             foreach (var low in CellRect.CenteredOn(mid, 46, 40).Cells)
             {
                 var x = bands.Translate(low, bands.surfaceBand + level);
@@ -807,6 +808,15 @@ public abstract class OrbitLinks : Rwtf.Scenario
             if (wall) Build(ThingDefOf.Wall, Shift(hole, -1));
             else Support(Shift(hole, -1), LinkDef("LadderDown"));
             map.roofGrid.SetRoof(hole, RoofDefOf.RoofConstructed);
+            if (wall)
+                foreach (BuildableDef def in new BuildableDef[] { TerrainDefOf.MetalTile, ThingDefOf.PowerConduit })
+                {
+                    var plan = GenConstruct.PlaceBlueprintForBuild(def, hole, map, Rot4.North, Faction.OfPlayer, null);
+                    var refusal = Can(LinkDef("LadderDown"), top);
+                    c.Check(label + ": refused over a planned " + def.defName, Grid.TerrainAt(hole) == ABDefOf.AB_WallTop && plan.Spawned
+                        && !refusal.Accepted && refusal.Reason == "AB_LandingBlocked".Translate(1, plan.LabelShort), new { refusal.Reason, plan.LabelShort });
+                    plan.Destroy();
+                }
             var link = Link("LadderDown", top, label, out _);
             if (link == null) continue;
             c.Check(label + ": temporary bridge, no roof added", Grid.TerrainAt(hole) == Temporary && !Shift(hole, -1).Roofed(map), See(new[] { hole }));
@@ -827,13 +837,17 @@ public abstract class OrbitLinks : Rwtf.Scenario
         var middle = foot.Select(x => Shift(x, -1)).ToList();
         if (Orbit)
         {
+            var plan = GenConstruct.PlaceBlueprintForBuild(c.Def<TerrainDef>("HeavyBridge"), middle[0], map, Rot4.North, Faction.OfPlayer, null);
             var near = Link("Elevator", at, "elevator from the top", out _);
             if (near == null) yield break;
+            c.Check("elevator from the top: a bridge planned at the open stop stays", plan.Spawned, See(middle));
             c.Check("elevator from the top: temporary bridge at the open stop", near.Counterparts.Count == 3
                 && middle.All(x => Grid.TerrainAt(x) == Temporary && !Shift(x, -1).Roofed(map)), See(middle));
             near.Destroy();
             foreach (var w in Ticks(30)) yield return w;
             c.Check("elevator from the top: it goes", middle.All(x => Grid.TerrainAt(x) == Open), See(middle));
+            c.Check("elevator from the top: the planned bridge outlives it", plan.Spawned);
+            if (plan.Spawned) plan.Destroy();
             yield break;
         }
         var report = Can(LinkDef("Elevator"), at);
@@ -944,6 +958,11 @@ public abstract class OrbitLinks : Rwtf.Scenario
         foreach (var w in Ticks(60)) yield return w;
         c.Check("occupied landing in Space: the footing waits for the colonist", Keeper.Position == hole
             && Grid.TerrainAt(hole) == Temporary, See(new[] { hole }));
+        var wooden = GenConstruct.PlaceBlueprintForBuild(TerrainDefOf.Bridge, hole, map, Rot4.North, Faction.OfPlayer, null);
+        var refusal = Can(LinkDef("LadderDown"), Shift(hole, 1));
+        c.Check("occupied landing in Space: new stairs are refused over a planned wooden bridge", !refusal.Accepted
+            && refusal.Reason == "AB_LandingBlocked".Translate(-1, wooden.LabelShort), new { refusal.Reason, wooden.LabelShort });
+        wooden.Destroy();
         Grid.SetFoundation(exit, c.Def<TerrainDef>("HeavyBridge"));
         foreach (var w in Walk(exit, "occupied landing in Space: walks off")) yield return w;
         foreach (var w in Ticks(5)) yield return w;
