@@ -14,6 +14,7 @@ using Verse;
 //   aasb.floor-plants  Generates one real stacked colony and checks that every floor holds about the plants vanilla wants
 //                      for that floor alone, after generation and again after all plants are removed and the wild plant
 //                      spawner has run for some days; that a cavern floor regrows only its own biome's plants; that
+//                      the ground is not planted more densely beside another floor than in its middle; that
 //                      vanilla's chunk step is shown each floor's own rock; and that all of it survives a reload.
 //
 // Parameters: those of Issue101Generation.cs. Plants grow back for "days" (default 40).
@@ -25,6 +26,7 @@ public sealed class FloorPlantsFixture : Issue101Fixture
     internal static readonly List<string> problems = new List<string>();
     internal static readonly List<int> chunkFloors = new List<int>();
     internal static Dictionary<int, int> generated;
+    internal static List<(string strip, int plants, float wanted)> groundStrips;
     private static object elevationBefore;
 
     private static ABBandMap DressedFloor(Map map, out int band)
@@ -84,6 +86,7 @@ public sealed class FloorPlantsFixture : Issue101Fixture
                 postfix: new HarmonyMethod(typeof(FloorPlantsFixture), nameof(AfterCarve)));
             base.Setup(c);
             generated = FloorPlantsScenario.Plants(c.Map).ToDictionary(p => p.Key, p => p.Value.Count);
+            groundStrips = FloorPlantsScenario.GroundStrips(c.Map);
         }
         finally
         {
@@ -112,17 +115,55 @@ public sealed class FloorPlantsScenario : Rwtf.Scenario
     }
 
     // Vanilla's arithmetic (GetDesiredPlantsCountAt) with the floor's own biome.
-    private static float Wanted(Map m, int level)
+    private static float Wanted(Map m, int level) =>
+        Wanted(m, level, ABBands.CompOf(m).RectOfBand(ABBands.CompOf(m).BandForLevel(level)));
+
+    private static float Wanted(Map m, int level, CellRect cells)
     {
-        var b = ABBands.CompOf(m);
         float wanted = 0f, factor = level < 0 ? 1f : m.TileInfo.PlantDensityFactor;
-        foreach (IntVec3 x in b.RectOfBand(b.BandForLevel(level)))
+        foreach (IntVec3 x in cells)
         {
             float fertility = m.fertilityGrid.FertilityAt(x);
             wanted += Mathf.Min(fertility * (x.GetRoof(m)?.isNatural == true ? 0.5f : 1f) * fertility
                 * m.BiomeAt(x).plantDensity * factor, 1f);
         }
         return wanted;
+    }
+
+    // The ground's outer rows beside another floor, within vanilla's 20 cell search, and the ground between them.
+    internal static List<(string strip, int plants, float wanted)> GroundStrips(Map m)
+    {
+        const int rows = 20;
+        var b = ABBands.CompOf(m);
+        CellRect ground = b.RectOfBand(b.surfaceBand);
+        var strips = new List<(string strip, CellRect cells)>();
+        CellRect rest = ground;
+        if (b.surfaceBand > 0)
+        {
+            strips.Add(("south", new CellRect(ground.minX, ground.minZ, ground.Width, rows)));
+            rest.minZ += rows;
+        }
+        if (b.surfaceBand + 1 < b.bandCount)
+        {
+            strips.Add(("north", new CellRect(ground.minX, ground.maxZ - rows + 1, ground.Width, rows)));
+            rest.maxZ -= rows;
+        }
+        strips.Add(("middle", rest));
+        // The Biomes! mods put cavern plants on bare rock themselves. Vanilla wants none there.
+        List<Plant> plants = Plants(m)[0].Where(p => m.fertilityGrid.FertilityAt(p.Position) > 0f).ToList();
+        return strips.Select(s => (s.strip, plants.Count(p => s.cells.Contains(p.Position)), Wanted(m, 0, s.cells))).ToList();
+    }
+
+    private static void CheckGroundStrips(Context c)
+    {
+        var strips = FloorPlantsFixture.groundStrips;
+        c.Event("ground-strips", strips.Select(s => new { s.strip, s.plants, s.wanted }).ToList());
+        if (!c.Map.Biome.wildPlantsCareAboutLocalFertility)
+            return;
+        var middle = strips.Single(s => s.strip == "middle");
+        foreach (var s in strips.Where(s => s.strip != "middle"))
+            c.Check("the ground's " + s.strip + " edge is not planted more densely than its middle",
+                s.plants <= s.wanted * middle.plants / middle.wanted * 1.3f + 10f, new { s.plants, s.wanted, middlePlants = middle.plants, middleWanted = middle.wanted });
     }
 
     private static void Regrow(Map m, int days)
@@ -262,6 +303,7 @@ public sealed class FloorPlantsScenario : Rwtf.Scenario
             && t.Position.GetTerrain(m) != ABDefOf.AB_OpenAir));
 
         CheckCounts(c, "after generation", FloorPlantsFixture.generated, 0.5f);
+        CheckGroundStrips(c);
         foreach (Plant p in Plants(m).Values.SelectMany(x => x).ToList())
             p.Destroy();
         Regrow(m, int.Parse(c.Parameter("days", "40")));

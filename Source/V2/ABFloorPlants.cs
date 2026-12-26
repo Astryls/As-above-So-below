@@ -40,6 +40,10 @@ namespace AsAboveSoBelow
         // Vanilla's random cell order, for one floor. All floors use the same order.
         private int[] order;
 
+        // What vanilla asks of a region that reaches past its floor, for the cells on the floor.
+        private readonly Dictionary<Region, (float desired, int cells)> cutRegions =
+            new Dictionary<Region, (float desired, int cells)>();
+
         public ABFloorPlants(Map map)
         {
             this.map = map;
@@ -277,6 +281,42 @@ namespace AsAboveSoBelow
             return count;
         }
 
+        // The ground is planted before the gaps between floors exist, so its regions run on into the
+        // floors next to it. Those have no plants yet and would make the ground's edges look bare.
+        // Counting only the floor's part of a region is from merryck-wb's Astryls/As-above-So-below#10.
+        private static bool TryCut(Region region, WildPlantSpawner spawner, out (float desired, int cells) part)
+        {
+            part = default;
+            if (!TryFloor(spawner, out ABFloorPlants plants, out _))
+            {
+                return false;
+            }
+            CellRect floor = WholeMap(plants.map, spawner);
+            if (region.extentsClose.FullyContainedWithin(floor))
+            {
+                return false;
+            }
+            if (!plants.cutRegions.TryGetValue(region, out part))
+            {
+                foreach (IntVec3 c in region.Cells)
+                {
+                    if (floor.Contains(c))
+                    {
+                        part.desired += spawner.GetBaseDesiredPlantsCountAt(c);
+                        part.cells++;
+                    }
+                }
+                plants.cutRegions[region] = part;
+            }
+            return true;
+        }
+
+        private static float BaseDesired(Region region, bool allowCache, WildPlantSpawner spawner) =>
+            TryCut(region, spawner, out var part) ? part.desired : region.GetBaseDesiredPlantsCount(allowCache);
+
+        private static int CellCount(Region region, WildPlantSpawner spawner) =>
+            TryCut(region, spawner, out var part) ? part.cells : region.CellCount;
+
         private static readonly Dictionary<MethodInfo, string> Reads = new Dictionary<MethodInfo, string>
         {
             { AccessTools.PropertyGetter(typeof(Map), nameof(Map.Area)), nameof(Area) },
@@ -287,7 +327,9 @@ namespace AsAboveSoBelow
             { AccessTools.Method(typeof(CellRect), nameof(CellRect.WholeMap)), nameof(WholeMap) },
             { AccessTools.Method(typeof(GenGrid), nameof(GenGrid.InBounds), new[] { typeof(IntVec3), typeof(Map) }), nameof(InBounds) },
             { AccessTools.Method(typeof(MapCellsInRandomOrder), nameof(MapCellsInRandomOrder.Get)), nameof(RandomCell) },
-            { AccessTools.Method(typeof(MapGenUtility), nameof(MapGenUtility.IsMixedBiome)), nameof(IsMixedBiome) }
+            { AccessTools.Method(typeof(MapGenUtility), nameof(MapGenUtility.IsMixedBiome)), nameof(IsMixedBiome) },
+            { AccessTools.Method(typeof(Region), nameof(Region.GetBaseDesiredPlantsCount)), nameof(BaseDesired) },
+            { AccessTools.PropertyGetter(typeof(Region), nameof(Region.CellCount)), nameof(CellCount) }
         };
 
         // These return a list of which vanilla only takes the count.
@@ -353,6 +395,7 @@ namespace AsAboveSoBelow
             yield return AccessTools.Method(type, "CachePlantCommonalitiesIfShould");
             yield return AccessTools.Method(type, "PlantChoiceWeight");
             yield return AccessTools.Method(type, "SaturatedAt");
+            yield return AccessTools.Method(type, nameof(WildPlantSpawner.GetDesiredPlantsCountIn));
             yield return AccessTools.Method(type, "CalculateDistancesToNearbyClusters");
             yield return AccessTools.Method(type, "GetCommonalityOfPlant");
             yield return AccessTools.Method(type, nameof(WildPlantSpawner.GetCommonalityPctOfPlant));
