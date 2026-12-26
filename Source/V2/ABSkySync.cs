@@ -322,7 +322,7 @@ namespace AsAboveSoBelow
             bool roofed = map.roofGrid.RoofAt(target) != null;
             // A frame is an order, not a building: when its ground goes, vanilla cancels it.
             Building edifice = foundation ? null : target.GetEdifice(map);
-            if (edifice != null && edifice.def.IsFrame)
+            if (edifice is Frame)
             {
                 edifice = null;
             }
@@ -346,37 +346,16 @@ namespace AsAboveSoBelow
 
             // Ground is never dissolved out from under a building. Pawns fall or are moved off, and hold
             // the cell only when there is nowhere for them to go.
-            if (!foundation)
+            bool opens = ABBands.PassesThrough(want);
+            if (!foundation && (opens || (want == ABDefOf.AB_WallTop && ABBands.IsRooftop(current)))
+                && (target.GetThingList(map).Exists(t => t.def.category == ThingCategory.Building && !t.def.IsFrame)
+                    || !ABFalling.CanClear(map, target, opens)))
             {
-                bool opens = ABBands.PassesThrough(want);
-                bool clears = opens || (want == ABDefOf.AB_WallTop && ABBands.IsRooftop(current));
-                if (clears && HasBuilding(map, target))
-                {
-                    why = "a building stands on the target (retried until it has gone)";
-                    return SyncStep.Retry;
-                }
-                if (clears && !ABFalling.CanClear(map, target, opens))
-                {
-                    why = "a pawn on the target has nowhere to go (retried until it has gone)";
-                    return SyncStep.Retry;
-                }
+                why = "a building, or a pawn with nowhere to go, is on the target (retried until it has gone)";
+                return SyncStep.Retry;
             }
             why = "follows the floor below";
             return SyncStep.Write;
-        }
-
-        /// <summary>Whether a finished building stands on the cell, edifice or not.</summary>
-        private static bool HasBuilding(Map map, IntVec3 cell)
-        {
-            System.Collections.Generic.List<Thing> things = map.thingGrid.ThingsListAtFast(cell);
-            for (int i = 0; i < things.Count; i++)
-            {
-                if (things[i].def.category == ThingCategory.Building && !things[i].def.IsFrame)
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /// <summary>A pawn, building or building frame on an upper cell. Items don't count.</summary>
@@ -568,32 +547,43 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>Taking up a floor laid straight on Space, by hand or by damage, bares a tile that
-    /// sync left alone while the floor covered it.</summary>
-    [HarmonyPatch(typeof(TerrainGrid), nameof(TerrainGrid.RemoveTopLayer))]
+    /// <summary>Taking up a floor or foundation, by hand or by damage, can bare a tile that sync left
+    /// alone while it was covered, and takes the ground from under the pawns on it.</summary>
+    [HarmonyPatch]
     public static class Patch_TerrainGrid_ABSyncBared
     {
-        private static void Postfix(TerrainGrid __instance, Map ___map, IntVec3 c, bool doLeavings)
+        private static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
         {
-            bool outer = ABFalling.Deconstructing;
+            yield return AccessTools.Method(typeof(TerrainGrid), nameof(TerrainGrid.RemoveTopLayer));
+            yield return AccessTools.Method(typeof(TerrainGrid), nameof(TerrainGrid.RemoveFoundation));
+        }
+
+        private static void Prefix(bool doLeavings, out bool __state)
+        {
+            __state = ABFalling.Deconstructing;
+            ABFalling.Deconstructing = doLeavings;
+        }
+
+        private static void Postfix(TerrainGrid __instance, Map ___map, IntVec3 c)
+        {
             try
             {
                 // WriteDerived takes up floors too, but never one that lies on Space.
                 if (__instance.TerrainAt(c) == TerrainDefOf.Space)
                 {
-                    ABFalling.Deconstructing = doLeavings;
                     ABSkySync.SyncCell(___map, c);
-                    ABFalling.Settle(___map, c);
                 }
+                ABFalling.Settle(___map, c);
             }
             catch (Exception e)
             {
                 ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky floor removal sync");
             }
-            finally
-            {
-                ABFalling.Deconstructing = outer;
-            }
+        }
+
+        private static void Finalizer(bool __state)
+        {
+            ABFalling.Deconstructing = __state;
         }
     }
 

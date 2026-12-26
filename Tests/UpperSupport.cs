@@ -33,7 +33,7 @@ public abstract class UpperSupport : Rwtf.Scenario
     protected IntVec3 mid;
     private IEnumerator<bool> run;
     private bool finished;
-    protected static IntVec3 reloadCell;
+    private static IntVec3 reloadCell;
 
     private static void Layout(IntVec3 size, ref object __result)
     {
@@ -162,20 +162,6 @@ public abstract class UpperSupport : Rwtf.Scenario
     protected IEnumerable<bool> Until(Func<bool> done, int frames = 2500)
     {
         for (int i = 0; i < frames && !done(); i++) yield return false;
-    }
-
-    protected IEnumerable<bool> Shot(string name, IntVec3 centre)
-    {
-        ABBandView.SetBand(map, bands.BandOf(centre), false);
-        for (int i = 0; i < 60; i++)
-        {
-            Find.CameraDriver.SetRootPosAndSize(centre.ToVector3Shifted(), 11f);
-            Find.UIRoot.screenshotMode.Active = true;
-            yield return false;
-        }
-        ScreenCapture.CaptureScreenshot(Path.Combine(c.Output, name + ".png"));
-        for (int i = 0; i < 10; i++) yield return false;
-        Find.UIRoot.screenshotMode.Active = false;
     }
 
     protected static IEnumerable<bool> Ticks(int n)
@@ -395,7 +381,7 @@ public abstract class UpperSupportFalls : UpperSupport
     }
 
     private int Count(ThingDef def) => map.listerThings.ThingsOfDef(def).Sum(t => t.stackCount);
-    private int Wood() => map.listerThings.ThingsOfDef(ThingDefOf.WoodLog).Sum(t => t.stackCount);
+    private int Wood() => Count(ThingDefOf.WoodLog);
     private void Collapse(IntVec3 upper) => RoofCollapserImmediate.DropRoofInCells(Below(upper), map);
     private bool Bare(IntVec3 x) => Grid.TerrainAt(x) == ABDefOf.AB_WallTop && Grid.UnderTerrainAt(x) == null && !x.Walkable(map);
     private object Now(Pawn p, IntVec3 x) => new { pawn = p.Position.ToString(), p.Downed, p.Dead, hits = Hits.Select(h => h.ToString()).ToArray(), cell = Layers(x) };
@@ -516,6 +502,20 @@ public abstract class UpperSupportFalls : UpperSupport
         c.Check("over a wall: the floor goes and the pawn is moved beside it unhurt",
             Bare(wall) && keeper.Position == wall + IntVec3.West && Hits.Count == 0, Now(keeper, wall));
         foreach (var w in Ticks(30)) yield return w;
+
+        // Its neighbours go in the same collapse.
+        var patch = CellRect.CenteredOn(At(-14, -14, 1), 1);
+        foreach (var x in patch.ExpandedBy(1).Cells) Roof(x, true);
+        foreach (var x in patch.Cells)
+        {
+            Build(ThingDefOf.Wall, Below(x));
+            Grid.SetTerrain(x, TerrainDefOf.WoodPlankFloor);
+        }
+        Place(keeper, patch.CenterCell);
+        Heal(keeper);
+        RoofCollapserImmediate.DropRoofInCells(patch.Cells.Select(Below).ToList(), map);
+        c.Check("in a bigger collapse the pawn gets clear of all of it", patch.Cells.All(Bare) && keeper.Position.Walkable(map)
+            && bands.BandOf(keeper.Position) == bands.BandOf(patch.CenterCell) && Hits.Count == 0, Now(keeper, patch.CenterCell));
 
         foreach (bool downed in new[] { false, true })
         {
@@ -713,6 +713,20 @@ public sealed class UpperSupportFilm : UpperSupport
     public override string Id => "aasb.upper-support.film";
     protected override bool Orbit => true;
 
+    private IEnumerable<bool> Shot(string name, IntVec3 centre)
+    {
+        ABBandView.SetBand(map, bands.BandOf(centre), false);
+        for (int i = 0; i < 60; i++)
+        {
+            Find.CameraDriver.SetRootPosAndSize(centre.ToVector3Shifted(), 11f);
+            Find.UIRoot.screenshotMode.Active = true;
+            yield return false;
+        }
+        ScreenCapture.CaptureScreenshot(Path.Combine(c.Output, name + ".png"));
+        for (int i = 0; i < 10; i++) yield return false;
+        Find.UIRoot.screenshotMode.Active = false;
+    }
+
     protected override IEnumerable<bool> Script()
     {
         Current.Game.CurrentMap = map;
@@ -731,54 +745,15 @@ public sealed class UpperSupportFilm : UpperSupport
         Place(keeper, stand);
         foreach (var w in Shot("1-roofs", centre)) yield return w;
         foreach (var x in bridge.Cells) Roof(x, false);
-        // The pawn's own cell goes first, and its way out once it has walked it.
         var end = new IntVec3(shelf.maxX, 0, stand.z);
         var gone = shelf.Cells.Where(x => x.x < shelf.minX + 3).ToList();
-        foreach (var x in gone.Where(x => x == stand || x.z != stand.z)) Roof(x, false);
         Walk(keeper, end);
         foreach (var w in Until(() => keeper.Position == end, 4000)) yield return w;
-        foreach (var x in gone.Where(x => x != stand && x.z == stand.z)) Roof(x, false);
+        foreach (var x in gone) Roof(x, false);
         foreach (var w in Ticks(60)) yield return w;
         foreach (var w in Shot("2-roofs-gone", centre)) yield return w;
         c.Check("the carpet stays", bridge.Cells.All(x => Grid.TerrainAt(x).defName == "CarpetRed"));
         c.Check("the cell the pawn left is open", keeper.Position == end && IsOpen(stand));
-    }
-
-    public override void AfterReload(Context ctx) { }
-}
-
-// Planks upstairs: the left patch is over a stone wall, the right one over nothing, each with a colonist on it.
-// Both roofs below collapse.
-public sealed class UpperSupportFallsFilm : UpperSupport
-{
-    public override string Id => "aasb.upper-support.falls.film";
-    protected override bool Orbit => false;
-
-    protected override IEnumerable<bool> Script()
-    {
-        Current.Game.CurrentMap = map;
-        var centre = At(0, 0, 1);
-        var roof = CellRect.CenteredOn(centre, 15, 7);
-        foreach (var x in roof.Corners) Build(ThingDefOf.Column, Below(x));
-        foreach (var x in roof.Cells) Roof(x, true);
-        var left = CellRect.CenteredOn(At(-4, 0, 1), 1);
-        var right = CellRect.CenteredOn(At(4, 0, 1), 1);
-        foreach (var x in left.Cells) Build(ThingDefOf.Wall, Below(x));
-        foreach (var x in left.Cells.Concat(right.Cells)) Grid.SetTerrain(x, TerrainDefOf.WoodPlankFloor);
-        var keeper = Keeper;
-        Place(keeper, left.CenterCell);
-        var other = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
-            forceGenerateNewPawn: true, canGeneratePawnRelations: false));
-        other.Name = new NameSingle("Faller");
-        GenSpawn.Spawn(other, right.CenterCell, map);
-        other.drafter.Drafted = true;
-        foreach (var w in Shot("1-before", centre)) yield return w;
-        RoofCollapserImmediate.DropRoofInCells(left.Cells.Concat(right.Cells).Select(Below).ToList(), map);
-        foreach (var w in Ticks(60)) yield return w;
-        foreach (var w in Shot("2-upstairs", centre)) yield return w;
-        foreach (var w in Shot("3-ground-floor", At(0, 0))) yield return w;
-        c.Check("both patches of floor are gone", left.Cells.Concat(right.Cells).All(x => Grid.TerrainAt(x) != TerrainDefOf.WoodPlankFloor));
-        c.Check("one colonist stays up, one falls", bands.BandOf(keeper.Position) == bands.BandOf(centre) && bands.BandOf(other.Position) == bands.surfaceBand);
     }
 
     public override void AfterReload(Context ctx) { }

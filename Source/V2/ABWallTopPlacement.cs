@@ -24,15 +24,9 @@ namespace AsAboveSoBelow
     public static class Patch_GenConstruct_ABWallTopPlacement
     {
         public static void Postfix(BuildableDef entDef, IntVec3 center, Rot4 rot, Map map,
-            Thing thingToIgnore, ThingDef stuffDef, ref AcceptanceReport __result)
+            ref AcceptanceReport __result)
         {
             if (map == null || entDef == null || ABDefOf.AB_WallTop == null)
-            {
-                return;
-            }
-            // Keep vanilla's reason unless the ground itself is the problem.
-            if (!__result.Accepted && (!GenAdj.OccupiedRect(center, rot, entDef.Size).InBounds(map) || center.Fogged(map)
-                || GenConstruct.CanBuildOnTerrain(entDef, center, map, rot, thingToIgnore, stuffDef)))
             {
                 return;
             }
