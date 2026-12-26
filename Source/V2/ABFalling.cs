@@ -18,11 +18,12 @@ namespace AsAboveSoBelow
         /// <summary>Damage per floor fallen: what vanilla's thin roof does to a pawn it lands on.</summary>
         private static readonly IntRange DamagePerFloor = new IntRange(15, 30);
 
-        /// <summary>True while a floor or foundation is taken up by hand, which moves pawns aside
+        /// <summary>True while a floor, foundation or roof is taken away by hand, which moves pawns aside
         /// instead of dropping them.</summary>
         internal static bool Deconstructing;
 
-        /// <summary>Anything larger than one cell is a vehicle from a mod, which only that mod can move.</summary>
+        /// <summary>Pawns larger than one cell (mod vehicles, the nociosphere) are not moved. The cell waits
+        /// for them.</summary>
         internal static bool Movable(Pawn pawn) => pawn.def.size == IntVec2.One;
 
         /// <summary>Whether every pawn on the cell has somewhere to go if it opens, or becomes a wall top.</summary>

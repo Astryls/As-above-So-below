@@ -513,6 +513,21 @@ public abstract class UpperSupportFalls : UpperSupport
         c.Check("a diagonal neighbour will do", Bare(corner) && keeper.Position == corner + IntVec3.NorthWest && Hits.Count == 0, Now(keeper, corner));
         Roof(corner + IntVec3.NorthWest, false); // the lone wall further on needs room
 
+        // A colonist takes out the middle of a roof held up at one end. Vanilla removes the far end too.
+        Build(ThingDefOf.Wall, At(-4, -18));
+        for (int x = -4; x <= 0; x++) Roof(At(x, -18, 1), true);
+        var cutOff = At(0, -18, 1);
+        Place(keeper, cutOff);
+        Heal(keeper);
+        var worker = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
+            forceGenerateNewPawn: true, canGeneratePawnRelations: false));
+        GenSpawn.Spawn(worker, At(-2, -17), map);
+        var driver = JobMaker.MakeJob(JobDefOf.RemoveRoof, At(-2, -18), At(-2, -18)).MakeDriver(worker);
+        AccessTools.Method(typeof(JobDriver_RemoveRoof), "DoEffect").Invoke(driver, null);
+        c.Check("a pawn above a roof section cut off by hand steps aside unhurt", IsOpen(cutOff) && keeper.Position.Walkable(map)
+            && bands.BandOf(keeper.Position) == bands.BandOf(cutOff) && Hits.Count == 0, Now(keeper, cutOff));
+        worker.Destroy();
+
         // Its neighbours go in the same collapse.
         var patch = CellRect.CenteredOn(At(-14, -14, 1), 1);
         foreach (var x in patch.ExpandedBy(1).Cells) Roof(x, true);
