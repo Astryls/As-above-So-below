@@ -366,7 +366,7 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
                 continue;
             }
 
-            if (ABBands.ShowsBelow(terrainDef2))
+            if (ABBands.SeesThrough(terrainDef2))
             {
                 if (!stacked && TryGroundSeenThrough(map, bands, terrain, c, intVec, out def, out sample, out drop))
                 {
@@ -458,7 +458,7 @@ public class SectionLayer_ABRockRootFill : ABProjectedSectionLayer
                 continue;
             }
 
-            bool drop = ABBands.ShowsBelow(map.terrainGrid.TerrainAt(n));
+            bool drop = ABBands.SeesThrough(map.terrainGrid.TerrainAt(n));
             neighbours[i] = drop ? Beside.Drop : Beside.Land;
             anyDrop |= drop;
         }

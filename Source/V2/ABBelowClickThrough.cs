@@ -22,7 +22,7 @@ namespace AsAboveSoBelow
     /// every order type follows automatically, with no per-order patching.
     ///
     /// Only cells that are genuinely see-through translate: the cell's own terrain must be
-    /// AB_OpenAir and the band below unfogged. Rooftops, mountain caps and anything else
+    /// open air, Space or a wall top, and the band below unfogged. Rooftops, mountain caps and anything else
     /// opaque keep their normal click behaviour.
     /// </summary>
     public static class ABBelowClickThrough
@@ -149,16 +149,89 @@ namespace AsAboveSoBelow
             // whole premise of the mod - so it answers "are there stairs joining these
             // levels" for free. With no route we translate nothing, and vanilla resolves the
             // click on the pawns' own level, which is what the player pointed at.
-            if (!TryTranslate(map, clickPos, out Vector3 seeThrough))
+            // Vanilla gives a drafted pawn no construction option, and a group none at all.
+            bool drafted = pawns != null && pawns.Exists(p => p != null && p.Drafted);
+            IntVec3 clicked = ClickedCell(map, bands, cell, clickPos, drafted);
+            if (clicked == cell || pawnBand >= 0 && !AnyCanReach(map, pawns, clicked))
             {
                 return false;
             }
-            if (pawnBand >= 0 && !AnyCanReach(map, pawns, IntVec3.FromVector3(seeThrough)))
-            {
-                return false;
-            }
-            translated = seeThrough;
+            translated = new Vector3(clickPos.x, clickPos.y, clickPos.z - (cell.z - clicked.z));
             return true;
+        }
+
+        /// <summary>
+        /// The cell a click belongs to when it lands on a see-through cell: this floor if something
+        /// here can be clicked, else the next floor down that has something, else the lowest floor
+        /// the column shows. In orbit that one can be open too, and with nothing on it to click the
+        /// click stays here, as a click on Space does on a one-floor map.
+        ///
+        /// Things are found as <c>GenUI.ThingsUnderMouse</c> finds them, without allocating, because
+        /// the cursor asks every frame. Give <paramref name="pointer"/> to count pawns near it on the
+        /// lowest floor too.
+        ///
+        /// Planned work doesn't hold the click while the player is targeting or, for orders, when
+        /// <paramref name="drafted"/>: the enemy below it is what they are after.
+        /// </summary>
+        internal static IntVec3 ClickedCell(Map map, ABBandMap bands, IntVec3 cell, Vector3? pointer = null, bool drafted = false)
+        {
+            if (ABBands.CoveredAt(map, cell)
+                || !ABBands.TryResolveVisibleFrom(map, bands, cell, requireUnfogged: true, out IntVec3 below, out int drop))
+            {
+                return cell;
+            }
+            bool fighting = drafted || Find.Targeter.IsTargeting;
+            for (IntVec3 at = cell; at.z > below.z; at.z -= bands.Slot)
+            {
+                if (ThingIn(map, at, fighting))
+                {
+                    return at;
+                }
+            }
+            if (!ABBands.SeesThrough(map.terrainGrid.TerrainAt(below)) || ThingIn(map, below)
+                || pointer.HasValue && PawnNear(map, pointer.Value.x, pointer.Value.z - drop))
+            {
+                return below;
+            }
+            return cell;
+        }
+
+        private static bool ThingIn(Map map, IntVec3 cell, bool skipPlanned = false)
+        {
+            System.Collections.Generic.List<Thing> things = map.thingGrid.ThingsListAtFast(cell);
+            for (int i = 0; i < things.Count; i++)
+            {
+                if (things[i].def.selectable && !(things[i] is Pawn pawn && pawn.IsHiddenFromPlayer())
+                    && !(skipPlanned && (things[i] is IConstructible || things[i] is PlannedLanding)))
+                {
+                    return true;
+                }
+            }
+            things = map.listerThings.ThingsInGroup(ThingRequestGroup.WithCustomRectForSelector);
+            for (int i = 0; i < things.Count; i++)
+            {
+                CellRect? rect = things[i].CustomRectForSelector;
+                if (rect.HasValue && rect.Value.Contains(cell))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Vanilla's click radius for pawns, 0.8 for orders and targeting.</summary>
+        private static bool PawnNear(Map map, float x, float z)
+        {
+            System.Collections.Generic.IReadOnlyList<Pawn> pawns = map.mapPawns.AllPawnsSpawned;
+            for (int i = 0; i < pawns.Count; i++)
+            {
+                Vector3 at = pawns[i].DrawPos;
+                if (new Vector2(at.x - x, at.z - z).magnitude < 0.8f && !pawns[i].IsHiddenFromPlayer())
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>True when at least one commanded pawn has a genuine route to the cell.

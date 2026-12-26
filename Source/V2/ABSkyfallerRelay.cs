@@ -171,7 +171,7 @@ namespace AsAboveSoBelow
                     {
                         IntVec3 shadowCell = s.Position + new IntVec3(0, 0, levelsAbove * slot);
                         SuppressShadow = shadowCell.InBounds(map)
-                            && shadowCell.GetTerrain(map) == ABDefOf.AB_OpenAir;
+                            && ABBands.OpenOnFloor(bands, viewBand, shadowCell.GetTerrain(map));
                     }
                     s.DrawNowAt(pos);
                 }

@@ -34,7 +34,7 @@ namespace AsAboveSoBelow
 
             if (landing.AboutTheLink || landing.Reason == LandingBlock.NearGeyser)
             {
-                // About the link's own spot: reveal its footprint (a hidden non-platform cell, a geyser).
+                // About the link's own spot: reveal its footprint (a hidden geyser).
                 foreach (IntVec3 c in __instance.OccupiedRect().ClipInsideMap(map))
                 {
                     map.fogGrid.Unfog(c);
@@ -73,8 +73,8 @@ namespace AsAboveSoBelow
                 }
             }
             int level = landing.BlockedCell.IsValid ? ABBands.LevelOf(map, landing.BlockedCell) : 0;
-            string message = landing.Reason == LandingBlock.UnsupportedLanding ? landing.Message(map)
-                : "AB_LandingRevealed".Translate(built.label, level, landing.Blocker?.LabelShort ?? "?");
+            string message = landing.Reason == LandingBlock.NoGround ? landing.Message(map)
+                : (string)"AB_LandingRevealed".Translate(built.label, level, landing.Blocker?.LabelShort ?? "?");
             Refuse(__instance, map, message, landing.Blocker ?? __instance);
             return false;
         }

@@ -21,14 +21,19 @@ namespace AsAboveSoBelow
     [DefOf]
     public static class ABDefOf
     {
-        /// <summary>The see-through terrain. Load-bearing: it is `dontRender`, and the whole
-        /// band renderer keys visibility off "is the cell above this one AB_OpenAir".</summary>
+        /// <summary>The see-through terrain on upper floors. In orbit, Space takes its place: use
+        /// ABBands.PassesThrough or ABBands.SeesThrough to ask whether a cell is open.</summary>
         public static TerrainDef AB_OpenAir;
 
         /// <summary>Walkable rooftop above a built roof on the level below.</summary>
         public static TerrainDef AB_RoofSurface;
 
+        /// <summary>No longer placed (#395). Kept for possible later use.</summary>
         public static TerrainDef AB_OrbitalLanding;
+
+        /// <summary>Foundation under the lower end of a link over Space. Null without Odyssey.</summary>
+        [MayRequireOdyssey]
+        public static TerrainDef AB_TemporaryBridge;
 
         /// <summary>Walkable rooftop above a thin rock roof on the level below (#68). Same
         /// properties as AB_RoofSurface; test for either with ABBands.IsRooftop.</summary>

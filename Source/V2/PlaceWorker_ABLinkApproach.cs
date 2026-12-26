@@ -44,7 +44,7 @@ namespace AsAboveSoBelow
     /// far footprint must not hold a player building or frame, a protected structure, another
     /// paired link or a steam geyser (see <see cref="ABLinkLanding"/>); those cells are tinted
     /// red on the ghost. Only cells the player can see are checked: an unexplored landing is
-    /// only hinted at. In orbit, rock and ruins block the landing at completion.
+    /// only hinted at.
     /// Approaches on the far side stay unvalidated on purpose: the counterpart lands in a band
     /// that is usually still solid rock - opening it is the entire point of building the link -
     /// so requiring clear approaches over there would reject the normal case.
@@ -74,11 +74,11 @@ namespace AsAboveSoBelow
                 return new AcceptanceReport("AB_LinkMouthOffLevel".Translate());
             }
             LandingReport landing = def is ThingDef linkDef && ABLinkLanding.IsLinkDef(linkDef)
-                ? ABLinkLanding.CheckForUI(map, linkDef, center, rot, thingToIgnore, thing)
+                ? ABLinkLanding.CheckForUI(map, linkDef, center, rot, thingToIgnore)
                 : null;
             // The shared preflight (ABLinkLanding.Check), explored cells only - the same rules the
             // construction gate, frame completion and the far-end spawn enforce. Refusals about the link
-            // itself (no level, unsupported terrain, the landing leaving its level) come before the approach check,
+            // itself (no level, the landing leaving its level) come before the approach check,
             // refusals about what stands on a landing after it, as before.
             if (landing != null && landing.AboutTheLink)
             {

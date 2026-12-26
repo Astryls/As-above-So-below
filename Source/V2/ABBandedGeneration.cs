@@ -61,7 +61,7 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// Inflates player colony maps into a stack of floor bands. The pending layout guides
+    /// Inflates colony maps and gravship destinations into a stack of floor bands. The pending layout guides
     /// GenSteps until the in-window carve sets up the map component and fills the basement,
     /// sky and gutter rows. Vanilla then finalizes the carved map.
     /// </summary>
@@ -195,38 +195,43 @@ namespace AsAboveSoBelow
             return new ABBandPlan(x, z, above + below + 1, below);
         }
 
-        private static ABBandPlan LayoutFor(MapParent parent, IntVec3 size, MapGeneratorDef generator, bool isPocketMap)
+        private static ABBandPlan LayoutFor(MapParent parent, IntVec3 size, MapGeneratorDef generator, bool isPocketMap,
+            IEnumerable<GenStepWithParams> extraSteps)
         {
             if (!ABV2.Enabled || isPocketMap || parent == null)
             {
                 return null;
+            }
+            // Vanilla recognises a gravship landing by the same step.
+            Gravship ship = extraSteps?.FirstOrDefault(step => step.def == GenStepDefOf.ReserveGravshipArea).parms.gravship;
+            if (ship != null)
+            {
+                return ABGravshipFloors.LayoutFor(ship, parent.Tile, size);
             }
             bool colony = parent is Settlement && parent.Faction?.IsPlayer == true;
             if (ABOrbitRules.IsSpaceTile(parent.Tile))
             {
                 if (colony && generator == MapGeneratorDefOf.OrbitalRelay && Find.GameInitData?.startingTile == parent.Tile)
                     return PlanLayout(parent.Tile, size.x, size.z);
-
-                // Only a confirmed trip authorizes banding a non-settlement.
-                return ABGravshipFloors.TakeLayout(parent, size);
+                return null;
             }
             if (!colony)
                 return null;
 
             return ABCaravanFloors.TakeLayout(parent, size)
-                ?? ABGravshipFloors.TakeLayout(parent, size)
                 ?? PlanLayout(parent.Tile, size.x, size.z);
         }
 
         [HarmonyPatch(typeof(MapGenerator), "GenerateMap")]
         public static class Patch_MapGenerator_GenerateMap
         {
-            private static void Prefix(ref IntVec3 mapSize, MapParent parent, MapGeneratorDef mapGenerator, bool isPocketMap)
+            private static void Prefix(ref IntVec3 mapSize, MapParent parent, MapGeneratorDef mapGenerator, bool isPocketMap,
+                IEnumerable<GenStepWithParams> extraGenStepDefs)
             {
                 pending = null;
                 try
                 {
-                    ABBandPlan layout = LayoutFor(parent, mapSize, mapGenerator, isPocketMap);
+                    ABBandPlan layout = LayoutFor(parent, mapSize, mapGenerator, isPocketMap, extraGenStepDefs);
                     if (layout != null)
                     {
                         if (!layout.Banded)
@@ -242,7 +247,7 @@ namespace AsAboveSoBelow
                             surfaceBand = layout.surfaceBand
                         };
                         mapSize = new IntVec3(layout.width, mapSize.y, layout.StackedZ);
-                        ABLog.Dev($"V2: banding new colony map -> {mapSize} ({layout.bandCount} floors of "
+                        ABLog.Dev($"V2: banding new map -> {mapSize} ({layout.bandCount} floors of "
                             + $"{layout.bandHeight} rows, slot {layout.Slot}, surface band {layout.surfaceBand}).");
                     }
                 }
@@ -275,7 +280,6 @@ namespace AsAboveSoBelow
                     {
                         Log.Warning("[As above, So below] V2: in-window carve did not run; carving post-init (slow path).");
                         component.Setup(pending.bandCount, pending.bandHeight, pending.surfaceBand);
-                        component.SnapshotWind(ABMod.Settings);
                         Stopwatch stopwatch = Stopwatch.StartNew();
                         ABStructureFit.RescueStraddlingStructures(__result, component);
                         RescueStrandedColonists(__result, component);
@@ -283,11 +287,11 @@ namespace AsAboveSoBelow
                         // FinalizeInit ran before the map was banded, so its pass did nothing.
                         try
                         {
-                            ABSkySync.SyncVacuumRoofs(__result);
+                            ABSkySync.SyncVacuumMap(__result);
                         }
                         catch (Exception e)
                         {
-                            ABGuard.Disable(ABGuard.RoofSync, e, "V2 vacuum rooftops after post-init carve");
+                            ABGuard.Disable(ABGuard.RoofSync, e, "V2 vacuum map sync after post-init carve");
                         }
                         carveMs = stopwatch.Elapsed.TotalMilliseconds;
                     }
@@ -296,7 +300,6 @@ namespace AsAboveSoBelow
                     if (!ABOrbitRules.IsSpaceTile(__result.Tile))
                         FixPlayerStartSpot(__result, component);
                     ABGenProfile.Report(__result, carveMs, stopwatch2.Elapsed.TotalMilliseconds);
-                    ABAirSpawnGuard.ArmDecorationWindow(__result);
                 }
                 catch (Exception ex)
                 {
@@ -311,6 +314,7 @@ namespace AsAboveSoBelow
                 carved = false;
                 carveMs = 0.0;
                 ABBandDressing.ClearGeneration();
+                ABBandScope.AssertNoneOutstanding("map generation");
             }
         }
 
@@ -368,6 +372,9 @@ namespace AsAboveSoBelow
                 if (pending == null)
                     return;
 
+                if (map.wasSpawnedViaGravShipLanding)
+                    ABGenerationBounds.ConfineToGround(map);
+
                 if (!ABOrbitRules.IsSpaceTile(map.Tile))
                 {
                     ABBandDressing.CaptureSteps(genStepDefs);
@@ -388,6 +395,9 @@ namespace AsAboveSoBelow
 
             private static void Postfix(Map map)
             {
+                if (ABBandScope.AppliesTo(map))
+                    ABBandScope.Pop();
+
                 PendingLayout pending = ABBandedGeneration.pending;
                 if (pending == null || map == null || carved)
                 {
@@ -401,7 +411,6 @@ namespace AsAboveSoBelow
                     {
                         ABGenProfile.Disarm();
                         component.Setup(pending.bandCount, pending.bandHeight, pending.surfaceBand);
-                        component.SnapshotWind(ABMod.Settings);
                         Stopwatch stopwatch = Stopwatch.StartNew();
                         Stopwatch stopwatch2 = Stopwatch.StartNew();
                         ABStructureFit.RescueStraddlingStructures(map, component);
@@ -445,7 +454,7 @@ namespace AsAboveSoBelow
         ///
         ///   1. FindPlayerStartSpot picks a cell anywhere in the WHOLE inflated map.
         ///   2. ScenParts immediately drops the colonists on it.
-        ///   3. our postfix carves the non-surface bands, and ClearCellHard / FillRock
+        ///   3. our postfix carves the non-surface bands, and ClearCellHard
         ///      call Destroy(DestroyMode.Vanish) on everything standing there.
         ///   4. our postfix then moved the start spot - long after the pawns were gone.
         ///
@@ -473,7 +482,9 @@ namespace AsAboveSoBelow
             {
                 try
                 {
-                    if (!TryPendingSurfaceRect(map, out CellRect surface, out int slot))
+                    // For a gravship this step does nothing: the ship's own step has already picked its spot.
+                    if (map.wasSpawnedViaGravShipLanding
+                        || !TryPendingSurfaceRect(map, out CellRect surface, out int slot))
                     {
                         return; // not a banded generation
                     }
@@ -603,29 +614,8 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>
-        /// Stops the initial plant pass from planting the bands the carve will erase.
-        ///
-        /// Found by the generation profiler, in two steps. First profile: the carve cost
-        /// 2.4x all vanilla gensteps combined. Second and third profiles (after cheaper
-        /// fixes): per-operation cost stuck at ~0.19 ms across ~77k spawn/destroy ops with
-        /// our own patches suspended - so the cost is the ENGINE's, and it scales with how
-        /// crowded the map is (ListerThings removal is a linear List.Remove over lists that
-        /// hold ~100k things on a lush 3-band map; every destroy pays it).
-        ///
-        /// GenStep_Plants is the main crowd-maker: 2.7-3.3 s planting all three bands on a
-        /// lush tile, two-thirds of it content the carve immediately destroys - each destroy
-        /// paying that linear removal. Skipping the doomed bands is SAFE here specifically
-        /// because CheckSpawnWildPlantAt is a PER-CELL probabilistic roll: there is no
-        /// fixed count being redistributed, so surface density is untouched. (Contrast
-        /// scatterer gensteps, whose counts derive from map.Area - scoping those without
-        /// scaling the count would concentrate 3x the things into one band. Deliberately
-        /// not attempted.)
-        ///
-        /// Gated on the pending layout, so it costs one null check outside banded
-        /// generation and never fires in normal play - regrowth on the sky band stays
-        /// exactly as the per-band biome system provides.
-        /// </summary>
+        /// <summary>Refuses wild plants on the other floors until their own plant step: they are rebuilt after vanilla's
+        /// steps, which would destroy the plants.</summary>
         [HarmonyPatch(typeof(WildPlantSpawner), nameof(WildPlantSpawner.CheckSpawnWildPlantAt))]
         public static class Patch_WildPlantSpawner_ABSkipDoomedBands
         {
@@ -635,10 +625,6 @@ namespace AsAboveSoBelow
                 {
                     return true; // not generating a banded map - normal play path
                 }
-                // §99: the dressing pass IS the deferred plant pass for these bands. The
-                // carve that doomed them has finished, so "doomed" is no longer true and this
-                // suppressor must stand down or it would veto the very thing it created the
-                // need for (rule 20: earlier work turns on every readiness gate).
                 if (ABBandDressing.Active)
                 {
                     return true;
@@ -649,7 +635,7 @@ namespace AsAboveSoBelow
                     return true;
                 }
                 __result = false;
-                return false; // doomed band: this plant would only ever be carve fodder
+                return false;
             }
         }
 
@@ -678,7 +664,6 @@ namespace AsAboveSoBelow
             }
             finally
             {
-                ABBandDressing.ClearFloraFallbacks();
                 CarvingMap = previousMap;
                 ABSkySync.Suspended = wasSuspended;
             }
@@ -693,7 +678,7 @@ namespace AsAboveSoBelow
             // this map the noise fields generated for the last one (rule 21).
             string caveChoice = ABMod.Settings?.basementBiomeChoice ?? ABBasementBiomes.RandomChoice;
             bool carveBasements = bands.surfaceBand > 0 && caveChoice != ABBasementBiomes.NoneChoice;
-            bands.basementBiome = carveBasements ? ABBasementBiomes.Resolve(map, caveChoice) : null;
+            bands.basementBiome = carveBasements ? ABBasementBiomes.Resolve(map.Tile, caveChoice) : null;
 
             ABBandRocks.Reset();
             ABBandBiomeTerrain.Reset();
@@ -752,26 +737,13 @@ namespace AsAboveSoBelow
                 // ABRockGen.PickIndex indexes the noise list by rock index, so they can
                 // never be sourced separately (rule 16).
                 ABBandRocks.ForBand(map, bands, band, out List<ThingDef> bandRocks,
-                    out List<Perlin> bandNoises, out TerrainDef bandGravel);
+                    out List<Perlin> bandNoises, out _);
                 if (band < bands.surfaceBand)
                 {
-                    // depth 1 = the level immediately below the surface. Ore richness and
-                    // cave openness both scale with it.
-                    FillRock(map, rect, bandRocks, bandNoises, bandGravel, bands.surfaceBand - band);
-                    ABGenProfile.Phase("FillRock band " + band, phase.Elapsed.TotalMilliseconds);
+                    ABBasementGen.Generate(map, bands, band, carveBasements && ABGuard.On(ABGuard.LevelGen));
+                    ABGenProfile.Phase("BasementGen band " + band, phase.Elapsed.TotalMilliseconds);
                     GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch,
-                        "FillRock+ScatterOres band " + band);
-                    phase.Restart();
-                    // Then optionally hollow it back out into a living cave system.
-                    // Runs on the filled rock deliberately: the carve reads and destroys
-                    // the rock it opens, and the untouched remainder becomes the walls.
-                    if (carveBasements)
-                    {
-                        ABCavernGen.Generate(map, bands, band, bands.basementBiome, bandRocks, bandNoises, bandGravel);
-                    }
-                    ABGenProfile.Phase("CavernGen band " + band, phase.Elapsed.TotalMilliseconds);
-                    GeologicalLandformsCompat.ProbeSurfacePhase(map, surf, ref surfWatch,
-                        "ABCavernGen band " + band);
+                        "ABBasementGen band " + band);
                 }
                 else
                 {
@@ -850,54 +822,6 @@ namespace AsAboveSoBelow
             ABGenProfile.Phase("Refog", tail.Elapsed.TotalMilliseconds);
         }
 
-        private static void FillRock(Map map, CellRect rect, List<ThingDef> rocks,
-            List<Perlin> noises, TerrainDef fallbackGravel, int depth)
-        {
-            TerrainGrid terrain = map.terrainGrid;
-            foreach (IntVec3 c in rect)
-            {
-                if (!c.InBounds(map))
-                {
-                    continue;
-                }
-                ThingDef rock = rocks[ABRockGen.PickIndex(noises, c)];
-                // KEEP vanilla's rock when it is exactly the rock we would spawn.
-                // RocksFromGrid has already filled the mountainous share of this band, so a
-                // destroy+respawn pair here is pure waste whenever the def matches - and the
-                // phase profile priced that waste at ~0.25 ms per operation. Def-match only:
-                // where vanilla placed a DIFFERENT rock than our vein noise picks, we still
-                // swap it, so the basement's rock distribution is bit-identical to before.
-                Building existing = c.GetEdifice(map);
-                bool keep = existing != null && existing.def == rock
-                    && existing.def.building != null && existing.def.building.isNaturalRock;
-                if (keep)
-                {
-                    ClearCellExcept(map, c, existing);
-                }
-                else
-                {
-                    ClearCellHard(map, c);
-                }
-                terrain.SetTerrain(c, rock.building?.naturalTerrain ?? fallbackGravel);
-                if (!keep)
-                {
-                    GenSpawn.Spawn(rock, c, map);
-                    ABGenProfile.rocksSpawned++;
-                }
-                map.roofGrid.SetRoof(c, RoofDefOf.RoofRockThick);
-            }
-            // Richer the deeper you dig: the reward for driving a shaft down three levels
-            // rather than one. Applied AFTER the settings clamp so the player's density is
-            // the level-1 baseline rather than a ceiling.
-            float density = Mathf.Clamp(ABMod.Settings?.basementOreDensity ?? 6f, 0f, 12f)
-                * (1f + 0.45f * (Mathf.Max(depth, 1) - 1));
-            // The RECT overload, not rect.Cells.ToList(): the scatterer only ever wanted the
-            // cell COUNT and a handful of random picks, and materialising 36,100 IntVec3 per
-            // basement band to supply them was ~430 KB of pure garbage inside the generation
-            // window, three times over on a 3-down map.
-            ABOreGen.ScatterOres(map, rect, Mathf.Min(density, 30f));
-        }
-
         /// <summary>Fill the seam rows with impassable, unroofed open air. The gutter region
         /// filter keeps these cells out of rooms and prevents links through the seam.</summary>
         private static void CarveGutters(Map map, ABBandMap bands)
@@ -928,7 +852,7 @@ namespace AsAboveSoBelow
         /// it (into a band). A straddler cannot be half-kept: clearing its gutter cells
         /// destroys the whole Building, so the band side loses an edifice to a phase that
         /// swore not to touch bands. Runs before the carve baseline; see the §68b call
-        /// site. Same destroy discipline as ClearCellExcept: destroyable=false things are
+        /// site. Same destroy discipline as ClearCellHard: destroyable=false things are
         /// DeSpawned (Destroy would log an error, §62.4).</summary>
         private static void SweepSeamStraddlers(Map map, ABBandMap bands)
         {
@@ -982,14 +906,14 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>ClearCellHard, minus one thing worth keeping.</summary>
-        private static void ClearCellExcept(Map map, IntVec3 c, Thing keep)
+        /// <summary>Removes everything from a cell, pawns included. Generation-time only.</summary>
+        internal static void ClearCellHard(Map map, IntVec3 c)
         {
             List<Thing> things = c.GetThingList(map);
             for (int i = things.Count - 1; i >= 0; i--)
             {
                 Thing t = things[i];
-                if (t == null || t == keep || t.Destroyed)
+                if (t == null || t.Destroyed)
                 {
                     continue;
                 }
@@ -1009,19 +933,6 @@ namespace AsAboveSoBelow
             }
         }
 
-        /// <summary>Removes everything from a cell, pawns included. Generation-time only.
-        ///
-        /// Was a second, near-identical ~25-line copy of ClearCellExcept. It is exactly that
-        /// method with nothing kept: the loop's `t == keep` test is already `t == null` when
-        /// keep is null, and the null case is skipped one clause earlier anyway. Two copies
-        /// of a destroy loop that has to stay bit-identical (the geyser DeSpawn special case,
-        /// the two profile counters) is a maintenance trap for no benefit - a fix applied to
-        /// one and not the other would show up as a census that no longer conserves.</summary>
-        internal static void ClearCellHard(Map map, IntVec3 c)
-        {
-            ClearCellExcept(map, c, null);
-        }
-
         /// <summary>
         /// Last-resort rescue for anything of the player's that ended up outside the
         /// surface band before carving destroys it.
@@ -1030,7 +941,7 @@ namespace AsAboveSoBelow
         /// cause is fixed upstream (see Patch_GenStep_FindPlayerStartSpot_ABSurfaceBand),
         /// but the drop-pod finder scatters pods up to ~30 cells from the start spot, so a
         /// start spot legitimately inside the surface band can still throw a pod across the
-        /// gutter into the band above or below. Carve then runs ClearCellHard / FillRock
+        /// gutter into the band above or below. Carve then runs ClearCellHard
         /// over those bands, which calls Destroy(DestroyMode.Vanish) - and a starting
         /// colonist quietly ceases to exist, with no error and no missing-pawn warning.
         ///

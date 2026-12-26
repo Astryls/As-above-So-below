@@ -1,5 +1,6 @@
 using System;
 using RimWorld.Planet;
+using Verse;
 
 namespace AsAboveSoBelow;
 
@@ -19,13 +20,16 @@ internal static class ABFloorPlan
         return (above, Math.Clamp(below, 0, extraFloors - above));
     }
 
+    /// <summary>The player's default floors: the current game's, or the starting choice without a game.</summary>
+    internal static (int above, int below) Defaults => Current.Game?.GetComponent<ABGameComp>()?.Floors
+        ?? (ABMod.Settings?.upperLevels ?? 1, ABMod.Settings?.lowerLevels ?? 1);
+
     internal static (int above, int below) CountsFor(PlanetTile tile)
     {
         if (!ABV2.Enabled || (ABOrbitRules.IsSpaceTile(tile) && !ABOrbitRules.SupportsStart()))
             return (0, 0);
 
-        ABSettings settings = ABMod.Settings;
-        return Normalize(settings?.upperLevels ?? 1, settings?.lowerLevels ?? 1,
-            settings?.allowMoreFloors ?? false);
+        var (above, below) = Defaults;
+        return Normalize(above, below, ABMod.Settings?.allowMoreFloors ?? false);
     }
 }

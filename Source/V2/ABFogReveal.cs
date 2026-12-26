@@ -91,17 +91,17 @@ namespace AsAboveSoBelow
                 }
             }
 
-            // Seed: the fogged, non-blocking ring around the pocket. 8-way here (a diagonal
-            // touch is still a breach), 4-way once inside, matching the flood proper.
+            // Start from the pocket's four sides, as FogGrid.FloodUnfogAdjacent does: a cave that
+            // meets it only at a corner stays hidden.
             foreach (IntVec3 p in pocket)
             {
                 if (!p.InBounds(map))
                 {
                     continue;
                 }
-                for (int i = 0; i < 8; i++)
+                for (int i = 0; i < 4; i++)
                 {
-                    Enqueue(p + GenAdj.AdjacentCells[i]);
+                    Enqueue(p + GenAdj.CardinalDirections[i]);
                 }
             }
 

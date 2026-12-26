@@ -168,7 +168,7 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                if (ABBands.ShowsBelow(terrain.TerrainAt(n)))
+                if (ABBands.SeesThrough(terrain.TerrainAt(n)))
                 {
                     return true;
                 }

@@ -23,7 +23,7 @@ namespace AsAboveSoBelow
     ///      irrelevant to shooting, their absence usually means the map has no OPENINGS
     ///      either, and an opening is the one thing cross-level fire cannot do without.
     ///   2. `AB2: why can't this pawn shoot that` for a specific failure. It runs the real
-    ///      solver with tracing on and prints the intermediate values - the drift, the blocked
+    ///      solver with tracing on and prints the intermediate values - the blocked
     ///      column cell, the band-local distance - not a verdict.
     ///   3. `AB2: combat report` for counters after a firefight.
     /// </summary>
@@ -36,7 +36,7 @@ namespace AsAboveSoBelow
             StringBuilder stringBuilder = new StringBuilder();
             stringBuilder.AppendLine("V2 combat report:");
             stringBuilder.AppendLine("  guard: combat=" + ABGuard.On(ABGuard.Combat) + " rendering=" + ABGuard.On(ABGuard.Rendering) + " clickThrough=" + ABBelowClickThrough.Enabled);
-            stringBuilder.AppendLine("  geometry rule: ballistic storeyHeight=" + ABShaft.StoreyHeight + " bodyHeight=" + ABShaft.BodyHeight + "; arc driftPerLevel=" + ABShaft.MaxDriftPerLevel + " verticalCostPerLevel=" + ABShaft.VerticalCostPerLevel);
+            stringBuilder.AppendLine("  geometry rule: ballistic storeyHeight=" + ABShaft.StoreyHeight + " bodyHeight=" + ABShaft.BodyHeight);
             stringBuilder.AppendLine("  shaft: " + ABShaft.CounterReport() + " leanSolves=" + ABCombatV2.leanSolves + " unsolvedLaunches=" + ABCombatV2.unsolvedLaunches);
             stringBuilder.AppendLine("  " + ABVanillaFlight.CounterReport());
             stringBuilder.AppendLine("  " + ABCombatCover.CounterReport() + " largePawnsCrossSight=" + LargePawnsCompat.crossAnswered);
@@ -160,7 +160,7 @@ namespace AsAboveSoBelow
                 // point on the target), so a SOLVED here means the cast is solved too.
                 ABCombatV2.ShotHeights(verb, thing3, out float rootH, out float targetH);
                 stringBuilder.AppendLine("  heights: muzzle " + rootH.ToString("0.00") + " above its floor, aim " + targetH.ToString("0.00") + " above the target's");
-                stringBuilder.Append(ABShaft.Explain(currentMap, thing.Position, thing3.Position, verb.EffectiveRange, verb.verbProps.EffectiveMinRange(thing3, thing), flag, false, rootH, targetH));
+                stringBuilder.Append(ABShaft.Explain(currentMap, thing.Position, thing3.Position, verb.EffectiveRange, verb.verbProps.EffectiveMinRange(thing3, thing), flag, rootH, targetH));
                 bool flag2 = ABCombatV2.TrySolve(verb, thing.Position, thing3, out var sol, out var source, out var dest);
                 string text = "";
                 if (flag2)
@@ -243,12 +243,11 @@ namespace AsAboveSoBelow
 
         private static int CountOpenAir(Map map)
         {
-            TerrainDef air = ABDefOf.AB_OpenAir;
             TerrainGrid grid = map.terrainGrid;
             int n = 0;
             foreach (IntVec3 c in map.AllCells)
             {
-                if (grid.TerrainAt(c) == air)
+                if (ABBands.PassesThrough(grid.TerrainAt(c)))
                 {
                     n++;
                 }

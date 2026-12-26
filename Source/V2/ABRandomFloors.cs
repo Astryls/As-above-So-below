@@ -62,13 +62,12 @@ namespace AsAboveSoBelow
             ABLog.Dev("Random floor mode set to " + mode + ".");
         }
 
-        /// <summary>During generation and tick-0 decoration, live-map pickers default to ground.</summary>
+        /// <summary>During generation, live-map pickers default to ground.</summary>
         internal static bool Generating(Map map)
         {
             return map != null && (ReferenceEquals(map, ABBandedGeneration.CarvingMap)
                 || (ReferenceEquals(map, MapGenerator.mapBeingGenerated)
-                    && ABBandedGeneration.RealGenerationInFlight(map))
-                || ABAirSpawnGuard.DecorationWindowOpenFor(map));
+                    && ABBandedGeneration.RealGenerationInFlight(map)));
         }
 
         /// <summary>Placement bounds for the original generation pass and floor replay.</summary>
@@ -150,12 +149,12 @@ namespace AsAboveSoBelow
                 return c;
             }
             TerrainGrid terrain = map.terrainGrid;
-            TerrainDef air = ABDefOf.AB_OpenAir;
-            for (int i = 0; i < OpenAirRedraws && terrain.TerrainAt(c) == air; i++)
+            int band = bands.BandOf(c);
+            for (int i = 0; i < OpenAirRedraws && ABBands.OpenOnFloor(bands, band, terrain.TerrainAt(c)); i++)
             {
                 c = CellIn(r);
             }
-            if (terrain.TerrainAt(c) == air)
+            if (ABBands.OpenOnFloor(bands, band, terrain.TerrainAt(c)))
             {
                 c = CellIn(bands.RectOfBand(bands.surfaceBand));
             }
@@ -178,12 +177,12 @@ namespace AsAboveSoBelow
                 return c;
             }
             TerrainGrid terrain = map.terrainGrid;
-            TerrainDef air = ABDefOf.AB_OpenAir;
-            for (int i = 0; i < OpenAirRedraws && terrain.TerrainAt(c) == air; i++)
+            int band = bands.BandOf(c);
+            for (int i = 0; i < OpenAirRedraws && ABBands.OpenOnFloor(bands, band, terrain.TerrainAt(c)); i++)
             {
                 c = NotEdgeCellIn(r, margin);
             }
-            if (terrain.TerrainAt(c) == air)
+            if (ABBands.OpenOnFloor(bands, band, terrain.TerrainAt(c)))
             {
                 c = NotEdgeCellIn(bands.RectOfBand(bands.surfaceBand), margin);
             }
@@ -328,8 +327,8 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>Deep-scanner finds go on the ground floor and the basement only. Rooftops,
-    /// wall tops and plateaus have the Heavy affordance the scanner asks for, so without this
+    /// <summary>Deep-scanner finds go on the ground floor and the basement only. Rooftops
+    /// and plateaus have the Heavy affordance the scanner asks for, so without this
     /// a lump could appear on a sky floor. Also applies to each cell of the lump.</summary>
     [HarmonyPatch(typeof(CompDeepScanner), "CanScatterAt")]
     internal static class Patch_CompDeepScanner_ABNoSkyLumps
