@@ -19,6 +19,7 @@ using Verse;
 //
 // Parameters: those of Issue101Generation.cs. Plants grow back for "days" (default 40).
 // Cases: Desert Flat tile 42 and Desert Mountainous tile 259, whose biome is compared with the count for the whole map;
+//   TemperateForest Flat tile any, for the ground's edges, also with width=250 where they fall on a region's edge;
 //   TemperateForest Mountainous tile 13; the same tile with basement BMT_FungalForest and the Biomes! mods, days=10.
 //   Build with BasementGeneration.cs too for the Biomes! case: it keeps their animals off the framework's own map.
 public sealed class FloorPlantsFixture : Issue101Fixture
@@ -26,8 +27,27 @@ public sealed class FloorPlantsFixture : Issue101Fixture
     internal static readonly List<string> problems = new List<string>();
     internal static readonly List<int> chunkFloors = new List<int>();
     internal static Dictionary<int, int> generated;
+    internal static int regionsSearched, regionsOffGround;
     internal static List<(string strip, int plants, float wanted)> groundStrips;
     private static object elevationBefore;
+    private static readonly HashSet<(Map map, CellRect region)> searched = new HashSet<(Map map, CellRect region)>();
+    private static bool plantingGround;
+
+    private static void BeforePlants(Map map) => plantingGround = !ABBands.CompOf(map).Banded;
+    private static void AfterPlants() => plantingGround = false;
+
+    // Notes every region the plant spawner counts while it plants the ground.
+    private static void BeforeSearch(Map map, ref RegionProcessor regionProcessor)
+    {
+        if (!plantingGround)
+            return;
+        RegionProcessor vanilla = regionProcessor;
+        regionProcessor = region =>
+        {
+            searched.Add((map, region.extentsClose));
+            return vanilla(region);
+        };
+    }
 
     private static ABBandMap DressedFloor(Map map, out int band)
     {
@@ -77,6 +97,7 @@ public sealed class FloorPlantsFixture : Issue101Fixture
     {
         problems.Clear();
         chunkFloors.Clear();
+        searched.Clear();
         var probe = new Harmony("aasb.test.floor-plants");
         try
         {
@@ -84,7 +105,20 @@ public sealed class FloorPlantsFixture : Issue101Fixture
                 new HarmonyMethod(typeof(FloorPlantsFixture), nameof(BeforeChunks)));
             probe.Patch(AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABBandDressing"), "Dress"),
                 postfix: new HarmonyMethod(typeof(FloorPlantsFixture), nameof(AfterCarve)));
+            probe.Patch(AccessTools.Method(typeof(GenStep_Plants), "Generate"),
+                new HarmonyMethod(typeof(FloorPlantsFixture), nameof(BeforePlants)),
+                finalizer: new HarmonyMethod(typeof(FloorPlantsFixture), nameof(AfterPlants)));
+            probe.Patch(AccessTools.Method(typeof(RegionTraverser), "BreadthFirstTraverse", new[] { typeof(IntVec3), typeof(Map),
+                    typeof(RegionEntryPredicate), typeof(RegionProcessor), typeof(int), typeof(RegionType) }),
+                new HarmonyMethod(typeof(FloorPlantsFixture), nameof(BeforeSearch)));
             base.Setup(c);
+            CellRect ground = ABBands.CompOf(c.Map).RectOfBand(ABBands.CompOf(c.Map).surfaceBand);
+            // The framework's own small map is planted too.
+            var here = searched.Where(s => s.map == c.Map).Select(s => s.region).ToList();
+            regionsSearched = here.Count;
+            regionsOffGround = here.Count(r => !r.Overlaps(ground));
+            c.Event("regions-searched", searched.GroupBy(s => s.map.Size).Select(g => new { size = g.Key.ToString(), regions = g.Count(),
+                offGround = g.Count(s => !s.region.Overlaps(ground)) }).ToList());
             generated = FloorPlantsScenario.Plants(c.Map).ToDictionary(p => p.Key, p => p.Value.Count);
             groundStrips = FloorPlantsScenario.GroundStrips(c.Map);
         }
@@ -160,10 +194,12 @@ public sealed class FloorPlantsScenario : Rwtf.Scenario
         c.Event("ground-strips", strips.Select(s => new { s.strip, s.plants, s.wanted }).ToList());
         if (!c.Map.Biome.wildPlantsCareAboutLocalFertility)
             return;
+        c.Check("planting the ground counts no region of another floor", FloorPlantsFixture.regionsSearched > 0
+            && FloorPlantsFixture.regionsOffGround == 0, new { FloorPlantsFixture.regionsSearched, FloorPlantsFixture.regionsOffGround });
         var middle = strips.Single(s => s.strip == "middle");
         foreach (var s in strips.Where(s => s.strip != "middle"))
             c.Check("the ground's " + s.strip + " edge is not planted more densely than its middle",
-                s.plants <= s.wanted * middle.plants / middle.wanted * 1.3f + 10f, new { s.plants, s.wanted, middlePlants = middle.plants, middleWanted = middle.wanted });
+                s.plants <= s.wanted * middle.plants / Mathf.Max(middle.wanted, 1f) * 1.3f + 10f, new { s.plants, s.wanted, middlePlants = middle.plants, middleWanted = middle.wanted });
     }
 
     private static void Regrow(Map m, int days)
