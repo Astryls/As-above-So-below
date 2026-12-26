@@ -88,8 +88,7 @@
   </TerrainDef>
 
   <!-- The exposed top of a wall, door, column or rock on the level below, with no roof
-       over it. It is not walkable, and new construction orders on it are refused by
-       Patch_GenConstruct_ABWallTopPlacement: build a roof on the level below first, which
+       over it. It is not walkable and supports no construction: build a roof on the level below first, which
        turns the cell into AB_RoofSurface. To stack walls into a tower, roof the wall line.
        Kept distinct from AB_RoofSurface on purpose: a roof is a floor you can walk out
        onto and build on, a bare wall top is neither. -->
@@ -99,7 +98,7 @@
     <description>The exposed top of a wall or support on the level below. Build a roof on the lower level to walk or build here.</description>
     <!-- dontRender, exactly like AB_OpenAir, and for the same reason: the top of a wall
          seen from the level above IS the wall, so this cell must show the building below
-         rather than paint over it. The terrain carries passability and affordance;
+         rather than paint over it. The terrain carries passability;
          ABBands.SeesThrough marks it see-through, so the floor below shows through it. -->
     <texturePath>Terrain/AB_OpenAir</texturePath>
     <dontRender>true</dontRender>
@@ -114,14 +113,7 @@
          wall seen from above, so it must not either - otherwise every wall on the level
          below grows a white cap that the wall itself does not have. -->
     <holdSnowOrSand>false</holdSnowOrSand>
-    <!-- Kept so that existing blueprints, frames and finishes keep their support when a
-         roof below is removed; vanilla cancels orders whose terrain stops affording them.
-         New orders are refused by placement (Patch_GenConstruct_ABWallTopPlacement). -->
-    <affordances>
-      <li>Light</li>
-      <li>Medium</li>
-      <li>Heavy</li>
-    </affordances>
+    <!-- No affordances: when a roof goes and leaves a wall top, vanilla cancels the orders on it. -->
   </TerrainDef>
 
   <!-- Generic: ABRockTops generates a per-rock copy (AB_MountainTop_<rock>) from this def

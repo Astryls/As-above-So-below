@@ -418,10 +418,8 @@ public abstract class OrbitTilesBuilt : OrbitTiles
         Place(Keeper, up);
         Roof(low, null);
         foreach (var w in Ticks(60)) yield return w;
-        c.Check("a rooftop over a wall stays under a pawn", Keeper.Position == up && Rooftop(Tile(up)) && up.Walkable(map), See(up));
-        Place(Keeper, up + IntVec3.East);
-        foreach (var w in Ticks(60)) yield return w;
-        c.Check("it becomes a wall top once the pawn has gone", Tile(up) == ABDefOf.AB_WallTop, See(up));
+        c.Check("a rooftop over a wall becomes a wall top under a pawn", Tile(up) == ABDefOf.AB_WallTop, See(up));
+        c.Check("the pawn is moved to the rooftop beside it", Keeper.Position == up + IntVec3.East, new { at = Keeper.Position.ToString() });
         Place(Keeper, home);
     }
 
