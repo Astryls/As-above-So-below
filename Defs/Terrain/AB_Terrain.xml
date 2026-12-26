@@ -39,6 +39,29 @@
     <fertility>0</fertility>
   </TerrainDef>
 
+  <!-- Looks like Odyssey's heavy bridge in a darker shade. Bridgeable is its only affordance, as on
+       Space, so nothing but a bridge can be built on it. -->
+  <TerrainDef MayRequire="Ludeon.RimWorld.Odyssey">
+    <defName>AB_TemporaryBridge</defName>
+    <label>temporary bridge</label>
+    <description>Holds up the lower end of a vertical link over open space. It goes when the link does, once nobody is standing on it. Build a heavy bridge over it to keep the spot.</description>
+    <texturePath>Terrain/Surfaces/GenericFloorTile</texturePath>
+    <bridgePropsPath>Terrain/Misc/HeavyBridgeProps</bridgePropsPath>
+    <spaceBridgePropsPath>Terrain/Misc/HeavyBridgeSpaceProps</spaceBridgePropsPath>
+    <color>(0.38, 0.38, 0.38)</color>
+    <edgeType>Hard</edgeType>
+    <renderPrecedence>400</renderPrecedence>
+    <isFoundation>true</isFoundation>
+    <bridge>true</bridge>
+    <layerable>false</layerable>
+    <preventCraters>true</preventCraters>
+    <passability>Standable</passability>
+    <fertility>0</fertility>
+    <affordances>
+      <li>Bridgeable</li>
+    </affordances>
+  </TerrainDef>
+
   <TerrainDef>
     <defName>AB_RoofSurface</defName>
     <label>rooftop</label>
