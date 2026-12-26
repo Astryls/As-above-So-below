@@ -258,6 +258,8 @@ namespace AsAboveSoBelow
                     ABWormhole.Link(list2[k], list2[l]);
                 }
             }
+            // Listed by level.
+            counterparts.SortBy(end => aBBandMap.BandOf(end.Position));
             return list2.Count > 0;
         }
 

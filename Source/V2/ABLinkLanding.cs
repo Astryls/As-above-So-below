@@ -431,11 +431,12 @@ namespace AsAboveSoBelow
                             matchingEnd = adopt;
                             continue;
                         }
-                        // A temporary bridge takes only a bridge that can hold the link. A rooftop takes none of
-                        // the plans Space does. Vanilla would cancel the rest.
+                        // Vanilla cancels a plan the landing's new terrain can't take: a temporary bridge takes bridges
+                        // and what needs no ground, a rooftop no bridges. A bridge must also be able to hold the link.
                         if (why == LandingBlock.None && t.def.entityDefToBuild is BuildableDef plan
-                            && (bridged ? !(plan is TerrainDef floor && floor.bridge
-                                    && floor.affordances.Contains(cpDef.terrainAffordanceNeeded))
+                            && (bridged ? plan.terrainAffordanceNeeded != null
+                                    && !ABDefOf.AB_TemporaryBridge.affordances.Contains(plan.terrainAffordanceNeeded)
+                                    || plan is TerrainDef floor && !floor.affordances.Contains(cpDef.terrainAffordanceNeeded)
                                 : plan is TerrainDef && ground == TerrainDefOf.Space))
                             why = LandingBlock.Protected;
                         if (why != LandingBlock.None && cellReason == LandingBlock.None)

@@ -504,6 +504,18 @@ public abstract class OrbitLinks : Rwtf.Scenario
             && refusal.Reason == "AB_LandingBlocked".Translate(-1, plan.LabelShort), new { refusal.Reason, plan.LabelShort });
         plan.Destroy();
 
+        // A wall lamp needs no ground, so its plan stays.
+        var wall = Shift(first, -1) + IntVec3.North;
+        Grid.SetTerrain(wall, Ground);
+        Build(ThingDefOf.Wall, wall);
+        plan = GenConstruct.PlaceBlueprintForBuild(c.Def<ThingDef>("WallLamp"), Shift(first, -1), map, Rot4.North, Faction.OfPlayer, null);
+        c.Check("wall lamp planned first: the link is accepted", plan.Spawned && CanPlace(ladder, first).Accepted, new { CanPlace(ladder, first).Reason });
+        over = Build(ladder, first) as Building_ABStairs2;
+        c.Check("wall lamp planned first: the link lands and the plan stays", plan.Spawned
+            && Grid.TerrainAt(Shift(first, -1)) == Temporary && over.AnyLiveCounterpart, new { inspect = over.GetInspectString() });
+        over.Destroy();
+        if (plan.Spawned) plan.Destroy();
+
         var at = At(12, -12);
         var landing = Shift(at, -1);
         Grid.SetTerrain(landing, Open);
@@ -872,7 +884,8 @@ public abstract class OrbitLinks : Rwtf.Scenario
         {
             var near = Link("Elevator", at, "elevator", out _);
             if (near == null) yield break;
-            c.Check("elevator: a stop on every floor", near.Counterparts.Count == 3, new { near.Counterparts.Count });
+            c.Check("elevator: a stop on every floor, listed by level", near.Counterparts.Count == 3
+                && near.Counterparts.Select(x => bands.LevelOf(x.Position)).SequenceEqual(new[] { -1, 1, 2 }), near.Counterparts.Select(x => bands.LevelOf(x.Position)));
             var stops = near.Counterparts.OrderBy(x => bands.BandOf(x.Position)).ToList();
             var upper = stops.Skip(1).SelectMany(x => x.OccupiedRect().Cells).ToList();
             c.Check("elevator: upper stops are rooftops over real roofs", upper.All(x => Rooftop(x) && BuiltRoof(Shift(x, -1))), See(upper));
