@@ -28,6 +28,7 @@ namespace AsAboveSoBelow
         private static readonly FieldInfo MinRangeField = Field(DefField?.FieldType, "minRange");
         private static readonly FieldInfo SightField = Field(DefField?.FieldType, "requireLineOfSight");
         private static readonly Type ProjectileExtension = AccessTools.TypeByName("VEF.Abilities.AbilityExtension_Projectile");
+        private static readonly FieldInfo ProjectileField = Field(ProjectileExtension, "projectile");
         private static readonly Type CastDriver = AccessTools.TypeByName("VEF.Abilities.JobDriver_CastAbilityOnce");
         private static HashSet<object> localModes;
         internal static bool GeometryPatched { get; private set; }
@@ -319,8 +320,11 @@ namespace AsAboveSoBelow
                 && localModes.Contains(modes[index]);
         }
 
+        // Orbital strikes also name what they spawn in this extension, but it is no projectile.
         private static bool Shoots(object def) =>
-            ((Def)def).modExtensions?.Any(extension => ProjectileExtension?.IsInstanceOfType(extension) == true) == true;
+            ((Def)def).modExtensions?.Any(extension => ProjectileExtension?.IsInstanceOfType(extension) == true
+                && ProjectileField?.GetValue(extension) is ThingDef thing
+                && typeof(Projectile).IsAssignableFrom(thing.thingClass)) == true;
 
         internal static bool HasSight(Map map, IntVec3 origin, IntVec3 target, bool shoots)
         {

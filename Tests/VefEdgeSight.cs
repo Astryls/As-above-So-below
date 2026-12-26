@@ -49,13 +49,15 @@ public sealed class VefEdgeSightScenario : Rwtf.Scenario
         var map = c.Map;
         pawn.drafter.Drafted = true;
         var smoke = Give(pawn, "VPE_Smokepop");
+        var beam = Give(pawn, "VPE_FireBeam");
         var flame = Give(pawn, "VPE_Flameball");
         foreach (var d in GenAdj.CardinalDirections)
         {
             var next = Tile + d - Step;
             c.Check("smokepop reaches the next cell down toward " + d, smoke.CanHitTarget(next));
+            c.Check("fire beam, which strikes the spot directly, reaches it too toward " + d, beam.CanHitTarget(next));
             bool shot = AsAboveSoBelow.ABShaft.TrySolve(map, Tile, next, 100f, 0f, false, out _);
-            c.Check("flameball follows the line its shot flies toward " + d, flame.CanHitTarget(next) == shot, new { shot });
+            c.Check("flameball follows the line its shot flies toward " + d, flame.CanHitTarget(next) == shot && shot == (d.x + d.z > 0), new { shot });
         }
         // Control: from the middle of a solid floor nothing below is in sight.
         var inside = new IntVec3(105, 0, 12) + Step;

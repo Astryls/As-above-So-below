@@ -11,7 +11,7 @@ using Verse;
 
 // Jump packs, Skip and AI jumps between floors (issue #263): the line has to pass through an
 // opening, as it does for shots. Build with Tests/CrossLevelFireShow.cs, Tests/CrossLevelFire.cs
-// and Tests/CrossLevelFire3.cs (the three-level fixture). Needs Royalty. Run with --rendered to
+// and Tests/CrossLevelFire3.cs (the three-level fixture). Needs Royalty; the Devourer check needs Anomaly. Run with --rendered to
 // photograph the targeting rings.
 //
 // Layout (Slot 64, x 40..90, z is floor-local): on both upper floors, roof at z 30..44 and open
@@ -175,6 +175,24 @@ public sealed class CrossLevelJumpScenario : Rwtf.Scenario
         Fly(c, "down two floors", At(X, Edge, 2), At(X, Edge - 16, 0), 2, 1, 0);
         Fly(c, "up two floors", At(X, Edge - 16, 0), At(X, Edge, 2), 0, 1, 2);
         Fly(c, "along one floor", At(X, Edge, 1), At(X, Edge + 10, 1), 1);
+
+        // A Devourer faces the way it leapt. Its landing callback gets the takeoff cell.
+        if (ModsConfig.AnomalyActive)
+        {
+            var devourer = GenSpawn.Spawn(PawnGenerator.GeneratePawn(PawnKindDef.Named("Devourer"), Faction.OfEntities), At(X, Edge, 1), map) as Pawn;
+            var prey = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
+            prey.relations.ClearAllRelations();
+            GenSpawn.Spawn(prey, At(X + 8, Edge - 1, 0), map);
+            var leap = devourer.abilities.GetAbility(AbilityDefOf.ConsumeLeap_Devourer);
+            JumpUtility.DoJump(devourer, prey, null, leap.verb.verbProps, leap, prey, ThingDefOf.PawnFlyer_ConsumeLeap);
+            var air = (PawnFlyer)devourer.ParentHolder;
+            Flown(air) = FlightTime(air);
+            AccessTools.Method(typeof(PawnFlyer), "TickInterval").Invoke(air, new object[] { 1 });
+            c.Check("a Devourer that leapt east and down has swallowed its prey and faces east", devourer.Spawned && !prey.Spawned && devourer.Rotation == Rot4.East,
+                new { devourer.Spawned, prey = prey.Spawned, facing = devourer.Rotation.ToString() });
+            devourer.GetComp<CompDevourer>().GetDirectlyHeldThings().ClearAndDestroyContents();
+            devourer.Destroy();
+        }
 
         // Left in the air for the framework's save and reload. The flight is slowed so that it
         // has not crossed yet when the save happens.

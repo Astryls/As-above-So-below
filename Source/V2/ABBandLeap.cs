@@ -170,6 +170,23 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
+    /// On landing the game reports where the leap started, and the Devourer turns to face away
+    /// from there. Give it the same spot on the landing floor, so the direction is right.
+    /// </summary>
+    [HarmonyPatch(typeof(PawnFlyer), "RespawnPawn")]
+    public static class Patch_PawnFlyer_ABLandingOrigin
+    {
+        private static void Prefix(PawnFlyer __instance, ref Vector3 ___startVec, IntVec3 ___destCell)
+        {
+            ABBandMap bands = __instance.Spawned ? ABBands.CompOf(__instance.Map) : null;
+            if (bands != null && bands.Banded)
+            {
+                ___startVec.z += (bands.BandOf(___destCell) - bands.BandOf(___startVec.ToIntVec3())) * bands.Slot;
+            }
+        }
+    }
+
+    /// <summary>
     /// REPAIR 3: A PAWN IN FLIGHT IS VISIBLE FROM THE LEVEL ABOVE, like every other thing the
     /// column shows. Reported as "the leaping pawn is not visible across layers like drop pods
     /// and everything else should be", and it was §82.6's parked residue coming due.
