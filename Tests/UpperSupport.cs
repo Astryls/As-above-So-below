@@ -503,6 +503,16 @@ public abstract class UpperSupportFalls : UpperSupport
             Bare(wall) && keeper.Position == wall + IntVec3.West && Hits.Count == 0, Now(keeper, wall));
         foreach (var w in Ticks(30)) yield return w;
 
+        var corner = At(12, -16, 1);
+        Build(ThingDefOf.Wall, Below(corner));
+        Roof(corner, true);
+        Roof(corner + IntVec3.NorthWest, true);
+        Place(keeper, corner);
+        Heal(keeper);
+        Collapse(corner);
+        c.Check("a diagonal neighbour will do", Bare(corner) && keeper.Position == corner + IntVec3.NorthWest && Hits.Count == 0, Now(keeper, corner));
+        Roof(corner + IntVec3.NorthWest, false); // the lone wall further on needs room
+
         // Its neighbours go in the same collapse.
         var patch = CellRect.CenteredOn(At(-14, -14, 1), 1);
         foreach (var x in patch.ExpandedBy(1).Cells) Roof(x, true);

@@ -59,10 +59,11 @@ namespace AsAboveSoBelow
             return false;
         }
 
-        /// <summary>Where the pawn can go on its own floor: a neighbour, or anywhere if its cell opens.</summary>
+        /// <summary>Where the pawn can go on its own floor: one of the eight cells around it, or anywhere if its
+        /// cell opens.</summary>
         private static bool TryAside(Pawn pawn, bool opens, out IntVec3 cell)
         {
-            return TryNearest(pawn, pawn.Position, opens ? GenRadial.RadialPattern.Length : 5, out cell);
+            return TryNearest(pawn, pawn.Position, opens ? GenRadial.RadialPattern.Length : 9, out cell);
         }
 
         /// <summary>The nearest cell on the same floor as <paramref name="from"/>, by vanilla's rule for a pawn
