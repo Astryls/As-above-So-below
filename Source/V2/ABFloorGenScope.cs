@@ -78,7 +78,7 @@ namespace AsAboveSoBelow
         /// of its own biome: no surface mutators, landform or neighbouring biomes, and not covered by water.</summary>
         internal void MakeUnderground(BiomeDef biome)
         {
-            // A pocket map reads its outdoor temperature from its generator. The rooms are still the whole map's.
+            // A pocket map reads its outdoor temperature from its generator, unless its biome has a fixed one.
             UndergroundGenerator.pocketMapProperties.temperature = map.mapTemperature.OutdoorTemp;
             map.pocketTileInfo = UndergroundTile(map, biome);
             map.MixedBiomeComp.biomeGrid = null;
