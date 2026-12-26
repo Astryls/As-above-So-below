@@ -117,14 +117,14 @@ public sealed class FloorPlantsFixture : Issue101Fixture
             var here = searched.Where(s => s.map == c.Map).Select(s => s.region).ToList();
             regionsSearched = here.Count;
             regionsOffGround = here.Count(r => !r.Overlaps(ground));
-            c.Event("regions-searched", searched.GroupBy(s => s.map.Size).Select(g => new { size = g.Key.ToString(), regions = g.Count(),
-                offGround = g.Count(s => !s.region.Overlaps(ground)) }).ToList());
+            c.Event("regions-searched", new { regionsSearched, regionsOffGround });
             generated = FloorPlantsScenario.Plants(c.Map).ToDictionary(p => p.Key, p => p.Value.Count);
             groundStrips = FloorPlantsScenario.GroundStrips(c.Map);
         }
         finally
         {
             probe.UnpatchAll(probe.Id);
+            searched.Clear();
         }
     }
 }
@@ -192,10 +192,10 @@ public sealed class FloorPlantsScenario : Rwtf.Scenario
     {
         var strips = FloorPlantsFixture.groundStrips;
         c.Event("ground-strips", strips.Select(s => new { s.strip, s.plants, s.wanted }).ToList());
-        if (!c.Map.Biome.wildPlantsCareAboutLocalFertility)
-            return;
         c.Check("planting the ground counts no region of another floor", FloorPlantsFixture.regionsSearched > 0
             && FloorPlantsFixture.regionsOffGround == 0, new { FloorPlantsFixture.regionsSearched, FloorPlantsFixture.regionsOffGround });
+        if (!c.Map.Biome.wildPlantsCareAboutLocalFertility)
+            return;
         var middle = strips.Single(s => s.strip == "middle");
         foreach (var s in strips.Where(s => s.strip != "middle"))
             c.Check("the ground's " + s.strip + " edge is not planted more densely than its middle",
