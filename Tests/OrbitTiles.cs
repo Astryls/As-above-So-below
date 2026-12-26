@@ -465,16 +465,16 @@ public abstract class OrbitTilesBuilt : OrbitTiles
 
         var late = Spot(11);
         near = Link("AB2_LadderUp", Shift(late, -1));
-        c.Check("up to Space: temporary footing", near.AnyLiveCounterpart && Tile(late) == ABDefOf.AB_OrbitalLanding, See(late));
-        Roof(Shift(late, -1), RoofDefOf.RoofConstructed);
+        c.Check("up to Space: a rooftop over a real roof", near.AnyLiveCounterpart && Tile(late) == ABDefOf.AB_RoofSurface
+            && Shift(late, -1).GetRoof(map) == RoofDefOf.RoofConstructed, See(late));
         near.Counterparts[0].Destroy();
-        c.Check("the basement roofed meanwhile: a rooftop is left", !near.Spawned && Tile(late) == ABDefOf.AB_RoofSurface, See(late));
+        c.Check("up to Space: the rooftop is left", !near.Spawned && Tile(late) == ABDefOf.AB_RoofSurface, See(late));
 
         var walled = Spot(14);
         Build(ThingDefOf.Wall, Shift(walled, -1));
         Roof(walled, RoofDefOf.RoofConstructed);
         near = Link("AB2_LadderDown", Shift(walled, 1));
-        c.Check("down onto a surface wall top: temporary footing", near.AnyLiveCounterpart && Tile(walled) == ABDefOf.AB_OrbitalLanding && walled.Walkable(map), See(walled));
+        c.Check("down onto a surface wall top: temporary footing", near.AnyLiveCounterpart && Grid.FoundationAt(walled) == ABDefOf.AB_TemporaryBridge && walled.Walkable(map), See(walled));
         near.Destroy();
         c.Check("the wall top is back", Tile(walled) == ABDefOf.AB_WallTop, See(walled));
 
