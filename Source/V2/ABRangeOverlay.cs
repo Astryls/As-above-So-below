@@ -181,8 +181,6 @@ namespace AsAboveSoBelow
             // overlay reports its own work in its own counters instead.
             int sSolves = ABShaft.solves;
             int sCacheHits = ABShaft.cacheHits;
-            int sFastHits = ABShaft.fastHits;
-            int sWalks = ABShaft.walks;
             int sMisses = ABShaft.misses;
             int sOverhead = ABShaft.overheadSolves;
             try
@@ -256,8 +254,6 @@ namespace AsAboveSoBelow
             {
                 ABShaft.solves = sSolves;
                 ABShaft.cacheHits = sCacheHits;
-                ABShaft.fastHits = sFastHits;
-                ABShaft.walks = sWalks;
                 ABShaft.misses = sMisses;
                 ABShaft.overheadSolves = sOverhead;
             }

@@ -72,9 +72,8 @@ namespace AsAboveSoBelow
             float range = props.range;
             if (props.requiresLineOfSight)
             {
-                // Keep Skip's opening search and its existing arc distance budget.
-                return ABShaft.TrySolveArc(map, origin, target, range > 0f ? range : float.MaxValue,
-                    0f, out _);
+                return ABShaft.TrySolveDirect(map, origin, target,
+                    range > 0f ? range : float.MaxValue, out _);
             }
 
             // Range-only effects measure direct physical distance across the storeys.

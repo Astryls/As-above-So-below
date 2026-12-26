@@ -1,6 +1,6 @@
 # Cross-floor psycast targeting
 
-Royalty primary targets use the existing verb rules. Royalty second targets measure from the selected pawn or item. Skip keeps its route through an opening, its existing arc range budget, and its native landing checks. A destination with sight disabled uses straight-line distance between the floors if it declares a positive range. Word of Love leaves both range and sight unrestricted for its second pawn and still applies the game's eligibility rules.
+Royalty primary targets use the existing verb rules. Royalty second targets measure from the selected pawn or item. Skip needs a straight line from the pawn or item through an opening to the landing cell, measures its range along that line, and keeps its native landing checks. Jumps use the same line. A destination with sight disabled uses straight-line distance between the floors if it declares a positive range. Word of Love leaves both range and sight unrestricted for its second pawn and still applies the game's eligibility rules.
 
 Royalty approach casts use the game's touch reachability check and casting job. A reachable pawn on another floor can be approached by stairs. A disconnected pawn gets the game's usual rejection. VEF approach jobs keep their normal walking and interaction toils and require arrival on the target's floor before the cast can start.
 

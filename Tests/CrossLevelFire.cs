@@ -298,12 +298,9 @@ public sealed class CrossLevelFireScenario : Rwtf.Scenario
         c.Check("the same holds firing up", !Solve(map, FarTargetCell, EdgeShooterCell, 10f).valid
             && Solve(map, FarTargetCell, EdgeShooterCell, 10.3f).valid);
 
-        // 3. Standing back from the edge no longer covers the foot of the wall. The old
-        //    balcony rule (kept for jumps) still finds the open air over the target.
+        // 3. Standing back from the edge no longer covers the foot of the wall.
         var back = Solve(map, BackShooterCell, WallFootTargetCell, 100f);
         c.Check("6 cells back from the edge cannot hit 2 cells from the wall's foot", !back.valid, back);
-        c.Check("the jump rule still finds a hole for the same pair",
-            SolveArc(map, BackShooterCell, WallFootTargetCell, 100f).valid);
         c.Check("6 cells back can still hit a target far enough out (line clears the roof)",
             Solve(map, BackShooterCell, new IntVec3(58, 0, 4), 100f).valid);
 
@@ -921,13 +918,6 @@ public sealed class CrossLevelFireScenario : Rwtf.Scenario
         var args = new object[] { map, root, target, range, 0f, false, null };
         AccessTools.GetDeclaredMethods(Shaft).First(m => m.Name == "TrySolve" && m.GetParameters().Length == 7).Invoke(null, args);
         return Read(args[6]);
-    }
-
-    private static Sol SolveArc(Map map, IntVec3 root, IntVec3 target, float range)
-    {
-        var args = new object[] { map, root, target, range, 0f, null };
-        AccessTools.Method(Shaft, "TrySolveArc").Invoke(null, args);
-        return Read(args[5]);
     }
 
     private static Sol Read(object boxed)

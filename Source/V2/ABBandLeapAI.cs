@@ -50,9 +50,8 @@ namespace AsAboveSoBelow
     /// </summary>
     public static class ABBandLeapAI
     {
-        /// <summary>How many landing candidates get the EXPENSIVE tests (shaft solve +
-        /// reachability). The cheap filters run over the whole disc; only the best few by
-        /// distance-to-goal are solved, so cost is bounded regardless of jump range.</summary>
+        /// <summary>How many jumpable landing cells, nearest the goal first, get the
+        /// reachability test.</summary>
         private const int MaxSolveCandidates = 40;
 
         /// <summary>Ticks before a pawn that found nothing may scan again. The scan is behind
@@ -401,9 +400,9 @@ namespace AsAboveSoBelow
         /// ...)` is the one that says whether the jump accomplishes anything, and it is the
         /// clause that makes stranding impossible.
         ///
-        /// Cheap filters over the whole disc, expensive ones over the best few: the shaft
-        /// solve and the reachability query are the only costly tests and they run at most
-        /// MaxSolveCandidates times per scan, per pawn, per cooldown.
+        /// The jump test runs before a cell takes a slot. Near an edge most cells in range are
+        /// hidden by the floor, and the ones closest to the goal could otherwise fill every slot.
+        /// Reachability is the costly test and runs at most MaxSolveCandidates times.
         /// </summary>
         public static bool TryFindLanding(Pawn pawn, ABBandMap bands, Verb verb,
             LocalTargetInfo goal, int goalBand, out IntVec3 landing)
@@ -416,34 +415,12 @@ namespace AsAboveSoBelow
                 Trace("declined: jump range " + range.ToString("0.0") + " is unusable");
                 return false;
             }
-            // ⚠⚠ THE DISC IS THE HORIZONTAL BUDGET, NOT THE RAW RANGE, AND GETTING THIS WRONG
-            // MADE THE WHOLE FEATURE INERT (run #383). ABShaft charges VerticalCostPerLevel
-            // for each band crossed, so a cell at the rim of a full-range disc computes as
-            // `range + 3*levels` and is always refused. That alone would only have wasted a
-            // few solves - but the candidates are ranked by DISTANCE TO GOAL, and when the
-            // goal is far away the nearest cells to it are exactly the rim ones. The ranking
-            // therefore hand-picked the twenty-four cells guaranteed to fail, every time, and
-            // the trace read "24 candidates out of jump reach" with 1307 cells available.
-            //
-            // ⚠ THE LESSON: WHEN YOU RANK CANDIDATES BY ONE COST AND FILTER THEM BY ANOTHER,
-            // THE RANKING WILL FIND THE FILTER'S BLIND SPOT. Spend the vertical cost up front
-            // and the disc only contains cells the range rule can accept.
-            int levels = Mathf.Abs(goalBand - bands.BandOf(pawn.Position));
-            float budget = range - ABShaft.VerticalCostPerLevel * levels;
-            if (budget <= 0f)
-            {
-                Trace("declined: jump range " + range.ToString("0.0") + " is entirely consumed "
-                    + "by the vertical cost of " + levels + " level(s) ("
-                    + (ABShaft.VerticalCostPerLevel * levels).ToString("0.0") + ")");
-                return false;
-            }
             IntVec3 anchor = bands.Translate(pawn.Position, goalBand);
             IntVec3 goalCell = goal.Cell;
             int filled = 0;
-            int cheapPass = 0;
             int noSolution = 0;
             int noRoute = 0;
-            int count = Mathf.Min(GenRadial.NumCellsInRadius(budget),
+            int count = Mathf.Min(GenRadial.NumCellsInRadius(range),
                 GenRadial.RadialPattern.Length);
             for (int i = 0; i < count; i++)
             {
@@ -458,26 +435,24 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                cheapPass++;
                 float score = (c - goalCell).LengthHorizontalSquared;
-                filled = Insert(c, score, filled);
-            }
-            Trace("landing search: horizontal budget " + budget.ToString("0.0") + " (range "
-                + range.ToString("0.0") + " less " + levels + " level(s) of vertical cost); "
-                + cheapPass + " cells passed the cheap filters (band, gutter, ValidJumpTarget, "
-                + "forbidden); solving the best " + filled + " by distance to goal");
-            for (int k = 0; k < filled; k++)
-            {
-                IntVec3 c = BestCells[k];
-                // Band-aware, and it is the SAME call the player's targeter makes - it lands
-                // in Patch_JumpUtility_ABCrossBandRange and then in ABShaft. Free of side
-                // effects: the jump verbs override CanHitTargetFrom to bypass the shoot-line
-                // path entirely, so nothing is parked for Projectile.Launch (rule 52).
+                if (filled == MaxSolveCandidates && score >= BestScores[filled - 1])
+                {
+                    continue;
+                }
+                // The same call the player's targeter makes (Patch_JumpUtility_ABCrossBandRange).
                 if (!verb.CanHitTargetFrom(pawn.Position, c))
                 {
                     noSolution++;
                     continue;
                 }
+                filled = Insert(c, score, filled);
+            }
+            Trace("landing search: range " + range.ToString("0.0") + "; " + noSolution
+                + " cells out of jump reach; checking a route from the best " + filled);
+            for (int k = 0; k < filled; k++)
+            {
+                IntVec3 c = BestCells[k];
                 if (!map.reachability.CanReach(c, goal, PathEndMode.Touch,
                         TraverseParms.For(pawn, Danger.Deadly)))
                 {
@@ -485,19 +460,11 @@ namespace AsAboveSoBelow
                     continue;
                 }
                 landing = c;
-                Trace("landing " + c + " accepted after " + noSolution
-                    + " out of jump reach and " + noRoute + " with no route onward");
+                Trace("landing " + c + " accepted after " + noRoute + " with no route onward");
                 return true;
             }
-            // Now that the disc is budgeted, a CanHitTargetFrom failure can no longer be a
-            // range verdict - it means the shaft solver found no opening with sight lines at
-            // both ends. Naming it precisely is the difference between "tune the numbers" and
-            // "there is no hole in that floor".
-            Trace("declined: NO LANDING - " + noSolution + " candidates with NO OPENING in "
-                + "reach (no open column, or no sight line from the pawn to it, or the landing "
-                + "cell is more than " + ABShaft.MaxDriftPerLevel + " cells per level from the "
-                + "opening's mouth), " + noRoute + " jumpable but with NO ROUTE from the "
-                + "landing cell to the goal (that clause is what stops a jump stranding a pawn)");
+            Trace("declined: NO LANDING - " + noSolution + " cells out of range or with no clear "
+                + "line through an opening, " + noRoute + " jumpable but with no route on to the goal");
             return false;
         }
 
@@ -505,10 +472,6 @@ namespace AsAboveSoBelow
         /// a two-thousand-cell candidate list to use twenty-four of them.</summary>
         private static int Insert(IntVec3 c, float score, int filled)
         {
-            if (filled == MaxSolveCandidates && score >= BestScores[filled - 1])
-            {
-                return filled;
-            }
             int at = filled < MaxSolveCandidates ? filled : MaxSolveCandidates - 1;
             while (at > 0 && BestScores[at - 1] > score)
             {
