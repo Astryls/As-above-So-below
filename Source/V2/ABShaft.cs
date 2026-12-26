@@ -254,34 +254,52 @@ namespace AsAboveSoBelow
             }
             bool up = bands.BandOf(target) > bands.BandOf(root);
             IntVec3 upper = up ? target : root;
-            return DirectLineFrom(map, bands, upper, up ? root : target, upper, 0);
-        }
-
-        // Follows the line down from floor k, having reached `from` in that floor's band.
-        private static bool DirectLineFrom(Map map, ABBandMap bands, IntVec3 upper, IntVec3 lower,
-            IntVec3 from, int k)
-        {
+            IntVec3 lower = up ? root : target;
             int upperBand = bands.BandOf(upper);
             int levels = upperBand - bands.BandOf(lower);
-            if (k == levels)
+            Vector2 start = Center(upper);
+            Vector2 end = Center(bands.Translate(lower, upperBand));
+            // A crossing touches at most a 2x2 block: `from` is its corner, and each bit of
+            // `reached` is a cell of it that the line can arrive at.
+            IntVec3 from = upper;
+            int reached = 1;
+            for (int k = 0; k < levels; k++)
             {
-                return ClearSegment(map, from, lower);
-            }
-            // Both ends are at body height, half a storey up.
-            Vector2 meet = AlongRay(Center(upper), Center(bands.Translate(lower, upperBand)),
-                (2 * k + 1) / (2d * levels));
-            meet.y -= k * bands.Slot;
-            for (int x = Mathf.FloorToInt(meet.x - BorderReach); x <= meet.x + BorderReach; x++)
-            {
-                for (int z = Mathf.FloorToInt(meet.y - BorderReach); z <= meet.y + BorderReach; z++)
+                // Both ends are at body height, half a storey up.
+                Vector2 meet = AlongRay(start, end, (2 * k + 1) / (2d * levels));
+                meet.y -= k * bands.Slot;
+                IntVec3 corner = FloorCellAt(meet - new Vector2(BorderReach, BorderReach));
+                IntVec3 far = FloorCellAt(meet + new Vector2(BorderReach, BorderReach));
+                int next = 0;
+                for (int i = 0; i < 4; i++)
                 {
-                    IntVec3 cell = new IntVec3(x, 0, z);
-                    if (FloorOpen(map, bands, cell, upperBand - k) && ClearSegment(map, from, cell)
-                        && DirectLineFrom(map, bands, upper, lower,
-                            bands.Translate(cell, upperBand - k - 1), k + 1))
+                    IntVec3 cell = BlockCell(corner, i);
+                    if (cell.x <= far.x && cell.z <= far.z && FloorOpen(map, bands, cell, upperBand - k)
+                        && ReachesFrom(map, from, reached, cell))
                     {
-                        return true;
+                        next |= 1 << i;
                     }
+                }
+                if (next == 0)
+                {
+                    return false;
+                }
+                reached = next;
+                from = corner - new IntVec3(0, 0, bands.Slot);
+            }
+            return ReachesFrom(map, from, reached, lower);
+        }
+
+        private static IntVec3 BlockCell(IntVec3 corner, int i) =>
+            new IntVec3(corner.x + (i & 1), 0, corner.z + (i >> 1));
+
+        private static bool ReachesFrom(Map map, IntVec3 corner, int reached, IntVec3 to)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if ((reached & (1 << i)) != 0 && ClearSegment(map, BlockCell(corner, i), to))
+                {
+                    return true;
                 }
             }
             return false;

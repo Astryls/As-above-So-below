@@ -70,6 +70,7 @@ public sealed class CrossLevelJumpScenario : Rwtf.Scenario
         pawn.apparel.Wear(pack);
         jump = pack.GetComp<CompApparelVerbOwner>().AllVerbs.OfType<Verb_Jump>().First();
         skip = AbilityUtility.MakeAbility(c.Def<AbilityDef>("Skip"), pawn).comps.OfType<CompAbilityEffect_WithDest>().First();
+        c.RemoveRejectedPawnRelations();
         steps = Run(c).GetEnumerator();
     }
 
