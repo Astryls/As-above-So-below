@@ -593,8 +593,10 @@ public abstract class UpperSupportFalls : UpperSupport
 
         // The only way off a wall top is a cell an enemy stands on.
         var ledge = Plank(-20, -4, "Wall");
-        var enemy = PawnGenerator.GeneratePawn(new PawnGenerationRequest(c.Def<PawnKindDef>("Mech_Lancer"), Faction.OfMechanoids, forceGenerateNewPawn: true));
+        var enemy = PawnGenerator.GeneratePawn(new PawnGenerationRequest(c.Def<PawnKindDef>("Warg"), null, forceGenerateNewPawn: true));
         GenSpawn.Spawn(enemy, ledge + IntVec3.West, map);
+        enemy.mindState.mentalStateHandler.TryStartMentalState(MentalStateDefOf.ManhunterPermanent, forced: true);
+        enemy.mindState.anyCloseHostilesRecently = true; // vanilla lets pawns pass one that has noticed nobody
         Place(keeper, ledge);
         Heal(keeper);
         c.Check("the enemy is in the way", PawnUtility.AnyPawnBlockingPathAt(enemy.Position, keeper));
@@ -604,8 +606,8 @@ public abstract class UpperSupportFalls : UpperSupport
         enemy.Destroy();
 
         // Onto a wall with nothing to stand on near it.
-        var post = At(20, -16, 2);
-        Build(ThingDefOf.Wall, At(20, -16));
+        var post = At(8, -9, 2);
+        Build(ThingDefOf.Wall, At(8, -9));
         Roof(post, true);
         Place(keeper, post);
         Heal(keeper);
