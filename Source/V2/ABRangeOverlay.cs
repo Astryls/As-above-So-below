@@ -56,7 +56,7 @@ namespace AsAboveSoBelow
         /// finished first, and `AB2: combat report` says how often it happened. A silent cap
         /// would be the §62k mistake (a filter that can reject everything must say so).
         /// </summary>
-        private const int MaxCrossBandTests = 4000;
+        private const int MaxCrossBandTests = 7000;
 
         /// <summary>Rebuild cadence. The set depends on the caster's cell, the view band and
         /// the map's geometry, none of which change at frame rate - and vanilla recomputes
@@ -97,6 +97,9 @@ namespace AsAboveSoBelow
         private static Verb cachedVerb;
 
         private static Pawn cachedJumper;
+
+        // A click passes over planned work only while targeting (ABBelowClickThrough.ClickedCell).
+        private static bool cachedTargeting;
 
         private static int cachedTick = int.MinValue;
 
@@ -146,9 +149,11 @@ namespace AsAboveSoBelow
         {
             int tick = Find.TickManager != null ? Find.TickManager.TicksGame : 0;
             int frame = Time.frameCount;
+            bool targeting = Find.Targeter.IsTargeting;
             if (cachedMap == map && cachedKind == kind && cachedRoot == root
                 && cachedViewBand == viewBand && cachedRange == range
                 && cachedMinRange == minRange && cachedVerb == verb && cachedJumper == jumper
+                && cachedTargeting == targeting
                 && tick - cachedTick < RefreshTicks && frame - cachedFrame < RefreshFrames)
             {
                 reuses++;
@@ -162,6 +167,7 @@ namespace AsAboveSoBelow
             cachedMinRange = minRange;
             cachedVerb = verb;
             cachedJumper = jumper;
+            cachedTargeting = targeting;
             cachedTick = tick;
             cachedFrame = frame;
             Build(map, bands, viewBand, verb, jumper, root, range, minRange, kind);
