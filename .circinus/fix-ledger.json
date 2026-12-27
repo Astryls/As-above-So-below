@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Taking PR #11 into main as it is and restoring the error catch around upper floor ore that it dropped.",
+      "cause": "PR #11 merged on GitHub and locally. An ore error on an upper floor no longer stops the rest of a new map's floors. Forced the error in game: map finished. Build 0165, not pushed."
+    },
+    {
       "symptom": "Reviewing pull request #11 on our GitHub repo in full: what it changes, whether it fits our D35/D37 work, and what is wrong with it.",
       "cause": "Reviewed PR #11: builds green merged with local main, no blocker found, five things to fix alongside it (new card). Not run in game, nothing posted on GitHub."
     },
@@ -52,11 +56,6 @@
     {
       "symptom": "In game test of build 0145: Half wall as the default roof edge view on a fresh settings load, upward tall face unchanged.",
       "cause": "Build 0145 launched clean (run #3): only the known ramp mipmap and generation profile warnings, 377 of 535 patches as before. Saved settings carry no roof edge entry, so Half wall loads as the default.",
-      "version": "3.0.3"
-    },
-    {
-      "symptom": "Make Half wall the default roof edge view before shipping (operator request, replaces D17's Full default).",
-      "cause": "Build 0145: Half wall is the default roof edge view and listed first in settings (D33). Review waits on the operator's call; nothing pushed.",
       "version": "3.0.3"
     }
   ]

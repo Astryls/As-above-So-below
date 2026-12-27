@@ -166,8 +166,9 @@ internal static class ABFloorChooser
     private static bool StepButton(float x, float y, string label, bool enabled)
     {
         Color original = GUI.color;
+        // Dimmed, not transparent: the pieces of the button texture overlap and would show as a cross.
         if (!enabled)
-            GUI.color = original * new Color(1f, 1f, 1f, 0.4f);
+            GUI.color = original * new Color(0.45f, 0.45f, 0.45f);
         bool pressed = Widgets.ButtonText(new Rect(x, y, ButtonSize, ButtonSize), label,
             doMouseoverSound: enabled, active: enabled);
         GUI.color = original;
