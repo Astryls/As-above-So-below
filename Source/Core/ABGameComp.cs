@@ -6,13 +6,23 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// Global per-game logic: level view hotkeys and kill switch reset.
+    /// Global per-game logic: the game's default floors, save hooks and kill switch reset.
     /// Auto-discovered by RimWorld via the (Game) constructor.
     /// </summary>
     public class ABGameComp : GameComponent
     {
+        private (int above, int below)? floors;
+
         public ABGameComp(Game game)
         {
+        }
+
+        /// <summary>The default floors for this game's new maps. They follow the starting choice in the
+        /// mod settings until the game is loaded from a save or the player changes them.</summary>
+        internal (int above, int below) Floors
+        {
+            get => floors ?? (ABMod.Settings?.upperLevels ?? 1, ABMod.Settings?.lowerLevels ?? 1);
+            set => floors = value;
         }
 
         public override void FinalizeInit()
@@ -54,6 +64,12 @@ namespace AsAboveSoBelow
             // pet food-trip records must survive save/load or a pet saved between
             // its meal and the walk home would be stranded for good.
             ABGameHooks.RunExposes();
+
+            var (above, below) = Floors;
+            Scribe_Values.Look(ref above, "floorsAbove", above, forceSave: true);
+            Scribe_Values.Look(ref below, "floorsBelow", below, forceSave: true);
+            if (Scribe.mode == LoadSaveMode.LoadingVars)
+                floors = (above, below);
         }
 
         public override void GameComponentTick()

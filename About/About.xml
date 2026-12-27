@@ -55,6 +55,9 @@
     <li>vragerr.aasb2extendedcompatibility</li>
     <!-- RimThreaded Overclocked -->
     <li>drpepper.rimthreaded.overclocked</li>
+    <!-- VPE Skipdoor Pathing Redux. It replaces the pathfinding job our stairs are patched
+         into, so pawns cannot change floors. SkipTech (migcorp.skiptech) works instead. -->
+    <li>yahvk.vpeskipdoorpathingredux</li>
   </incompatibleWith>
   <modVersion>3.0.3</modVersion>
 </ModMetaData>

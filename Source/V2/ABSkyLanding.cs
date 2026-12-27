@@ -232,7 +232,7 @@ namespace AsAboveSoBelow
             if (bands.InGutter(c) || band < bands.surfaceBand) return true;
             if (!SkyFloorsLand(map)) return band != bands.surfaceBand;
             return FallEnd(map, bands, c, throughOpenAir: true) != c
-                || (band > bands.surfaceBand && c.GetTerrain(map) == ABDefOf.AB_OpenAir);
+                || (band > bands.surfaceBand && ABBands.PassesThrough(c.GetTerrain(map)));
         }
 
         /// <summary>Compatibility fallback for a shuttle projected from another floor
@@ -286,7 +286,7 @@ namespace AsAboveSoBelow
             {
                 return r.Cell;
             }
-            if (throughOpenAir && band > bands.surfaceBand && map.terrainGrid.TerrainAt(c) == ABDefOf.AB_OpenAir)
+            if (throughOpenAir && band > bands.surfaceBand && ABBands.PassesThrough(map.terrainGrid.TerrainAt(c)))
             {
                 return r.Cell;
             }

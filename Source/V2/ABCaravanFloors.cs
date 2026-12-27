@@ -19,20 +19,17 @@ internal sealed class Dialog_ABSettlementFloors : Window
     {
         this.settle = settle;
         allowMore = settings.allowMoreFloors;
-        (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
+        (above, below) = ABFloorPlan.Defaults;
+        (above, below) = ABFloorPlan.Normalize(above, below, allowMore);
         forcePause = absorbInputAroundWindow = true;
     }
 
     public override Vector2 InitialSize => new(ABFloorChooser.FloorWidth + 2 * StandardMargin,
-        ABFloorChooser.ControlsHeight(ABFloorChooser.FloorWidth, allowMore, configureLimit: false)
-        + 2 * StandardMargin + 108f);
+        ABFloorChooser.ControlsHeight(ABFloorChooser.FloorWidth) + 2 * StandardMargin + 52f);
 
     public override void DoWindowContents(Rect inRect)
     {
-        ABFloorChooser.DrawControls(0f, inRect.width, ref above, ref below, ref allowMore,
-            configureLimit: false);
-        if (Widgets.ButtonText(new Rect(0f, inRect.yMax - 96f, inRect.width, 36f), "AB_SurfaceOnly".Translate()))
-            above = below = 0;
+        ABFloorChooser.DrawControls(0f, inRect.width, ref above, ref below, ref allowMore);
 
         float width = (inRect.width - 12f) / 2f;
         if (Widgets.ButtonText(new Rect(0f, inRect.yMax - 40f, width, 40f), "Cancel".Translate()))
@@ -65,7 +62,7 @@ internal static class ABCaravanFloors
     // Vanilla has already handled the command's eligibility and confirmation warnings.
     private static bool Prefix(Caravan caravan)
     {
-        if (!ABV2.Enabled || ABMod.Settings is not ABSettings settings || confirming?.caravan == caravan
+        if (!ABV2.Enabled || ABMod.Settings is not ABSettings { askFloors: true } settings || confirming?.caravan == caravan
             || !caravan.IsPlayerControlled || !caravan.Tile.Layer.IsRootSurface
             || Find.WorldObjects.AnyMapParentAt(caravan.Tile) || Current.Game.FindMap(caravan.Tile) != null)
             return true;

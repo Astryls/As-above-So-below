@@ -173,17 +173,17 @@ internal static class ABGravshipOverlay
 }
 
 // Vanilla substitutes the map's default ground for impassable terrain under
-// a finish. A deck supplies its own support, so retain the actual upper layer.
+// a finish. A foundation supplies its own support, so retain the actual upper layer.
 [HarmonyPatch(typeof(TerrainGrid), nameof(TerrainGrid.SetTerrain))]
-internal static class ABGravshipDeckFinish
+internal static class ABFoundationFinish
 {
     private static void Prefix(TerrainGrid __instance, Map ___map, IntVec3 c, TerrainDef newTerr, out TerrainDef __state)
     {
         __state = null;
-        if (newTerr?.layerable != true || !c.InBounds(___map) || __instance.FoundationAt(c)?.IsSubstructure != true
-            || __instance.UnderTerrainAt(c) != null || ABBands.CompOf(___map)?.LevelOf(c) is not > 0) return;
+        if (newTerr?.layerable != true || !c.InBounds(___map) || __instance.FoundationAt(c) == null
+            || __instance.UnderTerrainAt(c) != null || ABBands.CompOf(___map)?.Banded != true) return;
         var ground = __instance.TopTerrainAt(c);
-        if (ground == ABDefOf.AB_OpenAir || ground == ABDefOf.AB_WallTop) __state = ground;
+        if (ABBands.SeesThrough(ground)) __state = ground;
     }
 
     private static void Postfix(TerrainGrid __instance, IntVec3 c, TerrainDef __state)

@@ -17,96 +17,76 @@ namespace AsAboveSoBelow
         // Skip per-cell sync during structure relocation and the bottom-up band carve.
         internal static bool Suspended;
 
-        /// <summary>Terrains this system may OVERWRITE. Anything else in a sky cell was put
-        /// there by the generator or the player and is left strictly alone.
+        /// <summary>Terrains this system may OVERWRITE. Anything else in a cell was put there by the
+        /// generator or the player and is left strictly alone.
         ///
         /// AB_MountainTop is deliberately absent even though Resolve can still return it:
         /// a generated ledge is indistinguishable from a derived one by terrain.
         ///
-        /// Space counts on a floor above the surface of a vacuum map (<paramref name="vacuumSky"/>):
-        /// those floors generate as Space, and without it no roof in orbit ever raised a rooftop,
-        /// so the floor above looked into every roofed room (decision D37). The surface floor's
-        /// own Space is the orbit itself and is never ours.</summary>
-        private static bool IsDerived(TerrainDef t, bool vacuumSky)
+        /// Space is the open tile of a vacuum map, on every floor with another one below it.</summary>
+        private static bool IsDerived(TerrainDef t, bool vacuum)
         {
             return t != null
                 && (t == ABDefOf.AB_OpenAir
                     || ABBands.IsRooftop(t)
                     || t == ABDefOf.AB_WallTop
-                    || (vacuumSky && t == TerrainDefOf.Space));
+                    || (vacuum && t == TerrainDefOf.Space));
         }
 
-        private static bool VacuumSky(Map map, ABBandMap bands, int band)
-        {
-            return band > bands.surfaceBand && ABOrbitRules.InVacuum(map);
-        }
-
-        /// <summary>Open air on a vacuum map's floor above is Space, as it generated: a removed
-        /// roof gives the cell back to the orbit, and a building's 3x3 sync over bare Space
-        /// does not leave a patch of AB_OpenAir in it.</summary>
-        private static TerrainDef OpenAirIn(TerrainDef want, bool vacuumSky)
-        {
-            // A wall top too: only a built roof raises ground there (BuiltSupport), and a wall
-            // top left by a lifted roof over a link stair would stand its far end on
-            // impassable ground.
-            return vacuumSky && (want == ABDefOf.AB_OpenAir || want == ABDefOf.AB_WallTop) ? TerrainDefOf.Space : want;
-        }
-
-        private static bool IsOpenAir(TerrainDef t)
-        {
-            return t == ABDefOf.AB_OpenAir || t == TerrainDefOf.Space;
-        }
-
-        // A gravship foundation supports its own finish. Recompute what lies
-        // beneath it when the foundation is removed.
+        /// <summary>What holds this cell up: its foundation, else the ground under any finish.</summary>
         internal static TerrainDef DerivedLayerAt(TerrainGrid grid, IntVec3 c)
         {
-            var foundation = grid.FoundationAt(c);
-            if (foundation?.IsSubstructure == true)
-                return foundation;
-            return grid.UnderTerrainAt(c) ?? grid.TerrainAt(c);
+            return grid.FoundationAt(c) ?? grid.UnderTerrainAt(c) ?? grid.TerrainAt(c);
         }
 
+        /// <summary>The layer sync rewrites. Under a foundation that is the hidden terrain, which vanilla
+        /// reads to decide whether the foundation can be removed and shows once it is.</summary>
+        private static TerrainDef SyncedLayerAt(TerrainGrid grid, IntVec3 c)
+        {
+            return grid.FoundationAt(c) != null ? grid.BaseTerrainAt(c) : DerivedLayerAt(grid, c);
+        }
+
+        /// <summary>True while vanilla destroys a roof. A floor lost that way is destroyed,
+        /// so it leaves no materials.</summary>
+        internal static bool Collapsing;
+
         /// <summary>
-        /// Write the derived terrain, preserving or clearing a player floor as appropriate.
+        /// Write the derived terrain. A finish stays while the cell is still a surface: one kind of
+        /// rooftop becoming another. It goes with a rooftop that opens or becomes a bare wall top.
         ///
-        /// TWO CASES, AND THE DIFFERENCE MATTERS TO THE PLAYER'S STOCKPILE:
-        ///  - the surface still exists, only its KIND changed (rooftop becomes wall top, say):
-        ///    the floor is still standing on something, so swap the layer underneath it and
-        ///    leave their work alone;
-        ///  - the surface is DISSOLVING to open air: a floor cannot hang in the void, so it
-        ///    goes too. `RemoveTopLayer` with leavings is used rather than letting SetTerrain
-        ///    silently wipe it, because vanilla's own Remove Floor refunds materials and a
-        ///    floor that vanishes because a roof was deconstructed two levels down should not
-        ///    be a worse deal than one the player removed by hand.
+        /// Take the finish up before SetTerrain, which would clear it without leavings.
         ///
-        /// ⚠ ORDER IS LOAD-BEARING. `SetTerrain` with a non-layerable terrain nulls the under
-        /// grid outright, so calling it FIRST would destroy the floor with no leavings and no
-        /// trace. Strip, then write.
+        /// A foundation holds up itself and its finish, so there only the layer beneath changes.
         /// </summary>
         private static void WriteDerived(Map map, IntVec3 target, TerrainDef want)
         {
             TerrainGrid grid = map.terrainGrid;
-            if (grid.UnderTerrainAt(target) != null)
+            bool foundation = grid.FoundationAt(target) != null;
+            if (foundation)
             {
-                if (!IsOpenAir(want))
+                map.mapDrawer.MapMeshDirty(target, MapMeshFlagDefOf.Terrain, regenAdjacentCells: true, regenAdjacentSections: false);
+                if (grid.UnderTerrainAt(target) == null)
+                {
+                    // SetTerrain would clear the filth and snow lying on the foundation.
+                    grid.topGrid[map.cellIndices.CellToIndex(target)] = want;
+                    ABGravshipMembership.Dirty(map, target);
+                    map.events.Notify_TerrainChanged(target);
+                    return;
+                }
+            }
+            TerrainDef under = grid.UnderTerrainAt(target);
+            if (under != null)
+            {
+                bool supportLost = ABBands.PassesThrough(want)
+                    || (want == ABDefOf.AB_WallTop && ABBands.IsRooftop(under));
+                if (foundation || !supportLost)
                 {
                     grid.SetUnderTerrain(target, want);
                     return;
                 }
-                grid.RemoveTopLayer(target, doLeavings: true);
+                grid.RemoveTopLayer(target, doLeavings: !Collapsing);
             }
             grid.SetTerrain(target, want);
-        }
-
-        /// <summary>True when the sky cell carries structure of its OWN, so re-deriving it
-        /// from the level below would pull the ground out from under something.
-        ///
-        /// A roof or edifice protects the cell, including a stair footprint.
-        /// SyncAbove still permits a walkable rooftop to change kind under a structure.</summary>
-        private static bool CarriesOwnStructure(Map map, IntVec3 target)
-        {
-            return map.roofGrid.RoofAt(target) != null || target.GetEdifice(map) != null;
         }
 
         // ⚠ THE PROTECTED LANDING APRON IS GONE. THIRD AND FINAL SHRINK, AND THE REASON
@@ -122,9 +102,8 @@ namespace AsAboveSoBelow
         //
         // There is no protected ring any more. The link's OWN footprint still keeps its
         // platform, for free and by a rule that already existed: Building_ABStairs2 is a
-        // Building_Door and therefore an edifice, so CarriesOwnStructure returns true on
-        // every cell it stands in and SyncAbove returns long before it could dissolve
-        // anything. Everything outside that footprint is now ordinary roof-backed rooftop:
+        // Building_Door and therefore an edifice, and Decide never takes ground from under
+        // one. Everything outside that footprint is now ordinary roof-backed rooftop:
         // vanilla's remove-roof area on the level below is the trim tool, and it trims all
         // the way in.
         //
@@ -133,8 +112,7 @@ namespace AsAboveSoBelow
         // neighbour is usable; the pawn simply has
         // nowhere to step. Walling yourself in is a thing RimWorld lets you do, and a
         // predictable rule the player can see and undo beats an invisible one that quietly
-        // refuses. SyncAbove still refuses to dissolve ground out from under a pawn or
-        // building that is standing on it right now, which is the case that actually matters.
+        // refuses. Colonists still won't remove a roof under a pawn or building (ABRoofRemoval).
 
         /// <summary>
         /// The map whose saved things are being respawned right now (Map.FinalizeLoading),
@@ -146,8 +124,8 @@ namespace AsAboveSoBelow
         /// come back re-derives the cells above its NEIGHBOURS while their walls are still
         /// unspawned: each resolves to AB_OpenAir and is written, stripping any floor laid
         /// there. When the neighbour's own wall registers a moment later the cell above is
-        /// already protected - a wall stacked on it has respawned too, so CarriesOwnStructure
-        /// refuses - and the stacked wall is left standing on open air for good. Which cells
+        /// already protected - a wall stacked on it has respawned too, so its ground can't
+        /// be written - and the stacked wall is left standing on open air for good. Which cells
         /// lose depends on spawn order, so it looked random from save to save.
         ///
         /// Deferring keeps exactly the same set of cells and the same rules; it only moves
@@ -263,66 +241,124 @@ namespace AsAboveSoBelow
             {
                 return;
             }
-            int band = bands.BandOf(below);
-            int above = band + 1;
+            switch (Decide(map, bands, below, out IntVec3 target, out _, out TerrainDef want, out _))
+            {
+                case SyncStep.Write:
+                    WriteDerived(map, target, want);
+                    ABFalling.Settle(map, target);
+                    break;
+                case SyncStep.Retry:
+                    ABPlannedLandings.Of(map)?.RetrySync(target);
+                    break;
+            }
+        }
+
+        /// <summary>Recompute <paramref name="cell"/> itself from the floor below it.</summary>
+        internal static void SyncCell(Map map, IntVec3 cell)
+        {
+            ABBandMap bands = ABBands.CompOf(map);
+            if (bands != null && bands.Banded && bands.BandExists(bands.BandOf(cell) - 1))
+            {
+                SyncAbove(map, bands.Translate(cell, bands.BandOf(cell) - 1));
+            }
+        }
+
+        private enum SyncStep
+        {
+            Keep,
+            Write,
+            Retry,
+        }
+
+        /// <summary>What sync does with the cell above <paramref name="below"/>, and why.</summary>
+        private static SyncStep Decide(Map map, ABBandMap bands, IntVec3 below, out IntVec3 target,
+            out TerrainDef current, out TerrainDef want, out string why)
+        {
+            target = IntVec3.Invalid;
+            current = null;
+            want = null;
+            int above = bands.BandOf(below) + 1;
             if (!bands.BandExists(above) || bands.InGutter(below))
             {
-                return;
+                why = "no floor above, or the source cell is in the gutter";
+                return SyncStep.Keep;
             }
-            IntVec3 target = bands.Translate(below, above);
+            target = bands.Translate(below, above);
             if (!target.InBounds(map) || bands.InGutter(target))
             {
-                return;
+                why = "target out of bounds or in the gutter";
+                return SyncStep.Keep;
+            }
+            bool vacuum = ABOrbitRules.InVacuum(map);
+            if (above <= bands.surfaceBand && !vacuum)
+            {
+                why = "a ground map's surface and basements are real ground";
+                return SyncStep.Keep;
             }
 
             TerrainGrid grid = map.terrainGrid;
-            TerrainDef current = DerivedLayerAt(grid, target);
-            bool vacuumSky = VacuumSky(map, bands, above);
-            if (!IsDerived(current, vacuumSky) || (current == TerrainDefOf.Space && !BuiltSupport(map, below)))
+            bool foundation = grid.FoundationAt(target) != null;
+            current = SyncedLayerAt(grid, target);
+            if (!IsDerived(current, vacuum))
             {
-                return; // generated summit, or a floor laid on ground that is not ours
+                why = "target terrain is not ours to rewrite (generated ground, or a floor laid on it)";
+                return SyncStep.Keep;
             }
-            TerrainDef want;
-            if (CarriesOwnStructure(map, target))
+            if (above <= bands.surfaceBand && !foundation && current == TerrainDefOf.Space && grid.UnderTerrainAt(target) != null)
             {
-                // The band's own mass, a built structure, or a link footprint keeps its ground.
-                // One exception: a rooftop under a structure follows the roof below when that
-                // roof changes kind (a collapsed thin rock roof rebuilt as a constructed roof),
-                // since both kinds are walkable ground. Not on a link footprint.
-                if (!ABBands.IsRooftop(current) || target.GetEdifice(map) is Building_ABStairs2)
+                why = "a floor generated straight on Space is the surface's own ground";
+                return SyncStep.Keep;
+            }
+            want = Resolve(map, below, current, vacuum);
+            if (want == current)
+            {
+                why = "already correct";
+                return SyncStep.Keep;
+            }
+
+            // A roof or a building without a foundation needs the ground it has. The kind of rooftop
+            // may change, and a roofed cell may gain ground, but neither loses any. A link footprint
+            // is left alone.
+            bool roofed = map.roofGrid.RoofAt(target) != null;
+            // A frame is an order, not a building: when its ground goes, vanilla cancels it.
+            Building edifice = foundation ? null : target.GetEdifice(map);
+            if (edifice is Frame)
+            {
+                edifice = null;
+            }
+            if (roofed || edifice != null)
+            {
+                if (!(edifice is Building_ABStairs2)
+                    && (ABBands.IsRooftop(current) ? ABBands.IsRooftop(want) : roofed && !ABBands.PassesThrough(want)))
                 {
-                    return;
+                    why = "under a structure, but the cell only gains ground or changes its kind of rooftop";
+                    return SyncStep.Write;
                 }
-                want = Resolve(map, below, current);
-                if (ABBands.IsRooftop(want) && want != current)
+                if (ABBands.IsRooftop(current) && !roofed)
                 {
-                    WriteDerived(map, target, want);
+                    why = "a building stands on the target (retried until it has gone)";
+                    return SyncStep.Retry;
                 }
-                return;
+                // Not under its own ceiling: that room keeps its floor (#371).
+                why = "target carries its own structure";
+                return SyncStep.Keep;
             }
-            want = OpenAirIn(Resolve(map, below, current), vacuumSky);
-            if (want == null || want == current)
+
+            // Ground is never dissolved out from under a building. Pawns fall or are moved off, and hold
+            // the cell only when there is nowhere for them to go.
+            bool opens = ABBands.PassesThrough(want);
+            if (!foundation && (opens || (want == ABDefOf.AB_WallTop && ABBands.IsRooftop(current)))
+                && (target.GetThingList(map).Exists(t => t.def.category == ThingCategory.Building && !t.def.IsFrame)
+                    || !ABFalling.CanClear(map, target, opens)))
             {
-                return;
+                why = "a building, or a pawn with nowhere to go, is on the target (retried until it has gone)";
+                return SyncStep.Retry;
             }
-            if (IsOpenAir(want) && RooftopOccupant(map, target) != null)
-            {
-                // Ground is never dissolved out from under a standing pawn or building
-                // (§45). This holds the platform for THIS PASS only - a later roof or
-                // edifice event on the column re-derives once the cell is clear, so it
-                // defers the trim rather than refusing it forever.
-                return;
-            }
-            WriteDerived(map, target, want);
+            why = "follows the floor below";
+            return SyncStep.Write;
         }
 
-        /// <summary>Anything standing on the sky cell that dissolving to open air would
-        /// betray: pawns (they would be left on an impassable void) and buildings that are
-        /// not edifices (conduits, furniture - edifices were already caught by
-        /// CarriesOwnStructure). Items do not block: a stack on open air is odd but
-        /// haulable, and blocking on items would let one forgotten chunk pin a platform
-        /// forever. Runs only on the solid -> open-air transition, never on the common
-        /// load path.</summary>
+        /// <summary>A pawn, building or building frame on an upper cell. Items don't count.</summary>
         internal static Thing RooftopOccupant(Map map, IntVec3 target)
         {
             System.Collections.Generic.List<Thing> things =
@@ -338,85 +374,19 @@ namespace AsAboveSoBelow
             return null;
         }
 
-        // Roof and wall tops use the ground below a floor, independently of link placement.
-        internal static bool ProjectsUpperLevel(Map map, IntVec3 below)
-        {
-            if (!ABOrbitRules.InVacuum(map))
-                return true;
-            if (!below.InBounds(map))
-                return false;
-
-            TerrainGrid grid = map.terrainGrid;
-            TerrainDef foundation = grid.FoundationAt(below);
-            if (foundation != null)
-                return foundation.bridge && !foundation.IsSubstructure && HasAffordance(foundation, TerrainAffordanceDefOf.Heavy);
-
-            return ProjectsRoofInVacuum(grid.BaseTerrainAt(below));
-        }
-
-        private static bool ProjectsRoofInVacuum(TerrainDef terrain)
-        {
-            if (terrain == null || terrain.exposesToVacuum || terrain.isFoundation || terrain.IsSubstructure)
-                return false;
-
-            if (terrain == TerrainDefOf.Vacstone_Rough || terrain == TerrainDefOf.Vacstone_RoughHewn
-                || terrain == TerrainDefOf.Vacstone_Rough.smoothedTerrain)
-                return true;
-
-            if (terrain.natural && !terrain.canEverTerraform && !terrain.layerable
-                && HasAffordance(terrain, TerrainAffordanceDefOf.Walkable) && HasAffordance(terrain, TerrainAffordanceDefOf.Heavy))
-                return true;
-
-            return terrain.defName != null && terrain.defName.IndexOf("Platform", StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-
-        private static bool HasAffordance(TerrainDef terrain, TerrainAffordanceDef affordance)
-        {
-            return affordance != null && terrain.affordances?.Contains(affordance) == true;
-        }
-
         internal static bool IsRooftopRoof(RoofDef roof)
         {
             return roof != null && (!roof.isNatural || roof == RoofDefOf.RoofRockThin);
         }
 
-        /// <summary>
-        /// Whether a rooftop roof of the floor below raises walkable ground above it. A built
-        /// roof always does, whatever stands under it, in orbit as on the ground (decisions
-        /// D37, D38): a gravship carries the rooftop over its own substructure away with it
-        /// (ABGravshipTransport re-derives the cells above its roofs), and leaves the rest.
-        /// Thin rock keeps the ground rule (ProjectsUpperLevel).
-        /// </summary>
-        internal static bool RaisesRooftop(Map map, IntVec3 below, RoofDef roof)
-        {
-            return !roof.isNatural || ProjectsUpperLevel(map, below);
-        }
-
-        /// <summary>
-        /// The floor below holds a built roof, the one thing that raises ground over a vacuum
-        /// map's Space. Natural rock does not: asteroid floors shrink floor by floor
-        /// (ABAsteroidLayers) and their rings of Space stay open. Nor does an unroofed roof
-        /// holder: every link stair holds roofs (DoorBase), and a wall top written over a
-        /// new stair took its orbital landing (Building_ABStairs2 lays AB_OrbitalLanding only
-        /// on Space) and left the stair standing on impassable ground.
-        /// </summary>
-        private static bool BuiltSupport(Map map, IntVec3 below)
-        {
-            RoofDef roof = map.roofGrid.RoofAt(below);
-            return roof != null && !roof.isNatural;
-        }
-
+        /// <summary>The tile that belongs above <paramref name="below"/>.</summary>
         /// <param name="current">The derived layer now at the target, so a thin rock rooftop
         /// already there keeps its rock.</param>
-        private static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current)
+        internal static TerrainDef Resolve(Map map, IntVec3 below, TerrainDef current, bool vacuum)
         {
             RoofDef roofDef = map.roofGrid.RoofAt(below);
             if (IsRooftopRoof(roofDef))
             {
-                if (!RaisesRooftop(map, below, roofDef))
-                {
-                    return ABDefOf.AB_OpenAir;
-                }
                 if (roofDef != RoofDefOf.RoofRockThin)
                 {
                     return ABDefOf.AB_RoofSurface;
@@ -432,24 +402,20 @@ namespace AsAboveSoBelow
 
             if (roofDef != null)
             {
-                if (ProjectsUpperLevel(map, below) && ABSkyBandGen.PregenRoofOver(map, below))
-                {
-                    return ABDefOf.AB_RoofSurface;
-                }
-
-                return ABRockTops.MountainTopOf(LiveRock(map, below));
+                return ABSkyBandGen.PregenRoofOver(map, below)
+                    ? ABDefOf.AB_RoofSurface
+                    : ABRockTops.MountainTopOf(LiveRock(map, below));
             }
 
-            return UnroofedTerrain(map, below);
+            TerrainDef bare = UnroofedTerrain(map, below);
+            return vacuum && bare == ABDefOf.AB_OpenAir ? TerrainDefOf.Space : bare;
         }
 
         // Only roof holders support a stacked wall (#21). Impassability alone would
         // also admit buildings such as nutrient paste dispensers.
         internal static TerrainDef UnroofedTerrain(Map map, IntVec3 below)
         {
-            return below.GetEdificeSafe(map)?.def?.holdsRoof == true && ProjectsUpperLevel(map, below)
-                ? ABDefOf.AB_WallTop
-                : ABDefOf.AB_OpenAir;
+            return below.GetEdificeSafe(map)?.def?.holdsRoof == true ? ABDefOf.AB_WallTop : ABDefOf.AB_OpenAir;
         }
 
         /// <summary>The rock of a top written in play: the rock in the column below, else the
@@ -460,30 +426,22 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// Raise the rooftops of a vacuum map's roofs, floor by floor from the surface up. Its
-        /// floors above generate as Space and sync runs only on a change, so the roofs the
-        /// generator placed, and those in a save from before decision D37, have none. Cells
-        /// already right are left as they are, so this costs one pass over the roof grid.
+        /// Derive every cell of a vacuum map from the floor below it. Its floors generate as Space
+        /// and live sync only answers changes, so nothing has read the generator's roofs, walls
+        /// and rock yet. One pass over the map; cells already right are left as they are.
         /// </summary>
-        internal static void SyncVacuumRoofs(Map map)
+        internal static void SyncVacuumMap(Map map)
         {
             ABBandMap bands = ABBands.CompOf(map);
             if (bands == null || !bands.Banded || !ABOrbitRules.InVacuum(map) || !ABGuard.On(ABGuard.RoofSync))
             {
                 return;
             }
-            for (int band = bands.surfaceBand; bands.BandExists(band + 1); band++)
+            for (int band = 0; bands.BandExists(band + 1); band++)
             {
                 foreach (IntVec3 c in bands.RectOfBand(band))
                 {
-                    // A rooftop with no roof under it any more, too: a pawn standing on it when
-                    // its ship left put the trim off, and nothing else comes back to that column.
-                    IntVec3 above = bands.Translate(c, band + 1);
-                    if (BuiltSupport(map, c)
-                        || (above.InBounds(map) && ABBands.IsRooftop(DerivedLayerAt(map.terrainGrid, above))))
-                    {
-                        SyncAbove(map, c);
-                    }
+                    SyncAbove(map, c);
                 }
             }
         }
@@ -498,11 +456,8 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>
-        /// Probe support: replays SyncAbove's gates over <paramref name="below"/> WITHOUT
-        /// acting, and names the one that decided the outcome.
-        ///
-        /// When a report says "the floor above did not change", this names the gate that
-        /// stopped it. Mirrors SyncAbove; a gate added there must be added here.
+        /// Probe support: what sync would do with the cell above <paramref name="below"/>, without
+        /// doing it, and the gate that decided it.
         /// </summary>
         internal static string DebugSyncInfo(Map map, IntVec3 below)
         {
@@ -518,73 +473,19 @@ namespace AsAboveSoBelow
             {
                 return sb.Append(" -> NOT BANDED (sync never runs)").ToString();
             }
-            int band = bands.BandOf(below);
-            int above = band + 1;
-            sb.Append(" band=").Append(band).Append(" -> ").Append(above);
-            if (!bands.BandExists(above))
+            SyncStep step = Decide(map, bands, below, out IntVec3 target, out TerrainDef current,
+                out TerrainDef want, out string why);
+            sb.Append(" band=").Append(bands.BandOf(below)).Append(" target=").Append(target)
+                .Append(" targetTerrain=").Append(current?.defName ?? "none");
+            if (current != null)
             {
-                return sb.Append(" -> STOP: no band above").ToString();
+                sb.Append(" (top: ").Append(map.terrainGrid.TerrainAt(target).defName)
+                    .Append(" roof: ").Append(map.roofGrid.RoofAt(target)?.defName ?? "none")
+                    .Append(" edifice: ").Append(target.GetEdifice(map)?.def?.defName ?? "none").Append(")");
             }
-            if (bands.InGutter(below))
-            {
-                return sb.Append(" -> STOP: source cell is in the gutter").ToString();
-            }
-            IntVec3 target = bands.Translate(below, above);
-            sb.Append(" target=").Append(target);
-            if (!target.InBounds(map) || bands.InGutter(target))
-            {
-                return sb.Append(" -> STOP: target out of bounds or in gutter").ToString();
-            }
-            TerrainDef top = map.terrainGrid.TerrainAt(target);
-            TerrainDef floorOnTop = map.terrainGrid.UnderTerrainAt(target) != null ? top : null;
-            TerrainDef current = DerivedLayerAt(map.terrainGrid, target);
-            sb.Append(" targetTerrain=").Append(current != null ? current.defName : "null");
-            if (floorOnTop != null)
-            {
-                sb.Append(" (player floor on top: ").Append(floorOnTop.defName).Append(")");
-            }
-            if (current == TerrainDefOf.Space && VacuumSky(map, bands, above) && !BuiltSupport(map, below))
-            {
-                return sb.Append(" -> STOP: Space over nothing built (natural rock keeps its Space)").ToString();
-            }
-            if (!IsDerived(current, VacuumSky(map, bands, above)))
-            {
-                return sb.Append(" -> STOP: target terrain is NOT ours to rewrite"
-                    + " (generated summit, or a floor laid on ground that is not ours)")
-                    .ToString();
-            }
-            if (CarriesOwnStructure(map, target))
-            {
-                sb.Append(" (carries its own structure: roof=")
-                    .Append(map.roofGrid.RoofAt(target)?.defName ?? "none")
-                    .Append(" edifice=")
-                    .Append(target.GetEdifice(map)?.def?.defName ?? "none").Append(")");
-                if (!ABBands.IsRooftop(current) || target.GetEdifice(map) is Building_ABStairs2)
-                {
-                    return sb.Append(" -> STOP: target carries its own structure").ToString();
-                }
-                TerrainDef swap = Resolve(map, below, current);
-                sb.Append(" want=").Append(swap != null ? swap.defName : "null");
-                if (!ABBands.IsRooftop(swap) || swap == current)
-                {
-                    return sb.Append(" -> STOP: rooftop under a structure only follows a change of rooftop kind")
-                        .ToString();
-                }
-                return sb.Append(" -> WOULD WRITE ").Append(swap.defName)
-                    .Append(" (rooftop under a structure follows the roof below)").ToString();
-            }
-            TerrainDef want = OpenAirIn(Resolve(map, below, current), VacuumSky(map, bands, above));
-            sb.Append(" want=").Append(want != null ? want.defName : "null");
-            if (want == null || want == current)
-            {
-                return sb.Append(" -> no change needed (already correct)").ToString();
-            }
-            if (IsOpenAir(want) && RooftopOccupant(map, target) != null)
-            {
-                return sb.Append(" -> STOP: a pawn or building stands on the target"
-                    + " (deferred, not refused - trim again once it moves)").ToString();
-            }
-            return sb.Append(" -> WOULD WRITE ").Append(want.defName).ToString();
+            return sb.Append(" want=").Append(want?.defName ?? "none").Append(" -> ")
+                .Append(step == SyncStep.Write ? "WOULD WRITE: " : step == SyncStep.Retry ? "WAITS: " : "STOP: ")
+                .Append(why).ToString();
         }
 
         internal static CellRect SyncRectFor(Building ed)
@@ -620,6 +521,69 @@ namespace AsAboveSoBelow
             {
                 ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky roof sync");
             }
+        }
+    }
+
+    /// <summary>Where vanilla destroys roofs: the step of a collapse that takes the roof away, and a
+    /// tornado, which also removes the roofs it cuts off without a collapse.</summary>
+    [HarmonyPatch]
+    public static class Patch_RoofsDestroyed_ABCollapsing
+    {
+        private static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(RoofCollapserImmediate), "DropRoofInCellPhaseTwo");
+            yield return AccessTools.Method(typeof(Tornado), "DestroyRoofs");
+        }
+
+        private static void Prefix(out bool __state)
+        {
+            __state = ABSkySync.Collapsing;
+            ABSkySync.Collapsing = true;
+        }
+
+        private static void Finalizer(bool __state)
+        {
+            ABSkySync.Collapsing = __state;
+        }
+    }
+
+    /// <summary>Taking up a floor or foundation, by hand or by damage, can bare a tile that sync left
+    /// alone while it was covered, and takes the ground from under the pawns on it.</summary>
+    [HarmonyPatch]
+    public static class Patch_TerrainGrid_ABSyncBared
+    {
+        private static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(TerrainGrid), nameof(TerrainGrid.RemoveTopLayer));
+            yield return AccessTools.Method(typeof(TerrainGrid), nameof(TerrainGrid.RemoveFoundation));
+        }
+
+        private static void Prefix(bool doLeavings, out bool __state)
+        {
+            __state = ABFalling.Deconstructing;
+            ABFalling.Deconstructing = doLeavings;
+        }
+
+        private static void Postfix(TerrainGrid __instance, Map ___map, IntVec3 c)
+        {
+            try
+            {
+                // WriteDerived takes up floors too, but never one that lies on Space.
+                if (__instance.TerrainAt(c) == TerrainDefOf.Space)
+                {
+                    ABSkySync.SyncCell(___map, c);
+                }
+                ABFalling.Settle(___map, c);
+            }
+            catch (Exception e)
+            {
+                ABGuard.Disable(ABGuard.RoofSync, e, "V2 sky floor removal sync");
+            }
+        }
+
+        private static void Finalizer(bool __state)
+        {
+            ABFalling.Deconstructing = __state;
         }
     }
 
@@ -689,11 +653,11 @@ namespace AsAboveSoBelow
             }
             try
             {
-                ABSkySync.SyncVacuumRoofs(__instance);
+                ABSkySync.SyncVacuumMap(__instance);
             }
             catch (Exception e)
             {
-                ABGuard.Disable(ABGuard.RoofSync, e, "V2 vacuum rooftops on map init");
+                ABGuard.Disable(ABGuard.RoofSync, e, "V2 vacuum map sync on map init");
             }
         }
     }
@@ -732,14 +696,9 @@ namespace AsAboveSoBelow
     /// assumption that you are bridging over water or a chasm and there is nothing worth
     /// remembering underneath.
     ///
-    /// ⚠ AB_WallTop IS IMPASSABLE AND STILL AFFORDS CONSTRUCTION, which is exactly the
-    /// combination vanilla never has to consider. New orders on a bare wall top are refused
-    /// at placement (Patch_GenConstruct_ABWallTopPlacement), but an order or frame placed on
-    /// a real roof can still be finished after that roof is removed over its wall. Finish a
-    /// floor there and the wall top silently became Sand in the under grid; the derive pipeline
-    /// then read Sand, concluded the cell was not its business, and froze that column for
-    /// good - the same permanent-freeze failure as the rooftop case, arriving by a different
-    /// route. Restoring the layer afterwards is the whole fix.
+    /// AB_WallTop is impassable, so a floor written straight onto one would leave Sand in the
+    /// under grid, and sync would no longer treat the cell as its own. Players can't order such
+    /// a floor (Patch_GenConstruct_ABWallTopPlacement); this covers code that sets terrain itself.
     ///
     /// AB_OpenAir is impassable too and is deliberately NOT restored: a floor over open air
     /// is the thing this mod refuses to have, and letting the sand-bridge behaviour stand

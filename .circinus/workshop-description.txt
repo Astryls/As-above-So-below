@@ -12,14 +12,14 @@ As above, So below II adds playable floors above and below ground to a RimWorld 
 
 [h1]» WHAT IT COVERS[/h1]
 [list]
-[*][b]Floors.[/b] Up to seven floors in total: the surface plus up to six above and below, split as you like. The default is one of each. Set it in the Advanced section of the new colony screen, or when a caravan settles a new tile. With Odyssey, a Diagnostics option allows up to sixteen.
+[*][b]Floors.[/b] Up to seven floors in total: the surface plus up to six above and below, split as you like. The default is one of each. Set it in the Advanced section of the new colony screen. Settling with a caravan or landing a gravship on a new map asks how many floors you want. The Floors tab in the mod settings can turn that off, sets the default for later maps in a save, and can allow up to sixteen floors.
 [*][b]Getting between floors.[/b] Ladders (1x1), stairs (1x2), grand staircases (3x3, wide enough that pawns going up and down stop waiting for each other) and elevators (2x2, one shaft serves every floor). An elevator takes 75 ticks plus 25 per floor travelled, so a three floor ride takes 150 ticks where stairs take 270. Building a link clears only its own footprint on the far floor.
 [*][b]Sky floors.[/b] Highland plateaus with soil, meadows and a rock rim generate above mountains. Roof a room and the roof becomes floor you can walk and build on, one floor up. Nothing can be built on a bare wall top until it has a roof.
 [*][b]Underground floors.[/b] Basements are dug with the game's own cave tunnels. Pick the basement biome (solid rock, vanilla caves or a cavern biome) and the ore density in the settings. With Biomes! Caverns the cavern biomes are offered too. One steam geyser count is shared across all floors.
 [*][b]Seeing other floors.[/b] PageUp and PageDown, or Ctrl and the scroll wheel, step between floors. Lower floors show through every opening, darkened by depth, and you can select pawns, zones and plans on them through the gap.
 [*][b]Fighting across floors.[/b] A pawn can shoot anything it can see through a real opening, up or down, and leans out around wall ends as it does on one floor. Cover counts across floors, AI pawns pick covered firing spots, and beams and lasers hit on every floor they pass through. Misses stay on the shooter's floor.
 [*][b]Arrivals.[/b] Raiders, visitors, traders and animals can arrive on any floor whose open ground connects to the colony, or on the ground floor only, as you choose. Drop pods, shuttles and other skyfallers land on the floor whose roof or ground they reach.
-[*][b]Weather.[/b] Every floor uses vanilla temperature, rain and snow. Snow does not settle under a floor, and a setting per sky floor raises wind turbine output up there.
+[*][b]Weather.[/b] Every floor uses vanilla temperature, wind, rain and snow. Snow does not settle under a floor.
 [*][b]Power and pipes.[/b] Power, pipe, climate and data columns (and wall risers) join the networks on the two floors they connect.
 [*][b]Gravships (Odyssey).[/b] A gravship can carry decks on upper floors. Launch, flight, landing, cargo and passengers work across all of them. A ship lands only where the destination has the floors it needs.
 [*][b]Vehicles (Vehicle Framework).[/b] 5x5 vehicle ramps let drafted ground vehicles drive between floors. Without Vehicle Framework they work as wide stairs.

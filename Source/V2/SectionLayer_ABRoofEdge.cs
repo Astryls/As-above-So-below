@@ -142,6 +142,7 @@ namespace AsAboveSoBelow
                 }
                 // Without stacked compositing there is nothing under the rooftop to show.
                 bool cut = ABStackedWaylith.Check();
+                bool vacuum = ABOrbitRules.InVacuum(map);
                 float y = SectionLayer_ABMountainCap.Altitude;
                 float lineY = AltitudeLayer.Terrain.AltitudeFor() + 0.02f;
                 TerrainGrid grid = map.terrainGrid;
@@ -155,7 +156,7 @@ namespace AsAboveSoBelow
                         continue;
                     }
                     TerrainDef top = grid.TerrainAt(cell);
-                    if (ABStacked.ShowsLowerFloor(top))
+                    if (ABBands.SeesThrough(top))
                     {
                         continue;
                     }
@@ -172,7 +173,7 @@ namespace AsAboveSoBelow
                     }
                     if (outline && !edge)
                     {
-                        emitted |= EmitOutline(map, bands, cell, lineY);
+                        emitted |= EmitOutline(map, bands, cell, vacuum, lineY);
                     }
                 }
                 roomColours.Clear();
@@ -264,14 +265,21 @@ namespace AsAboveSoBelow
             return true;
         }
 
-        private bool EmitOutline(Map map, ABBandMap bands, IntVec3 cell, float y)
+        private bool EmitOutline(Map map, ABBandMap bands, IntVec3 cell, bool vacuum, float y)
         {
             int drops = ABRoofEdge.DropMask(map, bands, cell);
-            if (drops != 0 && bands.BandOf(cell) <= bands.surfaceBand)
+            if (drops != 0 && bands.BandOf(cell) <= bands.surfaceBand && vacuum)
             {
-                // The surface deck of an orbital map already gets vanilla's substructure border
-                // where it meets Space; a line there would double it.
-                drops &= ~SpaceMask(map, cell);
+                // Vanilla draws its own border where rock, a platform or a deck meets Space, and
+                // beside a wall top too. It reads the base terrain, so it draws none on the mod's
+                // tiles, floored or bare. A bridge or deck over them is left without a line too.
+                TerrainGrid grid = map.terrainGrid;
+                TerrainDef ground = grid.BaseTerrainAt(cell);
+                if (grid.FoundationAt(cell) != null
+                    || !ABBands.IsRooftop(ground) && ground != ABDefOf.AB_OrbitalLanding)
+                {
+                    return false;
+                }
             }
             if (drops == 0 || SectionLayer_ABMountainCap.CapDrawsOn(map, bands, cell))
             {
@@ -284,22 +292,6 @@ namespace AsAboveSoBelow
             if ((drops & 8) != 0) AddRect(sub, cell, Rect.MinMaxRect(0f, 0f, LineWidth, 1f), y);
             return true;
         }
-
-        private static int SpaceMask(Map map, IntVec3 c)
-        {
-            int mask = 0;
-            for (int i = 0; i < 4; i++)
-            {
-                IntVec3 n = c + GenAdj.CardinalDirections[i];
-                if (n.InBounds(map) && map.terrainGrid.TerrainAt(n) == TerrainDefOf.Space)
-                {
-                    mask |= SideBit(GenAdj.CardinalDirections[i]);
-                }
-            }
-            return mask;
-        }
-
-        private static int SideBit(IntVec3 d) => d == IntVec3.North ? 1 : d == IntVec3.East ? 2 : d == IntVec3.South ? 4 : 8;
 
         private static readonly Color32 White = new Color32(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
 

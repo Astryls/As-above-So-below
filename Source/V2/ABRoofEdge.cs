@@ -69,11 +69,11 @@ namespace AsAboveSoBelow
         }
 
         /// <summary>A see-through cell of the floor: where a rim faces. Space counts, as it does
-        /// for the composite (ABStacked.ShowsLowerFloor): an orbital deck beside Space shows the
+        /// for the composite (ABBands.SeesThrough): an orbital deck beside Space shows the
         /// deck below there, so its rooftop edge shows the wall too.</summary>
         internal static bool DropAt(Map map, ABBandMap bands, IntVec3 n)
         {
-            return n.InBounds(map) && !bands.InGutter(n) && ABStacked.ShowsLowerFloor(map.terrainGrid.TerrainAt(n));
+            return n.InBounds(map) && !bands.InGutter(n) && ABBands.SeesThrough(map.terrainGrid.TerrainAt(n));
         }
 
         /// <summary>The see-through sides of <paramref name="c"/>: N 1, E 2, S 4, W 8, vanilla's

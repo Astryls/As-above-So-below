@@ -23,12 +23,6 @@ namespace AsAboveSoBelow
     /// ⚠ WHAT IS DELIBERATELY *NOT* PATCHED HERE, because the audit that proposed it was
     /// wrong on the facts:
     ///
-    ///   - "GL's AdjustMineables clobbers our per-level ore multiplier." It does not. Their
-    ///     transpiler overwrites <c>GenStep_Scatterer.countPer10kCellsRange</c>, which drives
-    ///     VANILLA's surface mineable scatter. §7's ×(1 + 0.45·(depth−1)) is applied to
-    ///     <c>basementOreDensity</c> and consumed by our OWN <c>ABOreGen.ScatterOres</c> in
-    ///     the basement carve. Two unrelated systems that both mean "how much ore".
-    ///
     ///   - "GL outranks our map-gen prefix at HarmonyPriority(800)." There is no race. GL
     ///     prefixes <c>GenerateContentsIntoMap</c>; our size change is a prefix on
     ///     <c>GenerateMap</c>, which has already run, and our carve is a POSTFIX on
@@ -87,6 +81,7 @@ namespace AsAboveSoBelow
                 Type type2 = AccessTools.TypeByName("GeologicalLandforms.GraphEditor.Landform");
                 if (type2 != null)
                 {
+                    generatingLandforms = AccessTools.DeclaredProperty(type2, "GeneratingLandforms");
                     MethodInfo[] methods = type2.GetMethods(BindingFlags.Static | BindingFlags.Public);
                     foreach (MethodInfo methodInfo in methods)
                     {
@@ -115,6 +110,7 @@ namespace AsAboveSoBelow
                     biomeGridBiomeAt = AccessTools.DeclaredMethod(biomeGrid, "BiomeAt", new Type[1] { typeof(IntVec3) });
                     biomeGridSetBiome = AccessTools.DeclaredMethod(biomeGrid, "SetBiome", new Type[2] { typeof(IntVec3), typeof(BiomeDef) });
                     biomeGridEnabled = AccessTools.DeclaredPropertyGetter(biomeGrid, "Enabled");
+                    biomeGridEnabledProp = AccessTools.DeclaredProperty(biomeGrid, "Enabled");
                     biomeGridEntryAt = AccessTools.DeclaredMethod(biomeGrid, "EntryAt", new Type[1] { typeof(IntVec3) });
                     MethodInfo[] methods2 = biomeGrid.GetMethods(BindingFlags.Instance | BindingFlags.Public);
                     foreach (MethodInfo methodInfo2 in methods2)
@@ -679,6 +675,38 @@ namespace AsAboveSoBelow
             openGroundFractionProp.SetValue(grid, UnityEngine.Mathf.Clamp01((float)(sum / area)), null);
             return true;
         }
+        /// <summary>
+        /// Turns off GL's surface landform and biome grid while a basement floor generates. GL's
+        /// patches read both on whatever map is generating, so the ground's landform would set the
+        /// floor's ore count, roofs, terrain patches and scatter distances (AdjustMineables,
+        /// SetRoofsFromLandform, TerrainPatchMaker.Init, GenStep_Scatterer), and its biome grid would
+        /// answer Map.Biomes and IsMixedBiome. Returns the call that puts both back, or null without GL.
+        /// </summary>
+        internal static Action SuspendSurface(Map map)
+        {
+            Resolve();
+            if (generatingLandforms == null || biomeGridEnabledProp == null)
+            {
+                return null;
+            }
+            object landforms = generatingLandforms.GetValue(null);
+            MapComponent grid = map.components.Find(biomeGrid.IsInstanceOfType);
+            bool enabled = grid != null && (bool)biomeGridEnabledProp.GetValue(grid);
+            generatingLandforms.SetValue(null, null);
+            if (enabled)
+            {
+                biomeGridEnabledProp.SetValue(grid, false);
+            }
+            return () =>
+            {
+                generatingLandforms.SetValue(null, landforms);
+                if (enabled)
+                {
+                    biomeGridEnabledProp.SetValue(grid, true);
+                }
+            };
+        }
+
         internal static bool BiomeGridEnabled(Map map)
         {
             Resolve();
@@ -767,6 +795,8 @@ namespace AsAboveSoBelow
         private static MethodInfo biomeGridEntryAt;
 
         private static MethodInfo biomeGridEnabled;
+        private static PropertyInfo biomeGridEnabledProp;
+        private static PropertyInfo generatingLandforms;
 
     }
 
