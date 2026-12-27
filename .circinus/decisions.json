@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 44,
+  "next": 45,
   "items": [
     {
       "status": "decided",
@@ -1341,6 +1341,39 @@
         ],
         "text": "",
         "at": 1798332395228,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "status": "decided",
+      "n": 44,
+      "header": "Game view hidden",
+      "question": "The test game is running but its view is hidden behind another screen of the app, so I can't take screenshots. Can you open the game's view and leave it in front for about five minutes?",
+      "options": [
+        {
+          "label": "It's open now (Recommended)",
+          "description": "I take the remaining pictures and run the visual check straight away."
+        },
+        {
+          "label": "Stop here",
+          "description": "I leave the check open and tell you what is still missing."
+        }
+      ],
+      "multi": false,
+      "why": "I need four or five more pictures for the visual check. The scenes are already set up and the game is paused.",
+      "askedBy": {
+        "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+        "chatTitle": "https://github.com/Astryls/As-above-So-below/pull/11 Let's r"
+      },
+      "askedAt": 1798336647013,
+      "answer": {
+        "choices": [
+          "It's open now (Recommended)"
+        ],
+        "text": "",
+        "at": 1798337224003,
         "how": "operator",
         "heard": true
       },

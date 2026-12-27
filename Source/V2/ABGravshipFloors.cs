@@ -113,6 +113,8 @@ internal sealed class ABGravshipFloors
             buttonAAction = acceptAction = () => request.Confirm(above, below);
         }
 
+        private const float LineGap = 12f;
+
         private static float ControlsHeight => ABFloorChooser.ControlsHeight(ABFloorChooser.FloorWidth);
 
         private float MinimumHeight
@@ -128,7 +130,7 @@ internal sealed class ABGravshipFloors
             }
         }
 
-        private float TopHeight => ControlsHeight + MinimumHeight + 12f;
+        private float TopHeight => ControlsHeight + (minimum > 0 ? LineGap + MinimumHeight : 0f) + LineGap;
 
         public override Vector2 InitialSize => new(
             hasWarning ? base.InitialSize.x : ABFloorChooser.FloorWidth + 2 * StandardMargin,
@@ -145,7 +147,7 @@ internal sealed class ABGravshipFloors
             if (minimum > 0)
             {
                 Text.Font = GameFont.Small;
-                Widgets.Label(new Rect(0, ControlsHeight, width, MinimumHeight), "AB_GravshipMissingLevel".Translate(minimum));
+                Widgets.Label(new Rect(0, ControlsHeight + LineGap, width, MinimumHeight), "AB_GravshipMissingLevel".Translate(minimum));
             }
             Widgets.EndGroup();
 

@@ -23,6 +23,8 @@ internal static class ABFloorChooser
     private const float ControlsWidth = 134f;
     // Start the steppers at the second vanilla listing column.
     internal const float FloorWidth = 200f + 17f + ControlsWidth;
+    // Center the vanilla 24px checkbox under the count.
+    internal const float CheckboxRight = FloorWidth - ControlsWidth / 2f + Widgets.CheckboxSize / 2f;
     private const float RowHeight = 38f;
 
     private static readonly ConditionalWeakTable<Dialog_AdvancedGameConfig, ScrollPosition> Scroll = new();
@@ -111,9 +113,8 @@ internal static class ABFloorChooser
 
         y += row;
 
-        // Center the vanilla 24px checkbox under the count. It stays on when the minimum needs it.
-        float center = FloorWidth - ControlsWidth / 2f;
-        Widgets.CheckboxLabeled(new Rect(0f, y + row, center + 12f, row),
+        // It stays on when the minimum needs it.
+        Widgets.CheckboxLabeled(new Rect(0f, y + row, CheckboxRight, row),
             "AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMore,
             disabled: minAbove >= ABFloorPlan.StandardLimit);
         (above, below) = ABFloorPlan.Normalize(above, below, allowMore);
