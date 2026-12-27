@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Release prep for 3.1.0: test falling and older asteroid saves in game, then changelog, version and Workshop text. Not pushing or publishing.",
+      "cause": "3.1.0 prepared, not pushed or published: falling, older saves and seven other mods tested in game without errors from this mod; changelog, version and Workshop text updated. Small finds on #1320."
+    },
+    {
       "symptom": "Blocking floors below on orbital platforms and in open orbit again; asteroid maps keep theirs.",
       "cause": "New maps on orbital platforms and in open orbit get no floors below; asteroids keep theirs, and item stash asteroids now get rock there. Build 0176, visual check passed, not pushed."
     },
@@ -47,11 +51,6 @@
     {
       "symptom": "In-game test of the current build and a review of PR #9 (ZadesSC fork sync: combat, rendering, SkipTech, vehicle ramps) against main.",
       "cause": "Build 0159 ran an hour in game with no mod errors (376 of 543 patches, as expected without SkipTech/VF). PR #9: only new code is Zades' dig-out and shot distance; trial merge builds, keep ours in 6 roof files.",
-      "version": "3.0.3"
-    },
-    {
-      "symptom": "In-game test of build 0159 in orbit: stairs landing, rooftops on new roofs, and a gravship launch carrying only the rooftops over its substructure.",
-      "cause": "Build 0159 passed in orbit: two ship launches carried only the ship's rooftops, the platform room kept its own. A conduit on a rooftop got the left-behind warning. A rooftop held by a colonist cleared on reload. No mod errors.",
       "version": "3.0.3"
     }
   ]
