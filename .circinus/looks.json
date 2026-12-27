@@ -130,14 +130,6 @@
     },
     {
       "kind": "screen",
-      "name": "ABGravshipFloors.DestinationDialog.DoWindowContents",
-      "where": "Source/V2/ABGravshipFloors.cs:139",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABGravshipFloors.DestinationDialog.DoWindowContents (draws on the screen, Source/V2/ABGravshipFloors.cs:139)"
-    },
-    {
-      "kind": "screen",
       "name": "ABGravshipFloors.DestinationDialog.MinimumHeight",
       "where": "Source/V2/ABGravshipFloors.cs:118",
       "changed": "2026-12-27T00:48:30.5400687+00:00",
@@ -151,14 +143,6 @@
       "changed": "2026-12-27T00:48:30.5400687+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABGravshipFloors.DestinationDialog.InitialSize (draws on the screen, Source/V2/ABGravshipFloors.cs:133)"
-    },
-    {
-      "kind": "screen",
-      "name": "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments",
-      "where": "Source/V2/PlaceWorker_ABLinkApproach.cs:103",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments (draws on the screen, Source/V2/PlaceWorker_ABLinkApproach.cs:103)"
     },
     {
       "kind": "screen",
@@ -204,7 +188,7 @@
       "kind": "screen",
       "name": "Dialog_ABSettlementFloors.DoWindowContents",
       "where": "Source/V2/ABCaravanFloors.cs:30",
-      "changed": "2026-12-27T01:04:37.2242262+00:00",
+      "changed": "2026-12-27T01:09:14.7143599+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "Dialog_ABSettlementFloors.DoWindowContents (draws on the screen, Source/V2/ABCaravanFloors.cs:30)"
     },
@@ -212,9 +196,25 @@
       "kind": "screen",
       "name": "ABFloorChooser.StepButton",
       "where": "Source/V2/ABFloorChooser.cs:166",
-      "changed": "2026-12-27T01:04:37.2242262+00:00",
+      "changed": "2026-12-27T01:09:14.7143599+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABFloorChooser.StepButton (draws on the screen, Source/V2/ABFloorChooser.cs:166)"
+    },
+    {
+      "kind": "screen",
+      "name": "ABGravshipFloors.DestinationDialog.DoWindowContents",
+      "where": "Source/V2/ABGravshipFloors.cs:139",
+      "changed": "2026-12-27T01:09:14.7143599+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "say": "ABGravshipFloors.DestinationDialog.DoWindowContents (draws on the screen, Source/V2/ABGravshipFloors.cs:139)"
+    },
+    {
+      "kind": "screen",
+      "name": "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments",
+      "where": "Source/V2/PlaceWorker_ABLinkApproach.cs:103",
+      "changed": "2026-12-27T01:09:14.7143599+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "say": "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments (draws on the screen, Source/V2/PlaceWorker_ABLinkApproach.cs:103)"
     }
   ],
   "verdicts": [
@@ -365,6 +365,71 @@
         "ABJumpRing.Draw",
         "Patch_VerbProperties_ABBandRangeRing.Prefix",
         "ABStacked.IssueFloors"
+      ],
+      "byOperator": false
+    },
+    {
+      "at": "2026-12-27T01:09:29.5124749+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "pictures": [
+        "d197e35d01c4-20261226-195542.png",
+        "d197e35d01c4-20261226-195605.png",
+        "d197e35d01c4-20261226-195642.png",
+        "d197e35d01c4-20261226-195653.png",
+        "d197e35d01c4-20261226-195705.png",
+        "d197e35d01c4-20261226-195718.png",
+        "d197e35d01c4-20261226-195801.png"
+      ],
+      "faults": [
+        {
+          "picture": "d197e35d01c4-20261226-195718.png",
+          "where": "white outline around the ship, north and east of it and along the front edge of the roof",
+          "fault": "The Flameball outline does not agree with the rifle outline in picture 4, though Martin stands in the same cell and both are said to use line of sight. Flameball includes the Space just north and east of the deck, which the rifle outline leaves out as hidden by the roof. It also leaves out the row of deck directly in front of the roof edge, which the rifle outline includes. The picture does not show which is right, so the line of sight check should be compared.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-195542.png",
+          "where": "right of centre, the ladder on its one-cell deck",
+          "fault": "About the lower third of the ladder is drawn below the deck, over the front rim, so its feet hang in front of the bridge instead of standing on it. The stairs and grand stairs beside it stand fully on their decks.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-195642.png",
+          "where": "right side of the rooftop, two cells near the top and two near the bottom",
+          "fault": "Four rooftop cells are flat light grey while the rest of the roof is almost black, so they look like unfinished patches. They are the same in pictures 4 to 6. The author does not say what they are, and the pictures do not show whether they come from this change.",
+          "blocks": false
+        }
+      ],
+      "seen": [
+        "TerrainDef AB_TemporaryBridge",
+        "HolstersCompat.ReadPose",
+        "Patch_VEFAbility_ABCrossBand.DrawRange",
+        "Patch_GenDraw_ABLiftTargetHighlightThing.Prefix",
+        "Patch_AbilityDestination_ABPreview.Prefix",
+        "Building_ABStairs2.GetGizmos",
+        "ABJumpRing.Draw",
+        "Patch_VerbProperties_ABBandRangeRing.Prefix",
+        "ABStacked.IssueFloors"
+      ],
+      "notShown": [
+        "ABSettings.DoFloors",
+        "ABSettings.DoBasement",
+        "ABSettings.DoWindowContents",
+        "ABSettings.DoSky",
+        "ABSettings.DoDiagnostics",
+        "ABDevTools.V2RockEdgeProbe",
+        "Dialog_ABSettlementFloors.InitialSize",
+        "ABFloorChooser.Postfix",
+        "ABFloorChooser.ControlsHeight",
+        "ABFloorChooser.DrawControls",
+        "ABFloorChooser.Prefix",
+        "ABGravshipFloors.DestinationDialog.MinimumHeight",
+        "ABGravshipFloors.DestinationDialog.InitialSize",
+        "PlaceWorker_ABLinkApproach.DrawGhost",
+        "Dialog_ABSettlementFloors.DoWindowContents",
+        "ABFloorChooser.StepButton",
+        "ABGravshipFloors.DestinationDialog.DoWindowContents",
+        "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments"
       ],
       "byOperator": false
     }

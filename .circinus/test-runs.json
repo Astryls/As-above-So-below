@@ -477,6 +477,13 @@
     },
     {
       "startedAt": 1798333484980,
+      "endedAt": 1798333771150,
+      "reason": "game-closed",
+      "errorClasses": 4,
+      "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39"
+    },
+    {
+      "startedAt": 1798333771685,
       "endedAt": null,
       "reason": null,
       "errorClasses": 0,
