@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 45,
+  "next": 46,
   "items": [
     {
       "status": "decided",
@@ -1374,6 +1374,39 @@
         ],
         "text": "",
         "at": 1798337224003,
+        "how": "operator",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "status": "decided",
+      "n": 45,
+      "header": "Game view, last two",
+      "question": "The new test game is running, but its view is hidden behind another screen of the app again. Can you open the game's view and leave it in front for about two minutes?",
+      "options": [
+        {
+          "label": "It's open now (Recommended)",
+          "description": "I take both pictures and run the visual check again."
+        },
+        {
+          "label": "Stop here",
+          "description": "The fixes stay in build 0170 and the visual check stays open."
+        }
+      ],
+      "multi": false,
+      "why": "Only two pictures are left: the settings tabs and the floor dialogs after the spacing fixes.",
+      "askedBy": {
+        "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+        "chatTitle": "https://github.com/Astryls/As-above-So-below/pull/11 Let's r"
+      },
+      "askedAt": 1798337775997,
+      "answer": {
+        "choices": [
+          "It's open now (Recommended)"
+        ],
+        "text": "",
+        "at": 1798337818947,
         "how": "operator",
         "heard": true
       },

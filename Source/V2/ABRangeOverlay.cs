@@ -209,14 +209,11 @@ namespace AsAboveSoBelow
                     }
                     cellsTested++;
 
-                    // WHAT DOES THIS COLUMN ACTUALLY SHOW? The shared see-through resolver,
-                    // the same one the renderer and the click paths use, so the ring cannot
-                    // disagree with the picture underneath it.
-                    IntVec3 shown = v;
-                    if (ABBands.TryResolveVisibleFrom(map, bands, v, requireUnfogged: true,
-                            out IntVec3 seen, out int drop) && drop > 0)
+                    // Judge the cell a click here goes to. Over Space down to the lowest floor that is
+                    // this floor's own cell, and judging the lowest one left a gap beside platforms.
+                    if (!ABCombatAbilities.TryPreviewCell(map, bands, v, out IntVec3 shown))
                     {
-                        shown = seen;
+                        continue;
                     }
 
                     bool ok;
