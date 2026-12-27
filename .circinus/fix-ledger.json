@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Reviewing pull request #11 on our GitHub repo in full: what it changes, whether it fits our D35/D37 work, and what is wrong with it.",
+      "cause": "Reviewed PR #11: builds green merged with local main, no blocker found, five things to fix alongside it (new card). Not run in game, nothing posted on GitHub."
+    },
+    {
       "symptom": "Writing About/Changelog.txt entries for Zades 3.0.1/3.0.2, PR #9 (dig-out, shot distance), #355/#356 (roof edge cut, overhangs) and our orbit rooftops.",
       "cause": "Changelog has a 3.0.3 entry (roof walls, overhangs, orbit rooftops, SkipTech, dig-out, shot distance); 2.0.3 relabelled 3.0.0, 1.5.6 dated; modVersion 3.0.3. Committed locally, not pushed.",
       "version": "3.0.3"
@@ -53,11 +57,6 @@
     {
       "symptom": "Make Half wall the default roof edge view before shipping (operator request, replaces D17's Full default).",
       "cause": "Build 0145: Half wall is the default roof edge view and listed first in settings (D33). Review waits on the operator's call; nothing pushed.",
-      "version": "3.0.3"
-    },
-    {
-      "symptom": "In game test of build 0144: two-storey wall face rising inside the wall's cell (D32), no clipping of floor 1 things, dimmed upper wall faces, Half and Full.",
-      "cause": "Build 0144 launched clean (run #2): only the known ramp mipmap warning, 377 of 535 patches as on earlier runs. Run is operator owned, so the upward wall face check waits on the operator's screenshots.",
       "version": "3.0.3"
     }
   ]
