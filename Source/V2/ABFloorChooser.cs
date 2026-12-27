@@ -77,7 +77,7 @@ internal static class ABFloorChooser
         if ((above, below, allowMore) != initial)
         {
             settings.upperLevels = above;
-            // Later maps on the ground still use the player's own number.
+            // An orbital start shows 0. Keep the number for maps on the ground.
             if (allowBelow)
                 settings.lowerLevels = below;
             settings.allowMoreFloors = allowMore;

@@ -44,7 +44,7 @@ internal static class ABOrbitRules
     internal static bool AllowsFloorsBelow(PlanetTile tile) =>
         !IsSpaceTile(tile) || Find.WorldObjects.MapParentAt(tile) is { } parent && IsAsteroid(parent);
 
-    private static bool IsAsteroid(MapParent parent) =>
+    internal static bool IsAsteroid(MapParent parent) =>
         parent.MapGeneratorDef.genSteps.Concat(parent.ExtraGenStepDefs.Select(step => step.def))
             .Any(step => step.genStep is GenStep_Asteroid);
 
