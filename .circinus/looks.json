@@ -1,38 +1,5 @@
 {
-  "open": [
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.Postfix",
-      "where": "Source/V2/ABFloorChooser.cs:65",
-      "changed": "2026-12-27T02:42:54.3504361+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.Postfix (draws on the screen, Source/V2/ABFloorChooser.cs:65)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.DrawControls",
-      "where": "Source/V2/ABFloorChooser.cs:100",
-      "changed": "2026-12-27T02:42:54.3504361+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.DrawControls (draws on the screen, Source/V2/ABFloorChooser.cs:100)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABGravshipFloors.DestinationDialog.DoWindowContents",
-      "where": "Source/V2/ABGravshipFloors.cs:145",
-      "changed": "2026-12-27T02:42:54.3504361+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABGravshipFloors.DestinationDialog.DoWindowContents (draws on the screen, Source/V2/ABGravshipFloors.cs:145)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.Prefix",
-      "where": "Source/V2/ABFloorChooser.cs:39",
-      "changed": "2026-12-27T02:42:54.3504361+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.Prefix (draws on the screen, Source/V2/ABFloorChooser.cs:39)"
-    }
-  ],
+  "open": [],
   "verdicts": [
     {
       "at": "2026-12-27T00:58:24.928643+00:00",
@@ -627,6 +594,29 @@
           "picture": "d197e35d01c4-20261226-235157.png",
           "where": "right edge of the Confirm button, in both windows",
           "fault": "The one pixel dark outline is missing on the right side of Confirm, while Go back has it on all four sides. The button seems to be cut off at the edge of the content area.",
+          "blocks": false
+        }
+      ],
+      "seen": [
+        "ABFloorChooser.Postfix",
+        "ABFloorChooser.DrawControls",
+        "ABGravshipFloors.DestinationDialog.DoWindowContents",
+        "ABFloorChooser.Prefix"
+      ],
+      "notShown": [],
+      "byOperator": false
+    },
+    {
+      "at": "2026-12-27T04:57:28.3980791+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "pictures": [
+        "d197e35d01c4-20261226-235719.png"
+      ],
+      "faults": [
+        {
+          "picture": "d197e35d01c4-20261226-235719.png",
+          "where": "right edge of the Confirm button, in the middle and the right window",
+          "fault": "Still there from the earlier look: the one pixel dark outline is missing on the right side of Confirm, while its other three sides and all four sides of Go back have it. The button looks cut off at the edge of the content area.",
           "blocks": false
         }
       ],

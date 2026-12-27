@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 48,
+  "next": 49,
   "items": [
     {
       "status": "decided",
@@ -1467,6 +1467,28 @@
         "text": "",
         "at": 1798347286514,
         "how": "operator",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "status": "decided",
+      "n": 48,
+      "header": "Next version",
+      "question": "Which version number does the release with PR #11 get?",
+      "options": [],
+      "multi": false,
+      "why": "",
+      "askedBy": {
+        "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+        "chatTitle": "https://github.com/Astryls/As-above-So-below/pull/11 Let's r"
+      },
+      "askedAt": 1798348428114,
+      "answer": {
+        "choices": [],
+        "text": "3.1.0. Test falling and an older asteroid save first, then changelog and Workshop text. No push or publish until told.",
+        "at": 1798348428114,
+        "how": "recorded",
         "heard": true
       },
       "earlier": []

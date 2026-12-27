@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Blocking floors below on orbital platforms and in open orbit again; asteroid maps keep theirs.",
+      "cause": "New maps on orbital platforms and in open orbit get no floors below; asteroids keep theirs, and item stash asteroids now get rock there. Build 0176, visual check passed, not pushed."
+    },
+    {
       "symptom": "Showing the PR #11 drawings and dialogs in game, staged so all 27 fit into one visual check.",
       "cause": "Visual check passed for all 28 drawings (build 0173). Weapon range outlines no longer leave a gap beside orbital platforms; floor dialogs and settings tabs lined up. Not pushed."
     },
@@ -48,11 +52,6 @@
     {
       "symptom": "In-game test of build 0159 in orbit: stairs landing, rooftops on new roofs, and a gravship launch carrying only the rooftops over its substructure.",
       "cause": "Build 0159 passed in orbit: two ship launches carried only the ship's rooftops, the platform room kept its own. A conduit on a rooftop got the left-behind warning. A rooftop held by a colonist cleared on reload. No mod errors.",
-      "version": "3.0.3"
-    },
-    {
-      "symptom": "In game test of build 0155: walkable rooftops over built roofs in orbit (D38), roof removal back to Space, gravship carry rule.",
-      "cause": "Build 0159: built roofs in orbit raise walkable rooftops (D38). Tested: stairs up to a platform room's rooftop, roof removal back to Space, ship roofs get rooftops. Gravship launch not tested. Not pushed.",
       "version": "3.0.3"
     }
   ]

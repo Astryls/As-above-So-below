@@ -544,6 +544,48 @@
       "reason": "game-closed",
       "errorClasses": 4,
       "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39"
+    },
+    {
+      "startedAt": 1798347303127,
+      "endedAt": 1798348529823,
+      "reason": "game-closed",
+      "errorClasses": 2,
+      "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39"
+    },
+    {
+      "startedAt": 1798348530538,
+      "endedAt": 1798348672844,
+      "reason": "game-closed",
+      "errorClasses": 3,
+      "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39"
+    },
+    {
+      "startedAt": 1798348673192,
+      "endedAt": 1798348787572,
+      "reason": "game-closed",
+      "errorClasses": 2,
+      "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39"
+    },
+    {
+      "startedAt": 1798348804306,
+      "endedAt": 1798349109234,
+      "reason": "game-closed",
+      "errorClasses": 10,
+      "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39"
+    },
+    {
+      "startedAt": 1798349109782,
+      "endedAt": 1798349496793,
+      "reason": "game-closed",
+      "errorClasses": 13,
+      "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39"
+    },
+    {
+      "startedAt": 1798349497326,
+      "endedAt": 1798349754899,
+      "reason": "game-closed",
+      "errorClasses": 4,
+      "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39"
     }
   ]
 }

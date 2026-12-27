@@ -1,6 +1,6 @@
 ---
 class: AsAboveSoBelow.ABFloorPlan
 file: Source/V2/ABFloorPlan.cs
-code: a2549903fa2e
+code: 09444016f8c5
 ---
-Works out how many floors a new map gets. Defaults come from the current game's ABGameComp, or from the mod settings before a game exists, and Normalize clamps them to the limit of 7 floors, or 16 when more are allowed. When the total is too high, floors above win and basements are cut. The 16 is the size of fixed arrays in the stacked renderer, so it cannot be raised here alone. Space tiles get no extra floors unless ABOrbitRules supports the start.
+Turns the player's floor defaults into counts for a tile and keeps them within the limit (7, or 16 when allowed). CountsFor gives no floors for a space start the mod does not support, and no floors below in space except on an asteroid (ABOrbitRules.AllowsFloorsBelow). Normalize favours floors above: when both do not fit, the count below shrinks. PlanetTile.Invalid means an ordinary ground colony. Map previews and real generation both use CountsFor and must agree, or a preview is sized wrong.
