@@ -31,7 +31,8 @@ namespace AsAboveSoBelow
             }
             catch (Exception e)
             {
-                Log.Error(ABLog.Tag + " V2: ore scatter failed on floor " + bands.BandOf(floor.CenterCell) + ": " + e);
+                Log.Error(ABLog.Tag + " V2: ore scatter failed on floor "
+                    + (bands.BandOf(floor.CenterCell) - bands.surfaceBand) + ": " + e);
             }
         }
 

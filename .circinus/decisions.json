@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 43,
+  "next": 44,
   "items": [
     {
       "status": "decided",
@@ -1309,6 +1309,39 @@
         "text": "Good with all of the changes, except: restore the ABUpperOre safeguard (the error catch around upper floor ore).",
         "at": 1798331868060,
         "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "status": "decided",
+      "n": 43,
+      "header": "Test build 0164",
+      "question": "Shall I start RimWorld now and test build 0164 (PR #11 with the ore safeguard) on a new mountain map with extra floors, making the ore step fail on purpose?",
+      "options": [
+        {
+          "label": "Test it now (Recommended)",
+          "description": "Closes RimWorld if it is open and takes over the screen for a few minutes. Your own mod list is not touched."
+        },
+        {
+          "label": "No test",
+          "description": "I finish here. The merged code has then only been built, not run on this machine."
+        }
+      ],
+      "multi": false,
+      "why": "The merged code has not run in the game here yet.",
+      "askedBy": {
+        "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+        "chatTitle": "https://github.com/Astryls/As-above-So-below/pull/11 Let's r"
+      },
+      "askedAt": 1798332044673,
+      "answer": {
+        "choices": [
+          "Test it now (Recommended)"
+        ],
+        "text": "",
+        "at": 1798332395228,
+        "how": "operator",
         "heard": true
       },
       "earlier": []
