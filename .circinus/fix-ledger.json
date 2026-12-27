@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "symptom": "Showing the PR #11 drawings and dialogs in game, staged so all 27 fit into one visual check.",
+      "cause": "Visual check passed for all 28 drawings (build 0173). Weapon range outlines no longer leave a gap beside orbital platforms; floor dialogs and settings tabs lined up. Not pushed."
+    },
+    {
       "symptom": "Code provenance check, part two: comparing Depth against As Above So Below V1 (the pocket map version) to see whether it reuses that code.",
       "cause": "Depth checked against every V1 commit (442 commits, 1313 C# file versions, all V1 defs, keys and textures): no copied code, defs, keys or art. Its pocket map per level design is shared with V1, its code is not."
     },
@@ -49,11 +53,6 @@
     {
       "symptom": "In game test of build 0155: walkable rooftops over built roofs in orbit (D38), roof removal back to Space, gravship carry rule.",
       "cause": "Build 0159: built roofs in orbit raise walkable rooftops (D38). Tested: stairs up to a platform room's rooftop, roof removal back to Space, ship roofs get rooftops. Gravship launch not tested. Not pushed.",
-      "version": "3.0.3"
-    },
-    {
-      "symptom": "In game test of build 0149 (Zades 3.0.2 merge): SkipTech skipdoor travel across floors, then Space roof edges on an orbital map (D35).",
-      "cause": "Build 0149 tested in game: skipdoors route on one floor and into a lower floor, unpowered doors wait 120 ticks. In orbit, walls under Space show the tall face; no extra outline on the surface deck. No errors from this mod.",
       "version": "3.0.3"
     }
   ]

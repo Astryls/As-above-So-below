@@ -6,6 +6,7 @@ As above, So below II
 Changes
 - VPE Skipdoor Pathing Redux is marked incompatible: with it, pawns can't use stairs or get stuck at skipdoors. To have pawns path through Vanilla Psycasts Expanded skipdoors, use MigCorp - Skiptech instead.
 - Wind turbines make the same power on every floor, as in vanilla. The bonus on upper floors and its Wind settings tab are gone.
+- New maps in orbit have no floors below the surface, except on asteroids. Existing maps keep their floors.
 
 ## 3.0.3 - unreleased
 

@@ -96,6 +96,7 @@ internal sealed class ABGravshipFloors
         private bool allowMore;
         private int above;
         private int below;
+        private readonly bool allowBelow;
         private readonly bool hasWarning;
 
         public DestinationDialog(ABGravshipFloors request, Dialog_MessageBox warning)
@@ -105,6 +106,9 @@ internal sealed class ABGravshipFloors
             hasWarning = warning != null;
             var settings = ABMod.Settings;
             (above, below) = ABFloorPlan.Defaults;
+            allowBelow = ABOrbitRules.AllowsFloorsBelow(request.tile);
+            if (!allowBelow)
+                below = 0;
             minimum = request.top;
             bool requiredExtra = !settings.allowMoreFloors && minimum >= ABFloorPlan.StandardLimit;
             allowMore = settings.allowMoreFloors || requiredExtra;
@@ -143,7 +147,8 @@ internal sealed class ABGravshipFloors
             float width = ABFloorChooser.FloorWidth;
             float height = TopHeight;
             Widgets.BeginGroup(new Rect(0f, 0f, width, height));
-            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, minAbove: minimum);
+            ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore,
+                minAbove: minimum, allowBelow: allowBelow);
             if (minimum > 0)
             {
                 Text.Font = GameFont.Small;
@@ -272,6 +277,9 @@ internal sealed class ABGravshipFloors
             if (choice.tile == tile)
                 (above, below, allowMore) = (choice.above, choice.below, true);
         }
+        // A choice saved by an older build can still hold floors below a platform.
+        if (!ABOrbitRules.AllowsFloorsBelow(tile))
+            below = 0;
         int top = Top(ship);
         (above, below) = !allowMore && top >= ABFloorPlan.StandardLimit ? (top, 0)
             : ABFloorPlan.Normalize(Math.Max(above, top), below, allowMore);

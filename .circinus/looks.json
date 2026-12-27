@@ -1,230 +1,5 @@
 {
-  "open": [
-    {
-      "kind": "def",
-      "name": "TerrainDef AB_TemporaryBridge",
-      "where": "Defs/Terrain/AB_Terrain.xml",
-      "changed": "2026-12-27T00:38:05.472804+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "TerrainDef AB_TemporaryBridge (what it looks like, Defs/Terrain/AB_Terrain.xml)"
-    },
-    {
-      "kind": "screen",
-      "name": "HolstersCompat.ReadPose",
-      "where": "Source/Compat/HolstersCompat.cs:56",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "HolstersCompat.ReadPose (draws on the screen, Source/Compat/HolstersCompat.cs:56)"
-    },
-    {
-      "kind": "screen",
-      "name": "Patch_VEFAbility_ABCrossBand.DrawRange",
-      "where": "Source/Compat/VEFAbilityCompat.cs:337",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Patch_VEFAbility_ABCrossBand.DrawRange (draws on the screen, Source/Compat/VEFAbilityCompat.cs:337)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABSettings.DoBasement",
-      "where": "Source/Core/ABSettings.cs:527",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABSettings.DoBasement (draws on the screen, Source/Core/ABSettings.cs:527)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABSettings.DoWindowContents",
-      "where": "Source/Core/ABSettings.cs:313",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABSettings.DoWindowContents (draws on the screen, Source/Core/ABSettings.cs:313)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABSettings.DoSky",
-      "where": "Source/Core/ABSettings.cs:489",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABSettings.DoSky (draws on the screen, Source/Core/ABSettings.cs:489)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABDevTools.V2RockEdgeProbe",
-      "where": "Source/V2/ABDevTools.V2Diagnostics.cs:577",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABDevTools.V2RockEdgeProbe (draws on the screen, Source/V2/ABDevTools.V2Diagnostics.cs:577)"
-    },
-    {
-      "kind": "screen",
-      "name": "Patch_GenDraw_ABLiftTargetHighlightThing.Prefix",
-      "where": "Source/V2/Patch_GenDraw_ABLiftTargetHighlightThing.cs:16",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Patch_GenDraw_ABLiftTargetHighlightThing.Prefix (draws on the screen, Source/V2/Patch_GenDraw_ABLiftTargetHighlightThing.cs:16)"
-    },
-    {
-      "kind": "screen",
-      "name": "Dialog_ABSettlementFloors.InitialSize",
-      "where": "Source/V2/ABCaravanFloors.cs:27",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Dialog_ABSettlementFloors.InitialSize (draws on the screen, Source/V2/ABCaravanFloors.cs:27)"
-    },
-    {
-      "kind": "screen",
-      "name": "Patch_AbilityDestination_ABPreview.Prefix",
-      "where": "Source/V2/ABCombatAbilities.cs:131",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Patch_AbilityDestination_ABPreview.Prefix (draws on the screen, Source/V2/ABCombatAbilities.cs:131)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.Postfix",
-      "where": "Source/V2/ABFloorChooser.cs:63",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.Postfix (draws on the screen, Source/V2/ABFloorChooser.cs:63)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.ControlsHeight",
-      "where": "Source/V2/ABFloorChooser.cs:85",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.ControlsHeight (draws on the screen, Source/V2/ABFloorChooser.cs:85)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.Prefix",
-      "where": "Source/V2/ABFloorChooser.cs:37",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.Prefix (draws on the screen, Source/V2/ABFloorChooser.cs:37)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABGravshipFloors.DestinationDialog.MinimumHeight",
-      "where": "Source/V2/ABGravshipFloors.cs:118",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABGravshipFloors.DestinationDialog.MinimumHeight (draws on the screen, Source/V2/ABGravshipFloors.cs:118)"
-    },
-    {
-      "kind": "screen",
-      "name": "PlaceWorker_ABLinkApproach.DrawGhost",
-      "where": "Source/V2/PlaceWorker_ABLinkApproach.cs:138",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "PlaceWorker_ABLinkApproach.DrawGhost (draws on the screen, Source/V2/PlaceWorker_ABLinkApproach.cs:138)"
-    },
-    {
-      "kind": "screen",
-      "name": "Building_ABStairs2.GetGizmos",
-      "where": "Source/V2/Building_ABStairs2.cs:523",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Building_ABStairs2.GetGizmos (draws on the screen, Source/V2/Building_ABStairs2.cs:523)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABStacked.IssueFloors",
-      "where": "Source/V2/ABStacked.cs:509",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABStacked.IssueFloors (draws on the screen, Source/V2/ABStacked.cs:509)"
-    },
-    {
-      "kind": "screen",
-      "name": "Dialog_ABSettlementFloors.DoWindowContents",
-      "where": "Source/V2/ABCaravanFloors.cs:30",
-      "changed": "2026-12-27T01:12:16.0229582+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Dialog_ABSettlementFloors.DoWindowContents (draws on the screen, Source/V2/ABCaravanFloors.cs:30)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.StepButton",
-      "where": "Source/V2/ABFloorChooser.cs:166",
-      "changed": "2026-12-27T01:12:16.0229582+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.StepButton (draws on the screen, Source/V2/ABFloorChooser.cs:166)"
-    },
-    {
-      "kind": "screen",
-      "name": "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments",
-      "where": "Source/V2/PlaceWorker_ABLinkApproach.cs:103",
-      "changed": "2026-12-27T01:12:16.0229582+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments (draws on the screen, Source/V2/PlaceWorker_ABLinkApproach.cs:103)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABSettings.DoFloors",
-      "where": "Source/Core/ABSettings.cs:559",
-      "changed": "2026-12-27T02:23:25.7005978+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABSettings.DoFloors (draws on the screen, Source/Core/ABSettings.cs:559)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABSettings.DoDiagnostics",
-      "where": "Source/Core/ABSettings.cs:646",
-      "changed": "2026-12-27T02:23:25.7005978+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABSettings.DoDiagnostics (draws on the screen, Source/Core/ABSettings.cs:646)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.CheckboxRight",
-      "where": "Source/V2/ABFloorChooser.cs:27",
-      "changed": "2026-12-27T02:23:25.7005978+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.CheckboxRight (draws on the screen, Source/V2/ABFloorChooser.cs:27)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABFloorChooser.DrawControls",
-      "where": "Source/V2/ABFloorChooser.cs:97",
-      "changed": "2026-12-27T02:23:25.7005978+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABFloorChooser.DrawControls (draws on the screen, Source/V2/ABFloorChooser.cs:97)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABGravshipFloors.DestinationDialog.DoWindowContents",
-      "where": "Source/V2/ABGravshipFloors.cs:141",
-      "changed": "2026-12-27T02:23:25.7005978+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABGravshipFloors.DestinationDialog.DoWindowContents (draws on the screen, Source/V2/ABGravshipFloors.cs:141)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABGravshipFloors.DestinationDialog.InitialSize",
-      "where": "Source/V2/ABGravshipFloors.cs:135",
-      "changed": "2026-12-27T02:23:25.7005978+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABGravshipFloors.DestinationDialog.InitialSize (draws on the screen, Source/V2/ABGravshipFloors.cs:135)"
-    },
-    {
-      "kind": "screen",
-      "name": "ABJumpRing.Draw",
-      "where": "Source/V2/ABRangeOverlay.cs:364",
-      "changed": "2026-12-27T02:23:25.7005978+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABJumpRing.Draw (draws on the screen, Source/V2/ABRangeOverlay.cs:364)"
-    },
-    {
-      "kind": "screen",
-      "name": "Patch_VerbProperties_ABBandRangeRing.Prefix",
-      "where": "Source/V2/ABRangeOverlay.cs:436",
-      "changed": "2026-12-27T02:23:25.7005978+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Patch_VerbProperties_ABBandRangeRing.Prefix (draws on the screen, Source/V2/ABRangeOverlay.cs:436)"
-    }
-  ],
+  "open": [],
   "verdicts": [
     {
       "at": "2026-12-27T00:58:24.928643+00:00",
@@ -733,6 +508,72 @@
         "ABGravshipFloors.DestinationDialog.DoWindowContents",
         "ABGravshipFloors.DestinationDialog.InitialSize"
       ],
+      "byOperator": false
+    },
+    {
+      "at": "2026-12-27T02:32:15.8960112+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "pictures": [
+        "d197e35d01c4-20261226-213151.png",
+        "d197e35d01c4-20261226-213202.png",
+        "d197e35d01c4-20261226-210711.png",
+        "d197e35d01c4-20261226-213138.png",
+        "d197e35d01c4-20261226-213127.png",
+        "d197e35d01c4-20261226-210751.png",
+        "d197e35d01c4-20261226-212609.png",
+        "d197e35d01c4-20261226-210851.png"
+      ],
+      "faults": [
+        {
+          "picture": "d197e35d01c4-20261226-213151.png",
+          "where": "top left window, Floors tab, first row",
+          "fault": "Still there from the earlier look: the label \u0022Ask how many floors when entering a new map\u0022 wraps and leaves \u0022map\u0022 alone on a second line, and its first line ends only about 6 px from the tick, although there is free room to the right. It is readable and stands beside its tick.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-213127.png",
+          "where": "the inner outline round the building, left and right side (the same in screenshot 7)",
+          "fault": "Still there from the earlier look: the inner line is 5 cells from the roof on the left and 4 on the right, although the shooter stands in the middle of the roof; the jump outline in screenshot 4 is 4 cells on both sides. The author says every cell agrees with what can be shot at; the picture cannot confirm it.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-210851.png",
+          "where": "middle, the red grand staircase preview, and the built staircase on the right",
+          "fault": "Still there from the earlier look: the art does not sit on its 3x3 cells. Its arms stick out about 0.6 of a cell over the northern approach strip and the southern row of the block is empty. Preview and built stairs match each other. Not blocking only because the author says the owner set this offset before this change; the picture cannot confirm that, so the owner should.",
+          "blocks": false
+        }
+      ],
+      "seen": [
+        "TerrainDef AB_TemporaryBridge",
+        "HolstersCompat.ReadPose",
+        "Patch_VEFAbility_ABCrossBand.DrawRange",
+        "ABSettings.DoBasement",
+        "ABSettings.DoWindowContents",
+        "ABSettings.DoSky",
+        "ABDevTools.V2RockEdgeProbe",
+        "Patch_GenDraw_ABLiftTargetHighlightThing.Prefix",
+        "Dialog_ABSettlementFloors.InitialSize",
+        "Patch_AbilityDestination_ABPreview.Prefix",
+        "ABFloorChooser.Postfix",
+        "ABFloorChooser.ControlsHeight",
+        "ABFloorChooser.Prefix",
+        "ABGravshipFloors.DestinationDialog.MinimumHeight",
+        "PlaceWorker_ABLinkApproach.DrawGhost",
+        "Building_ABStairs2.GetGizmos",
+        "ABStacked.IssueFloors",
+        "Dialog_ABSettlementFloors.DoWindowContents",
+        "ABFloorChooser.StepButton",
+        "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments",
+        "ABSettings.DoFloors",
+        "ABSettings.DoDiagnostics",
+        "ABFloorChooser.CheckboxRight",
+        "ABFloorChooser.DrawControls",
+        "ABGravshipFloors.DestinationDialog.DoWindowContents",
+        "ABGravshipFloors.DestinationDialog.InitialSize",
+        "ABJumpRing.Draw",
+        "Patch_VerbProperties_ABBandRangeRing.Prefix"
+      ],
+      "notShown": [],
       "byOperator": false
     }
   ]

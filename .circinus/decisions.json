@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 46,
+  "next": 47,
   "items": [
     {
       "status": "decided",
@@ -1408,6 +1408,28 @@
         "text": "",
         "at": 1798337818947,
         "how": "operator",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "status": "decided",
+      "n": 46,
+      "header": "Floors below in orbit",
+      "question": "Should maps in orbit have floors below the surface?",
+      "options": [],
+      "multi": false,
+      "why": "Zades' 93198152 removed the 1.4.3 block in 3.0.0.",
+      "askedBy": {
+        "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+        "chatTitle": "https://github.com/Astryls/As-above-So-below/pull/11 Let's r"
+      },
+      "askedAt": 1798338969817,
+      "answer": {
+        "choices": [],
+        "text": "Orbital platforms should not have lower floors, asteroids can.",
+        "at": 1798338969817,
+        "how": "recorded",
         "heard": true
       },
       "earlier": []

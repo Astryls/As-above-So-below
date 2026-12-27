@@ -69,14 +69,17 @@ internal static class ABFloorChooser
 
         ABSettings settings = ABMod.Settings;
         bool allowMore = settings.allowMoreFloors;
-        var (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
+        bool allowBelow = !ABOrbitRules.StartsInSpace();
+        var (above, below) = ABFloorPlan.Normalize(settings.upperLevels, allowBelow ? settings.lowerLevels : 0, allowMore);
         var initial = (above, below, allowMore);
         Widgets.DrawLineHorizontal(0f, FloorsTop, inRect.width);
-        DrawControls(FloorsTop, inRect.width, ref above, ref below, ref allowMore);
+        DrawControls(FloorsTop, inRect.width, ref above, ref below, ref allowMore, allowBelow: allowBelow);
         if ((above, below, allowMore) != initial)
         {
             settings.upperLevels = above;
-            settings.lowerLevels = below;
+            // Later maps on the ground still use the player's own number.
+            if (allowBelow)
+                settings.lowerLevels = below;
             settings.allowMoreFloors = allowMore;
             settings.Write();
             MapPreviewCompat.RefreshFloorPlan();
@@ -95,7 +98,7 @@ internal static class ABFloorChooser
     }
 
     internal static void DrawControls(float y, float width, ref int above, ref int below,
-        ref bool allowMore, int minAbove = 0)
+        ref bool allowMore, int minAbove = 0, bool allowBelow = true)
     {
         int limit = ABFloorPlan.Limit(allowMore);
         GameFont font = Text.Font;
@@ -109,7 +112,9 @@ internal static class ABFloorChooser
         float row = FloorRowHeight();
         above = DrawCount(y, FloorWidth, row, "AB_LevelsAbove".Translate(), above, limit - 1 - below, minAbove);
         y += row;
-        below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, limit - 1 - above);
+        below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, allowBelow ? limit - 1 - above : 0);
+        if (!allowBelow)
+            TooltipHandler.TipRegion(new Rect(0f, y, FloorWidth, row), "AB_LevelsBelowOrbit".Translate());
 
         y += row;
 
