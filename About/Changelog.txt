@@ -1,7 +1,7 @@
 Changelog
 As above, So below II
 
-## 3.1.0 - unreleased
+## 3.1.0 - 2026-12-27
 
 Includes ZadesSC's work up to 26 December.
 
