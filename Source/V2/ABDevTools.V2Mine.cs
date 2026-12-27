@@ -211,7 +211,7 @@ namespace AsAboveSoBelow
             {
                 int below = bands.BandOf(c) - 1;
                 if (bands.BandExists(below)
-                    && ABBands.ShowsBelow(map.terrainGrid.TerrainAt(c)))
+                    && ABBands.SeesThrough(map.terrainGrid.TerrainAt(c)))
                 {
                     IntVec3 seeThrough = bands.Translate(c, below);
                     Mineable other = seeThrough.InBounds(map)

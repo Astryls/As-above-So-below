@@ -41,6 +41,8 @@ internal static class ABAsteroidLayers
                 IntVec3 target = bands.Translate(cell, band);
                 map.terrainGrid.SetTerrain(target, ThingDefOf.Vacstone.building.naturalTerrain);
                 GenSpawn.Spawn(ThingDefOf.Vacstone, target, map);
+                // Vanilla roofs all of an asteroid's rock with thin rock.
+                map.roofGrid.SetRoof(target, RoofDefOf.RoofRockThin);
             }
         }
     }

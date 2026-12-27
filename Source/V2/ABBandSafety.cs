@@ -9,85 +9,34 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// V2 - NOTHING MAY EXIST IN THE VOID.
-    ///
-    /// The gutter (the impassable open-air seam between two bands) is a structural device,
-    /// not a place. It has no region, no room, no temperature zone and no path grid worth
-    /// the name, so anything that ends up standing in it is stranded: it can be seen by
-    /// nothing, reach nothing, and be reached by nothing. This file is the safety net that
-    /// keeps pawns out of it and keeps generated structures from straddling it.
-    ///
-    /// THE SHAPE OF THE BUG IS ALWAYS THE SAME, and it is the schematic's slicing rule
-    /// again: vanilla asks a question about "the map" - its edge, its centre, a random cell
-    /// in it - and on a banded map the honest answer to that question is about the STACK,
-    /// not about the level the player is standing on. Two different fixes follow from that:
-    ///
-    ///   ANCHOR  - a cell picked from the whole map is picked on one floor instead, so the
-    ///             caller never sees a gap cell. Random cells: ABRandomFloors. Edge cells:
-    ///             ABFloorEdgeCells.
-    ///   FIELD   - a distance measured from the map's extent (CloseToEdge) is re-based onto
-    ///             the cell's OWN band. One patch fixes every generator that declares a
-    ///             "keep away from the edge" margin, because they all funnel through it.
-    ///
-    /// And behind both, a last-ditch net: a spawn-time relocation and a slow tick sweep, so
-    /// a path we have not thought of still cannot leave a pawn in the void.
+    /// Keeps pawns and structures out of the gap between floors. The gap has no rooms or paths, so a pawn there is stuck.
+    /// Also measures the distance to the map's edge from the edge of a cell's own floor.
     /// </summary>
     public static class ABBandSafety
     {
-        /// <summary>Floor on how close a scattered structure may be placed to a band's z
-        /// seam, in cells, regardless of what the genstep itself declares.
-        ///
-        /// Most scatterers declare a minEdgeDist and the CloseToEdge patch below makes that
-        /// declaration band-correct - which is the real fix. This is for the ones that
-        /// declare nothing: on a vanilla map a sketch that overhangs the map edge is simply
-        /// clipped off-map and never seen, but a band seam is in the MIDDLE of the stack, so
-        /// the same overhang produces a visibly sawn-off building at the top of the level.
-        /// Ten matches vanilla's own NoBuildEdgeWidth, which is the number vanilla uses for
-        /// "structures do not belong this close to the boundary".</summary>
-        /// <remarks>DERIVED, not constant. A flat 10 was 16% of a 126-tall band gone at both
-        /// ends versus 10% at 190, and it showed: two different scatterers reported "could
-        /// not find cell to generate at" across three test maps once the band-local
-        /// CloseToEdge fix had already tightened the legal area on the other axis. Scaling
-        /// with the band keeps the intent (structures do not sit astride a seam) without
-        /// squeezing small levels until generation starves.</remarks>
+        /// <summary>The least distance, in rows, between a scattered structure and the top or bottom of its floor.
+        /// It grows with the floor, so that small floors keep enough room to place anything.</summary>
         internal static int SeamMarginFor(int bandHeight)
         {
             return Mathf.Clamp(bandHeight / 24, 4, 12);
         }
 
-        /// <summary>How often the sweep looks for pawns in the void. Two seconds: this is a
-        /// net for a bug that should never fire, not a gameplay system, and it walks every
-        /// spawned pawn on every map when it runs.</summary>
+        /// <summary>Ticks between checks for pawns in the gap.</summary>
         private const int SweepInterval = 120;
 
         // ---- scatterer footprints -----------------------------------------
 
-        /// <summary>Open-instance accessor for the ruin family's declared footprint. Pure
-        /// type metadata, so unlike the statics §57f burned us on it describes nothing that
-        /// can go stale between maps or between games.</summary>
+        /// <summary>GenStep_ScatterRuinsSimple.EffectiveRectAt, which shrines override.</summary>
         private static Func<GenStep_ScatterRuinsSimple, IntVec3, CellRect> ruinFootprint;
 
-        /// <summary>Footprint accessors for scatterers OUTSIDE that family that follow the
-        /// same convention anyway. Keyed by concrete type; a null value means "asked, does
-        /// not have one", so an unusual genstep costs one reflection lookup per game rather
-        /// than one per candidate cell.</summary>
+        /// <summary>The same method on other scatterers, by type. Null when a type has none.</summary>
         private static readonly Dictionary<Type, MethodInfo> foreignFootprints =
             new Dictionary<Type, MethodInfo>();
 
         private static bool footprintResolved;
 
-        /// <summary>
-        /// The rect a scatterer will actually BUILD at this cell, not the cell it was asked
-        /// about. Falls back to the single cell when the genstep declares no footprint, which
-        /// makes every caller degrade to the old point test rather than to nothing.
-        ///
-        /// <c>EffectiveRectAt</c> is resolved by NAME, on the concrete type, rather than by
-        /// naming the classes that have one: it is the convention vanilla's ruin family uses,
-        /// KCSG-style layout scatterers copy it, and resolving it this way means a mod's own
-        /// scatterer is covered without this file ever hearing of it. Virtual dispatch does
-        /// the rest - GenStep_ScatterShrines overrides the method to return its own random
-        /// size, and the open delegate calls the override.
-        /// </summary>
+        /// <summary>The area a scatterer builds on at this cell, or the cell alone if it does not say. Looks for
+        /// EffectiveRectAt by name, so that other mods' scatterers that copy vanilla's method are covered.</summary>
         internal static CellRect FootprintAt(GenStep_Scatterer step, IntVec3 loc)
         {
             CellRect single = CellRect.SingleCell(loc);
@@ -116,9 +65,7 @@ namespace AsAboveSoBelow
                     }
                     r = (CellRect)m.Invoke(step, new object[] { loc });
                 }
-                // A generator that has not decided its size yet reports an empty rect. Taking
-                // that literally would test a zero-height footprint and quietly re-introduce
-                // the point test with extra steps.
+                // The area is empty until the scatterer has chosen a size.
                 return r.Width > 0 && r.Height > 0 ? r : single;
             }
             catch
@@ -143,8 +90,7 @@ namespace AsAboveSoBelow
             }
             catch
             {
-                // Not fatal and not worth a warning: the point test still applies and the
-                // rescue layer still catches whatever straddles.
+                // Only the chosen cell is checked then.
                 return null;
             }
         }
@@ -184,16 +130,8 @@ namespace AsAboveSoBelow
             return !c.InBounds(map) || bands.InGutter(c);
         }
 
-        /// <summary>
-        /// The band rect a cell belongs to, live OR mid-generation.
-        ///
-        /// The generation case is the one that matters here and it is easy to miss: the band
-        /// component is not Setup() until the GenerateMap postfix, so during every genstep
-        /// ABBandMap.Banded is still FALSE while the map is already the full stacked height.
-        /// Anything that only asks ABBands is therefore silently inert for the entire window
-        /// in which scatterers choose their spots - which is exactly the window this file
-        /// exists to fix. The pending layout is the authority in that window.
-        /// </summary>
+        /// <summary>The floor a cell belongs to. Works during generation too, when ABBandMap.Banded is still false,
+        /// by using the planned layout.</summary>
         public static bool TryBandRectOf(Map map, IntVec3 c, out CellRect band)
         {
             band = default(CellRect);
@@ -217,11 +155,7 @@ namespace AsAboveSoBelow
             return false;
         }
 
-        /// <summary>Same column, surface band, in-band offset preserved.
-        ///
-        /// The modulo is by SLOT, never by band height - taking it by height skews the
-        /// offset by a growing multiple of the gutter, which is the same arithmetic slip the
-        /// start-spot fix had to be corrected for.</summary>
+        /// <summary>The same place on the ground floor.</summary>
         public static IntVec3 ToSurface(Map map, ABBandMap bands, IntVec3 c)
         {
             int slot = bands.Slot;
@@ -232,15 +166,7 @@ namespace AsAboveSoBelow
                 bands.surfaceBand * slot + within);
         }
 
-        /// <summary>
-        /// A cell on the SURFACE band near the column that was asked for.
-        ///
-        /// Always the surface, deliberately: a spawn that landed in the void has already
-        /// proven that whatever chose it does not understand bands, so the nearest band is
-        /// not evidence of intent - it is an accident of which seam the cell fell into.
-        /// The surface is the one level that is always generated, always open, and always
-        /// reachable, so it is the only answer that cannot make things worse.
-        /// </summary>
+        /// <summary>A cell on the ground floor near the same place. The ground always exists and can be reached.</summary>
         public static bool TryFindSurfaceCell(Map map, ABBandMap bands, IntVec3 hint,
             bool needStandable, out IntVec3 result)
         {
@@ -289,20 +215,7 @@ namespace AsAboveSoBelow
 
         // ---- the sweep -----------------------------------------------------
 
-        /// <summary>
-        /// Anything standing in a seam is moved to the surface.
-        ///
-        /// This is the net UNDER the net: the spawn patch below stops the known routes, but
-        /// a pawn can also be put into a cell by teleports, psycasts or another mod's spawner.
-        /// A pawn in the gutter is not merely in an odd spot - it is in a cell with no
-        /// region, so it cannot path, cannot be reached, and cannot be rescued by any
-        /// ordinary game mechanism.
-        ///
-        /// Position + Notify_Teleported is the vanilla teleport idiom: the Position setter
-        /// does the thingGrid / map-mesh bookkeeping when the thing is spawned, and the
-        /// notify drops the now-impossible job and resets the render tween so the pawn does
-        /// not visibly slide across the level.
-        /// </summary>
+        /// <summary>Moves pawns in the gap to the ground. A teleport or another mod can put one there without a spawn.</summary>
         [ABGameTick(80)]
         public static void SweepVoid()
         {
@@ -357,24 +270,8 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>
-    /// The choke point: no pawn is ever SPAWNED into a seam.
-    ///
-    /// Every overload of GenSpawn.Spawn funnels into this one, so a single prefix covers
-    /// raids, traders, wildlife, manhunter packs, quest arrivals, dev-mode spawns and any
-    /// mod that spawns through the normal API. Correcting `loc` before vanilla reads it
-    /// means nothing downstream ever observes the bad cell - no half-registered pawn, no
-    /// region lookup on a cell that has none.
-    ///
-    /// Scoped to pawns and to the gutter ONLY. A pawn spawning on a non-surface band is
-    /// legitimate (stairs, cavern wildlife, our own generation) and must not be dragged to
-    /// the surface; the void is the only thing being corrected.
-    ///
-    /// Deliberately inert during map generation, where ABBandMap.Banded is still false: the
-    /// generation window has its own, better-informed net in RescueStrandedColonists, which
-    /// runs after vanilla has finished placing things and knows what the carve is about to
-    /// delete.
-    /// </summary>
+    /// <summary>A pawn spawned in the gap between floors appears on the ground instead. Every GenSpawn.Spawn overload
+    /// ends up here. Does nothing while a map generates; RescueStrandedColonists covers that.</summary>
     [HarmonyPatch(typeof(GenSpawn), nameof(GenSpawn.Spawn), new Type[]
     {
         typeof(Thing), typeof(IntVec3), typeof(Map), typeof(Rot4), typeof(WipeMode),
@@ -390,9 +287,6 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                // ⚠ §57: stand down for the carve, for the same reason as the air guard.
-                // ABCavernGen seeds cavern wildlife into the basement bands on purpose; a
-                // live "move it to the surface" net would surface every cave animal.
                 if (ABBandedGeneration.CarveInProgress)
                 {
                     return;
@@ -416,27 +310,7 @@ namespace AsAboveSoBelow
         }
     }
 
-    /// <summary>
-    /// "How far is this cell from the edge of the map" - answered per BAND.
-    ///
-    /// This is the single highest-leverage patch in the file. CloseToEdge is the one helper
-    /// every generator uses to express "do not put me near the boundary", and on a banded
-    /// map it measures against the STACK: z==0 is the deepest basement's floor and
-    /// z==Size.z-1 is the top of the sky, so the surface band - sitting in the middle -
-    /// reports itself as comfortably inland everywhere, including the two rows that butt
-    /// directly onto a seam. That is why generated structures sit astride the boundary and
-    /// come out sawn in half after the carve.
-    ///
-    /// Re-basing onto the cell's own band rect makes every caller correct at once, using
-    /// each genstep's OWN declared margin rather than a number invented here:
-    /// GenStep_Scatterer's minEdgeDist / extraNoBuildEdgeDist / minEdgeDistPct,
-    /// DropCellFinder's distToEdge, ruin edifice trimming, and the zone-edge rule all
-    /// inherit the fix.
-    ///
-    /// A prefix rather than a postfix because the vanilla body is the thing being replaced,
-    /// and cheap enough to sit in front of it: eleven call sites in the whole game, all of
-    /// them generation or cell-finding, none of them per-frame.
-    /// </summary>
+    /// <summary>Measures from the edge of the cell's own floor, so a structure's edge margin holds on every floor.</summary>
     [HarmonyPatch(typeof(GenGrid), nameof(GenGrid.CloseToEdge))]
     public static class Patch_GenGrid_ABBandCloseToEdge
     {
@@ -463,37 +337,9 @@ namespace AsAboveSoBelow
     }
 
     /// <summary>
-    /// A floor under the seam margin, for gensteps that declare none.
-    ///
-    /// Every stock scatterer starts its override with `if (!base.CanScatterAt(...)) return
-    /// false;`, so postfixing the base reaches the whole family without naming any of them -
-    /// the same "find the one virtual everything funnels through" move that made one patch
-    /// cover nine coastal mutators.
-    ///
-    /// Only the Z edges are constrained. Bands stack along +z, so the x edges of a band ARE
-    /// the map's x edges and vanilla's own handling of them is already right; narrowing x
-    /// too would thin generation along the sides for no reason.
-    ///
-    /// ⚠ IT IS THE FOOTPRINT THAT MUST CLEAR THE SEAM, NOT THE SPOT (rule 10: A STRUCTURE IS
-    /// NOT A CELL). Vetting `loc` alone reads as sufficient because the margin is generous -
-    /// 7 cells on a 190 band - right up until you notice the caller. GenStep_ScatterRuinsSimple
-    /// draws its side from a 6..30 curve and CENTRES the ruin on the spot, so a 21-wide one
-    /// sitting a comfortable 8 cells inside the band still hangs 2 cells into the level below
-    /// and becomes a straddler. The margin was never the wrong number; it was being measured
-    /// from the wrong thing, and no value of it could have fixed a rect that is wider than
-    /// twice itself. Asking the genstep for its own EffectiveRectAt makes the test exact for
-    /// every size it can roll.
-    ///
-    /// ⚠ AND THE MARGIN SHRINKS RATHER THAN SURRENDERS. The old "band too short, keep vanilla"
-    /// escape has to go, because a big footprint can now exhaust the margin on a perfectly
-    /// ordinary band, and dropping the constraint entirely at that moment would hand the seam
-    /// straddlers back on exactly the maps most likely to produce them. The margin is a
-    /// courtesy; FITTING INSIDE THE LEVEL IS THE REQUIREMENT. So the courtesy is trimmed until
-    /// the requirement fits, which always leaves at least one legal row and therefore can
-    /// never starve a scatterer into "could not find cell to generate at" - the failure mode
-    /// that made SeamMarginFor derived rather than constant in the first place. A footprint
-    /// taller than a whole level is refused a verdict here and left to the rescue layer, which
-    /// can at least name it in the log.
+    /// Keeps a scattered structure's whole area inside its floor, <see cref="ABBandSafety.SeamMarginFor"/> rows from its
+    /// top and bottom, or less if the structure is too tall for that. One taller than the floor is let through:
+    /// ABStructureFit reports it. The left and right edges are the map's own.
     /// </summary>
     [HarmonyPatch(typeof(GenStep_Scatterer), "CanScatterAt")]
     public static class Patch_GenStep_Scatterer_ABBandSeam
@@ -526,7 +372,8 @@ namespace AsAboveSoBelow
                     }
                 }
 
-                if (!ABBandSafety.TryBandRectOf(map, loc, out var band))
+                // A step that treats the floor as its map keeps vanilla's own edge rules.
+                if (ABBandScope.FloorIsMap && ABBandScope.AppliesTo(map) || !ABBandSafety.TryBandRectOf(map, loc, out var band))
                 {
                     return;
                 }

@@ -287,6 +287,29 @@ public sealed class StackedFixture : FixtureProvider
 /// <summary>Screenshot pixels.</summary>
 public static class StackedPixels
 {
+    static readonly byte[] pngEnd = { 0, 0, 0, 0, (byte)'I', (byte)'E', (byte)'N', (byte)'D', 0xAE, 0x42, 0x60, 0x82 };
+
+    /// <summary>How long to wait for a screenshot. Real time: the uncapped sets run about 1000 frames a second.</summary>
+    public const double WriteSeconds = 20;
+
+    /// <summary>The whole PNG is on disk. The game writes screenshots on a background thread, straight
+    /// to the final path, so the file can be there with only part of its data.</summary>
+    public static bool Written(string path)
+    {
+        if (!File.Exists(path)) return false;
+        try
+        {
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (file.Length < pngEnd.Length) return false;
+                file.Seek(-pngEnd.Length, SeekOrigin.End);
+                foreach (byte want in pngEnd) if (file.ReadByte() != want) return false;
+                return true;
+            }
+        }
+        catch (IOException) { return false; } // still open for writing
+    }
+
     public sealed class Image
     {
         public int w, h;
@@ -574,6 +597,8 @@ public sealed class StackedStep
     public Action pre, each, beforeShot, post;
     /// <summary>Ends the settle early once true (settle is then the most frames it waits).</summary>
     public Func<bool> until;
+    /// <summary>The shot also waits for this after the settle. Fails the step if it takes too long.</summary>
+    public Func<bool> ready;
     public Action<StackedPixels.Image> check;
     public int settle = 12;
     public bool shot = true, ui;
@@ -600,7 +625,9 @@ public sealed class StackedRender : Rwtf.Scenario
     readonly List<(string label, bool pass, object data)> checks = new List<(string, bool, object)>();
     readonly List<string> missingShots = new List<string>();
     readonly List<Pawn> walkers = new List<Pawn>();
-    int index, phase, frame, writeFrames, sampled;
+    const double ReadySeconds = 20;
+    double stepStartedAt;
+    int index, phase, frame, sampled;
     string writing;
     /// <summary>When the last screenshot was asked for: real time and frame.</summary>
     double shotAskedAt;
@@ -808,7 +835,8 @@ public sealed class StackedRender : Rwtf.Scenario
             {
                 IntVec3 q = Up(p, k);
                 m.roofGrid.SetRoof(q, null);
-                foreach (Thing t in q.GetThingList(m).ToList()) if (!(t is Pawn) && !t.Destroyed && t.def.destroyable) t.Destroy(DestroyMode.Vanish);
+                // Pawns too: the busy scene's crowd would stand over what the steps compare.
+                foreach (Thing t in q.GetThingList(m).ToList()) if (!t.Destroyed && t.def.destroyable) t.Destroy(DestroyMode.Vanish);
                 TerrainDef want = k == 3 && bigHole.Contains(p) ? ABDefOf.AB_OpenAir : TerrainDefOf.WoodPlankFloor;
                 if (m.terrainGrid.TerrainAt(q) != want) m.terrainGrid.SetTerrain(q, want);
                 m.fogGrid.Unfog(q);
@@ -872,7 +900,7 @@ public sealed class StackedRender : Rwtf.Scenario
         for (int z = vr.minZ; z <= vr.maxZ; z++)
         {
             sb.Clear();
-            for (int x = vr.minX; x <= vr.maxX; x++) sb.Append(ABBands.ShowsBelow(m.terrainGrid.TerrainAt(new IntVec3(x, 0, z))) ? '1' : '0');
+            for (int x = vr.minX; x <= vr.maxX; x++) sb.Append(ABBands.SeesThrough(m.terrainGrid.TerrainAt(new IntVec3(x, 0, z))) ? '1' : '0');
             rows.Add(sb.ToString());
         }
         Vector3 p = cam.transform.position;
@@ -1008,8 +1036,10 @@ public sealed class StackedRender : Rwtf.Scenario
             CellRect sb = b.RectOfBand(s0);
             at = new IntVec3(sb.CenterCell.x, 0, sb.CenterCell.z);
         }
-        CellRect inner = b.RectOfBand(s0).ContractedBy(16);
-        IntVec3 bigCentre = new[] { new IntVec3(0, 0, -40), new IntVec3(0, 0, 40), new IntVec3(-40, 0, 0) }.Select(o => at + o).FirstOrDefault(inner.Contains);
+        // 40 cells south or north of the site, whichever is on the floor. The scene reaches 31 cells
+        // east of the hole's west side (see BuildBig), so near the map's east edge it moves west.
+        IntVec3 bigCentre = at + new IntVec3(0, 0, at.z - 40 >= b.RectOfBand(s0).minZ + 16 ? -40 : 40);
+        while (BigHole(bigCentre).minX + 31 >= m.Size.x) bigCentre.x -= Section.Size;
         bigHole = BigHole(bigCentre);
         Add(new StackedStep { name = "cull-build", band = s0, centre = at, size = 13f, settle = 3, shot = false, pre = () =>
         {
@@ -1103,28 +1133,29 @@ public sealed class StackedRender : Rwtf.Scenario
             },
             check = img => last = img,
         });
-        void Change(string what, Action apply, int ticks = 0)
+        // Only the changed thing's own cell counts, so one change can't pass for another.
+        void Change(string what, IntVec3 cell, Action<IntVec3> apply, int ticks = 0)
         {
             int t0 = 0;
             Add(new StackedStep
             {
                 name = "cull-chg-" + what, band = s0 + 3, centre = HoleView(), size = 12f, settle = 60,
-                pre = () => { apply(); t0 = Find.TickManager.TicksGame; if (ticks > 0) StackedTiming.speed = TimeSpeed.Normal; },
+                pre = () => { apply(Up(cell, 2)); t0 = Find.TickManager.TicksGame; if (ticks > 0) StackedTiming.speed = TimeSpeed.Normal; },
                 each = () => { if (ticks > 0 && Find.TickManager.TicksGame >= t0 + ticks) StackedTiming.speed = TimeSpeed.Paused; },
+                ready = () => Find.TickManager.TicksGame >= t0 + ticks,
                 check = img =>
                 {
-                    int changed = StackedPixels.Diff(last, img, Opening(), 8, out int total, out _);
+                    int changed = StackedPixels.Diff(last, img, StackedPixels.Cells(CellRect.SingleCell(Up(cell, 3)), 0f), 8, out int total, out _);
                     last = img;
-                    c.Event("cull-chg", new { what, changed, total });
+                    c.Event("cull-chg", new { what, changed, total, ticks = Find.TickManager.TicksGame - t0 });
                     Check("cull-chg: " + what + " under the opening shows", changed >= 20, new { changed, total });
                 },
                 post = () => StackedTiming.speed = TimeSpeed.Paused,
             });
         }
-        // A pawn's drawn position follows its cell on ticks: a few run, then the game pauses again.
-        Change("pawn", () => { mover.Position = Up(bigHole.CenterCell + new IntVec3(1, 0, 1), 2); mover.Notify_Teleported(true, false); }, ticks: 30);
-        Change("item", () => { Thing t = Spawn(m, "Steel", Up(bigHole.CenterCell + new IntVec3(-1, 0, -1), 2)); if (t != null) t.stackCount = 50; });
-        Change("door", () => { AccessTools.Field(typeof(Building_Door), "holdOpenInt").SetValue(door, true); door.StartManualOpenBy(null); }, ticks: 30);
+        Change("pawn", bigHole.CenterCell + new IntVec3(1, 0, 1), at => { mover.Position = at; mover.Notify_Teleported(); }, ticks: 30);
+        Change("item", bigHole.CenterCell + new IntVec3(-1, 0, -1), at => { Thing t = Spawn(m, "Steel", at); if (t != null) t.stackCount = 50; });
+        Change("door", new IntVec3(bigHole.minX + 1, 0, bigHole.CenterCell.z), at => { AccessTools.Field(typeof(Building_Door), "holdOpenInt").SetValue(door, true); door.StartManualOpenBy(null); }, ticks: 30);
         // A culled part of +2 changes while +3 is viewed; viewing +2 must show it.
         IntVec3 far = Up(new IntVec3(bigHole.minX - 7, 0, bigHole.minZ - 7), 2);
         CellRect farRect = new CellRect(far.x, far.z, 4, 4);
@@ -2871,7 +2902,13 @@ public sealed class StackedRender : Rwtf.Scenario
         if (phase == 1)
         {
             frame++;
+            if (frame == 1) stepStartedAt = Time.realtimeSinceStartupAsDouble;
             if (frame <= s.settle && (s.until == null || !s.until())) return false;
+            if (s.ready != null && !s.ready())
+            {
+                if (Time.realtimeSinceStartupAsDouble - stepStartedAt < ReadySeconds) return false;
+                Check("step " + s.name + " was ready for its shot", false, new { tick = Find.TickManager.TicksGame });
+            }
             if (s.sample > 0 && sampled < s.sample) { sampled++; return false; }
             if (s.shot)
             {
@@ -2882,23 +2919,19 @@ public sealed class StackedRender : Rwtf.Scenario
                 shotAskedAt = Time.realtimeSinceStartupAsDouble;
                 shotAskedFrame = Time.frameCount;
                 c.Event("shot", new { s.name, band = s.band, centre = s.centre.ToString(), s.size, stacked = ABStacked.On, report = ABStacked.Report() });
-                phase = 2; writeFrames = 0;
+                phase = 2;
                 return false;
             }
             phase = 3;
         }
         if (phase == 2)
         {
-            if (File.Exists(writing) && new FileInfo(writing).Length > 0)
+            if (!StackedPixels.Written(writing))
             {
-                if (++writeFrames < 4) return false;
-                phase = 3;
+                if (Time.realtimeSinceStartupAsDouble - shotAskedAt < StackedPixels.WriteSeconds) return false;
+                missingShots.Add(s.name);
             }
-            else
-            {
-                if (++writeFrames > 180) { missingShots.Add(s.name); phase = 3; }
-                return false;
-            }
+            phase = 3;
         }
         if (phase == 3)
         {
@@ -8210,7 +8243,7 @@ public sealed class StackedRender : Rwtf.Scenario
                 {
                     int filled = 0;
                     foreach (var p in CellRect.CenteredOn(Up(at, 3), 92, 60))
-                        if (ABBands.ShowsBelow(p.GetTerrain(m))) { m.terrainGrid.SetTerrain(p, TerrainDefOf.WoodPlankFloor); filled++; }
+                        if (ABBands.SeesThrough(p.GetTerrain(m))) { m.terrainGrid.SetTerrain(p, TerrainDefOf.WoodPlankFloor); filled++; }
                     Check("sealed fixture", filled == 196, new { filled });
                 }
                 Hour(12);
@@ -8225,7 +8258,7 @@ public sealed class StackedRender : Rwtf.Scenario
             Step("idle-" + floor, 30, () => Reference.Idle(Up(at, floor), s0 + floor),
                 () => Check("idle preflight", ABStacked.On && SW.PassCount == 0 && SW.Requests.Count == 0 &&
                     SW.KeptEntries == 0 && SW.KeptSetsAlive == 0 &&
-                    (!sealedView || !Find.CameraDriver.CurrentViewRect.Cells.Any(p => ABBands.ShowsBelow(p.GetTerrain(m))))));
+                    (!sealedView || !Find.CameraDriver.CurrentViewRect.Cells.Any(p => ABBands.SeesThrough(p.GetTerrain(m))))));
             int order = 0;
             void Block(string mode, int cycle = 0, string fault = "", bool shot = false, bool hold = false)
             {
@@ -9652,12 +9685,12 @@ public sealed class SelectionVisibility : Rwtf.Scenario
         string path = PathOf(name);
         Require(!File.Exists(path), "duplicate image");
         ScreenCapture.CaptureScreenshot(path);
-        int ready = 0;
-        for (int i = 0; i < 186; i++)
+        double asked = Time.realtimeSinceStartupAsDouble;
+        while (Time.realtimeSinceStartupAsDouble - asked < StackedPixels.WriteSeconds)
         {
             yield return false;
             Verify(selected);
-            if (File.Exists(path) && new FileInfo(path).Length > 0 && ++ready >= 4)
+            if (StackedPixels.Written(path))
             {
                 samples++;
                 yield break;

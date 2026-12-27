@@ -21,7 +21,7 @@ namespace AsAboveSoBelow
     /// floor plane over open air it moves one Slot to the next band and keeps flying:
     ///   * DOWN: <c>ProjectileCE.Tick</c> calls <c>ImpactSomething()</c> - its only caller -
     ///     once the round reaches height 0 (or a lerped round's flight time runs out). Over
-    ///     an <c>AB_OpenAir</c> cell with a band below, the round moves down instead of
+    ///     an open cell (ABBands.PassesThrough) with a band below, the round moves down instead of
     ///     impacting; over anything else it impacts that floor, as CE would.
     ///   * UP: after each tick, a round at or above StoreyHeight is under the next band's
     ///     floor. Under open air it moves up; under anything else it stops at that ceiling.
@@ -441,7 +441,7 @@ namespace AsAboveSoBelow
                 return false;
             }
             int band = bands.BandOf(cell);
-            bool open = map.terrainGrid.TerrainAt(cell) == ABDefOf.AB_OpenAir;
+            bool open = ABBands.PassesThrough(map.terrainGrid.TerrainAt(cell));
             IntVec3 below = band > 0 ? bands.Translate(end, band - 1) : IntVec3.Invalid;
             if (!open || !bands.BandExists(band - 1) || bands.BandOf(end) != band
                 || !below.InBounds(map) || bands.InGutter(below))
@@ -471,7 +471,7 @@ namespace AsAboveSoBelow
             }
             Vector3 exact;
             int band = bands.BandOf(cell);
-            if (map.terrainGrid.TerrainAt(above) == ABDefOf.AB_OpenAir)
+            if (ABBands.PassesThrough(map.terrainGrid.TerrainAt(above)))
             {
                 crossedUp++;
                 Shift(proj, map, bands, +1, above, meet);
@@ -565,7 +565,7 @@ namespace AsAboveSoBelow
             }
             int band = bands.BandOf(cell);
             IntVec3 below = band > 0 ? bands.Translate(end, band - 1) : IntVec3.Invalid;
-            return map.terrainGrid.TerrainAt(cell) == ABDefOf.AB_OpenAir && bands.BandExists(band - 1)
+            return ABBands.PassesThrough(map.terrainGrid.TerrainAt(cell)) && bands.BandExists(band - 1)
                 && bands.BandOf(end) == band && below.InBounds(map) && !bands.InGutter(below);
         }
 
@@ -607,7 +607,7 @@ namespace AsAboveSoBelow
             Vector3 exact = ReadExact(proj);
             if (last.y >= ABShaft.StoreyHeight || meetCell == cell || !cell.InBounds(map)
                 || bands.InGutter(cell) || bands.BandOf(cell) != bands.BandOf(meetCell)
-                || map.terrainGrid.TerrainAt(above) != ABDefOf.AB_OpenAir)
+                || !ABBands.PassesThrough(map.terrainGrid.TerrainAt(above)))
             {
                 return false; // no open-air crossing (a ceiling: TryCrossUp stops it, as CE would)
             }
@@ -690,7 +690,7 @@ namespace AsAboveSoBelow
             if (UpCrossingThisTick(proj, out Map map, out ABBandMap bands, out meet, out IntVec3 cell, out IntVec3 above))
             {
                 Vector3 last = (Vector3)fLastPos.GetValue(proj);
-                if (last.y >= ABShaft.StoreyHeight || map.terrainGrid.TerrainAt(above) != ABDefOf.AB_OpenAir)
+                if (last.y >= ABShaft.StoreyHeight || !ABBands.PassesThrough(map.terrainGrid.TerrainAt(above)))
                 {
                     return null;
                 }

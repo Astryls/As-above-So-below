@@ -181,8 +181,6 @@ namespace AsAboveSoBelow
             // overlay reports its own work in its own counters instead.
             int sSolves = ABShaft.solves;
             int sCacheHits = ABShaft.cacheHits;
-            int sFastHits = ABShaft.fastHits;
-            int sWalks = ABShaft.walks;
             int sMisses = ABShaft.misses;
             int sOverhead = ABShaft.overheadSolves;
             try
@@ -256,8 +254,6 @@ namespace AsAboveSoBelow
             {
                 ABShaft.solves = sSolves;
                 ABShaft.cacheHits = sCacheHits;
-                ABShaft.fastHits = sFastHits;
-                ABShaft.walks = sWalks;
                 ABShaft.misses = sMisses;
                 ABShaft.overheadSolves = sOverhead;
             }
@@ -358,8 +354,7 @@ namespace AsAboveSoBelow
     /// <c>GenSight.LineOfSight(...) &amp;&amp; ValidJumpTarget(...)</c> and omits the range
     /// test that <c>CanHitTargetFrom</c> applies, because the radial disc already bounds it.
     /// Ours calls <c>CanHitTargetFrom</c> outright, so the ring is bounded by the same
-    /// arithmetic that will judge the click - including the vertical cost per level, which is
-    /// the entire point.
+    /// arithmetic that will judge the click.
     /// </summary>
     public static class ABJumpRing
     {

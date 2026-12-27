@@ -165,7 +165,7 @@ public sealed class RockWallCorners : WallCase
         IntVec3 opening = Centre + Rotate(IntVec3.North, turn);
         IntVec3 land = Centre + Rotate(IntVec3.West, turn);
         c.Check("wall, opening and ledge match the fixture", Centre.GetEdifice(map)?.def == slate
-            && ABBands.ShowsBelow(map.terrainGrid.TerrainAt(opening)) == drop
+            && ABBands.SeesThrough(map.terrainGrid.TerrainAt(opening)) == drop
             && map.terrainGrid.TerrainAt(land) == ledge
             && !opening.Fogged(map) && !bands.Translate(opening, bands.surfaceBand).Fogged(map),
             new { turn, drop, centre = Centre.ToString(), opening = opening.ToString(), land = land.ToString() });

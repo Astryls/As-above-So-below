@@ -23,8 +23,8 @@ using Verse.AI.Group;
 //
 //   aasb.random-floors.cells        All floors: 20,000 RandomCell and RandomNotEdgeCell(10) picks hit every floor, never
 //                                   a gap or open air; margins hold on the picked floor; a margin of half the floor's
-//                                   height gives its centre row and one more gives Invalid. The generation window and
-//                                   the tick-0 decoration window keep picks on the ground floor. "Near the centre of
+//                                   height gives its centre row and one more gives Invalid. The carve keeps picks
+//                                   on the ground floor. "Near the centre of
 //                                   the map" searches start at the ground floor's centre.
 //   aasb.random-floors.ground-only  Ground floor only: every pick is on the ground floor, and a fixed-seed sequence of
 //                                   picks equals the old code's arithmetic (and the base build's hash).
@@ -281,7 +281,7 @@ public sealed class RandomFloorsCellsScenario : RandomFloorsCase
                 new { half, centre = centre.Report(), offCentre });
             c.Check("a margin one over half the floor height returns Invalid", over == 0, new { over });
 
-            // The unscoped carve and the tick-0 decoration window use the ground floor.
+            // The unscoped carve uses the ground floor.
             var gen = AccessTools.TypeByName("AsAboveSoBelow.ABBandedGeneration");
             var carve = AccessTools.Property(gen, "CarvingMap");
             var inCarve = new RF.Tally();
@@ -298,26 +298,8 @@ public sealed class RandomFloorsCellsScenario : RandomFloorsCase
             {
                 carve.SetValue(null, null);
             }
-            var guard = AccessTools.TypeByName("AsAboveSoBelow.ABAirSpawnGuard");
-            var inWindow = new RF.Tally();
-            AccessTools.Method(guard, "ArmDecorationWindow").Invoke(null, new object[] { Map });
-            try
-            {
-                for (int i = 0; i < 2000; i++)
-                {
-                    inWindow.Add(Map, CellFinder.RandomCell(Map));
-                    inWindow.Add(Map, CellFinder.RandomNotEdgeCell(10, Map));
-                }
-            }
-            finally
-            {
-                AccessTools.Field(guard, "decorWindowTick").SetValue(null, int.MinValue);
-                AccessTools.Field(guard, "decorWindowMap").SetValue(null, null);
-            }
-            c.Event("generation-gates", new { carve = inCarve.Report(), window = inWindow.Report() });
+            c.Event("generation-gates", new { carve = inCarve.Report() });
             c.Check("during the carve every pick is on the ground floor", inCarve.Bands[1] == inCarve.Total, inCarve.Report());
-            c.Check("in the tick-0 decoration window every pick is on the ground floor", inWindow.Bands[1] == inWindow.Total,
-                inWindow.Report());
 
             // "Near the centre of the map" starts at the ground floor's centre.
             CellRect ground = bands.RectOfBand(bands.surfaceBand);

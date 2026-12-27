@@ -6,23 +6,16 @@
        a live .Translate() call in the surviving source. -->
 
   <AB_BasementHeading>Basement band</AB_BasementHeading>
-  <AB_BasementOreDensity>Basement ore density: {0} lumps per 10k cells</AB_BasementOreDensity>
 
-  <!-- Biomes! Caverns basement support. These only appear when that mod is loaded. -->
+  <!-- Random also needs a mod that adds a cavern biome. -->
   <AB_BasementBiome>Basement biome: {0}</AB_BasementBiome>
-  <AB_BasementBiomeRandom>Random cavern</AB_BasementBiomeRandom>
+  <AB_BasementBiomeRandom>Default (vanilla caves, rarely a cavern biome)</AB_BasementBiomeRandom>
   <AB_BasementBiomeNone>Solid rock (no caves)</AB_BasementBiomeNone>
   <AB_BasementBiomeVanilla>Vanilla caves</AB_BasementBiomeVanilla>
-  <AB_CavernOpenness>Cavern openness: {0}</AB_CavernOpenness>
-  <AB_CavernChamberFreq>Chamber frequency (cavern biomes and fallback caves): {0}</AB_CavernChamberFreq>
-  <AB_CavernChamberFreqDesc>How often the cave carver opens a wider chamber. It applies to cavern biome basements and to vanilla-cave basements where the game's own tunnel digger falls short and the carver takes over. Vanilla-cave basements dug by the game's tunnel digger don't use it.</AB_CavernChamberFreqDesc>
-  <AB_CavernFormations>Rock formations: {0}</AB_CavernFormations>
 
   <AB_SkyVegetationDensity>Summit vegetation: {0}x</AB_SkyVegetationDensity>
   <AB_BandFeatures>Natural features on every level</AB_BandFeatures>
-  <AB_BandFeaturesDesc>Runs the map's own feature generators once per level, so upper and lower levels get the steam geysers, gas vents, rock chunks and boulders the ground level gets - including ones added by other mods. Also gives the ground level its full share, which it was not previously getting. Ancient wreckage and anima trees stay on the ground level.</AB_BandFeaturesDesc>
-  <AB_BandVegetationParity>Full biome vegetation on every level</AB_BandVegetationParity>
-  <AB_BandVegetationParityDesc>Plants every level using the game's own wild plant system at the level's real biome density, instead of a thinner approximation. Turn off for sparser, faster-generating upper and lower levels.</AB_BandVegetationParityDesc>
+  <AB_BandFeaturesDesc>Runs the map's own feature generators once per level, so upper and lower levels get the steam geysers, gas vents, rock chunks and boulders the ground level gets - including ones added by other mods. Ancient wreckage and anima trees stay on the ground level.</AB_BandFeaturesDesc>
   <AB_BandLandmarks>Landmark features on every level</AB_BandLandmarks>
   <AB_BandLandmarksDesc>Re-runs the safe parts of the tile's landmark on every level - hot springs, marshy/sandy/fertile/muddy ground patches, obsidian deposits - so a landmark tile reads as one from top to bottom. Lakes, coasts, rivers, cave shaping and ruins are never copied upward: they need the ground level's geography to make sense.</AB_BandLandmarksDesc>
 
@@ -31,6 +24,7 @@
 
   <AB_LinkNeedsApproach>Must have at least one open cell directly beside it (not diagonal) for pawns to step in from.</AB_LinkNeedsApproach>
   <AB_LandingBlocked>The landing on level {0} is blocked by {1}.</AB_LandingBlocked>
+  <AB_LandingNoGround>Nothing to land on at level {0}. Build a roof on level {1} below the landing first.</AB_LandingNoGround>
   <AB_LandingPairedLink>A link already lands here on level {0}. Place it one cell over.</AB_LandingPairedLink>
   <AB_LinkRotationUnpinned>Its far end could land facing the wrong way, because another mod changed how things are spawned. The log has the patch error.</AB_LinkRotationUnpinned>
   <AB_LinkNotConnectedPatch>{0} is not connected: {1}</AB_LinkNotConnectedPatch>
@@ -49,8 +43,6 @@
   <AB_LinkConnected>{0} is connected.</AB_LinkConnected>
   <AB_RetryConnection>Retry connection</AB_RetryConnection>
   <AB_RetryConnectionDesc>Try again to connect this link to the other level. Its landing must be clear of buildings, protected structures, other links and steam geysers.</AB_RetryConnectionDesc>
-  <AB_OrbitLinkNeedsPlatform>In orbit, choose terrain that supports this link. Gravship decks and open space cannot support a link.</AB_OrbitLinkNeedsPlatform>
-  <AB_OrbitLandingUnsupported>The landing on level {0} needs open space or terrain that supports the link. Gravship decks cannot support a landing.</AB_OrbitLandingUnsupported>
 
   <AB_GoDown>Go down the stairs</AB_GoDown>
   <AB_GoUp>Go up the stairs</AB_GoUp>
@@ -62,7 +54,6 @@
 
   <!-- Settings tabs -->
   <AB_TabPerformance>Performance</AB_TabPerformance>
-  <AB_TabWind>Wind</AB_TabWind>
   <AB_TabSky>Sky levels</AB_TabSky>
   <AB_TabBasement>Basement</AB_TabBasement>
   <AB_TabDiagnostics>Diagnostics</AB_TabDiagnostics>
@@ -72,15 +63,6 @@
   <AB_PathHeuristicOff>Off (normal accuracy)</AB_PathHeuristicOff>
   <AB_PathHeuristicTip>Raising this makes pawns on a stacked map search fewer cells when working out a route. They find their way just as reliably, but may occasionally take a slightly longer walk instead of the perfect one. Leave it off unless a large colony is stuttering when many pawns pick new jobs at once. Ordinary maps are never affected.</AB_PathHeuristicTip>
 
-  <!-- Wind -->
-  <AB_WindNewColonyNote>Wind settings are saved when a colony is generated.</AB_WindNewColonyNote>
-  <AB_WindNote>Wind turbine output only. There is no wind below the surface.</AB_WindNote>
-  <AB_WindLevel>Level {0}: +{1}% turbine output</AB_WindLevel>
-
-  <!-- Weather / altitude -->
-  <AB_WindAltitudeBonus>Exposed to altitude winds: +{0}% output</AB_WindAltitudeBonus>
-  <AB_WindNoneUnderground>Underground: no wind</AB_WindNoneUnderground>
-
   <!-- Colony floors -->
   <AB_FloorsHeading>Floors</AB_FloorsHeading>
   <AB_GravshipEngineLevel>The gravship engine must be on level 0 to launch.</AB_GravshipEngineLevel>
@@ -89,11 +71,13 @@
   <AB_GravshipChanged>Launch conditions changed. Start the launch again.</AB_GravshipChanged>
   <AB_GravshipMissingLevel>This gravship needs level +{0} at the destination.</AB_GravshipMissingLevel>
   <AB_GravshipObstruction>Level +{0} at {1}: {2}</AB_GravshipObstruction>
-  <AB_SurfaceOnly>Surface only</AB_SurfaceOnly>
   <AB_FloorsTotal>Total floors (includes surface)</AB_FloorsTotal>
   <AB_FloorsSurfaceOnly>Total floors (surface only)</AB_FloorsSurfaceOnly>
   <AB_FloorsAllowMore>Allow more than {0} floors</AB_FloorsAllowMore>
   <AB_FloorsPerformanceWarning>Extra floors can slow the game and use more memory.</AB_FloorsPerformanceWarning>
+  <AB_AskFloors>Ask how many floors when entering a new map</AB_AskFloors>
+  <AB_AskFloorsTip>Shows the floor controls each time you settle with a caravan or land a gravship on a new map. When off, new maps use this save's default floors. A gravship always gets enough floors above the surface to fit.</AB_AskFloorsTip>
+  <AB_GameFloorsNote>Default floors for new maps in this save. Existing maps don't change.</AB_GameFloorsNote>
   <AB_LevelsAbove>Above surface</AB_LevelsAbove>
   <AB_LevelsBelow>Below surface</AB_LevelsBelow>
   <AB_NaturalPeaks>Naturalistic mountain peaks on new sky levels</AB_NaturalPeaks>

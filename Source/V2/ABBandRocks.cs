@@ -11,7 +11,7 @@ namespace AsAboveSoBelow
     ///
     /// THE BUG. The carve resolved rock ONCE, from the TILE:
     ///     <c>Find.World.NaturalRockTypesIn(map.Tile)</c>
-    /// and handed that single list to every band - <c>FillRock</c>, <c>ABCavernGen</c>,
+    /// and handed that single list to every band - the basement carve,
     /// <c>ABSkyBandGen</c> and the mountain-cap renderer all shared it. So a basement band
     /// running its own biome was built out of the SURFACE tile's stone, and any
     /// biome-specific rock belonging to the band's own biome could never appear.
@@ -64,6 +64,30 @@ namespace AsAboveSoBelow
             rocks = p.rocks;
             noises = p.noises;
             gravel = p.gravel;
+        }
+
+        /// <summary>Rock list RockNoises.Init takes instead of the tile's, set only during
+        /// InitRockNoises.</summary>
+        internal static List<RockNoises.RockNoise> InitPalette { get; private set; }
+
+        /// <summary>Sets vanilla's rock noises to this biome's palette.</summary>
+        internal static void InitRockNoises(Map map, BiomeDef biome)
+        {
+            Palette p = PaletteFor(map, biome);
+            var list = new List<RockNoises.RockNoise>();
+            for (int i = 0; i < p.rocks.Count; i++)
+            {
+                list.Add(new RockNoises.RockNoise { rockDef = p.rocks[i], noise = p.noises[i] });
+            }
+            InitPalette = list;
+            try
+            {
+                RockNoises.Init(map);
+            }
+            finally
+            {
+                InitPalette = null;
+            }
         }
 
         /// <summary>The gravel this band's biome wants under its rock (§99.A2).</summary>
@@ -142,39 +166,8 @@ namespace AsAboveSoBelow
             return s;
         }
 
-        /// <summary>
-        /// Vanilla's own rule, re-asked for an arbitrary biome.
-        ///
-        /// ⚠⚠ DIVERGENCE MUST BE REQUESTED, NEVER INCIDENTAL - AND THAT COST 11 SECONDS OF
-        /// GENERATION TIME TO LEARN (run #517).
-        ///
-        /// The first version re-derived a palette for ANY band biome that differed from the
-        /// tile's: two or three natural rocks picked at random, seeded on tile+biome.
-        /// Defensible in isolation, badly wrong in practice. On an <c>AB_OcularForest</c>
-        /// tile - whose biome forces the single rock <c>GU_RoseQuartz</c> - the basement band
-        /// resolved to <c>AB_Underground</c>, a biome with NO opinion about rock at all, and
-        /// the random roll handed it [Sandstone, Slate, Granite]. All 36,100 cells then
-        /// mismatched the rose quartz vanilla had already placed, so <c>FillRock</c>'s
-        /// "keep vanilla's rock when the def matches" shortcut never fired once:
-        /// 36,208 destroys instead of ~8,000, and <c>FillRock band 0</c> went from 2.4 s to
-        /// <b>13.7 s</b>. The destroys are the bill (§91: ListerThings removal is linear),
-        /// and a random re-roll had bought exactly nothing to justify paying it.
-        ///
-        /// So a band now inherits the tile's stone UNLESS its biome actually asks for
-        /// something else:
-        ///   * <c>forceRockTypes</c>  - an explicit demand; honour it and pay the destroys.
-        ///   * <c>extraRockTypes</c>  - an addition, not a replacement; the tile's palette
-        ///                              plus these, so most cells still match and the
-        ///                              shortcut still fires for them.
-        ///   * neither                - the band has no opinion, so neither do we. This is
-        ///                              also the better LOOK: the rock under an ocular
-        ///                              forest should be the ocular forest's rock.
-        ///
-        /// ⚠ THE DELEGATION BRANCH IS LOAD-BEARING for a second reason. Vanilla's selection
-        /// is seeded on <c>tile.GetHashCode()</c>; a reimplementation that drifted by one
-        /// <c>Rand</c> call would silently re-stone the colony. Delegating removes the
-        /// possibility rather than trying to match it.
-        /// </summary>
+        /// <summary>The floor's rock types: the tile's own, unless the floor's biome forces its own rocks or adds
+        /// some.</summary>
         private static List<ThingDef> ResolveRocks(Map map, BiomeDef biome)
         {
             PlanetTile tile = map.Tile;

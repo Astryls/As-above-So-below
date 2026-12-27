@@ -245,7 +245,7 @@ namespace AsAboveSoBelow
         private static Matrix4x4 Flattened(float low, float span, float z) =>
             Matrix4x4.TRS(new Vector3(0f, low, z), Quaternion.identity, new Vector3(1f, span, 1f));
 
-        private static bool Open(Map map, IntVec3 c) => ABStacked.ShowsLowerFloor(map.terrainGrid.TerrainAt(c));
+        private static bool Open(Map map, IntVec3 c) => ABBands.SeesThrough(map.terrainGrid.TerrainAt(c));
 
         private static bool PrintsHigh(ThingDef def) =>
             def.drawerType != DrawerType.None && def.drawerType != DrawerType.RealtimeOnly && def.altitudeLayer >= AltitudeLayer.Building;

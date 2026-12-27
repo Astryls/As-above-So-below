@@ -138,8 +138,7 @@ public sealed class RoofProjection : LandingCase
             var map = c.Map;
             var grid = map.terrainGrid;
             var roof = map.roofGrid;
-            // A built roof raises a rooftop whatever stands under it (D37, D38): the ground
-            // rule (ProjectsUpperLevel) now decides thin rock and wall tops only.
+            // A built roof raises a rooftop whatever stands under it (D37, D38).
             var cases = new (TerrainDef ground, TerrainDef foundation, bool projects)[]
             {
                 (TerrainDefOf.Soil, null, true),
@@ -1145,8 +1144,8 @@ public sealed class LandingMatrix : LandingCase
             {
                 Vacuum = false;
             }
-            c.Check("vacuum: once the mud cell is explored, placement is refused for insufficient support",
-                !seenVacuum.Accepted && seenVacuum.Reason == "AB_OrbitLinkNeedsPlatform".Translate(),
+            c.Check("vacuum: once the mud cell is explored, only vanilla's terrain check refuses it",
+                seenVacuum.Accepted && !Supported(),
                 new { reason = seenVacuum.Reason });
             map.fogGrid.Refog(CellRect.SingleCell(riseHidden));
         });
@@ -1255,25 +1254,6 @@ public sealed class LandingMatrix : LandingCase
             c.Check("quest conduit plan: a spawned ladder stays unconnected and the plan stands",
                 !Linked(conduitLadder) && taggedConduit.Spawned);
 
-            var riseFrame = SuppliedFrame(riseAnchor, "AB2_StairsUp", Rot4.East);
-            var beforeRise = ABLinkLanding.RefusedCompletions;
-            Vacuum = true;
-            try
-            {
-                riseFrame.CompleteConstruction(builder);
-                c.Check("vacuum: finishing stairs up over hidden mud is refused, frame kept, cell revealed",
-                    ABLinkLanding.RefusedCompletions == beforeRise + 1 && riseFrame.Spawned && !riseHidden.Fogged(map)
-                    && LinkAt(riseAnchor) == null, new { refused = ABLinkLanding.RefusedCompletions - beforeRise });
-                c.Check("vacuum: the refused frame is forbidden and tracked for re-checking",
-                    riseFrame.IsForbidden(Faction.OfPlayer) && ABPlannedLandings.Of(map).Refused.Contains(riseFrame));
-            }
-            finally
-            {
-                Vacuum = false;
-            }
-
-            riseFrame.Destroy(DestroyMode.Cancel);
-
             // Fourth review: a ladder spawned straight onto a geyser, destination clear.
             var geyserLadder = Link("AB2_LadderDown", At(119, Surface));
             c.Check("near geyser: a ladder spawned directly onto a geyser stays unconnected", !Linked(geyserLadder)
@@ -1285,59 +1265,21 @@ public sealed class LandingMatrix : LandingCase
                 && !Linked(geyserLadder) && geyserLadder.Counterparts.Count == 0);
             geyserLadder.Destroy();
 
-            // Fourth review: an elevator spawned on mud in vacuum, on the surface with a level above and
-            // below. It must create no endpoint at all, then the whole shaft once soil is restored.
+            // An elevator in vacuum builds its whole shaft at once, as on the ground.
             var elevatorDef = c.Def<ThingDef>("AB2_Elevator");
             var elevatorAt = At(182, Surface, Z + 3);
-            var elevatorRect = GenAdj.OccupiedRect(elevatorAt, Rot4.North, elevatorDef.Size);
-            foreach (var cell in elevatorRect)
-            {
-                map.terrainGrid.SetTerrain(cell, mud);
-            }
-
-            Building_ABStairs2 elevator;
             Vacuum = true;
             try
             {
-                elevator = Link("AB2_Elevator", elevatorAt);
+                Link("AB2_Elevator", elevatorAt);
             }
             finally
             {
                 Vacuum = false;
             }
-
-            var shaftBefore = map.listerThings.ThingsOfDef(elevatorDef).Count;
-            c.Check("elevator: on mud in vacuum no shaft member is created",
-                elevator.Counterparts.Count == 0 && shaftBefore == 1
-                && elevator.GetInspectString().Contains("AB_OrbitLinkNeedsPlatform".Translate()),
-                new { members = shaftBefore, inspect = elevator.GetInspectString() });
-            var elevatorRetry = elevator.GetGizmos().OfType<Command_Action>()
-                .FirstOrDefault(g => g.defaultLabel == "AB_RetryConnection".Translate());
-            c.Check("elevator: Retry connection is offered", elevatorRetry != null);
-            foreach (var cell in elevatorRect)
-            {
-                map.terrainGrid.SetTerrain(cell, soil);
-            }
-
-            // Simulate vacuum for preflight only. Retry carves the landings on the terrestrial fixture.
-            bool CanStart(Building_ABStairs2 source) =>
-                ABLinkLanding.Check(map, source.def, source.Position, source.Rotation, true, source, source.Faction).Ok;
-            bool riseOk;
-            Vacuum = true;
-            try
-            {
-                riseOk = CanStart(elevator);
-            }
-            finally
-            {
-                Vacuum = false;
-            }
-
-            c.Check("elevator: with soil restored, vacuum preflight passes", riseOk);
-            elevatorRetry?.action();
 
             var members = map.listerThings.ThingsOfDef(elevatorDef).OfType<Building_ABStairs2>().ToList();
-            c.Check("elevator: after soil and Retry the whole shaft exists, every member linked to the other two",
+            c.Check("elevator: in vacuum the whole shaft exists, every member linked to the other two",
                 members.Count == 3 && members.All(m => m.Counterparts.Count(cp => cp != null && cp.Spawned) == 2)
                 && members.Select(m => ABBands.BandOf(map, m.Position)).Distinct().Count() == 3,
                 new { members = members.Select(m => m.Position.ToString()) });
@@ -1348,7 +1290,8 @@ public sealed class LandingMatrix : LandingCase
             int shaftPairs = stitched.Count(p => members.Contains(p.Key as Building_ABStairs2) && members.Contains(p.Value as Building_ABStairs2));
             c.Check("elevator: every pair of cars is stitched and crossable, and each car names the levels it reaches",
                 shaftPairs == 3
-                && stitched.Where(p => members.Contains(p.Key as Building_ABStairs2)).All(p => ABNativePortals.Crossable(p.Key, p.Value))
+                && stitched.Where(p => members.Contains(p.Key as Building_ABStairs2)).All(p => (bool)AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABNativePortals"), "Crossable",
+                    new[] { typeof(Building_Door), typeof(Building_Door) }).Invoke(null, new object[] { p.Key, p.Value }))
                 && members.All(m => m.GetInspectString().Contains("Connects to levels")),
                 new { shaftPairs, inspect = members.FirstOrDefault()?.GetInspectString() });
 
@@ -1377,59 +1320,29 @@ public sealed class LandingMatrix : LandingCase
             edgeStairs.Destroy();
             edgeElevator.Destroy();
 
-            // Fifth review: an elevator on the TOP level (the sky) on mud in vacuum. Every destination is
-            // below it, but a shaft is one structure and placement refuses it, so the spawn must too.
+            // The same from the top level (the sky), where every destination is below.
             var topAt = At(168, Sky, Z - 3);
-            var topRect = GenAdj.OccupiedRect(topAt, Rot4.North, elevatorDef.Size);
-            foreach (var cell in topRect)
+            foreach (var cell in GenAdj.OccupiedRect(topAt, Rot4.North, elevatorDef.Size))
             {
                 ClearCell(cell);
-                map.terrainGrid.SetTerrain(cell, mud);
+                map.terrainGrid.SetTerrain(cell, soil);
                 map.fogGrid.Unfog(cell);
             }
 
-            Building_ABStairs2 topElevator;
-            Command_Action topRetry;
-            var countBefore = map.listerThings.ThingsOfDef(elevatorDef).Count;
             Vacuum = true;
             try
             {
-                topElevator = Link("AB2_Elevator", topAt);
-                topRetry = topElevator.GetGizmos().OfType<Command_Action>()
-                    .FirstOrDefault(g => g.defaultLabel == "AB_RetryConnection".Translate());
-                topRetry?.action();
+                Link("AB2_Elevator", topAt);
             }
             finally
             {
                 Vacuum = false;
             }
 
-            c.Check("top-level elevator: on mud in vacuum, neither the spawn nor Retry creates a shaft member",
-                topElevator.Counterparts.Count == 0 && topRetry != null
-                && map.listerThings.ThingsOfDef(elevatorDef).Count == countBefore + 1
-                && topElevator.GetInspectString().Contains("AB_OrbitLinkNeedsPlatform".Translate()),
-                new { inspect = topElevator.GetInspectString() });
-            foreach (var cell in topRect)
-            {
-                map.terrainGrid.SetTerrain(cell, soil);
-            }
-
-            bool topRiseOk;
-            Vacuum = true;
-            try
-            {
-                topRiseOk = CanStart(topElevator);
-            }
-            finally
-            {
-                Vacuum = false;
-            }
-
-            topRetry?.action();
             var topMembers = map.listerThings.ThingsOfDef(elevatorDef).OfType<Building_ABStairs2>()
                 .Where(m => m.Position.x == topAt.x && m.Position.z % 64 == topAt.z % 64).ToList();
-            c.Check("top-level elevator: with soil restored, Retry builds the whole shaft", topRiseOk
-                && topMembers.Count == 3 && topMembers.All(m => m.Counterparts.Count(cp => cp != null && cp.Spawned) == 2),
+            c.Check("top-level elevator: in vacuum the whole shaft exists",
+                topMembers.Count == 3 && topMembers.All(m => m.Counterparts.Count(cp => cp != null && cp.Spawned) == 2),
                 new { members = topMembers.Select(m => m.Position.ToString()) });
 
             // Sixth review: owned natural rock is never dug out.

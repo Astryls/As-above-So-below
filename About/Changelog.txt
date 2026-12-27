@@ -1,6 +1,12 @@
 Changelog
 As above, So below II
 
+## Unreleased
+
+Changes
+- VPE Skipdoor Pathing Redux is marked incompatible: with it, pawns can't use stairs or get stuck at skipdoors. To have pawns path through Vanilla Psycasts Expanded skipdoors, use MigCorp - Skiptech instead.
+- Wind turbines make the same power on every floor, as in vanilla. The bonus on upper floors and its Wind settings tab are gone.
+
 ## 3.0.3 - unreleased
 
 Includes ZadesSC's 3.0.1 and 3.0.2 and his pull requests #347, #348, #355 and #356.

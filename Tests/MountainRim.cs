@@ -219,13 +219,13 @@ public sealed class MountainRimScenario : Rwtf.Scenario
                             rockSamples.Add(cell + " " + t.defName + " " + ed.def.defName);
                     }
                 }
-                if (ABBands.ShowsBelow(t) || RT.IsMountainTop(t) || RT.IsRooftop(t))
+                if (ABBands.SeesThrough(t) || RT.IsMountainTop(t) || RT.IsRooftop(t))
                     continue;
                 int pairs = 0;
                 for (int d = 0; d < 4; d++)
                 {
                     IntVec3 nb = cell + GenAdj.CardinalDirections[d];
-                    if (sky.Contains(nb) && ABBands.ShowsBelow(tg.TerrainAt(nb)))
+                    if (sky.Contains(nb) && ABBands.SeesThrough(tg.TerrainAt(nb)))
                         pairs++;
                     else if (!sky.Contains(nb) && nb.InBounds(map) && bands.InGutter(nb))
                         groundAtGutter++;
@@ -1625,7 +1625,7 @@ public sealed class EdgeLookScenario : Rwtf.Scenario
         // What the cap draws on solid upper-floor cells with no drop beside them: nothing two or more cells from a
         // drop, and only the rim's rock fade elsewhere.
         var gardenAbove = new CellRect(origin.x, origin.z + bands.Slot, W, H);
-        bool SolidAt(IntVec3 x) => !x.InBounds(map) || (!bands.InGutter(x) && !ABBands.ShowsBelow(tg.TerrainAt(x)));
+        bool SolidAt(IntVec3 x) => !x.InBounds(map) || (!bands.InGutter(x) && !ABBands.SeesThrough(tg.TerrainAt(x)));
         var deepCells = new List<string>();
         var deepDrawn = new List<string>();
         var innerOther = new List<string>();
@@ -2291,7 +2291,7 @@ public sealed class EdgeLookScenario : Rwtf.Scenario
         {
             IntVec3 d = rim + new IntVec3(k.dx, 0, k.dz);
             if (Linked(rim + new IntVec3(k.dx, 0, 0)) && Linked(rim + new IntVec3(0, 0, k.dz)) && d.InBounds(map)
-                && d.GetEdifice(map) == null && tg.TerrainAt(d) != air && !ABBands.ShowsBelow(tg.TerrainAt(d)))
+                && d.GetEdifice(map) == null && tg.TerrainAt(d) != air && !ABBands.SeesThrough(tg.TerrainAt(d)))
             {
                 notchDiag = d;
                 notch = k;
@@ -3183,7 +3183,7 @@ public sealed class EdgeLookScenario : Rwtf.Scenario
                 {
                     IntVec3 at = x + side * k;
                     ok = RT.IsMountainTop(tg.TerrainAt(at)) && at.GetEdifice(map) == null && !map.fogGrid.IsFogged(at)
-                        && ABBands.ShowsBelow(tg.TerrainAt(at + dir)) && ABBands.ShowsBelow(tg.TerrainAt(at + dir * 2));
+                        && ABBands.SeesThrough(tg.TerrainAt(at + dir)) && ABBands.SeesThrough(tg.TerrainAt(at + dir * 2));
                 }
                 if (ok)
                 {
@@ -3203,7 +3203,7 @@ public sealed class EdgeLookScenario : Rwtf.Scenario
         foreach (IntVec3 x in sky.Cells)
         {
             TerrainDef t = tg.TerrainAt(x);
-            if (ABBands.ShowsBelow(t) || RT.IsMountainTop(t) || ABBands.IsRooftop(t) || x.GetEdifice(map) != null)
+            if (ABBands.SeesThrough(t) || RT.IsMountainTop(t) || ABBands.IsRooftop(t) || x.GetEdifice(map) != null)
                 continue;
             if (GenAdj.CardinalDirections.Any(dd => !sky.Contains(x + dd)))
             {

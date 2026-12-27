@@ -20,35 +20,18 @@ namespace AsAboveSoBelow
         /// be slightly longer. See ABPathBandScope for the heuristic policy.</summary>
         public float pathHeuristic = 1f;
 
-        public List<float> skyWindFactors;
-
-        public void EnsureWindFactors()
-        {
-            var defaults = ABBandEnv.DefaultSkyWindFactors;
-            if (skyWindFactors == null)
-            {
-                skyWindFactors = new List<float>(defaults);
-                return;
-            }
-            while (skyWindFactors.Count < defaults.Length)
-            {
-                skyWindFactors.Add(defaults[skyWindFactors.Count]);
-            }
-            if (skyWindFactors.Count > defaults.Length)
-            {
-                skyWindFactors.RemoveRange(defaults.Length, skyWindFactors.Count - defaults.Length);
-            }
-        }
-
         // ---- level plan ----------------------------------------------------
         //
-        // Chosen per colony on the advanced-config screen; stored here so the choice
-        // persists as the default for the next colony. The GENERATED layout is scribed on
-        // ABBandMap, so an existing save never depends on these.
+        // The starting choice for new colonies, made on the advanced-config screen. Each game
+        // keeps its own default floors for later maps (ABGameComp.Floors), and each map its
+        // own layout (ABBandMap).
 
         public int upperLevels = 1;
         public int lowerLevels = 1;
         public bool allowMoreFloors;
+
+        /// <summary>Ask for the floors of each new map instead of using the game's default.</summary>
+        public bool askFloors = true;
 
         // ---- camera ---------------------------------------------------------
         //
@@ -171,41 +154,17 @@ namespace AsAboveSoBelow
 
         // ---- band dressing (§99) --------------------------------------------
 
-        /// <summary>Re-run the map's own feature gensteps once per non-surface band, so
-        /// upper and lower levels get the geysers, gas vents, rock chunks and boulders the
-        /// ground level gets. Also confines the ORIGINAL generation-time pass to the surface
-        /// band, which is what finally gives the ground level its full count - see
-        /// ABBandDressing for why it was only ever receiving a seventh of it.</summary>
+        /// <summary>Run the map's own scatter and rock chunk steps on the other floors too.</summary>
         public bool bandFeatures = true;
 
-        /// <summary>Run vanilla's own initial plant pass on every band, at the band biome's
-        /// real density, instead of our thinner hand-rolled seeders. Off falls back to the
-        /// pre-§99 behaviour (sparse, with an alpine rim curve on summits).</summary>
-        public bool bandVegetationParity = true;
-
-        /// <summary>Re-run the tile's SAFE landmark mutators (hot springs, terrain patch
-        /// families, obsidian) on every level, so a landmark tile reads as a landmark from
-        /// top to bottom. Water, coast, river, cave-shape, elevation-shape and man-made
-        /// families are deliberately never re-run - see ABBandMutators for the per-family
-        /// reasoning.</summary>
+        /// <summary>Run the tile's landmark mutators on the upper floors too, except those that
+        /// belong on the ground (see ABBandMutators).</summary>
         public bool bandLandmarks = true;
 
         // ---- basement generation -------------------------------------------
 
-        /// <summary>Ore lumps per 10k basement cells.</summary>
-        public float basementOreDensity = 6f;
-
         /// <summary>The saved biome defName or a sentinel for random, vanilla or solid rock.</summary>
         public string basementBiomeChoice = ABBasementBiomes.RandomChoice;
-
-        /// <summary>How much of the basement the tunnel network opens up.</summary>
-        public float cavernOpenness = 0.3f;
-
-        /// <summary>Chance per worm step of widening into a chamber.</summary>
-        public float cavernChamberFreq = 0.02f;
-
-        /// <summary>How many passes of Biomes! Caverns' stalagmite scatterer to run.</summary>
-        public float cavernFormations = 1f;
 
         // ---- map edges (arrivals and departures) ------------------------------
         // Which floors' edges are map edges on a banded map: every floor (the default) or
@@ -242,7 +201,7 @@ namespace AsAboveSoBelow
             {
                 return selected.biome.LabelCap.ToString();
             }
-            return ABBasementBiomes.HasRandomChoice
+            return ABBasementBiomes.AnyLoaded
                 ? "AB_BasementBiomeRandom".Translate()
                 : "AB_BasementBiomeVanilla".Translate();
         }
@@ -257,13 +216,15 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref pathHeuristic, "pathHeuristic", 1f);
             Scribe_Values.Look(ref upperLevels, "upperLevels", 1);
             Scribe_Values.Look(ref lowerLevels, "lowerLevels", 1);
+            // Mark new writes so a later surface-only choice survives reload.
+            bool migrated = true;
+            Scribe_Values.Look(ref migrated, "floorDefaultsMigrated", false);
             Scribe_Values.Look(ref allowMoreFloors, "allowMoreFloors", false);
+            Scribe_Values.Look(ref askFloors, "askFloors", true);
             if (Scribe.mode == LoadSaveMode.LoadingVars)
             {
-                bool legacyEnabled = true;
-                Scribe_Values.Look(ref legacyEnabled, "multiLevel", true);
-                if (!legacyEnabled)
-                    upperLevels = lowerLevels = 0;
+                if (!migrated && upperLevels == 0 && lowerLevels == 0)
+                    upperLevels = lowerLevels = 1;
 
                 // Orbit can change the upper count independently of the saved ground basements.
                 // Apply the shared limit when deriving the active plan.
@@ -278,14 +239,9 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref peakTerraceMax, "peakTerraceMax", 4);
             Scribe_Values.Look(ref skyVegetationDensity, "skyVegetationDensity", 1f);
             Scribe_Values.Look(ref bandFeatures, "bandFeatures", true);
-            Scribe_Values.Look(ref bandVegetationParity, "bandVegetationParity", true);
             Scribe_Values.Look(ref bandLandmarks, "bandLandmarks", true);
-            Scribe_Values.Look(ref basementOreDensity, "basementOreDensity", 6f);
             Scribe_Values.Look(ref basementBiomeChoice, "basementBiomeChoice",
                 ABBasementBiomes.RandomChoice);
-            Scribe_Values.Look(ref cavernOpenness, "cavernOpenness", 0.3f);
-            Scribe_Values.Look(ref cavernChamberFreq, "cavernChamberFreq", 0.02f);
-            Scribe_Values.Look(ref cavernFormations, "cavernFormations", 1f);
             Scribe_Values.Look(ref edgeMode, "edgeMode", ABEdgeMode.AllFloors);
             Scribe_Values.Look(ref randomFloorMode, "randomFloorMode", ABRandomFloorMode.AllFloors);
             Scribe_Values.Look(ref depthFalloff, "depthFalloff", true);
@@ -307,11 +263,6 @@ namespace AsAboveSoBelow
             Scribe_Values.Look(ref ioStackTour, "ioStackTour", false);
             Scribe_Values.Look(ref psFreezeAvatarWhilePeeking, "psFreezeAvatarWhilePeeking",
                 true);
-            Scribe_Collections.Look(ref skyWindFactors, "skyWindFactors", LookMode.Value);
-            if (Scribe.mode == LoadSaveMode.PostLoadInit || Scribe.mode == LoadSaveMode.LoadingVars)
-            {
-                EnsureWindFactors();
-            }
         }
 
         // ---- window ---------------------------------------------------------
@@ -319,8 +270,8 @@ namespace AsAboveSoBelow
         private enum Tab
         {
             Performance,
+            Floors,
             Visuals,
-            Wind,
             Sky,
             Basement,
             Arrivals,
@@ -361,16 +312,14 @@ namespace AsAboveSoBelow
         /// </summary>
         public void DoWindowContents(Rect inRect)
         {
-            EnsureWindFactors();
-
             Rect body = new Rect(inRect.x, inRect.y + TabDrawer.TabHeight,
                 inRect.width, inRect.height - TabDrawer.TabHeight);
             Widgets.DrawMenuSection(body);
 
             tabRecords.Clear();
             AddTab("AB_TabPerformance", Tab.Performance);
+            AddTab("AB_FloorsHeading", Tab.Floors);
             AddTab("AB_TabVisuals", Tab.Visuals);
-            AddTab("AB_TabWind", Tab.Wind);
             AddTab("AB_TabSky", Tab.Sky);
             AddTab("AB_TabBasement", Tab.Basement);
             AddTab("AB_TabArrivals", Tab.Arrivals);
@@ -394,8 +343,8 @@ namespace AsAboveSoBelow
                 switch (tab)
                 {
                     case Tab.Performance: DoPerformance(list); break;
+                    case Tab.Floors: DoFloors(list); break;
                     case Tab.Visuals: DoVisuals(list); break;
-                    case Tab.Wind: DoWind(list); break;
                     case Tab.Sky: DoSky(list); break;
                     case Tab.Basement: DoBasement(list); break;
                     case Tab.Arrivals: DoArrivals(list); break;
@@ -535,25 +484,6 @@ namespace AsAboveSoBelow
             }
         }
 
-        // ---- wind tab --------------------------------------------------------
-
-        private void DoWind(Listing_Standard list)
-        {
-            Color old = GUI.color;
-            GUI.color = NoteDim;
-            list.Label("AB_WindNewColonyNote".Translate());
-            list.Label("AB_WindNote".Translate());
-            GUI.color = old;
-            list.Gap(6f);
-
-            for (int i = 0; i < skyWindFactors.Count; i++)
-            {
-                list.Label("AB_WindLevel".Translate("+" + (i + 1),
-                    Mathf.RoundToInt((skyWindFactors[i] - 1f) * 100f).ToString()));
-                skyWindFactors[i] = Mathf.Round(list.Slider(skyWindFactors[i], 1f, 3f) * 20f) / 20f;
-            }
-        }
-
         // ---- sky tab ---------------------------------------------------------
 
         private void DoSky(Listing_Standard list)
@@ -588,8 +518,6 @@ namespace AsAboveSoBelow
             list.GapLine();
             list.CheckboxLabeled("AB_BandFeatures".Translate(), ref bandFeatures,
                 "AB_BandFeaturesDesc".Translate());
-            list.CheckboxLabeled("AB_BandVegetationParity".Translate(), ref bandVegetationParity,
-                "AB_BandVegetationParityDesc".Translate());
             list.CheckboxLabeled("AB_BandLandmarks".Translate(), ref bandLandmarks,
                 "AB_BandLandmarksDesc".Translate());
         }
@@ -602,16 +530,6 @@ namespace AsAboveSoBelow
             list.Label("AB_BasementHeading".Translate());
             Text.Font = GameFont.Small;
 
-            list.Label("AB_BasementOreDensity".Translate(basementOreDensity.ToString("0.#")));
-            basementOreDensity = list.Slider(basementOreDensity, 0f, 12f);
-
-            // The cave options are ALWAYS shown now. They used to be gated on Biomes!
-            // Caverns being loaded, on the reasoning that dead sliders imply capabilities the
-            // mod does not have - correct in itself, but it hid the whole feature from every
-            // player without that mod and left them with a solid rock basement and no visible
-            // reason why. Vanilla caves need no dependency, so the cave controls are core;
-            // only the cavern BIOMES are conditional.
-            list.Gap(6f);
             if (list.ButtonText("AB_BasementBiome".Translate(LabelForBiomeChoice())))
             {
                 List<FloatMenuOption> opts = new List<FloatMenuOption>
@@ -621,7 +539,7 @@ namespace AsAboveSoBelow
                     new FloatMenuOption("AB_BasementBiomeNone".Translate(),
                         () => basementBiomeChoice = ABBasementBiomes.NoneChoice)
                 };
-                if (ABBasementBiomes.HasRandomChoice)
+                if (ABBasementBiomes.AnyLoaded)
                 {
                     opts.Insert(0, new FloatMenuOption("AB_BasementBiomeRandom".Translate(),
                         () => basementBiomeChoice = ABBasementBiomes.RandomChoice));
@@ -634,22 +552,35 @@ namespace AsAboveSoBelow
                 }
                 Find.WindowStack.Add(new FloatMenu(opts));
             }
+        }
 
-            if (basementBiomeChoice != ABBasementBiomes.NoneChoice)
+        // ---- floors tab ------------------------------------------------------
+
+        private void DoFloors(Listing_Standard list)
+        {
+            list.CheckboxLabeled("AB_AskFloors".Translate(), ref askFloors, "AB_AskFloorsTip".Translate());
+            if (Current.ProgramState != ProgramState.Playing)
             {
-                list.Label("AB_CavernOpenness".Translate(cavernOpenness.ToString("0.00")));
-                cavernOpenness = list.Slider(cavernOpenness, 0.1f, 0.6f);
-
-                list.Label("AB_CavernChamberFreq".Translate(cavernChamberFreq.ToString("0.000")),
-                    tooltip: "AB_CavernChamberFreqDesc".Translate());
-                cavernChamberFreq = list.Slider(cavernChamberFreq, 0.01f, 0.05f);
-
-                if (ABBasementBiomes.HasAdjustableFormations
-                    && basementBiomeChoice != ABBasementBiomes.VanillaChoice)
-                {
-                    list.Label("AB_CavernFormations".Translate(cavernFormations.ToString("0.0")));
-                    cavernFormations = list.Slider(cavernFormations, 0f, 2f);
-                }
+                bool before = allowMoreFloors;
+                list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMoreFloors,
+                    "AB_FloorsPerformanceWarning".Translate());
+                if (allowMoreFloors != before)
+                    MapPreviewCompat.RefreshFloorPlan();
+                return;
+            }
+            list.Gap(18f);
+            list.Label("AB_GameFloorsNote".Translate());
+            var game = Current.Game.GetComponent<ABGameComp>();
+            bool allowMore = allowMoreFloors;
+            var (above, below) = ABFloorPlan.Normalize(game.Floors.above, game.Floors.below, allowMore);
+            var shown = (above, below, allowMore);
+            Rect controls = list.GetRect(ABFloorChooser.ControlsHeight(list.ColumnWidth));
+            ABFloorChooser.DrawControls(controls.y, controls.width, ref above, ref below, ref allowMore);
+            if ((above, below, allowMore) != shown)
+            {
+                allowMoreFloors = allowMore;
+                game.Floors = (above, below);
+                MapPreviewCompat.RefreshFloorPlan();
             }
         }
 
@@ -714,12 +645,6 @@ namespace AsAboveSoBelow
             Text.Font = GameFont.Medium;
             list.Label("AB_TabDiagnostics".Translate());
             Text.Font = GameFont.Small;
-
-            if (ModsConfig.OdysseyActive)
-            {
-                list.CheckboxLabeled("AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMoreFloors,
-                    "AB_FloorsPerformanceWarning".Translate());
-            }
 
             list.CheckboxLabeled("AB_VerboseLogging".Translate(), ref verboseLogging,
                 "AB_VerboseLoggingTip".Translate());
