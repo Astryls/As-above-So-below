@@ -55,8 +55,11 @@ namespace AsAboveSoBelow
         /// ⚠ WHEN THIS BITES THE RING IS INCOMPLETE, NOT WRONG - the in-band half is always
         /// finished first, and `AB2: combat report` says how often it happened. A silent cap
         /// would be the §62k mistake (a filter that can reject everything must say so).
+        ///
+        /// 8000 covers a radius of 50, so every base range in the game and its DLCs. Longer ones
+        /// (Combat Extended) can still be cut short when no cell is on the caster's own floor.
         /// </summary>
-        private const int MaxCrossBandTests = 7000;
+        private const int MaxCrossBandTests = 8000;
 
         /// <summary>Rebuild cadence. The set depends on the caster's cell, the view band and
         /// the map's geometry, none of which change at frame rate - and vanilla recomputes
@@ -189,6 +192,7 @@ namespace AsAboveSoBelow
             int sCacheHits = ABShaft.cacheHits;
             int sMisses = ABShaft.misses;
             int sOverhead = ABShaft.overheadSolves;
+            int sCrossings = ABShaft.crossings;
             try
             {
                 int rootBand = bands.BandOf(root);
@@ -259,6 +263,7 @@ namespace AsAboveSoBelow
                 ABShaft.cacheHits = sCacheHits;
                 ABShaft.misses = sMisses;
                 ABShaft.overheadSolves = sOverhead;
+                ABShaft.crossings = sCrossings;
             }
         }
 

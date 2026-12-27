@@ -130,22 +130,6 @@
     },
     {
       "kind": "screen",
-      "name": "ABJumpRing.Draw",
-      "where": "Source/V2/ABRangeOverlay.cs:361",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "ABJumpRing.Draw (draws on the screen, Source/V2/ABRangeOverlay.cs:361)"
-    },
-    {
-      "kind": "screen",
-      "name": "Patch_VerbProperties_ABBandRangeRing.Prefix",
-      "where": "Source/V2/ABRangeOverlay.cs:433",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Patch_VerbProperties_ABBandRangeRing.Prefix (draws on the screen, Source/V2/ABRangeOverlay.cs:433)"
-    },
-    {
-      "kind": "screen",
       "name": "ABStacked.IssueFloors",
       "where": "Source/V2/ABStacked.cs:509",
       "changed": "2026-12-27T00:48:30.5400687+00:00",
@@ -180,7 +164,7 @@
       "kind": "screen",
       "name": "ABSettings.DoFloors",
       "where": "Source/Core/ABSettings.cs:559",
-      "changed": "2026-12-27T02:11:58.3069189+00:00",
+      "changed": "2026-12-27T02:23:25.7005978+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABSettings.DoFloors (draws on the screen, Source/Core/ABSettings.cs:559)"
     },
@@ -188,7 +172,7 @@
       "kind": "screen",
       "name": "ABSettings.DoDiagnostics",
       "where": "Source/Core/ABSettings.cs:646",
-      "changed": "2026-12-27T02:11:58.3069189+00:00",
+      "changed": "2026-12-27T02:23:25.7005978+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABSettings.DoDiagnostics (draws on the screen, Source/Core/ABSettings.cs:646)"
     },
@@ -196,7 +180,7 @@
       "kind": "screen",
       "name": "ABFloorChooser.CheckboxRight",
       "where": "Source/V2/ABFloorChooser.cs:27",
-      "changed": "2026-12-27T02:11:58.3069189+00:00",
+      "changed": "2026-12-27T02:23:25.7005978+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABFloorChooser.CheckboxRight (draws on the screen, Source/V2/ABFloorChooser.cs:27)"
     },
@@ -204,7 +188,7 @@
       "kind": "screen",
       "name": "ABFloorChooser.DrawControls",
       "where": "Source/V2/ABFloorChooser.cs:97",
-      "changed": "2026-12-27T02:11:58.3069189+00:00",
+      "changed": "2026-12-27T02:23:25.7005978+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABFloorChooser.DrawControls (draws on the screen, Source/V2/ABFloorChooser.cs:97)"
     },
@@ -212,7 +196,7 @@
       "kind": "screen",
       "name": "ABGravshipFloors.DestinationDialog.DoWindowContents",
       "where": "Source/V2/ABGravshipFloors.cs:141",
-      "changed": "2026-12-27T02:11:58.3069189+00:00",
+      "changed": "2026-12-27T02:23:25.7005978+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABGravshipFloors.DestinationDialog.DoWindowContents (draws on the screen, Source/V2/ABGravshipFloors.cs:141)"
     },
@@ -220,9 +204,25 @@
       "kind": "screen",
       "name": "ABGravshipFloors.DestinationDialog.InitialSize",
       "where": "Source/V2/ABGravshipFloors.cs:135",
-      "changed": "2026-12-27T02:11:58.3069189+00:00",
+      "changed": "2026-12-27T02:23:25.7005978+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABGravshipFloors.DestinationDialog.InitialSize (draws on the screen, Source/V2/ABGravshipFloors.cs:135)"
+    },
+    {
+      "kind": "screen",
+      "name": "ABJumpRing.Draw",
+      "where": "Source/V2/ABRangeOverlay.cs:364",
+      "changed": "2026-12-27T02:23:25.7005978+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "say": "ABJumpRing.Draw (draws on the screen, Source/V2/ABRangeOverlay.cs:364)"
+    },
+    {
+      "kind": "screen",
+      "name": "Patch_VerbProperties_ABBandRangeRing.Prefix",
+      "where": "Source/V2/ABRangeOverlay.cs:436",
+      "changed": "2026-12-27T02:23:25.7005978+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "say": "Patch_VerbProperties_ABBandRangeRing.Prefix (draws on the screen, Source/V2/ABRangeOverlay.cs:436)"
     }
   ],
   "verdicts": [
@@ -666,6 +666,73 @@
         "ABGravshipFloors.DestinationDialog.InitialSize"
       ],
       "notShown": [],
+      "byOperator": false
+    },
+    {
+      "at": "2026-12-27T02:26:29.7069605+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "pictures": [
+        "d197e35d01c4-20261226-211745.png",
+        "d197e35d01c4-20261226-211732.png",
+        "d197e35d01c4-20261226-210711.png",
+        "d197e35d01c4-20261226-212615.png",
+        "d197e35d01c4-20261226-212552.png",
+        "d197e35d01c4-20261226-210751.png",
+        "d197e35d01c4-20261226-212609.png",
+        "d197e35d01c4-20261226-210851.png"
+      ],
+      "faults": [
+        {
+          "picture": "d197e35d01c4-20261226-211745.png",
+          "where": "top left window, Floors tab, first row",
+          "fault": "Still there from the earlier look: the label \u0022Ask how many floors when entering a new map\u0022 wraps and leaves \u0022map\u0022 alone on a second line, and its first line ends only about 6 px from the tick. The line of text below it runs on well past the tick, so there is room. It is readable and stands beside its tick.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-212552.png",
+          "where": "the inner outline round the building, left and right side (the same in screenshot 7)",
+          "fault": "Still there from the earlier look: the inner line is 5 cells from the roof on the left and 4 on the right, although Lynch stands in the middle of the roof. The author says the shot really is refused in that extra column and that the outline matches what can be shot at; the picture cannot confirm it.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-210851.png",
+          "where": "middle, the red grand staircase preview, and the built staircase on the right",
+          "fault": "Still there from the earlier look: the art does not sit on its 3x3 cells. Its arms stick out about 0.6 of a cell over the northern approach strip and the southern row of the block is empty. Preview and built stairs match each other. Not blocking only because the author says the owner set this offset and this change does not touch it, which the picture cannot confirm.",
+          "blocks": false
+        }
+      ],
+      "seen": [
+        "TerrainDef AB_TemporaryBridge",
+        "HolstersCompat.ReadPose",
+        "Patch_VEFAbility_ABCrossBand.DrawRange",
+        "ABSettings.DoWindowContents",
+        "ABDevTools.V2RockEdgeProbe",
+        "Patch_GenDraw_ABLiftTargetHighlightThing.Prefix",
+        "Dialog_ABSettlementFloors.InitialSize",
+        "Patch_AbilityDestination_ABPreview.Prefix",
+        "ABFloorChooser.Postfix",
+        "ABFloorChooser.ControlsHeight",
+        "ABFloorChooser.Prefix",
+        "ABGravshipFloors.DestinationDialog.MinimumHeight",
+        "PlaceWorker_ABLinkApproach.DrawGhost",
+        "Building_ABStairs2.GetGizmos",
+        "ABStacked.IssueFloors",
+        "Dialog_ABSettlementFloors.DoWindowContents",
+        "ABFloorChooser.StepButton",
+        "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments",
+        "ABJumpRing.Draw",
+        "Patch_VerbProperties_ABBandRangeRing.Prefix"
+      ],
+      "notShown": [
+        "ABSettings.DoBasement",
+        "ABSettings.DoSky",
+        "ABSettings.DoFloors",
+        "ABSettings.DoDiagnostics",
+        "ABFloorChooser.CheckboxRight",
+        "ABFloorChooser.DrawControls",
+        "ABGravshipFloors.DestinationDialog.DoWindowContents",
+        "ABGravshipFloors.DestinationDialog.InitialSize"
+      ],
       "byOperator": false
     }
   ]
