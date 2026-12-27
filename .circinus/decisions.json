@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next": 47,
+  "next": 48,
   "items": [
     {
       "status": "decided",
@@ -1430,6 +1430,43 @@
         "text": "Orbital platforms should not have lower floors, asteroids can.",
         "at": 1798338969817,
         "how": "recorded",
+        "heard": true
+      },
+      "earlier": []
+    },
+    {
+      "status": "decided",
+      "n": 47,
+      "header": "Orbit floors tooltip",
+      "question": "What should the tooltip on the greyed out \"Below surface\" row say when a new map is in orbit and isn't an asteroid?",
+      "options": [
+        {
+          "label": "Use the sentence below (Recommended)",
+          "description": "In orbit, only asteroids can have floors below the surface."
+        },
+        {
+          "label": "No tooltip",
+          "description": "The row stays greyed out at 0 without an explanation."
+        },
+        {
+          "label": "Wait for the local writer",
+          "description": "The placeholder stays and the check stays open until the writer is back online."
+        }
+      ],
+      "multi": false,
+      "why": "The local writer is offline, so the tooltip is still Lorem ipsum and the visual check blocks on it.",
+      "askedBy": {
+        "conversationId": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+        "chatTitle": "https://github.com/Astryls/As-above-So-below/pull/11 Let's r"
+      },
+      "askedAt": 1798347234632,
+      "answer": {
+        "choices": [
+          "Use the sentence below (Recommended)"
+        ],
+        "text": "",
+        "at": 1798347286514,
+        "how": "operator",
         "heard": true
       },
       "earlier": []
