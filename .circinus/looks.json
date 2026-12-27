@@ -207,7 +207,88 @@
       "changed": "2026-12-27T00:48:30.5400687+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABStacked.IssueFloors (draws on the screen, Source/V2/ABStacked.cs:509)"
+    },
+    {
+      "kind": "screen",
+      "name": "ABFloorChooser.StepButton",
+      "where": "Source/V2/ABFloorChooser.cs:166",
+      "changed": "2026-12-27T00:58:08.1433307+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "say": "ABFloorChooser.StepButton (draws on the screen, Source/V2/ABFloorChooser.cs:166)"
     }
   ],
-  "verdicts": []
+  "verdicts": [
+    {
+      "at": "2026-12-27T00:58:24.928643+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "pictures": [
+        "d197e35d01c4-20261226-195542.png",
+        "d197e35d01c4-20261226-195605.png",
+        "d197e35d01c4-20261226-195642.png",
+        "d197e35d01c4-20261226-195653.png",
+        "d197e35d01c4-20261226-195705.png",
+        "d197e35d01c4-20261226-195718.png",
+        "d197e35d01c4-20261226-195741.png",
+        "d197e35d01c4-20261226-195801.png"
+      ],
+      "faults": [
+        {
+          "picture": "d197e35d01c4-20261226-195741.png",
+          "where": "centre, the red see-through stairs preview",
+          "fault": "The preview of the grand stairs is drawn about one cell too high for the 3x3 area it will occupy. Its posts stick out over the upper walk-in cells and the bottom row of the area is left empty, while the built grand stairs in screenshot 8 reach the bottom edge of their area. The player sees the stairs in a different place from where they will stand.",
+          "blocks": true
+        },
+        {
+          "picture": "d197e35d01c4-20261226-195741.png",
+          "where": "centre, the red message under the pointer",
+          "fault": "The red text \u0022The landing on level -1 is blocked by steel wall.\u0022 has no backing and runs across tan floor, a white outline band and dark shadow. Its contrast is weak, most of all over the shadow, so it takes effort to read.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-195542.png",
+          "where": "front edge of the dark decks under the grand stairs, stairs and ladder",
+          "fault": "Only the top of the temporary bridge is darker. Its front face has the same light grey as the vanilla heavy bridge, so a bright strip sits under a dark deck and it does not read as the same bridge in a darker shade.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-195542.png",
+          "where": "the ladder, right of the middle",
+          "fault": "The ladder\u0027s feet reach past the deck and hang over the bridge\u0027s front face down to its lower edge, so the ladder does not look as if it stands on the deck.",
+          "blocks": false
+        }
+      ],
+      "seen": [
+        "TerrainDef AB_TemporaryBridge",
+        "HolstersCompat.ReadPose",
+        "Patch_VEFAbility_ABCrossBand.DrawRange",
+        "Patch_GenDraw_ABLiftTargetHighlightThing.Prefix",
+        "Patch_AbilityDestination_ABPreview.Prefix",
+        "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments",
+        "PlaceWorker_ABLinkApproach.DrawGhost",
+        "Building_ABStairs2.GetGizmos",
+        "ABJumpRing.Draw",
+        "Patch_VerbProperties_ABBandRangeRing.Prefix",
+        "ABStacked.IssueFloors"
+      ],
+      "notShown": [
+        "ABSettings.DoFloors",
+        "ABSettings.DoBasement",
+        "ABSettings.DoWindowContents",
+        "ABSettings.DoSky",
+        "ABSettings.DoDiagnostics",
+        "ABDevTools.V2RockEdgeProbe",
+        "Dialog_ABSettlementFloors.InitialSize",
+        "Dialog_ABSettlementFloors.DoWindowContents",
+        "ABFloorChooser.Postfix",
+        "ABFloorChooser.ControlsHeight",
+        "ABFloorChooser.DrawControls",
+        "ABFloorChooser.Prefix",
+        "ABGravshipFloors.DestinationDialog.DoWindowContents",
+        "ABGravshipFloors.DestinationDialog.MinimumHeight",
+        "ABGravshipFloors.DestinationDialog.InitialSize",
+        "ABFloorChooser.StepButton"
+      ],
+      "byOperator": false
+    }
+  ]
 }
