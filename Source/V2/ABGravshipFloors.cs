@@ -140,7 +140,7 @@ internal sealed class ABGravshipFloors
         {
             float width = ABFloorChooser.FloorWidth;
             float height = TopHeight;
-            Widgets.BeginGroup(new Rect((inRect.width - width) / 2, 0, width, height));
+            Widgets.BeginGroup(new Rect(0f, 0f, width, height));
             ABFloorChooser.DrawControls(0, width, ref above, ref below, ref allowMore, minAbove: minimum);
             if (minimum > 0)
             {

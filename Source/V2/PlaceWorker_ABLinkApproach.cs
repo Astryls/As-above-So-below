@@ -126,7 +126,10 @@ namespace AsAboveSoBelow
                 return;
             }
             Text.Font = GameFont.Small;
-            Rect rect = new Rect(curX, curY, 400f, Text.CalcHeight(text, 400f));
+            float width = Mathf.Min(400f, Text.CalcSize(text).x + 1f);
+            Rect rect = new Rect(curX, curY, width, Text.CalcHeight(text, width));
+            // The dark backing vanilla puts behind labels on the map: red text is hard to read on a pale floor.
+            GUI.DrawTexture(rect.ExpandedBy(4f, 0f), TexUI.GrayTextBG);
             GUI.color = colour;
             Widgets.Label(rect, text);
             GUI.color = Color.white;

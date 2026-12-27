@@ -90,14 +90,6 @@
     },
     {
       "kind": "screen",
-      "name": "Dialog_ABSettlementFloors.DoWindowContents",
-      "where": "Source/V2/ABCaravanFloors.cs:30",
-      "changed": "2026-12-27T00:48:30.5400687+00:00",
-      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
-      "say": "Dialog_ABSettlementFloors.DoWindowContents (draws on the screen, Source/V2/ABCaravanFloors.cs:30)"
-    },
-    {
-      "kind": "screen",
       "name": "Patch_AbilityDestination_ABPreview.Prefix",
       "where": "Source/V2/ABCombatAbilities.cs:131",
       "changed": "2026-12-27T00:48:30.5400687+00:00",
@@ -210,9 +202,17 @@
     },
     {
       "kind": "screen",
+      "name": "Dialog_ABSettlementFloors.DoWindowContents",
+      "where": "Source/V2/ABCaravanFloors.cs:30",
+      "changed": "2026-12-27T01:04:37.2242262+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "say": "Dialog_ABSettlementFloors.DoWindowContents (draws on the screen, Source/V2/ABCaravanFloors.cs:30)"
+    },
+    {
+      "kind": "screen",
       "name": "ABFloorChooser.StepButton",
       "where": "Source/V2/ABFloorChooser.cs:166",
-      "changed": "2026-12-27T00:58:08.1433307+00:00",
+      "changed": "2026-12-27T01:04:37.2242262+00:00",
       "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
       "say": "ABFloorChooser.StepButton (draws on the screen, Source/V2/ABFloorChooser.cs:166)"
     }
@@ -287,6 +287,84 @@
         "ABGravshipFloors.DestinationDialog.MinimumHeight",
         "ABGravshipFloors.DestinationDialog.InitialSize",
         "ABFloorChooser.StepButton"
+      ],
+      "byOperator": false
+    },
+    {
+      "at": "2026-12-27T01:07:26.0279447+00:00",
+      "chat": "01a2b4bd-ea38-7543-ba9f-96b5eed40d39",
+      "pictures": [
+        "d197e35d01c4-20261226-200418.png",
+        "d197e35d01c4-20261226-200628.png",
+        "d197e35d01c4-20261226-200636.png",
+        "d197e35d01c4-20261226-200644.png",
+        "d197e35d01c4-20261226-195430.png",
+        "d197e35d01c4-20261226-195434.png",
+        "d197e35d01c4-20261226-195438.png",
+        "d197e35d01c4-20261226-200714.png"
+      ],
+      "faults": [
+        {
+          "picture": "d197e35d01c4-20261226-200418.png",
+          "where": "centre, the red message under the 300 steel cost",
+          "fault": "Still there from the earlier look: the red text \u0022The landing on level -1 is blocked by steel wall.\u0022 has no backing and runs across tan floor, a white band and dark shadow. The red is about as bright as the floor, so contrast is weak, most of all at \u0022steel wall.\u0022 over the shadow. It is the text that tells the player why the stairs cannot be placed.",
+          "blocks": true
+        },
+        {
+          "picture": "d197e35d01c4-20261226-200628.png",
+          "where": "right window, the Floors block and the warning text below it",
+          "fault": "The Floors heading, its rows and the line \u0022This gravship needs level \u002B1 at the destination.\u0022 start about 170 px further right than the warning \u0022Since this location is within 4 tiles\u2026\u0022 directly below. The two blocks have different left edges and do not line up, while in the other two dialogs everything starts at the left margin.",
+          "blocks": true
+        },
+        {
+          "picture": "d197e35d01c4-20261226-200628.png",
+          "where": "right window, between the warning text and the buttons",
+          "fault": "About half of the window\u0027s height is empty between the warning and the Go back and Confirm buttons, so the window is far taller than its content needs.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-200644.png",
+          "where": "Floors tab, top left",
+          "fault": "The explanation \u0022Default floors for new maps in this save. Existing maps don\u0027t change.\u0022 stands above the \u0022Floors\u0022 heading it belongs to, and the tab starts with a checkbox and no heading, unlike the Sky levels, Basement and Diagnostics tabs.",
+          "blocks": false
+        },
+        {
+          "picture": "d197e35d01c4-20261226-200644.png",
+          "where": "Floors tab, the two checkboxes",
+          "fault": "The checkbox for \u0022Ask how many floors when entering a new map\u0022 is at the far right edge, while the one for \u0022Allow more than 7 floors\u0022 is in the middle of the tab, so two checkboxes on one page are not in the same column.",
+          "blocks": false
+        }
+      ],
+      "seen": [
+        "ABSettings.DoFloors",
+        "ABSettings.DoBasement",
+        "ABSettings.DoWindowContents",
+        "ABSettings.DoSky",
+        "ABSettings.DoDiagnostics",
+        "ABDevTools.V2RockEdgeProbe",
+        "Dialog_ABSettlementFloors.InitialSize",
+        "ABFloorChooser.Postfix",
+        "ABFloorChooser.ControlsHeight",
+        "ABFloorChooser.DrawControls",
+        "ABFloorChooser.Prefix",
+        "ABGravshipFloors.DestinationDialog.DoWindowContents",
+        "ABGravshipFloors.DestinationDialog.MinimumHeight",
+        "ABGravshipFloors.DestinationDialog.InitialSize",
+        "PlaceWorker_ABLinkApproach.DrawPlaceMouseAttachments",
+        "PlaceWorker_ABLinkApproach.DrawGhost",
+        "Dialog_ABSettlementFloors.DoWindowContents",
+        "ABFloorChooser.StepButton"
+      ],
+      "notShown": [
+        "TerrainDef AB_TemporaryBridge",
+        "HolstersCompat.ReadPose",
+        "Patch_VEFAbility_ABCrossBand.DrawRange",
+        "Patch_GenDraw_ABLiftTargetHighlightThing.Prefix",
+        "Patch_AbilityDestination_ABPreview.Prefix",
+        "Building_ABStairs2.GetGizmos",
+        "ABJumpRing.Draw",
+        "Patch_VerbProperties_ABBandRangeRing.Prefix",
+        "ABStacked.IssueFloors"
       ],
       "byOperator": false
     }
