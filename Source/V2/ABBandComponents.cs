@@ -461,85 +461,66 @@ namespace AsAboveSoBelow
         private static void Flood(PathingContext pc, BandData bd, int[] comp, bool[] blocked,
             List<int> sizes, out bool fragmented)
         {
+            // Classify once. Nonnegative entries are final island IDs. A blocked
+            // cell (-1) is distinct from an unvisited walkable cell (-2).
+            const int pending = -2;
             PathGrid grid = pc.pathGrid;
-            for (int i = 0; i < comp.Length; i++)
+            int width = bd.width;
+            int minX = bd.rect.minX, minZ = bd.rect.minZ;
+            int index = 0;
+            for (int z = minZ; z <= bd.rect.maxZ; z++)
             {
-                comp[i] = -1;
+                for (int x = minX; x <= bd.rect.maxX; x++, index++)
+                    comp[index] = grid.WalkableFast(new IntVec3(x, 0, z))
+                        && (blocked == null || !blocked[index]) ? pending : -1;
             }
+
             sizes.Clear();
-            fragmented = false;
-
-            int minX = bd.rect.minX;
-            int minZ = bd.rect.minZ;
-            int maxX = bd.rect.maxX;
-            int maxZ = bd.rect.maxZ;
-
-            for (int z = minZ; z <= maxZ; z++)
+            stack.Clear();
+            for (int seed = 0; seed < comp.Length; seed++)
             {
-                for (int x = minX; x <= maxX; x++)
+                if (comp[seed] != pending) continue;
+                int id = sizes.Count;
+                int count = 0;
+                Visit(seed);
+                while (stack.Count != 0)
                 {
-                    var seed = new IntVec3(x, 0, z);
-                    int seedLocal = (z - minZ) * bd.width + (x - minX);
-                    if (comp[seedLocal] >= 0 || !grid.WalkableFast(seed)
-                        || (blocked != null && blocked[seedLocal]))
+                    int cell = stack[stack.Count - 1];
+                    stack.RemoveAt(stack.Count - 1);
+                    count++;
+                    int x = cell % width;
+                    if (x > 0) Visit(cell - 1);
+                    if (x + 1 < width) Visit(cell + 1);
+                    if (cell >= width) VisitRow(cell, x, cell - width);
+                    if (cell + width < comp.Length) VisitRow(cell, x, cell + width);
+                }
+                sizes.Add(count);
+
+                void Visit(int cell)
+                {
+                    if (comp[cell] != pending) return;
+                    comp[cell] = id;
+                    stack.Add(cell);
+                }
+
+                void VisitRow(int cell, int x, int next)
+                {
+                    if (comp[next] != -1)
                     {
-                        continue;
+                        Visit(next);
+                        return;
                     }
-                    int id = sizes.Count;
-                    int count = 0;
-                    stack.Clear();
-                    stack.Add(seedLocal);
-                    comp[seedLocal] = id;
-                    while (stack.Count > 0)
-                    {
-                        int curLocal = stack[stack.Count - 1];
-                        stack.RemoveAt(stack.Count - 1);
-                        count++;
-                        int cx = minX + (curLocal % bd.width);
-                        int cz = minZ + (curLocal / bd.width);
-                        for (int d = 0; d < 8; d++)
-                        {
-                            int nx = cx + DX[d];
-                            int nz = cz + DZ[d];
-                            if (nx < minX || nx > maxX || nz < minZ || nz > maxZ)
-                            {
-                                continue;
-                            }
-                            int nLocal = (nz - minZ) * bd.width + (nx - minX);
-                            if (comp[nLocal] >= 0)
-                            {
-                                continue;
-                            }
-                            var n = new IntVec3(nx, 0, nz);
-                            if (!grid.WalkableFast(n) || (blocked != null && blocked[nLocal]))
-                            {
-                                continue;
-                            }
-                            // ⚠ THE LINE THAT MAKES THIS DIFFERENT FROM THE REGION GRAPH.
-                            // A diagonal step is refused when either flanking cell blocks it -
-                            // exactly what Pawn_PathFollower does. Without this, two areas
-                            // touching only at a corner past an open-air hole flood as one
-                            // island, the pathfinder disagrees, and the pawn stalls.
-                            // ⚠ THE BLOCKED MASK IS APPLIED TO THE FLANKS TOO. Vanilla's
-                            // BlocksDiagonalMovement reads the REAL path grid, where a
-                            // forbidden door is still walkable - so on the forbid-aware pass
-                            // it would permit a diagonal slip past a cell this partition
-                            // treats as a wall. A forbidden door standing free of a wall is
-                            // the case that finds it. Same rule as the cell test: the mask is
-                            // an extension of impassability, so it must reach everywhere
-                            // impassability does.
-                            if (d >= 4
-                                && (DiagBlocked(pc, bd, blocked, cx, nz)
-                                    || DiagBlocked(pc, bd, blocked, nx, cz)))
-                            {
-                                continue;
-                            }
-                            comp[nLocal] = id;
-                            stack.Add(nLocal);
-                        }
-                    }
-                    stack.Clear();
-                    sizes.Add(count);
+                    // If either flank is traversable, the two cardinal steps
+                    // already connect the diagonal. For an isolated corner ask
+                    // the original rules, including any modded diagonal access.
+                    if (x > 0 && comp[cell - 1] == -1 && comp[next - 1] == pending
+                        && !DiagBlocked(pc, bd, blocked, minX + x, minZ + next / width)
+                        && !DiagBlocked(pc, bd, blocked, minX + x - 1, minZ + cell / width))
+                        Visit(next - 1);
+                    if (x + 1 < width && comp[cell + 1] == -1 && comp[next + 1] == pending
+                        && !DiagBlocked(pc, bd, blocked, minX + x, minZ + next / width)
+                        && !DiagBlocked(pc, bd, blocked, minX + x + 1, minZ + cell / width))
+                        Visit(next + 1);
                 }
             }
 
@@ -566,10 +547,6 @@ namespace AsAboveSoBelow
             }
             return PathUtility.BlocksDiagonalMovement(x, z, pc, false);
         }
-
-        private static readonly int[] DX = { 0, 1, 0, -1, 1, 1, -1, -1 };
-
-        private static readonly int[] DZ = { 1, 0, -1, 0, 1, -1, 1, -1 };
 
         // ---- diagnostic ------------------------------------------------------
 
