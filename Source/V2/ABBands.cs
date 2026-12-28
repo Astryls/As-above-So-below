@@ -255,6 +255,13 @@ namespace AsAboveSoBelow
             return PassesThrough(t) || (t != null && t == ABDefOf.AB_WallTop);
         }
 
+        /// <summary>Legacy terrain query used by Realistic Water via reflection.
+        /// Keep the original two surfaces. Space is only open in the newer API.</summary>
+        public static bool ShowsBelow(TerrainDef t)
+        {
+            return t != null && (t == ABDefOf.AB_OpenAir || t == ABDefOf.AB_WallTop);
+        }
+
         /// <summary><see cref="PassesThrough"/> for a cell on <paramref name="band"/>. Space on the ground
         /// floor or below is vanilla's own, so it doesn't count there.</summary>
         internal static bool OpenOnFloor(ABBandMap bands, int band, TerrainDef t)
