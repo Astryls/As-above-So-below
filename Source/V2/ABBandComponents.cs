@@ -98,12 +98,15 @@ namespace AsAboveSoBelow
         private const int ForbidIdOffset = 500000;
 
         private static int version;
+        private static int topologyVersion;
 
         public static int rebuilds;
 
         private sealed class BandData
         {
             public int builtVersion = -1;
+            public bool forbidDirty;
+            public PathGrid normalGrid;
             public CellRect rect;
             public int width;
             public int[] comp;       // local cell index -> local component id, -1 unwalkable
@@ -145,6 +148,29 @@ namespace AsAboveSoBelow
         public static void Invalidate()
         {
             version++;
+            topologyVersion++;
+        }
+
+        // Derived routes still need the public revision. The normal path grid
+        // does not change when the player toggles permission on an existing door.
+        internal static void DoorChanged(Building_Door door)
+        {
+            version++;
+            Map map = door.Map;
+            if (!byMap.TryGetValue(map, out MapData data) || data.bands == null)
+                return;
+            foreach (IntVec3 cell in door.OccupiedRect())
+            {
+                int band = ABBands.BandOf(map, cell);
+                if ((uint)band >= (uint)data.bands.Length)
+                {
+                    topologyVersion++;
+                    return;
+                }
+                BandData cached = data.bands[band];
+                if (cached != null)
+                    cached.forbidDirty = true;
+            }
         }
 
         /// <summary>Monotonic stamp of the island data. Consumers caching anything DERIVED
@@ -234,7 +260,7 @@ namespace AsAboveSoBelow
             {
                 return; // benign race
             }
-            map.events.RegionsRoomsChanged += delegate { version++; };
+            map.events.RegionsRoomsChanged += delegate { Invalidate(); };
         }
 
         // ---- queries ---------------------------------------------------------
@@ -327,17 +353,31 @@ namespace AsAboveSoBelow
                 return null;
             }
             BandData bd = md.bands[band] ?? (md.bands[band] = new BandData());
-            if (bd.builtVersion != version)
+            int topology = topologyVersion;
+            PathingContext pc = map.pathing?.Normal;
+            if (bd.builtVersion != topology || bd.forbidDirty || !ReferenceEquals(bd.normalGrid, pc?.pathGrid))
             {
-                // §34f: the open measurement. NoteFlood is two adds; the flood itself is
-                // what we are finally putting a number on.
-                long perfT0 = ABPerfStats.Now();
-                Build(map, band, bd);
-                ABPerfStats.NoteFlood(ABPerfStats.Now() - perfT0);
-                bd.builtVersion = version;
-                rebuilds++;
+                Refresh(map, band, bd, pc, topology);
             }
             return bd;
+        }
+
+        private static void Refresh(Map map, int band, BandData bd, PathingContext pc, int topology)
+        {
+            long start = ABPerfStats.Now();
+            bool reuse = bd.builtVersion == topology && bd.normalGrid != null
+                && ReferenceEquals(bd.normalGrid, pc?.pathGrid);
+            // Clear before rebuilding so a nested door change remains pending.
+            // A failed rebuild must leave the partition invalid.
+            bd.forbidDirty = false;
+            bd.builtVersion = -1;
+            if (reuse)
+                BuildForbidden(map, pc, bd);
+            else
+                Build(map, band, bd);
+            bd.builtVersion = topology;
+            ABPerfStats.NoteFlood(ABPerfStats.Now() - start);
+            rebuilds++;
         }
 
         private static void Build(Map map, int band, BandData bd)
@@ -353,6 +393,7 @@ namespace AsAboveSoBelow
             bd.forbidFragmented = false;
 
             PathingContext pc = map.pathing?.Normal;
+            bd.normalGrid = pc?.pathGrid;
             if (pc?.pathGrid == null)
             {
                 for (int i = 0; i < cells; i++)
@@ -376,13 +417,15 @@ namespace AsAboveSoBelow
             }
 
             Flood(pc, bd, bd.comp, null, bd.sizes, out bd.fragmented);
+            BuildForbidden(map, pc, bd);
+        }
 
-            // --- the forbid-aware partition ---------------------------------------
-            // Skipped outright when the band holds no forbidden door, which is the common
-            // case: the two floods would be identical and every consumer falls back to the
-            // optimistic one. The scan below is O(band rect) on top of a flood that is
-            // already O(band rect), so it is a constant factor on a rebuild, not a new cost
-            // class - and rebuilds are driven by RegionsRoomsChanged, not by queries.
+        private static void BuildForbidden(Map map, PathingContext pc, BandData bd)
+        {
+            int cells = bd.comp.Length;
+            bd.hasForbid = false;
+            bd.forbidFragmented = false;
+            bd.forbidSizes.Clear();
             if (CollectForbiddenDoors(map, bd) > 0)
             {
                 if (bd.compForbid == null || bd.compForbid.Length != cells)
@@ -702,10 +745,11 @@ namespace AsAboveSoBelow
                 {
                     return;
                 }
-                ABBandComponents.Invalidate();
+                ABBandComponents.DoorChanged(door);
             }
             catch (Exception e)
             {
+                ABBandComponents.Invalidate();
                 // Keyed, because this sits on a setter the player can spam.
                 Log.WarningOnce(ABLog.Tag + " V2: door forbid invalidation threw: "
                     + e.Message, 762195937);

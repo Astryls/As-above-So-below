@@ -478,6 +478,8 @@ namespace AsAboveSoBelow
 
         public void Setup(int bandCount, int bandHeight, int surfaceBand)
         {
+            if (this.bandCount != bandCount || this.bandHeight != bandHeight || this.surfaceBand != surfaceBand)
+                ABBandComponents.Invalidate();
             this.bandCount = bandCount;
             this.bandHeight = bandHeight;
             this.surfaceBand = surfaceBand;
