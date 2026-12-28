@@ -73,6 +73,23 @@ internal static class ABNativePortals
     private sealed class Geometry
     {
         public readonly List<Link> Links = new();
+        // Published edge arrays contain only indices and costs. Workers can finish on
+        // the old geometry after Invalidate removes it from the map's lookup.
+        private Dictionary<int, Edge[]> animatedEdges, instantEdges;
+
+        public Dictionary<int, Edge[]> Snapshot(Map map, bool animated)
+        {
+            ref var slot = ref (animated ? ref animatedEdges : ref instantEdges);
+            var current = System.Threading.Volatile.Read(ref slot);
+            if (current != null) return current;
+            var built = BuildSnapshot(map, animated);
+            return System.Threading.Interlocked.CompareExchange(ref slot, built, null) ?? built;
+        }
+
+        private Dictionary<int, Edge[]> BuildSnapshot(Map map, bool animated) =>
+            ByEntry.ToDictionary(pair => map.cellIndices.CellToIndex(pair.Key),
+                pair => pair.Value.Select(link => new Edge(map.cellIndices.CellToIndex(link.Exit),
+                    animated ? link.Delay : 0)).ToArray());
         // BeforeMove looks a link up by the cell the pawn stands on, CanCarry by its two ends. Both used to walk
         // the whole list, which an elevator shaft makes long (8 lanes per level pair for a 2x2 car).
         public readonly Dictionary<IntVec3, List<Link>> ByEntry = new();
@@ -301,12 +318,16 @@ internal static class ABNativePortals
     internal static bool UsesNativeRouting(Map map) =>
         active && map != null && ABBands.Banded(map);
 
-    internal static bool CanUseMouths(Map map, Pawn pawn, Link link) => CanUseMouths(map, pawn, link, null);
+    internal static bool CanUseMouths(Map map, Pawn pawn, Link link)
+    {
+        EndPermissions permissions = default;
+        return CanUseMouths(map, pawn, link, ref permissions);
+    }
 
     // One body for the search and the commit: a check added to only one of them makes the search offer a lane
     // the commit refuses, and the pawn replans at the mouth forever. Prepare passes a cache so each link end's
     // permissions are asked once per request.
-    private static bool CanUseMouths(Map map, Pawn pawn, Link link, Dictionary<Building_Door, bool> cache)
+    private static bool CanUseMouths(Map map, Pawn pawn, Link link, ref EndPermissions cache)
     {
         if (!link.Near.Spawned || !link.Far.Spawned || link.Near.Map != map || link.Far.Map != map)
             return false;
@@ -317,17 +338,28 @@ internal static class ABNativePortals
             return link.Entry.Walkable(map) && link.Exit.Walkable(map);
 
         return link.Entry.WalkableBy(map, pawn) && link.Exit.WalkableBy(map, pawn)
-            && Passable(pawn, link.Near, cache) && Passable(pawn, link.Far, cache);
+            && cache.Passable(pawn, link.Near) && cache.Passable(pawn, link.Far);
     }
 
-    private static bool Passable(Pawn pawn, Building_Door end, Dictionary<Building_Door, bool> cache)
+    // One request, one pawn. A single stair needs only two entries.
+    private struct EndPermissions
     {
-        if (cache != null && cache.TryGetValue(end, out bool known))
-            return known;
-        bool ok = !end.IsForbiddenToPass(pawn) && end.CanPhysicallyPass(pawn);
-        if (cache != null)
-            cache[end] = ok;
-        return ok;
+        private Building_Door first, second;
+        private bool firstAllowed, secondAllowed;
+        private Dictionary<Building_Door, bool> more;
+
+        internal bool Passable(Pawn pawn, Building_Door end)
+        {
+            if (ReferenceEquals(first, end)) return firstAllowed;
+            if (ReferenceEquals(second, end)) return secondAllowed;
+            if (more != null && more.TryGetValue(end, out bool known)) return known;
+
+            bool ok = !end.IsForbiddenToPass(pawn) && end.CanPhysicallyPass(pawn);
+            if (first == null) (first, firstAllowed) = (end, ok);
+            else if (second == null) (second, secondAllowed) = (end, ok);
+            else (more ??= new())[end] = ok;
+            return ok;
+        }
     }
 
     internal static bool CanCarry(Pawn pawn, Building_Door near, Building_Door far) =>
@@ -448,15 +480,15 @@ internal static class ABNativePortals
 
         var avoided = pawn != null && (registered != null || network != null)
             ? ABRegisteredPortals.AvoidedPortal(request) : null;
-        var links = EdgesFor(map, pawn, banded, registered, avoided);
+        var links = EdgesFor(map, pawn, banded, registered, avoided, out var snapshot, preparing: true);
         var travel = pawn == null ? null : network?.Prepare(pawn, avoided);
-        if (links.Count == 0 && travel == null)
+        if ((snapshot?.Count ?? links.Count) == 0 && travel == null)
             return;
 
         pending[PathKey(ref job)] = new SearchContext
         {
             Slot = banded ? ABBands.CompOf(map).Slot : 0,
-            Edges = links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray()),
+            Edges = snapshot ?? links.ToDictionary(entry => entry.Key, entry => entry.Value.ToArray()),
             Travel = travel,
             SavingsRatio = travel?.SavingsRatio ?? 0f
         };
@@ -468,22 +500,39 @@ internal static class ABNativePortals
     {
         bool registered = ABRegisteredPortals.Enabled;
         travel = registered ? ABRegisteredPortals.NetworkFor(map)?.Prepare(pawn, null) : null;
-        return EdgesFor(map, pawn, UsesNativeRouting(map), registered ? ABRegisteredPortals.For(map) : null, null);
+        return EdgesFor(map, pawn, UsesNativeRouting(map), registered ? ABRegisteredPortals.For(map) : null, null, out _);
     }
 
     private static Dictionary<int, List<Edge>> EdgesFor(Map map, Pawn pawn, bool banded,
-        Dictionary<int, ABRegisteredPortals.Portal> registered, ABRegisteredPortals.Portal avoided)
+        Dictionary<int, ABRegisteredPortals.Portal> registered, ABRegisteredPortals.Portal avoided,
+        out Dictionary<int, Edge[]> snapshot, bool preparing = false)
     {
+        snapshot = null;
         bool animated = ABMod.Settings?.transitAnim == true;
-        var links = new Dictionary<int, List<Edge>>();
+        Dictionary<int, List<Edge>> links = preparing && banded && registered == null
+            ? null : new Dictionary<int, List<Edge>>();
         // Every link end is asked the same two permission questions for this pawn; an elevator shaft is up to
         // 4 lanes x 42 level pairs, so each end is asked once for the request.
-        var passable = new Dictionary<Building_Door, bool>();
+        EndPermissions passable = default;
         if (banded)
         {
-            foreach (Link link in GraphFor(map).Links)
-                if (CanUseMouths(map, pawn, link, passable))
-                    AddEdge(link.Entry, link.Exit, animated ? link.Delay : 0, 0);
+            var geometry = GraphFor(map);
+            for (int i = 0; i < geometry.Links.Count; i++)
+            {
+                Link link = geometry.Links[i];
+                if (CanUseMouths(map, pawn, link, ref passable))
+                {
+                    if (links != null) AddNative(link);
+                }
+                else if (links == null)
+                {
+                    // The first blocked end rules out sharing. Materialize the
+                    // already validated prefix without repeating any pawn checks.
+                    links = new();
+                    for (int j = 0; j < i; j++) AddNative(geometry.Links[j]);
+                }
+            }
+            if (links == null) snapshot = geometry.Snapshot(map, animated);
         }
         if (registered != null && pawn != null)
             foreach (var portal in registered.Values)
@@ -495,6 +544,8 @@ internal static class ABNativePortals
                     AddEdge(portal.Entry, portal.Exit, delay, portal.Id);
             }
         return links;
+
+        void AddNative(Link link) => AddEdge(link.Entry, link.Exit, animated ? link.Delay : 0, 0);
 
         void AddEdge(IntVec3 entry, IntVec3 exit, int delay, int portalId)
             => StoreEdge(map.cellIndices.CellToIndex(entry), new Edge(map.cellIndices.CellToIndex(exit), delay, portalId));
