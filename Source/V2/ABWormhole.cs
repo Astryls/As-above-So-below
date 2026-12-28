@@ -677,16 +677,60 @@ namespace AsAboveSoBelow
             return new LocalTargetInfo(to);
         }
 
+        // Keep at most one idle workspace per thread. A nested estimate rents
+        // its own storage and cannot overwrite the outer search.
+        private sealed class RouteBuffers : IDisposable
+        {
+            [ThreadStatic] private static RouteBuffers spare;
+            internal readonly HashSet<int> destinations = new();
+            internal readonly Dictionary<Building_Door, int> indices = new();
+            internal readonly List<Building_Door> anchors = new();
+            internal readonly List<int> islands = new();
+            internal float[] seed, walkIn, distances;
+            internal bool[] settled;
+            internal int[] next;
+
+            internal static RouteBuffers Rent()
+            {
+                RouteBuffers result = spare ?? new RouteBuffers();
+                spare = null;
+                return result;
+            }
+
+            internal void EnsureCapacity(int count)
+            {
+                if (seed != null && seed.Length >= count) return;
+                int size = anchors.Capacity;
+                seed = new float[size];
+                walkIn = new float[size];
+                distances = new float[size];
+                settled = new bool[size];
+                next = new int[size];
+            }
+
+            public void Dispose()
+            {
+                // Do not retain exceptional graphs or any references to doors.
+                if (indices.Count > 512) return;
+                indices.Clear();
+                anchors.Clear();
+                islands.Clear();
+                destinations.Clear();
+                spare = this;
+            }
+        }
+
         // Start from every destination island and walk the anchor graph backward.
         // A walk edge stays within a single island. A crossing uses a flat cost,
         // so the artificial spacing between floors never enters the distance.
-        private static bool TryPlanFirstHop(Map map, List<Pair> list, IntVec3 from, IntVec3 to, int compFrom, HashSet<int> destComps, bool forbidAware, Pawn pawn, bool exact, LocalTargetInfo destTarget, out Building_Door near, out Building_Door far)
+        private static bool TryPlanFirstHop(Map map, List<Pair> list, IntVec3 from, IntVec3 to, int compFrom, RouteBuffers buffers, bool forbidAware, Pawn pawn, bool exact, LocalTargetInfo destTarget, out Building_Door near, out Building_Door far)
         {
             near = null;
             far = null;
-            Dictionary<Building_Door, int> anchorIndices = new Dictionary<Building_Door, int>();
-            List<Building_Door> anchors = new List<Building_Door>();
-            List<int> islands = new List<int>();
+            var anchorIndices = buffers.indices;
+            var anchors = buffers.anchors;
+            var islands = buffers.islands;
+            var destComps = buffers.destinations;
             for (int i = 0; i < list.Count; i++)
             {
                 Pair pair = list[i];
@@ -738,19 +782,21 @@ namespace AsAboveSoBelow
 
             // Estimate both end legs first. Exact mode verifies the winner's legs
             // with the pawn's real pathfinder, then reranks if the estimates change.
-            float[] seedDistance = new float[count];
-            bool[] seedVerified = new bool[count];
-            float[] walkInDistance = new float[count];
-            bool[] walkInVerified = new bool[count];
+            // Both legs and all solver slots are assigned before their first read.
+            buffers.EnsureCapacity(count);
+            float[] seedDistance = buffers.seed;
+            bool[] seedVerified = exact ? new bool[count] : null;
+            float[] walkInDistance = buffers.walkIn;
+            bool[] walkInVerified = exact ? new bool[count] : null;
             for (int k = 0; k < count; k++)
             {
                 seedDistance[k] = (destComps.Contains(islands[k]) ? (anchors[k].Position - to).LengthHorizontal : float.MaxValue);
                 walkInDistance[k] = ((islands[k] == compFrom) ? (anchors[k].Position - from).LengthHorizontal : float.MaxValue);
             }
 
-            float[] distance = new float[count];
-            bool[] settled = new bool[count];
-            int[] nextTowardSeed = new int[count];
+            float[] distance = buffers.distances;
+            bool[] settled = buffers.settled;
+            int[] nextTowardSeed = buffers.next;
             int correctionRound = 0;
             while (true)
             {
@@ -987,22 +1033,15 @@ namespace AsAboveSoBelow
             }
 
             int num2 = ABBandComponents.ComponentOf(map, to, forbidAware);
-            HashSet<int> hashSet;
+            if (num2 == num) return false;
+            using RouteBuffers buffers = RouteBuffers.Rent();
+            var destinations = buffers.destinations;
             if (num2 >= 0)
             {
-                if (num2 == num)
-                {
-                    return false;
-                }
-
-                hashSet = new HashSet<int>
-                {
-                    num2
-                };
+                destinations.Add(num2);
             }
             else
             {
-                hashSet = null;
                 for (int i = 0; i < 8; i++)
                 {
                     IntVec3 intVec = to + GenAdj.AdjacentCells[i];
@@ -1019,23 +1058,18 @@ namespace AsAboveSoBelow
                             return false;
                         }
 
-                        if (hashSet == null)
-                        {
-                            hashSet = new HashSet<int>();
-                        }
-
-                        hashSet.Add(num3);
+                        destinations.Add(num3);
                     }
                 }
 
-                if (hashSet == null)
+                if (destinations.Count == 0)
                 {
                     return false;
                 }
             }
 
             lastPlanTotal = float.MaxValue;
-            if (!TryPlanFirstHop(map, value, from, to, num, hashSet, forbidAware, pawn, exact: false, default, out var _, out var _))
+            if (!TryPlanFirstHop(map, value, from, to, num, buffers, forbidAware, pawn, exact: false, default, out var _, out var _))
             {
                 return false;
             }
