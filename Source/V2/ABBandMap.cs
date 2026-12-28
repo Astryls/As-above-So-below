@@ -50,29 +50,53 @@ namespace AsAboveSoBelow
 
         // ---- see-below resolve cache (session-only, never scribed) ----------------
         //
-        // Memoizes ABBands.TryResolveVisibleBelow per cell: value array holds
-        // belowIndex + 1 (0 = "resolves to nothing"), stamp array holds the version the
-        // entry was computed under. Invalidation is one Interlocked increment from the
-        // terrain-write funnel (ABSeeBelowDirty); nothing is ever cleared or scanned.
-        // Cost: two int[] of map.Area, lazily allocated on first banded resolve only
-        // (~1.2 MB on a 7-level map - the price of turning regen-burst re-resolves and
-        // the four-layers-same-frame redundancy into array reads).
-
+        // Keep the public array API for other consumers. Its version still changes
+        // on every edit. Only callers of GetSeeBelowCache allocate these arrays.
         private int[] seeBelowCache;
-
-        private int[] seeBelowStamp;
-
+        private volatile int[] seeBelowStamp;
         private int seeBelowVersion = 1;
-
         private readonly object seeBelowGate = new object();
-
         public int SeeBelowVersion => System.Threading.Volatile.Read(ref seeBelowVersion);
 
-        /// <summary>O(1) whole-map invalidation. Terrain writes are rare; re-resolves
-        /// amortize onto next touch. Safe from any thread.</summary>
+        // One atomic word per cell: whole-map epoch above, vertical drop below.
+        // Negative words are unique invalidations, never a cached result.
+        private volatile long[] descents;
+        private int seeBelowEpoch = 1;
+        internal int SeeBelowEpoch => System.Threading.Volatile.Read(ref seeBelowEpoch) & int.MaxValue;
+
+        internal long[] Descents
+        {
+            get
+            {
+                long[] entries = descents;
+                if (entries != null) return entries;
+                lock (seeBelowGate)
+                {
+                    return descents ??= new long[map.cellIndices.NumGridCells];
+                }
+            }
+        }
+
         public void DirtySeeBelowCache()
         {
             System.Threading.Interlocked.Increment(ref seeBelowVersion);
+            System.Threading.Interlocked.Increment(ref seeBelowEpoch);
+        }
+
+        internal void DirtySeeBelowColumn(IntVec3 cell)
+        {
+            long[] entries = descents;
+            if (entries == null || !Banded || !cell.InBounds(map) || Slot <= 0)
+            {
+                DirtySeeBelowCache();
+                return;
+            }
+            long dirty = long.MinValue | (uint)System.Threading.Interlocked.Increment(ref seeBelowVersion);
+            int stride = Slot * map.Size.x;
+            for (int i = map.cellIndices.CellToIndex(cell); i < entries.Length; i += stride)
+            {
+                System.Threading.Volatile.Write(ref entries[i], dirty);
+            }
         }
 
         // ---- below-view fog gate (session-only, never scribed) --------------------
@@ -481,6 +505,7 @@ namespace AsAboveSoBelow
             this.bandCount = bandCount;
             this.bandHeight = bandHeight;
             this.surfaceBand = surfaceBand;
+            DirtySeeBelowCache();
             ABNativePortals.Invalidate(map);
         }
 

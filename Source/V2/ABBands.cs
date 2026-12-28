@@ -351,37 +351,23 @@ namespace AsAboveSoBelow
                 return false;
             }
             // ---- resolve cache -------------------------------------------------
-            // The descent below is pure given terrain (SeesThrough reads defs only) and
-            // band geometry (fixed per map), so the answer is memoized per cell under a
-            // per-map version stamp bumped by ABSeeBelowDirty on every terrain write.
-            // Four section layers ask for the SAME cells in the same regen frame; the
-            // first computes, the rest hit. Encoding: 0 = resolves to nothing,
-            // else belowIndex + 1 (drop is derivable: the descent is z-only).
-            //
-            // ⚠ THREAD POSTURE: readers may be off-main (render prep). Safe without
-            // locks because the function is pure per version - concurrent writers of
-            // one cell write IDENTICAL values. The entry's stamp is Volatile-written
-            // LAST and Volatile-read FIRST, so a torn pair reads as stale and merely
-            // recomputes. The version is read BEFORE computing: if terrain changes
-            // mid-compute, we stamp the OLD version and stay invisible to readers of
-            // the new one.
-            bands.GetSeeBelowCache(out int[] cache, out int[] stamp);
+            // Descent depends only on terrain and covering edifices in this column.
+            // Point writes replace affected words. A racing resolve cannot replace
+            // a newer word, and a bulk edit makes the old epoch invisible.
+            long[] entries = bands.Descents;
             int idx = map.cellIndices.CellToIndex(cell);
-            int version = bands.SeeBelowVersion;
-            if (System.Threading.Volatile.Read(ref stamp[idx]) == version)
+            int epoch = bands.SeeBelowEpoch;
+            long observed = System.Threading.Volatile.Read(ref entries[idx]);
+            if ((int)(observed >> 32) == epoch)
             {
-                int enc = cache[idx];
-                if (enc == 0)
-                {
-                    return false;
-                }
-                below = map.cellIndices.IndexToCell(enc - 1);
-                drop = cell.z - below.z;
+                drop = (int)observed;
+                if (drop == 0) return false;
+                below = new IntVec3(cell.x, 0, cell.z - drop);
                 return true;
             }
             bool ok = ResolveVisibleBelowUncached(map, bands, cell, out below, out drop);
-            cache[idx] = ok ? map.cellIndices.CellToIndex(below) + 1 : 0;
-            System.Threading.Volatile.Write(ref stamp[idx], version);
+            long result = ((long)epoch << 32) | (ok ? (uint)drop : 0u);
+            System.Threading.Interlocked.CompareExchange(ref entries[idx], result, observed);
             return ok;
         }
 
