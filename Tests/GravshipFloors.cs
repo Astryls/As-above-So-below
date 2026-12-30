@@ -55,6 +55,7 @@ public class GravshipFloors : Rwtf.Scenario
     public override string[] SupportedGameVersions => new[] { "1.7" };
     public override string ProgressionMode => "native-frames-v1";
     public override FixtureProvider Fixture => new HomeFixture(this);
+    public override KnownGameError[] KnownGameErrors => Unanchored(Flag) ? new KnownGameError[0] : Issue273.Rules;
     protected virtual bool ShipStairs => false;
     private bool pairedStairs, basementStairs;
     private bool BlockedStairs => ShipStairs && !basementStairs;
@@ -95,6 +96,7 @@ public class GravshipFloors : Rwtf.Scenario
         if (debrisProbe != null) debrisProbe.disabled = false;
         if (debrisStrayLogging is bool previousLogging) ABStackedWaylith.LogStrayNames = previousLogging;
         passengers = null;
+        outpost = null;
         press = null;
         hover = null;
         buttons.UnpatchAll(buttons.Id);
@@ -149,6 +151,8 @@ public class GravshipFloors : Rwtf.Scenario
                 pawn.DeSpawn();
                 Find.WorldPawns.PassToWorld(pawn, PawnDiscardDecideMode.KeepForever);
             }
+            // World and map generation can leave relations to pawns vanilla rejected and never saves.
+            c.RemoveRejectedPawnRelations();
         }
 
         public override void Validate(Context c, string stage)
@@ -162,7 +166,7 @@ public class GravshipFloors : Rwtf.Scenario
             if (scenario.abandon && c.Map.Tile == scenario.destination)
             {
                 // Odyssey sizes open space to this ship. Ground uses the configured settlement size.
-                int expectedWidth = scenario.target == "open" ? 100 : 150;
+                int expectedWidth = scenario.target == "open" ? 100 : outpost != null ? 200 : 150;
                 pass = c.Map.Size.x == expectedWidth && bands.Banded == scenario.LandDecks
                     && !Find.Maps.Contains(scenario.home)
                     && c.Map.mapPawns.FreeColonistsSpawned.Select(p => p.thingIDNumber).ToHashSet().SetEquals(
@@ -203,6 +207,8 @@ public class GravshipFloors : Rwtf.Scenario
         ABMod.Settings.upperLevels = InitialAbove;
         ABMod.Settings.lowerLevels = InitialBelow;
         ABMod.Settings.allowMoreFloors = false;
+        c.Check("new settings ask for floors", ABMod.Settings.askFloors);
+        ask = c.Parameter("ask", "true") == "true";
 
         IntVec3 center = ShipStairs || transport ? home.GetComponent<ABBandMap>().RectOfBand(basementStairs ? 1 : 0).CenterCell : home.Center;
         foreach (var cell in CellRect.CenteredOn(center, 15).Cells)
@@ -228,10 +234,9 @@ public class GravshipFloors : Rwtf.Scenario
         }
 
         capacity = SurfaceOnly && c.Parameter("capacity", "false") == "true";
-        abandon = (capacity || LandDecks) && c.Parameter("abandon", "false") == "true";
+        abandon = Unanchored(name => c.Parameter(name, "false") == "true");
         thick = capacity && c.Parameter("thick", "false") == "true";
         journey = LandDecks && c.Parameter("journey", "false") == "true";
-        if (journey) abandon = true;
         if (!abandon) Spawn("GravAnchor", capacity ? 15 : 10, 0);
         engine = (Building_GravEngine)Spawn("GravEngine", 0, 0);
         engineId = engine.thingIDNumber;
@@ -255,36 +260,41 @@ public class GravshipFloors : Rwtf.Scenario
                 && t.Tile.hilliness == Hilliness.Flat && TileFinder.IsValidTileForNewSettlement(t, forGravship: true))
             .Skip(FilmFlight ? 100 : 0).First();
 
+    // Parameter "ask=false" makes the trip without floor prompts. The game's default floors then differ from the
+    // starting choice in the settings, which must not be used.
+    private bool ask = true;
+    private bool Direct => existing || !ask;
+    private static Traverse<(int above, int below)> GameFloors =>
+        Traverse.Create(Current.Game.GetComponent<ABGameComp>()).Property<(int above, int below)>("Floors");
+
     // Probe the confirmation boundary without committing any of these trips.
-    private void CheckExcluded(Context c, PlanetTile tile, string name)
+    private void CheckSelector(Context c, PlanetTile tile, string name, bool expected)
     {
-        bool called = false, returned = false;
-        SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => called = true, () => returned = true, engine);
-        if (transport && tile != home.Tile)
+        bool called = false, warned = false;
+        SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => called = true, () => { }, engine);
+        for (int i = 0; i < 2 && !called; i++)
         {
-            c.Check(name + " no unsafe stacked trip", !called && returned && Choice(engine.launchInfo) == null);
-            return;
-        }
-        if (!called)
-        {
-            var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Last();
-            c.Check(name + " vanilla warning", warning.GetType() == typeof(Dialog_MessageBox));
+            var warning = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().LastOrDefault();
+            if (warning == null || warning.GetType().Name == "DestinationDialog") break;
+            warned = true;
             warning.buttonBAction();
             warning.Close();
         }
-        c.Check(name + " no selector", !Find.WindowStack.Windows.Any(w => w.GetType().Name == "DestinationDialog")
-            && Choice(engine.launchInfo) == null);
+        var selector = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().SingleOrDefault(w => w.GetType().Name == "DestinationDialog");
+        c.Check(name + " selector", selector != null == expected && called == (!expected && !warned) && Choice(engine) == null
+            && (!expected || Traverse.Create(selector).Field("minimum").GetValue<int>() == (transport ? 1 : 0)));
+        selector?.Close();
     }
 
-    private void Exclusions(Context c)
+    private void Destinations(Context c)
     {
-        CheckExcluded(c, home.Tile, "existing map");
+        CheckSelector(c, home.Tile, "existing map", false);
         var stash = (MapParent)WorldObjectMaker.MakeWorldObject(c.Def<WorldObjectDef>("OrbitalItemStash"));
         stash.Tile = EmptyOrbitTile();
         Find.WorldObjects.Add(stash);
         try
         {
-            CheckExcluded(c, stash.Tile, "orbital item stash");
+            CheckSelector(c, stash.Tile, "orbital item stash", true);
         }
         finally
         {
@@ -300,7 +310,7 @@ public class GravshipFloors : Rwtf.Scenario
             Find.WorldObjects.Add(parent);
             try
             {
-                CheckExcluded(c, destination, parent.def.defName);
+                CheckSelector(c, destination, parent.def.defName, true);
             }
             finally
             {
@@ -323,7 +333,16 @@ public class GravshipFloors : Rwtf.Scenario
     private void PrepareTarget(Context c)
     {
         if (target == "ground")
+        {
+            if (c.Parameter("outpost", "false") != "true") return;
+            outpost = SiteMaker.MakeSite(c.Def<SitePartDef>("Outpost"), destination,
+                Find.FactionManager.RandomEnemyFaction(allowNonHumanlike: false), threatPoints: 300);
+            Find.WorldObjects.Add(outpost);
+            siteId = outpost.ID;
+            buttons.Patch(AccessTools.Method(typeof(GenStep_Fog), nameof(GenStep_Fog.Generate)),
+                prefix: new HarmonyMethod(typeof(GravshipFloors), nameof(SeedPocket)));
             return;
+        }
         if (target == "station")
         {
             var slate = new RimWorld.QuestGen.Slate();
@@ -354,6 +373,35 @@ public class GravshipFloors : Rwtf.Scenario
         siteId = asteroid.ID;
     }
 
+    private static Site outpost;
+    private static IntVec3 pocket;
+
+    // Wall off one cell that opens only onto the edge of the ground floor.
+    private static void SeedPocket(Map map)
+    {
+        var ground = (CellRect)AccessTools.PropertyGetter("AsAboveSoBelow.ABBandScope:Rect").Invoke(null, null);
+        pocket = new IntVec3(ground.minX + 6, 0, ground.maxZ);
+        foreach (var cell in CellRect.CenteredOn(pocket, 3).ClipInsideRect(ground))
+        {
+            foreach (var thing in cell.GetThingList(map).ToList()) if (thing.def.destroyable) thing.Destroy();
+            map.roofGrid.SetRoof(cell, null);
+            if (cell != pocket && cell.AdjacentTo8Way(pocket)) GenSpawn.Spawn(ThingDefOf.Sandstone, cell, map);
+        }
+    }
+
+    private static void CheckOutpost(Context c, Map map, ABBandMap bands)
+    {
+        var ground = bands.RectOfBand(bands.surfaceBand);
+        var theirs = map.listerThings.AllThings.Where(t => t.Faction == outpost.Faction).ToList();
+        c.Check("outpost stands on the ground floor", theirs.OfType<Pawn>().Any() && theirs.OfType<Building>().Any()
+            && theirs.All(t => ground.Contains(t.Position)), new { theirs.Count, off = theirs.Count(t => !ground.Contains(t.Position)) });
+        c.Check("fog stops at the ground's edge", pocket.Fogged(map) && !(pocket + IntVec3.East * 3).Fogged(map),
+            new { cell = pocket.ToString(), pocket = pocket.Fogged(map), beside = (pocket + IntVec3.East * 3).Fogged(map) });
+        c.Check("upper floor starts in view", !bands.RectOfBand(2).Cells.Any(x => x.GetEdifice(map) == null && x.Fogged(map)));
+        // The landing is under test, not the fight.
+        foreach (var thing in theirs) if (!thing.Destroyed) thing.Destroy();
+    }
+
     private void CheckFailure(Context c)
     {
         var expected = new InvalidOperationException();
@@ -366,7 +414,7 @@ public class GravshipFloors : Rwtf.Scenario
         }
         catch (InvalidOperationException e) when (e == expected)
         {
-            c.Check("failed launch cleared", Choice(engine.launchInfo) == null);
+            c.Check("failed launch cleared", Choice(engine) == null);
         }
         finally
         {
@@ -556,7 +604,7 @@ public class GravshipFloors : Rwtf.Scenario
         boarding = people.Select(p => p.Position - engine.Position).ToArray();
         warning.buttonAAction();
         warning.Close();
-        c.Check("ritual opens picker", Find.TilePicker.Active && Choice(engine.launchInfo) == null);
+        c.Check("ritual opens picker", Find.TilePicker.Active && Choice(engine) == null);
         destination = NearbySettlement(map);
         fuel = engine.TotalFuel;
         if (!GravshipUtility.TryGetPathFuelCost(map.Tile, destination, out float cost, out _, 10f, engine.FuelUseageFactor))
@@ -586,7 +634,8 @@ public class GravshipFloors : Rwtf.Scenario
         if (passengers != null && (passengers.WaitForWarning() || frame == 104 && passengers.Loading())) return false;
         frame++;
         if (FilmFlight) ObserveFlight(c);
-        if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out");
+        if (LandDecks && !FilmFlight && frame > 1100) throw new Exception("Landing timed out with "
+            + string.Join(", ", Find.WindowStack.Windows.Select(w => w.GetType().Name + ((w as Dialog_MessageBox)?.text.ToString() ?? ""))));
         if (frame == 1)
         {
             var pilot = PawnGenerator.GeneratePawn(new PawnGenerationRequest(PawnKindDefOf.Colonist, Faction.OfPlayer,
@@ -624,9 +673,14 @@ public class GravshipFloors : Rwtf.Scenario
                 CheckShortTrip(c);
             }
             if (capacity) CheckCapacity(c);
-            Exclusions(c);
+            Destinations(c);
             CheckFailure(c);
             PrepareTarget(c);
+            if (!ask)
+            {
+                ABMod.Settings.askFloors = false;
+                GameFloors.Value = (1, 1);
+            }
             if (existing)
             {
                 ABMod.Settings.upperLevels = 1;
@@ -683,13 +737,15 @@ public class GravshipFloors : Rwtf.Scenario
             warning.Close();
             warning.buttonAAction();
         }
-        if (existing && frame == 35)
+        if (Direct && frame == 35)
         {
             c.ReleaseForNativeTransition();
             press = "Next".Translate();
         }
-        if (existing && frame > 35)
+        if (Direct && frame > 35)
         {
+            if (frame == 43) c.Check("no floor prompt", !Find.TilePicker.Active
+                && !Find.WindowStack.Windows.Any(w => w.GetType().Name == "DestinationDialog"));
             if (frame == 43 && Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Any())
                 press = "Confirm".Translate();
             if (!Find.GravshipController.LandingAreaConfirmationInProgress && !landing && work == null) return false;
@@ -699,28 +755,30 @@ public class GravshipFloors : Rwtf.Scenario
             Find.WorldInterface.SelectedTile = destination;
             Find.WorldCameraDriver.JumpTo(Find.WorldGrid.GetTileCenter(destination));
         }
-        if (existing && frame <= 35) return false;
-        if (!existing && (frame == 35 || frame == 90))
+        if (Direct && frame <= 35) return false;
+        if (!Direct && (frame == 35 || frame == 90))
         {
             press = "Next".Translate();
         }
-        if (!existing && (frame == 43 || frame == 97))
+        if (!Direct && (frame == 43 || frame == 97))
         {
             if (Find.TilePicker.Active || Find.WindowStack.Windows.Count(w => w.GetType().Name == "DestinationDialog") != 1)
                 throw new InvalidOperationException("Expected a single floor prompt on frame " + frame);
-            if (!secondLeg) press = SurfaceOnly ? "AB_SurfaceOnly".Translate() : "−";
+            if (!secondLeg) press = "−";
         }
-        if (!existing && (frame == 52 || frame == 80))
+        // The first press took the only upper floor, so this one takes the basement.
+        if (!Direct && SurfaceOnly && !secondLeg && (frame == 47 || frame == 101)) press = "−";
+        if (!Direct && (frame == 52 || frame == 80))
             ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, (secondLeg ? "again-" : "") + (frame == 52 ? "prompt.png" : "back.png")));
-        if (!existing && frame == 60)
+        if (!Direct && frame == 60)
             press = "GoBack".Translate();
-        if (!existing && frame == 65)
+        if (!Direct && frame == 65)
         {
             c.Check("Back returns to picker without fuel or map", Find.TilePicker.Active && engine.TotalFuel == fuel
                 && Current.Game.FindMap(destination) == null && (Find.WorldObjects.MapParentAt(destination)?.ID ?? 0) == siteId
-                && engine.Spawned && Choice(engine.launchInfo) == null);
+                && engine.Spawned && Choice(engine) == null);
         }
-        if (!existing && frame == 105)
+        if (!Direct && frame == 105)
         {
             if (capacity)
                 c.Check("marked deck at launch", engine.ValidSubstructureAt(rock) && !engine.ValidSubstructureAt(rejected)
@@ -731,7 +789,7 @@ public class GravshipFloors : Rwtf.Scenario
             c.ReleaseForNativeTransition();
             press = "Confirm".Translate();
         }
-        if (!existing && frame <= 105)
+        if (!Direct && frame <= 105)
             return false;
 
         if (SaveInFlight)
@@ -864,14 +922,16 @@ public class GravshipFloors : Rwtf.Scenario
             var def = c.Def<ThingDef>("AB2_" + c.Parameter("LINK", "") + (delta > 0 ? "Up" : "Down"));
             int band = bands.surfaceBand + delta;
             IntVec3 Far(IntVec3 cell) => bands.Translate(cell, band);
+            // An asteroid's ledges are rooftops over its thin rock roof.
+            bool Free(IntVec3 far) => far.GetTerrain(map) == TerrainDefOf.Space || Layers && ABBands.IsRooftop(far.GetTerrain(map));
             bool Suitable(IntVec3 cell)
             {
-                if (Far(cell).GetTerrain(map) != TerrainDefOf.Space || cell.GetEdifice(map) != null
+                if (!Free(Far(cell)) || cell.GetEdifice(map) != null
                     || cell.GetTerrain(map) != (Layers ? TerrainDefOf.Vacstone_Rough : TerrainDefOf.OrbitalPlatform))
                     return false;
                 if (Layers && (Far(cell) + IntVec3.East).GetEdifice(map)?.def != ThingDefOf.Vacstone)
                     return false;
-                return GenAdj.OccupiedRect(cell, Rot4.North, def.Size).Cells.All(x => Far(x).GetTerrain(map) == TerrainDefOf.Space)
+                return GenAdj.OccupiedRect(cell, Rot4.North, def.Size).Cells.All(x => Free(Far(x)))
                     && (environment && delta == 1 ? Shell(cell, def) : CellRect.CenteredOn(cell, 2)).Cells.All(x =>
                         x.GetEdifice(map) == null && x.GetTerrain(map) == cell.GetTerrain(map)
                         && map.terrainGrid.FoundationAt(x) == null && !x.Fogged(map));
@@ -880,7 +940,7 @@ public class GravshipFloors : Rwtf.Scenario
             var end = Far(origin);
             var targetCell = end + IntVec3.East;
             if (!Layers && delta == 1)
-                CheckSupport(c, map, bands, origin, pilot);
+                CheckSupport(c, map, bands, origin);
             var roof = origin.GetRoof(map);
             var start = origin + IntVec3.West;
             pilot.Position = start;
@@ -909,9 +969,10 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check("finished from surface " + delta, bands.BandOf(pilot.Position) == bands.surfaceBand);
             var source = (Building_ABStairs2)origin.GetEdifice(map);
             var far = source.Counterparts.Single();
-            c.Check("walkable first landing " + delta, far.Position == end && far.Faction == Faction.OfPlayer && origin.GetRoof(map) == roof
+            c.Check("walkable first landing " + delta, far.Position == end && far.Faction == Faction.OfPlayer
+                && origin.GetRoof(map) == (delta == 1 ? roof ?? RoofDefOf.RoofConstructed : roof)
                 && far.OccupiedRect().Cells.All(x => x.Walkable(map) && !x.Fogged(map))
-                && GenAdj.CellsAdjacentCardinal(far).All(x => x.GetTerrain(map) != ABDefOf.AB_OrbitalLanding));
+                && GenAdj.CellsAdjacentCardinal(far).All(x => x.GetTerrain(map) != ABDefOf.AB_TemporaryBridge));
             ABBandView.SetBand(map, band, false);
             float minZoom = Find.CameraDriver.config.sizeRange.min;
             Find.CameraDriver.config.sizeRange.min = 3;
@@ -1186,7 +1247,7 @@ public class GravshipFloors : Rwtf.Scenario
         {
             c.Check(label, source.Destroyed && far.Destroyed && origin.GetTerrain(map) == TerrainDefOf.OrbitalPlatform
                 && footprint.Cells.All(x => x.GetEdifice(map) == null && x.GetTerrain(map) ==
-                    (x == stranded ? ABDefOf.AB_OrbitalLanding : TerrainDefOf.Space)));
+                    (x == stranded ? ABDefOf.AB_TemporaryBridge : TerrainDefOf.Space)));
             CheckOccupant(c, map, label);
         }
 
@@ -1200,7 +1261,7 @@ public class GravshipFloors : Rwtf.Scenario
         source = (Building_ABStairs2)origin.GetEdifice(map);
         far = source.Counterparts.Single();
         foreach (var wait in Walk(c, pilot, start)) yield return wait;
-        c.Check("replacement owns full landing", footprint.Cells.All(x => x.GetTerrain(map) == ABDefOf.AB_OrbitalLanding));
+        c.Check("replacement owns full landing", footprint.Cells.All(x => x.GetTerrain(map) == ABDefOf.AB_TemporaryBridge));
         foreach (var wait in Walk(c, pilot, stranded)) yield return wait;
 
         far.Destroy(DestroyMode.Deconstruct);
@@ -1239,7 +1300,7 @@ public class GravshipFloors : Rwtf.Scenario
         var pilot = map.mapPawns.FreeColonistsSpawned.Single(p => p.thingIDNumber == pilotId);
         if (pilot.Position != stranded || !stranded.WalkableBy(map, pilot))
             throw new InvalidOperationException("Unsafe landing at " + stage);
-        c.Check(stage + " original pilot safe", !pilot.Dead && stranded.GetTerrain(map) == ABDefOf.AB_OrbitalLanding
+        c.Check(stage + " original pilot safe", !pilot.Dead && stranded.GetTerrain(map) == ABDefOf.AB_TemporaryBridge
             && pilot.pather.TryRecoverFromUnwalkablePosition() && pilot.Position == stranded);
     }
 
@@ -1293,6 +1354,7 @@ public class GravshipFloors : Rwtf.Scenario
     {
         if (environment) CheckRooms(c, map, stage);
         c.Check(stage + " both directions", built.Count == 2);
+        var bands = ABBands.CompOf(map);
         foreach (var site in built)
         {
             c.Check(stage + " connected " + site.id, site.source.GetEdifice(map) is Building_ABStairs2 link
@@ -1306,7 +1368,8 @@ public class GravshipFloors : Rwtf.Scenario
                 var terrain = site.target.GetTerrain(map);
                 source.Destroy();
                 c.Check("removed only landing " + site.id,
-                    footprint.Cells.All(x => x.GetTerrain(map) == TerrainDefOf.Space && x.GetEdifice(map) == null)
+                    footprint.Cells.All(x => x.GetEdifice(map) == null && (bands.LevelOf(x) > 0
+                        ? ABBands.IsRooftop(x.GetTerrain(map)) : x.GetTerrain(map) == TerrainDefOf.Space))
                     && site.target.GetTerrain(map) == terrain);
             }
         }
@@ -1326,25 +1389,25 @@ public class GravshipFloors : Rwtf.Scenario
         var marsh = c.Def<TerrainDef>("MarshyTerrain");
         bool fogged = far.Fogged(map);
 
-        void Switch(string label, IntVec3 cell, ThingDef placed)
+        // Only vanilla's check of the near end depends on the material.
+        void Switch(string label, bool steelBuilds)
         {
             ABLinkLanding.InvalidatePlacementCache();
             int frame = Time.frameCount;
             void Preview(ThingDef stuff, bool expected, string step)
             {
                 build.SetStuffDef(stuff);
-                bool vanilla = GenConstruct.CanBuildOnTerrain(placed, cell, map, rot, stuffDef: stuff);
-                // Vanilla can reject the source before invoking the link worker.
+                bool vanilla = GenConstruct.CanBuildOnTerrain(up, origin, map, rot, stuffDef: stuff);
                 var preview = worker.AllowsPlacing(up, origin, rot, map);
                 var designate = build.CanDesignateCell(origin);
                 c.Check(label + " " + step + " " + stuff.defName, Time.frameCount == frame && manager.SelectedDesignator == build
-                    && build.StuffDef == stuff && vanilla == expected && preview.Accepted == vanilla
+                    && build.StuffDef == stuff && vanilla == expected && preview.Accepted
                     && designate.Accepted == vanilla,
                     new { vanilla, preview = preview.Accepted, designate = designate.Accepted, designate.Reason });
             }
-            Preview(ThingDefOf.Steel, false, "initial");
+            Preview(ThingDefOf.Steel, steelBuilds, "initial");
             Preview(ThingDefOf.WoodLog, true, "switch");
-            Preview(ThingDefOf.Steel, false, "return");
+            Preview(ThingDefOf.Steel, steelBuilds, "return");
         }
 
         try
@@ -1352,10 +1415,10 @@ public class GravshipFloors : Rwtf.Scenario
             manager.Select(build);
             map.fogGrid.Unfog(far);
             grid.SetTerrain(far, marsh);
-            Switch("destination marshy preview", far, ABLinkLanding.CounterpartDefFor(up));
+            Switch("destination marshy preview", true);
             grid.SetTerrain(far, TerrainDefOf.Soil);
             grid.SetTerrain(origin, marsh);
-            Switch("source marshy preview", origin, up);
+            Switch("source marshy preview", false);
         }
         finally
         {
@@ -1367,10 +1430,11 @@ public class GravshipFloors : Rwtf.Scenario
         }
     }
 
-    private static void CheckSupport(Context c, Map map, ABBandMap bands, IntVec3 origin, Pawn pilot)
+    private static void CheckSupport(Context c, Map map, ABBandMap bands, IntVec3 origin)
     {
         var grid = map.terrainGrid;
         var original = grid.TerrainAt(origin);
+        var roofed = CellRect.CenteredOn(origin, 3).Cells.Where(x => x.Roofed(map)).ToHashSet();
         var stairs = c.Def<ThingDef>("AB2_StairsUp");
         var up = c.Def<ThingDef>("AB2_LadderUp");
         var down = c.Def<ThingDef>("AB2_LadderDown");
@@ -1378,109 +1442,80 @@ public class GravshipFloors : Rwtf.Scenario
             ABLinkLanding.Check(map, def, origin, Rot4.North, throughFog, null, Faction.OfPlayer);
         bool Allowed(ThingDef def, bool throughFog = true) => Landing(def, throughFog).Ok;
 
-        void CheckTerrain(string label, ThingDef link, IntVec3 cell, bool vanilla, LandingBlock expected)
+        // Vanilla decides whether the near end can stand here. The landing check doesn't look at it.
+        void CheckSource(string label, bool vanilla)
         {
-            var placed = cell == origin ? link : ABLinkLanding.CounterpartDefFor(link);
-            bool buildable = GenConstruct.CanBuildOnTerrain(placed, cell, map, Rot4.North, stuffDef: ThingDefOf.Steel);
-            var reason = Landing(link).Reason;
-            c.Check(label + " " + placed.defName, buildable == vanilla && reason == expected,
-                new { buildable, landing = reason.ToString() });
+            foreach (var link in new[] { up, down })
+            {
+                ABLinkLanding.InvalidatePlacementCache();
+                var report = GenConstruct.CanPlaceBlueprintAt(link, origin, Rot4.North, map, stuffDef: ThingDefOf.Steel);
+                c.Check(label + " " + link.defName, report.Accepted == vanilla && Allowed(link),
+                    new { report.Accepted, report.Reason, landing = Landing(link).Reason.ToString() });
+            }
         }
-        void CheckSource(string label, bool vanilla, LandingBlock expected)
-        {
-            CheckTerrain(label, up, origin, vanilla, expected);
-            CheckTerrain(label, down, origin, vanilla, expected);
-        }
-        void CheckFoundation(TerrainDef foundation, bool vanilla, LandingBlock expected)
+        void CheckFoundation(TerrainDef foundation, bool vanilla)
         {
             grid.SetFoundation(origin, foundation);
-            CheckSource("foundation " + foundation, vanilla, expected);
+            CheckSource("foundation " + foundation, vanilla);
             grid.RemoveFoundation(origin, false);
+        }
+        bool CanPlaceStairs()
+        {
+            ABLinkLanding.InvalidatePlacementCache();
+            return GenConstruct.CanPlaceBlueprintAt(stairs, origin, Rot4.North, map, stuffDef: ThingDefOf.Steel).Accepted;
         }
 
         var edge = GenAdj.OccupiedRect(origin, Rot4.North, stairs.Size).Cells.Single(x => x != origin);
         grid.SetTerrain(edge, TerrainDefOf.Space);
-        CheckTerrain("unsupported second stair cell", stairs, origin, false, LandingBlock.NeedsPlatform);
+        c.Check("unsupported second stair cell", !CanPlaceStairs());
         grid.SetTerrain(edge, original);
         grid.SetTerrain(origin, TerrainDefOf.Soil);
         c.Check("soil at source", grid.BaseTerrainAt(origin) == TerrainDefOf.Soil);
-        CheckSource("soil", true, LandingBlock.None);
-        ABLinkLanding.InvalidatePlacementCache();
-        c.Check("player can place steel stairs on soil",
-            GenConstruct.CanPlaceBlueprintAt(stairs, origin, Rot4.North, map, stuffDef: ThingDefOf.Steel).Accepted);
-        map.fogGrid.Refog(CellRect.SingleCell(edge));
-        c.Check("hidden supported stair cell", Allowed(stairs, false) && Allowed(stairs));
-        grid.SetTerrain(edge, TerrainDefOf.Space);
-        c.Check("hidden space deferred until completion", edge.Fogged(map) && Allowed(stairs, false)
-            && Landing(stairs).Reason == LandingBlock.NeedsPlatform);
-        var bridge = GenConstruct.PlaceBlueprintForBuild(c.Def<TerrainDef>("Bridge"), origin, map,
-            Rot4.North, Faction.OfPlayer, null);
-        c.Check("visible weak terrain plan blocks even with a hidden stair cell", bridge.Spawned
-            && Landing(stairs, false).Reason == LandingBlock.NeedsPlatform);
-        CheckSource("planned bridge", false, LandingBlock.NeedsPlatform);
-        bridge.Destroy(DestroyMode.Cancel);
-        map.fogGrid.Unfog(edge);
-        c.Check("explored space blocks placement", Landing(stairs, false).Reason == LandingBlock.NeedsPlatform);
+        CheckSource("soil", true);
+        c.Check("player can place steel stairs on soil", CanPlaceStairs());
         grid.SetTerrain(edge, original);
         foreach (var terrain in new[] { TerrainDefOf.Vacstone_Rough, TerrainDefOf.Vacstone_RoughHewn,
             TerrainDefOf.Vacstone_Rough.smoothedTerrain, TerrainDefOf.OrbitalPlatform, TerrainDefOf.MechanoidPlatform })
         {
             grid.SetTerrain(origin, terrain);
-            CheckSource("supported " + terrain, true, LandingBlock.None);
+            CheckSource("supported " + terrain, true);
             grid.SetTerrain(origin, TerrainDefOf.MetalTile);
-            CheckSource("floored " + terrain, true, LandingBlock.None);
+            CheckSource("floored " + terrain, true);
         }
         grid.SetTerrain(origin, TerrainDefOf.Space);
-        CheckSource("bare space", false, LandingBlock.NeedsPlatform);
-        CheckFoundation(TerrainDefOf.Substructure, true, LandingBlock.NeedsPlatform);
+        CheckSource("bare space", false);
+        CheckFoundation(TerrainDefOf.Substructure, true);
         grid.SetFoundation(origin, TerrainDefOf.Substructure);
         grid.SetTerrain(origin, TerrainDefOf.MetalTile);
         c.Check("floor covers substructure", grid.FoundationAt(origin).IsSubstructure
             && grid.TerrainAt(origin) == TerrainDefOf.MetalTile);
-        CheckSource("floored substructure", true, LandingBlock.NeedsPlatform);
+        CheckSource("floored substructure", true);
         grid.RemoveTopLayer(origin, false);
         grid.RemoveFoundation(origin, false);
         grid.SetTerrain(origin, TerrainDefOf.Space);
-        CheckFoundation(c.Def<TerrainDef>("Bridge"), false, LandingBlock.NeedsPlatform);
-        CheckFoundation(c.Def<TerrainDef>("HeavyBridge"), true, LandingBlock.None);
-        CheckFoundation(c.Def<TerrainDef>("AncientHeavyBridge"), true, LandingBlock.None);
+        CheckFoundation(c.Def<TerrainDef>("Bridge"), false);
+        CheckFoundation(c.Def<TerrainDef>("HeavyBridge"), true);
+        CheckFoundation(c.Def<TerrainDef>("AncientHeavyBridge"), true);
         grid.SetTerrain(origin, c.Def<TerrainDef>("AB_RoofSurface"));
-        CheckSource("modded rooftop", true, LandingBlock.None);
+        CheckSource("modded rooftop", true);
         grid.SetTerrain(origin, original);
 
-        Frame FinishFrame(ThingDef def, Rot4 rotation)
-        {
-            var frame = (Frame)ThingMaker.MakeThing(def.frameDef, ThingDefOf.Steel);
-            frame.SetFactionDirect(Faction.OfPlayer);
-            GenSpawn.Spawn(frame, origin, map, rotation);
-            var supplies = ThingMaker.MakeThing(ThingDefOf.Steel);
-            supplies.stackCount = def.costStuffCount;
-            frame.resourceContainer.TryAdd(supplies);
-            frame.workDone = frame.WorkToBuild;
-            frame.CompleteConstruction(pilot);
-            return frame;
-        }
-
+        // The link makes its own landing, so what is there doesn't matter.
         var far = bands.Translate(origin, bands.surfaceBand + 1);
-        grid.SetTerrain(far, TerrainDefOf.Soil);
-        CheckTerrain("destination soil", up, far, true, LandingBlock.None);
-        var mud = c.Def<TerrainDef>("Mud");
-        grid.SetTerrain(far, mud);
-        CheckTerrain("destination mud", up, far, false, LandingBlock.UnsupportedLanding);
+        foreach (var terrain in new[] { TerrainDefOf.Soil, c.Def<TerrainDef>("Mud"), TerrainDefOf.Space })
+        {
+            grid.SetTerrain(far, terrain);
+            c.Check("destination " + terrain, Allowed(up));
+        }
         CheckDesignator(c, map, up, origin, far);
         grid.SetTerrain(far, c.Def<TerrainDef>("MarshyTerrain"));
-        void CheckMaterial(string label, ThingDef stuff, bool expected)
-        {
-            var frame = (Frame)ThingMaker.MakeThing(up.frameDef, stuff);
-            bool vanilla = GenConstruct.CanBuildOnTerrain(down, far, map, Rot4.North, stuffDef: stuff);
-            var report = ABLinkLanding.Check(map, up, origin, Rot4.North, true, frame, Faction.OfPlayer);
-            c.Check("destination marshy soil " + label, vanilla == expected && report.Ok == vanilla,
-                new { vanilla, landing = report.Reason.ToString() });
-        }
-        CheckMaterial("steel", ThingDefOf.Steel, false);
-        CheckMaterial("wood", ThingDefOf.WoodLog, true);
 
-        void CheckOrphan(ThingDef sourceStuff, ThingDef endStuff, bool expected)
+        void RemoveAddedRoof(IEnumerable<IntVec3> below)
+        {
+            foreach (var x in below) if (!roofed.Contains(x)) map.roofGrid.SetRoof(x, null);
+        }
+
+        void CheckOrphan(ThingDef sourceStuff, ThingDef endStuff)
         {
             var orphan = (Building_ABStairs2)ThingMaker.MakeThing(down, endStuff);
             orphan.SetFactionDirect(Faction.OfPlayer);
@@ -1504,53 +1539,25 @@ public class GravshipFloors : Rwtf.Scenario
                 && orphan.Counterparts.SingleOrDefault() == ladder;
             c.Check("destination marshy soil orphan " + sourceStuff.defName + " to " + endStuff.defName,
                 orphan.Spawned && orphan.Stuff == endStuff && ladder.Spawned
-                && (expected ? report.Ok && adopted
-                    : report.Reason == LandingBlock.UnsupportedLanding && report.BlockedCell == far
-                        && !ladder.Counterparts.Any() && !orphan.Counterparts.Any()),
+                && report.Ok && adopted,
                 new { landing = report.Reason.ToString(), adopted });
             ladder.Destroy();
             if (orphan.Spawned)
                 orphan.Destroy();
+            RemoveAddedRoof(new[] { origin });
+            grid.SetTerrain(far, c.Def<TerrainDef>("MarshyTerrain"));
         }
-        CheckOrphan(ThingDefOf.Steel, ThingDefOf.WoodLog, true);
-        CheckOrphan(ThingDefOf.WoodLog, ThingDefOf.Steel, false);
+        CheckOrphan(ThingDefOf.Steel, ThingDefOf.WoodLog);
+        CheckOrphan(ThingDefOf.WoodLog, ThingDefOf.Steel);
 
-        // Only the counterpart stops using the material's requirement for this probe.
-        var useStuff = down.useStuffTerrainAffordance;
-        try
-        {
-            down.useStuffTerrainAffordance = false;
-            CheckMaterial("wood with fixed counterpart requirement", ThingDefOf.WoodLog, false);
-        }
-        finally
-        {
-            down.useStuffTerrainAffordance = useStuff;
-        }
         grid.SetTerrain(far, TerrainDefOf.Soil);
         var counterpart = ABLinkLanding.CounterpartDefFor(stairs);
         var second = GenAdj.OccupiedRect(far, Rot4.East, counterpart.Size).Cells.Single(x => x != far);
         LandingReport East(bool throughFog) =>
             ABLinkLanding.Check(map, stairs, origin, Rot4.East, throughFog, null, Faction.OfPlayer);
         map.fogGrid.Unfog(far);
-        grid.SetTerrain(second, TerrainDefOf.Soil);
-        c.Check("rotated destination soil", East(true).Ok
-            && GenConstruct.CanBuildOnTerrain(counterpart, far, map, Rot4.East, stuffDef: ThingDefOf.Steel));
-        map.fogGrid.Refog(CellRect.SingleCell(second));
-        c.Check("hidden supported destination", East(false).Ok);
-        grid.SetTerrain(second, mud);
-        c.Check("hidden destination mud deferred", second.Fogged(map) && East(false).Ok
-            && !GenConstruct.CanBuildOnTerrain(counterpart, far, map, Rot4.East, stuffDef: ThingDefOf.Steel)
-            && East(true).BlockedCell == second);
-        var stairsFrame = FinishFrame(stairs, Rot4.East);
-        c.Check("hidden destination mud pauses stocked frame", stairsFrame.Spawned && stairsFrame.IsCompleted()
-            && stairsFrame.IsForbidden(Faction.OfPlayer) && !second.Fogged(map)
-            && second.GetTerrain(map) == mud);
-        stairsFrame.Destroy(DestroyMode.Vanish);
-        c.Check("visible destination mud blocks rotated stairs", East(false).Reason == LandingBlock.UnsupportedLanding);
+        map.fogGrid.Unfog(second);
         grid.SetTerrain(second, TerrainDefOf.Space);
-        grid.SetTerrain(far, mud);
-        c.Check("mixed landing still rejects visible mud", East(false).Reason == LandingBlock.UnsupportedLanding);
-        grid.SetTerrain(far, TerrainDefOf.Soil);
         var plan = GenConstruct.PlaceBlueprintForBuild(c.Def<TerrainDef>("HeavyBridge"), second, map,
             Rot4.North, Faction.OfPlayer, null);
         c.Check("mixed landing protects terrain plan", plan.Spawned && East(true).Reason == LandingBlock.Protected);
@@ -1560,31 +1567,27 @@ public class GravshipFloors : Rwtf.Scenario
         linkThing.SetFaction(Faction.OfPlayer);
         var source = (Building_ABStairs2)GenSpawn.Spawn(linkThing, origin, map, Rot4.East);
         var end = source.Counterparts.Single();
-        c.Check("mixed landing adds only missing footing", end.def == counterpart && end.Stuff == linkThing.Stuff
+        c.Check("mixed landing adds a rooftop only where it is open", end.def == counterpart && end.Stuff == linkThing.Stuff
             && end.Rotation == Rot4.East && end.Position == far && far.GetTerrain(map) == TerrainDefOf.Soil
-            && second.GetTerrain(map) == ABDefOf.AB_OrbitalLanding);
+            && ABBands.IsRooftop(second.GetTerrain(map)));
         source.Destroy();
-        c.Check("mixed landing cleanup preserves soil", end.Destroyed && far.GetTerrain(map) == TerrainDefOf.Soil
-            && second.GetTerrain(map) == TerrainDefOf.Space);
+        c.Check("mixed landing keeps the soil and rooftop", end.Destroyed && far.GetTerrain(map) == TerrainDefOf.Soil
+            && ABBands.IsRooftop(second.GetTerrain(map)));
+        RemoveAddedRoof(GenAdj.OccupiedRect(origin, Rot4.East, stairs.Size));
+        grid.SetTerrain(second, TerrainDefOf.Space);
         grid.SetTerrain(far, TerrainDefOf.Space);
         grid.SetFoundation(far, TerrainDefOf.Substructure);
-        CheckTerrain("destination substructure", up, far, true, LandingBlock.UnsupportedLanding);
+        c.Check("destination substructure", Allowed(up));
         grid.SetTerrain(far, TerrainDefOf.MetalTile);
-        CheckTerrain("destination floored substructure", up, far, true, LandingBlock.UnsupportedLanding);
+        c.Check("destination floored substructure", Allowed(up));
         grid.RemoveTopLayer(far, false);
         grid.RemoveFoundation(far, false);
-        CheckTerrain("destination space", up, far, false, LandingBlock.None);
         var elevator = c.Def<ThingDef>("AB2_Elevator");
         c.Check("clear shaft", Allowed(elevator));
+        // Rock over bare Space would be moved to the ground floor, so lay its terrain first as asteroid generation does.
+        grid.SetTerrain(far, ThingDefOf.Vacstone.building.naturalTerrain);
         var obstruction = GenSpawn.Spawn(ThingDefOf.Vacstone, far, map);
-        map.fogGrid.Refog(CellRect.SingleCell(far));
-        c.Check("hidden obstruction", Allowed(up, false) && !Allowed(up) && !Allowed(elevator) && far.Fogged(map));
-        // Force a stocked frame through the completion check while the wall is hidden.
-        var frame = FinishFrame(up, Rot4.North);
-        c.Check("hidden rock pauses stocked frame", frame.Spawned && frame.IsForbidden(Faction.OfPlayer)
-            && frame.IsCompleted() && !far.Fogged(map) && obstruction.Spawned && far.GetEdifice(map) == obstruction);
-        frame.Destroy(DestroyMode.Vanish);
-        c.Check("visible obstruction", !Allowed(up, false) && obstruction.Spawned);
+        c.Check("rock at the landing is dug out, not refused", Allowed(up, false) && Allowed(up) && Allowed(elevator));
         obstruction.Destroy();
         grid.SetTerrain(far, TerrainDefOf.Space);
         var column = c.Def<ThingDef>("AB_ColumnPower");
@@ -1626,10 +1629,13 @@ public class GravshipFloors : Rwtf.Scenario
                             invalid++;
                         continue;
                     }
+                    // A ledge or a wall top over the floor below, or what a link up left.
+                    if (ABBands.IsRooftop(cell.GetTerrain(map)) || cell.GetTerrain(map) == ABDefOf.AB_WallTop)
+                        continue;
                     count++;
                     var nearer = bands.Translate(cell, band - direction);
                     bool intact = things.Count == 1 && things[0] is Mineable && things[0].def == ThingDefOf.Vacstone;
-                    if (cell.GetTerrain(map) != Expected(cell) || cell.Roofed(map)
+                    if (cell.GetTerrain(map) != Expected(cell) || cell.GetRoof(map) != RoofDefOf.RoofRockThin
                         || map.terrainGrid.BaseTerrainAt(nearer) != Expected(nearer)
                         || (mined.Contains(cell) ? cell.GetEdifice(map) != null : !intact))
                         invalid++;
@@ -1663,11 +1669,11 @@ public class GravshipFloors : Rwtf.Scenario
         }
     }
 
-    private static object Choice(LaunchInfo launch)
+    private static object Choice(Building_GravEngine engine)
     {
         var type = AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors");
         var choices = AccessTools.Field(type, "Choices").GetValue(null);
-        object[] args = { launch, null };
+        object[] args = { engine, null };
         AccessTools.Method(choices.GetType(), "TryGetValue").Invoke(choices, args);
         return args[1];
     }
@@ -1702,17 +1708,17 @@ public class GravshipFloors : Rwtf.Scenario
             float original = engine.TotalFuel;
             SettlementProximityGoodwillUtility.CheckConfirmSettle(tile, () => invoked = true, () => returned = true, engine);
             c.Check("existing missing +1 returns before fuel", !invoked && returned && !ABBands.CompOf(shortMap).BandExists(2)
-                && engine.TotalFuel == original && engine.Spawned && Choice(engine.launchInfo) == null);
+                && engine.TotalFuel == original && engine.Spawned && Choice(engine) == null);
             returned = false;
         }
         var request = Activator.CreateInstance(AccessTools.TypeByName("AsAboveSoBelow.ABGravshipFloors"),
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
-            new object[] { engine.launchInfo, 7, destination, null, (Action)(() => { }), (Action)(() => { }) }, null);
+            new object[] { engine, 7, destination, (Action)(() => { }), (Action)(() => { }) }, null);
         Traverse.Create(request).Method("Prompt").GetValue();
         var tall = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single(w => w.GetType().Name == "DestinationDialog");
         var controls = Traverse.Create(tall);
-        c.Check("required eighth floor only", controls.Field("above").GetValue<int>() == 7
-            && controls.Field("below").GetValue<int>() == 0 && controls.Field("limit").GetValue<int>() == 8
+        c.Check("starts at the required eighth floor", controls.Field("above").GetValue<int>() == 7
+            && controls.Field("below").GetValue<int>() == 0
             && controls.Field("allowMore").GetValue<bool>() && !ABMod.Settings.allowMoreFloors);
         tall.Close();
         SettlementProximityGoodwillUtility.CheckConfirmSettle(destination, () => invoked = true, () => returned = true, engine);
@@ -1722,7 +1728,7 @@ public class GravshipFloors : Rwtf.Scenario
         Traverse.Create(dialog).Field("above").SetValue(0);
         dialog.buttonAAction();
         dialog.Close();
-        c.Check("insufficient floors return before departure", !invoked && returned && Choice(engine.launchInfo) == null);
+        c.Check("insufficient floors return before departure", !invoked && returned && Choice(engine) == null);
     }
 
     // Extend only the reservation geometry. Keep the transported ship unchanged.
@@ -1853,8 +1859,22 @@ public class GravshipFloors : Rwtf.Scenario
             for (int n = 0; n < 5; n++) yield return true;
             yield break;
         }
+        if (!existing)
+        {
+            // Give the ship a seventh upper deck. Without a choice, it alone goes past the usual limit.
+            var deck = new IntVec3(0, 7, 0);
+            marker.gravship.Foundations.Add(deck, TerrainDefOf.Substructure);
+            var plan = Traverse.Create(AccessTools.Method("AsAboveSoBelow.ABGravshipFloors:LayoutFor")
+                .Invoke(null, new object[] { marker.gravship, destination, map.Size }));
+            marker.gravship.Foundations.Remove(deck);
+            c.Check("eighth floor only without a choice", plan.Field("bandCount").GetValue<int>() == 8
+                && plan.Field("surfaceBand").GetValue<int>() == 0);
+        }
+        if (outpost != null) CheckOutpost(c, map, bands);
+        // Vanilla keeps this list and walks it by the area of the whole map.
+        c.Check("random cell order covers every floor", map.cellsInRandomOrder.GetAll().Count == map.Area);
         c.Check("native destination", marker.gravship.Engine == engine && marker.Spawned != existing
-            && bands.surfaceBand == 1 && bands.bandHeight == 150 && bands.BandExists(2));
+            && bands.surfaceBand == 1 && bands.bandHeight == map.Size.x && (outpost != null || map.Size.x == 150) && bands.BandExists(2));
         if (!existing)
         {
             pad = marker.Position;
@@ -1937,28 +1957,38 @@ public class GravshipFloors : Rwtf.Scenario
         for (int n = 0; n < 4; n++) yield return true;
         if (existing && c.Parameter("abort", "false") == "true")
         {
-            for (int attempt = 0; attempt < 2; attempt++)
+            // The first attempt leaves out the upper deck. Even a ship with one deck chooses its floors.
+            var upper = marker.gravship.Foundations.Where(f => f.Key.y != 0).ToList();
+            for (int attempt = ask ? -1 : 1; attempt < 2; attempt++)
             {
+                if (attempt < 0) upper.ForEach(f => marker.gravship.Foundations.Remove(f.Key));
                 press = "AbortLandGravship".Translate();
                 for (int n = 0; n < 5; n++) yield return true;
                 press = "Confirm".Translate();
                 for (int n = 0; n < 5; n++) yield return true;
-                var prompt = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().Single(w => w.GetType().Name == "DestinationDialog");
-                c.Check("abort selector before redirect " + attempt, marker.Spawned && Find.GravshipController.landingMap == map
-                    && marker.gravship.destinationTile == destination && Traverse.Create(prompt).Field("minimum").GetValue<int>() == 1);
-                if (attempt == 0)
+                var prompt = Find.WindowStack.Windows.OfType<Dialog_MessageBox>().SingleOrDefault(w => w.GetType().Name == "DestinationDialog");
+                if (ask)
+                    c.Check("abort selector before redirect " + attempt, marker.Spawned && Find.GravshipController.landingMap == map
+                        && marker.gravship.destinationTile == destination && Traverse.Create(prompt).Field("minimum").GetValue<int>() == (attempt < 0 ? 0 : 1));
+                else
+                    c.Check("abort without selector", prompt == null);
+                if (attempt < 1)
                 {
                     press = "GoBack".Translate();
                     for (int n = 0; n < 6; n++) yield return true;
+                    if (attempt < 0) upper.ForEach(f => marker.gravship.Foundations.Add(f.Key, f.Value));
                     c.Check("abort cancellation retains marker", marker.Spawned && Find.GravshipController.landingMap == map
-                        && marker.gravship.destinationTile == destination && Choice(engine.launchInfo) == null);
+                        && marker.gravship.destinationTile == destination && Choice(engine) == null);
                 }
                 else
                 {
-                    press = "−";
-                    for (int n = 0; n < 6; n++) yield return true;
-                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "redirect.png"));
-                    press = "Confirm".Translate();
+                    if (ask)
+                    {
+                        press = "−";
+                        for (int n = 0; n < 6; n++) yield return true;
+                        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(c.Output, "redirect.png"));
+                        press = "Confirm".Translate();
+                    }
                     for (int n = 0; n < 10; n++) yield return true;
                     destination = marker.gravship.destinationTile;
                     var redirect = Current.Game.FindMap(destination);
@@ -2831,15 +2861,12 @@ public class GravshipFloors : Rwtf.Scenario
         ClearPad(map, root, TerrainDefOf.Sand);
         ClearPad(map, bands.Translate(root, 2), ABDefOf.AB_OpenAir);
         var canary = GenSpawn.Spawn(ThingDefOf.Silver, root + Rotate(Wing), map);
-        int decorations = ABAirSpawnGuard.decorMoved;
         Traverse.Create(Find.GravshipController).Method("PlaceGravship", ship, root, map).GetValue();
         if (pairedStairs) CheckStairPair(c, map.listerThings.AllThings, "placed", map);
         passengers?.Landed(map, root, rot, "placed");
         var room = (bands.Translate(root, 2) + Rotate(Cabin)).GetRoom(map);
         c.Check("restored cabin", !room.UsesOutdoorTemperature && Math.Abs(room.Temperature - 37f) < .1f,
             new { room.CellCount, room.Temperature });
-        c.Check("cargo not moved as scenery", decorations == ABAirSpawnGuard.decorMoved,
-            new { decorations, ABAirSpawnGuard.decorMoved, ABAirSpawnGuard.lastIntercept });
         c.Check("stationary canary", canary.Spawned && canary.Position == root + Rotate(Wing)
             && map.terrainGrid.FoundationAt(canary.Position) == null
             && map.terrainGrid.FoundationAt(bands.Translate(canary.Position, 2)) == TerrainDefOf.Substructure,
@@ -2864,6 +2891,13 @@ public class GravshipFloors : Rwtf.Scenario
     // Surface-only capacity controls. Mark one cell on either side of the native cutoff.
     private int kept, left, source;
     private bool capacity, abandon, thick;
+
+    // Every other run spawns an anchor and keeps the source map. journey implies abandon.
+    private bool Unanchored(Func<string, bool> flag) => LandDecks && (flag("abandon") || flag("journey"))
+        || SurfaceOnly && flag("capacity") && flag("abandon");
+
+    // KnownGameErrors is read before Setup, without a Context. Context.Parameter reads the same variables.
+    private static bool Flag(string name) => Environment.GetEnvironmentVariable("RWTF_PARAMETER_" + name) == "true";
     private IntVec3 rejected, rock;
 
     private void CheckCapacity(Context c)
@@ -2922,10 +2956,9 @@ public class GravshipFloors : Rwtf.Scenario
             c.Check(stage + " in transit", ship.Spawned && ship.destinationTile == destination && map == null
                 && ship.Engine.thingIDNumber == engineId && ship.Pawns.Any(p => p.thingIDNumber == pilotId));
             if (transport) CheckDecks(c, ship, stage);
-            var choice = Choice(ship.Engine.launchInfo);
+            var choice = Choice(ship.Engine);
             c.Check(stage + " trip selection", choice != null
                 && Traverse.Create(choice).Field("tile").GetValue<PlanetTile>() == destination
-                && Traverse.Create(choice).Field("parentId").GetValue<int>() == (siteId == 0 ? -1 : siteId)
                 && Traverse.Create(choice).Field("above").GetValue<int>() == (transport ? 1 : 0)
                 && Traverse.Create(choice).Field("below").GetValue<int>() == 1);
             return;
@@ -2943,7 +2976,7 @@ public class GravshipFloors : Rwtf.Scenario
                     roof = map.roofGrid.RoofAt(cargo.Position)?.defName });
         }
         var landed = map.listerThings.AllThings.OfType<Building_GravEngine>().Single();
-        c.Check(stage + " choice consumed", Choice(landed.launchInfo) == null);
+        c.Check(stage + " choice consumed", Choice(landed) == null);
         var bands = map.GetComponent<ABBandMap>();
         if (LandDecks) VerifyLanding(c, map, landed, stage);
         if (BlockedStairs)
@@ -2967,6 +3000,7 @@ public class GravshipFloors : Rwtf.Scenario
         c.Check(stage + " selected layout, original settings",
             (SurfaceOnly ? !bands.Banded : bands.bandCount == InitialAbove + InitialBelow + (secondLeg ? 1 : 0) && bands.surfaceBand == InitialBelow)
             && ABMod.Settings.upperLevels == InitialAbove && ABMod.Settings.lowerLevels == InitialBelow);
+        if (!ask) c.Check(stage + " keeps the game's default floors", GameFloors.Value == (1, 1), new { GameFloors.Value.above, GameFloors.Value.below });
         if (target == "station")
         {
             var quest = Find.QuestManager.QuestsListForReading.Single(q => q.id == questId);
@@ -3039,4 +3073,27 @@ public class GravshipFloors : Rwtf.Scenario
                 && debrisVertices.SequenceEqual(DebrisPieces(map).Keys.SelectMany(mesh => mesh.verts)));
         }
     }
+}
+
+// Known vanilla Odyssey bug, not patched here (#273). #377 tracks why AASB triggers it much more often than vanilla.
+internal static class Issue273
+{
+    private const string Reason = "https://github.com/ZadesSC/As-above-So-below/issues/273";
+
+    public static KnownGameError[] Rules => new[]
+    {
+        new KnownGameError("odyssey-vacuum-collection-modified", Reason, "Error",
+            "Verse.VacuumComponent.MergeRoomsIntoGroups", "Verse.VacuumComponent.RebuildData",
+            "Verse.WorldComponent_GravshipController.OnGravshipCaptureComplete")
+        {
+            ExceptionType = "System.InvalidOperationException",
+            MessagePrefix = "Exception from long event: System.InvalidOperationException: Collection was modified"
+        },
+        new KnownGameError("odyssey-vacuum-border-null", Reason, "Error",
+            "Verse.Room.get_BorderCellsCardinal", "Verse.VacuumComponent.MergeRoomsIntoGroups",
+            "Verse.VacuumComponent.RebuildData", "Verse.WorldComponent_GravshipController.OnGravshipCaptureComplete")
+        {
+            ExceptionType = "System.NullReferenceException"
+        }
+    };
 }

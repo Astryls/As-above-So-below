@@ -20,12 +20,7 @@ namespace AsAboveSoBelow
     /// at a floor edge with a route to the colony; most basement and sky floors have little
     /// or none. So the 4x herd mostly competes for 1x of usable land.
     ///
-    /// ⚠ WHY THE PLANT SPAWNER NEEDS NO EQUIVALENT, which is the instructive contrast.
-    /// `WildPlantSpawner` accumulates `GetDesiredPlantsCountAt`, which is FERTILITY WEIGHTED:
-    /// solid rock and open air contribute ~0, so its target barely moves however many dead
-    /// bands you stack. The animal target uses raw `map.Area` and has no such weighting.
-    /// When auditing a vanilla system for band inflation, the question is not "does it read
-    /// map.Area" but "does what it reads discount uninhabitable cells".
+    /// Wild plants are counted per floor in ABFloorPlants.
     ///
     /// `AnimalEcosystemFull` uses this cap both for `GenStep_Animals` and ongoing
     /// repopulation. Generation uses the pending ground rectangle before `ABBandMap.Setup`.

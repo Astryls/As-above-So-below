@@ -128,7 +128,8 @@ public sealed class RoofEdges : Rwtf.Scenario
         cam = At(0, 0, up).ToVector3() + new Vector3(x, 0f, z); size = zoom; ABBandView.SetBand(m, s0 + up, false);
         for (int i = 0; i < 45; i++) yield return true;
         ScreenCapture.CaptureScreenshot(P(name)); shots.Add(name);
-        for (int i = 0; i < 240 && !(File.Exists(P(name)) && new FileInfo(P(name)).Length > 0); i++) yield return true;
+        double asked = Time.realtimeSinceStartupAsDouble;
+        while (!StackedPixels.Written(P(name)) && Time.realtimeSinceStartupAsDouble - asked < StackedPixels.WriteSeconds) yield return true;
         for (int i = 0; i < 5; i++) yield return true;
         c.Event("shot", new { name, up, mode, x, z, zoom, per, haze, drain, stacked = ABStacked.On });
     }
@@ -230,7 +231,7 @@ public sealed class RoofEdges : Rwtf.Scenario
     public override void Assert(Context c)
     {
         c.Check("stacked rendering stayed on", ABStacked.On);
-        c.Check("all screenshots written", shots.All(n => File.Exists(P(n))), new { total = shots.Count });
+        c.Check("all screenshots written", shots.All(n => StackedPixels.Written(P(n))), new { total = shots.Count });
     }
 
     public override void Teardown(Context c)

@@ -23,6 +23,8 @@ internal static class ABFloorChooser
     private const float ControlsWidth = 134f;
     // Start the steppers at the second vanilla listing column.
     internal const float FloorWidth = 200f + 17f + ControlsWidth;
+    // Center the vanilla 24px checkbox under the count.
+    internal const float CheckboxRight = FloorWidth - ControlsWidth / 2f + Widgets.CheckboxSize / 2f;
     private const float RowHeight = 38f;
 
     private static readonly ConditionalWeakTable<Dialog_AdvancedGameConfig, ScrollPosition> Scroll = new();
@@ -67,35 +69,38 @@ internal static class ABFloorChooser
 
         ABSettings settings = ABMod.Settings;
         bool allowMore = settings.allowMoreFloors;
-        var (above, below) = ABFloorPlan.Normalize(settings.upperLevels, settings.lowerLevels, allowMore);
+        bool allowBelow = !ABOrbitRules.StartsInSpace();
+        var (above, below) = ABFloorPlan.Normalize(settings.upperLevels, allowBelow ? settings.lowerLevels : 0, allowMore);
         var initial = (above, below, allowMore);
         Widgets.DrawLineHorizontal(0f, FloorsTop, inRect.width);
-        DrawControls(FloorsTop, inRect.width, ref above, ref below, ref allowMore, configureLimit: true);
+        DrawControls(FloorsTop, inRect.width, ref above, ref below, ref allowMore, allowBelow: allowBelow);
         if ((above, below, allowMore) != initial)
         {
             settings.upperLevels = above;
-            settings.lowerLevels = below;
+            // An orbital start shows 0. Keep the number for maps on the ground.
+            if (allowBelow)
+                settings.lowerLevels = below;
             settings.allowMoreFloors = allowMore;
             settings.Write();
             MapPreviewCompat.RefreshFloorPlan();
         }
     }
 
-    internal static float ControlsHeight(float width, bool allowMore, bool configureLimit)
+    // Always leave room for the performance warning, so ticking the checkbox moves nothing.
+    internal static float ControlsHeight(float width)
     {
         GameFont font = Text.Font;
         Text.Font = GameFont.Small;
-        float height = HeadingHeight + (configureLimit ? 4f : 3f) * FloorRowHeight();
-        if (allowMore)
-            height += 2f + Text.CalcHeight("AB_FloorsPerformanceWarning".Translate(), width);
+        float height = HeadingHeight + 4f * FloorRowHeight()
+            + 2f + Text.CalcHeight("AB_FloorsPerformanceWarning".Translate(), width);
         Text.Font = font;
         return height;
     }
 
     internal static void DrawControls(float y, float width, ref int above, ref int below,
-        ref bool allowMore, bool configureLimit, int minAbove = 0, int? maxFloors = null)
+        ref bool allowMore, int minAbove = 0, bool allowBelow = true)
     {
-        int limit = maxFloors ?? ABFloorPlan.Limit(allowMore);
+        int limit = ABFloorPlan.Limit(allowMore);
         GameFont font = Text.Font;
         Text.Font = GameFont.Medium;
         DrawLabel(0f, y + 6f, FloorWidth, "AB_FloorsHeading".Translate());
@@ -107,31 +112,30 @@ internal static class ABFloorChooser
         float row = FloorRowHeight();
         above = DrawCount(y, FloorWidth, row, "AB_LevelsAbove".Translate(), above, limit - 1 - below, minAbove);
         y += row;
-        below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, limit - 1 - above);
+        below = DrawCount(y, FloorWidth, row, "AB_LevelsBelow".Translate(), below, allowBelow ? limit - 1 - above : 0);
+        if (!allowBelow)
+            TooltipHandler.TipRegion(new Rect(0f, y, FloorWidth, row), "AB_LevelsBelowOrbit".Translate());
 
         y += row;
 
-        if (configureLimit)
-        {
-            // Center the vanilla 24px checkbox under the count.
-            float center = FloorWidth - ControlsWidth / 2f;
-            Widgets.CheckboxLabeled(new Rect(0f, y + row, center + 12f, row),
-                "AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMore);
-            (above, below) = ABFloorPlan.Normalize(above, below, allowMore);
-        }
+        // It stays on when the minimum needs it.
+        Widgets.CheckboxLabeled(new Rect(0f, y + row, CheckboxRight, row),
+            "AB_FloorsAllowMore".Translate(ABFloorPlan.StandardLimit), ref allowMore,
+            disabled: minAbove >= ABFloorPlan.StandardLimit);
+        (above, below) = ABFloorPlan.Normalize(above, below, allowMore);
 
         int total = above + below + 1;
         Widgets.Label(new Rect(0f, y, FloorWidth - ControlsWidth, row),
             (total == 1 ? "AB_FloorsSurfaceOnly" : "AB_FloorsTotal").Translate());
         Text.Anchor = TextAnchor.MiddleCenter;
         Widgets.Label(new Rect(FloorWidth - ControlsWidth, y, ControlsWidth, row),
-            total == 1 ? "1" : $"{total} / {maxFloors ?? ABFloorPlan.Limit(allowMore)}");
+            total == 1 ? "1" : $"{total} / {ABFloorPlan.Limit(allowMore)}");
         Text.Anchor = anchor;
         if (allowMore)
         {
             Color original = GUI.color;
             GUI.color = new Color(1f, 0.78f, 0.47f);
-            DrawLabel(0f, y + (configureLimit ? 2f : 1f) * row + 2f, width, "AB_FloorsPerformanceWarning".Translate());
+            DrawLabel(0f, y + 2f * row + 2f, width, "AB_FloorsPerformanceWarning".Translate());
             GUI.color = original;
         }
 
@@ -147,7 +151,7 @@ internal static class ABFloorChooser
     }
 
     private static float ContentHeight(float width) =>
-        FloorsTop + ControlsHeight(width, allowMore: true, configureLimit: true);
+        FloorsTop + ControlsHeight(width);
 
     private static float FloorRowHeight()
     {
@@ -168,8 +172,9 @@ internal static class ABFloorChooser
     private static bool StepButton(float x, float y, string label, bool enabled)
     {
         Color original = GUI.color;
+        // Dimmed, not transparent: the pieces of the button texture overlap and would show as a cross.
         if (!enabled)
-            GUI.color = original * new Color(1f, 1f, 1f, 0.4f);
+            GUI.color = original * new Color(0.45f, 0.45f, 0.45f);
         bool pressed = Widgets.ButtonText(new Rect(x, y, ButtonSize, ButtonSize), label,
             doMouseoverSound: enabled, active: enabled);
         GUI.color = original;

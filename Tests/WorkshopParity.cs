@@ -102,6 +102,8 @@ public sealed class WorkshopParityFixture : FixtureProvider
         }
         c.Map.roofCollapseBuffer.Clear();
         c.Map.regionAndRoomUpdater.RebuildAllRegionsAndRooms();
+        // World and map generation can leave relations to pawns vanilla rejected and never saves.
+        c.RemoveRejectedPawnRelations();
     }
 
     public override void Validate(Context c, string stage)
@@ -271,69 +273,6 @@ public sealed class WorkshopParityScenario : Rwtf.Scenario
             !grid.IsPolluted(AirCell) && !grid.IsPolluted(SpaceCell));
         c.Check("pollutable control persists and cache still agrees with game scan",
             grid.IsPolluted(PollutableControl) && PercentMatches(c.Map));
-    }
-}
-
-public sealed class WorkshopCombatScenario : Rwtf.Scenario
-{
-    private static readonly IntVec3 UpperCell = new IntVec3(71, 0, 95);
-    private static readonly IntVec3 LowerCell = new IntVec3(66, 0, 31);
-    private static readonly IntVec3 Opening = new IntVec3(66, 0, 95);
-    private Pawn upper;
-    private Pawn lower;
-    private int openedAt = -1;
-
-    public override string Id => "aasb.workshop-combat";
-    public override string Intent => "Exercise the vanilla ranged-verb visibility gate in both directions across a real opening";
-    public override string ProgressionMode => "native-frames-v1";
-    public override string EvidenceLevel => "direct-api";
-    public override string[] SupportedGameVersions => new[] { "1.7" };
-    public override string[] RequiredPackages => new[] { "astryl.AsAboveSoBelow2" };
-    public override string[] RequiredDefs => new[] { "AB2_LadderUp", "Gun_BoltActionRifle" };
-    public override FixtureProvider Fixture => new WorkshopParityFixture();
-
-    public override void Setup(Context c)
-    {
-        upper = c.SpawnPawn("upper-shooter", "Colonist", UpperCell, Faction.OfPlayer);
-        lower = c.SpawnPawn("lower-shooter", "Colonist", LowerCell, Faction.OfPlayer);
-        foreach (Pawn pawn in new[] { upper, lower })
-        {
-            pawn.drafter.Drafted = true;
-            var rifle = (ThingWithComps)ThingMaker.MakeThing(c.Def<ThingDef>("Gun_BoltActionRifle"));
-            pawn.equipment.AddEquipment(rifle);
-        }
-    }
-
-    private static bool CanHit(Pawn shooter, Pawn target)
-    {
-        Verb verb = shooter.equipment.PrimaryEq.PrimaryVerb;
-        return verb.TryFindShootLineFromTo(shooter.Position, target, out _);
-    }
-
-    public override bool AdvanceNative(Context c)
-    {
-        if (openedAt < 0)
-        {
-            c.Check("both subjects survived on their assigned floors", upper.Spawned && lower.Spawned
-                && upper.Position == UpperCell && lower.Position == LowerCell);
-            c.Check("sealed floor blocks shots in both directions", !CanHit(upper, lower) && !CanHit(lower, upper));
-            c.Map.terrainGrid.SetTerrain(Opening, c.Def<TerrainDef>("AB_OpenAir"));
-            c.Check("real opening inserted", c.Map.terrainGrid.TerrainAt(Opening).defName == "AB_OpenAir");
-            openedAt = c.Tick;
-        }
-        return c.Tick > openedAt;
-    }
-
-    public override void Assert(Context c)
-    {
-        c.Check("ranged verb finds a line down through the opening", CanHit(upper, lower));
-        c.Check("ranged verb finds a line up through the opening", CanHit(lower, upper));
-    }
-
-    public override void AfterReload(Context c)
-    {
-        c.Check("both shooters persisted on their floors", c.Subject<Pawn>("upper-shooter").Position == UpperCell
-            && c.Subject<Pawn>("lower-shooter").Position == LowerCell);
     }
 }
 

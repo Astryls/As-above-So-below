@@ -62,6 +62,8 @@ namespace AsAboveSoBelow
                 }
             }
             LongEventHandler.ExecuteWhenFinished(ProgressRendererCompat.InstallStackedExport);
+            if (HolstersCompat.Active)
+                LongEventHandler.ExecuteWhenFinished(HolstersCompat.Install);
             if (ModsConfig.IsActive(SkipTechPortals.PackageId))
                 LongEventHandler.ExecuteWhenFinished(SkipTechPortals.Install);
         }

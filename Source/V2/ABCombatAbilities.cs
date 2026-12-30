@@ -54,12 +54,9 @@ namespace AsAboveSoBelow
 
             // Resolve the same visible cell as mouse click-through, including opaque
             // floors and columns covered by an edifice on the viewed floor.
-            if (ABMouseDescend.Enabled && ABBelowClickThrough.Enabled
-                && !ABBands.CoveredAt(map, viewCell)
-                && ABBands.TryResolveVisibleFrom(map, bands, viewCell, requireUnfogged: true,
-                    out IntVec3 below, out _))
+            if (ABMouseDescend.Enabled && ABBelowClickThrough.Enabled)
             {
-                cell = below;
+                cell = ABBelowClickThrough.ClickedCell(map, bands, viewCell);
             }
             return true;
         }
@@ -75,9 +72,8 @@ namespace AsAboveSoBelow
             float range = props.range;
             if (props.requiresLineOfSight)
             {
-                // Keep Skip's opening search and its existing arc distance budget.
-                return ABShaft.TrySolveArc(map, origin, target, range > 0f ? range : float.MaxValue,
-                    0f, out _);
+                return ABShaft.HasDirectLine(map, origin, target,
+                    range > 0f ? range : float.MaxValue);
             }
 
             // Range-only effects measure direct physical distance across the storeys.

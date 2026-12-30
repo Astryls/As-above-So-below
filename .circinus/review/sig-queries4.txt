@@ -1,3 +1,0 @@
-UnityEngine.Graphics::Internal_DrawMesh
-Verse.GenDraw::DrawLineBetween
-Verse.GenTemperature::GetTemperatureForCell

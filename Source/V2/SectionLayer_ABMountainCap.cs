@@ -517,7 +517,7 @@ namespace AsAboveSoBelow
             }
             TerrainGrid grid = map.terrainGrid;
             TerrainDef top = grid.TerrainAt(cell);
-            if (ABBands.ShowsBelow(top))
+            if (ABBands.SeesThrough(top))
             {
                 return false;
             }

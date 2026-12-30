@@ -34,7 +34,7 @@ Check the rotated equipment after landing and reload. The surface deck beneath t
 
 For generated stacked destinations the adapter observes the real upper natural-rock pass. Room updates must be enabled when Odyssey evaluates roof removal, and the updater must return to its entry state after deferred clearance. Check the game log for disabled region updater warnings as well as the semantic assertion. Existing colonies skip generation.
 
-Set `abandon=true` for a new ground or open-space landing without an anchor. This isolates destination clearance from the retained source vacuum rebuild in #273. Validate the destination after source removal. This fixture expects the configured 150-cell settlement width on ground and Odyssey’s ship-sized 100-cell width in open space.
+Set `abandon=true` for a new ground or open-space landing without an anchor. This isolates destination clearance from the retained source vacuum rebuild in #273. Anchored runs accept that vanilla error as a known game error. Validate the destination after source removal. This fixture expects the configured 150-cell settlement width on ground and Odyssey’s ship-sized 100-cell width in open space.
 
 ## Two successive settlements
 

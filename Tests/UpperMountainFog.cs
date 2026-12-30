@@ -19,8 +19,7 @@ public sealed class UpperMountainFogFixture : RandomFloorsGenFixture
     {
         Find.WorldGrid[parent.Tile].hilliness = Hilliness.Mountainous;
         var probe = new Harmony("aasb.test.upper-mountain-fog");
-        var scatter = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABOreGen"), "ScatterOres",
-            new[] { typeof(Map), typeof(List<IntVec3>), typeof(float) });
+        var scatter = AccessTools.Method(AccessTools.TypeByName("AsAboveSoBelow.ABUpperOre"), "Scatter");
         foggedBeforeScatter = null;
         try
         {
@@ -36,10 +35,12 @@ public sealed class UpperMountainFogFixture : RandomFloorsGenFixture
     }
 
     private static int? foggedBeforeScatter;
+    internal static HashSet<IntVec3> wallCells;
 
-    private static void BeforeScatter(Map map, List<IntVec3> candidates)
+    private static void BeforeScatter(Map map, List<IntVec3> walls)
     {
-        foggedBeforeScatter = candidates.Count(map.fogGrid.IsFogged);
+        wallCells = new HashSet<IntVec3>(walls);
+        foggedBeforeScatter = walls.Count(map.fogGrid.IsFogged);
         Log.Message($"Upper mountain ore pass in {Current.ProgramState}, {foggedBeforeScatter} fogged walls");
     }
 }
@@ -67,6 +68,8 @@ public sealed class UpperMountainFog : Rwtf.Scenario
         int ore = walls.Count(p => p.GetEdifice(map).def.building.isResourceRock);
         c.Event("upper-rock", new { interior = inside.Count, fogged, edge = rim.Count, ore });
         c.Check("the generated mountain includes ore", ore > 0);
+        c.Check("ore replaced rock only", walls.Where(p => p.GetEdifice(map).def.building.isResourceRock)
+            .All(UpperMountainFogFixture.wallCells.Contains));
         c.Check("enclosed rock is hidden", inside.Count > 0 && fogged == inside.Count);
         c.Check("exposed faces stay visible", rim.Count > 0 && !rim.Any(map.fogGrid.IsFogged));
         c.Check("open upper floor stays visible", !sky.Cells.Any(p => !Rock(p) && p.Fogged(map)));

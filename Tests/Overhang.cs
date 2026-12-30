@@ -99,7 +99,9 @@ public sealed class OverhangScenario : Rwtf.Scenario
                 var p = q + step * k;
                 if (!p.InBounds(m)) continue;
                 foreach (var t in p.GetThingList(m).ToArray())
-                    if (!t.Destroyed && (t.def.destroyable || t is Pawn)) t.Destroy(DestroyMode.Vanish);
+                    if (!t.Spawned) continue;
+                    else if (t.def.destroyable || t is Pawn) t.Destroy(DestroyMode.Vanish);
+                    else t.DeSpawn(); // a geyser: its steam would change the screenshots
                 m.roofGrid.SetRoof(p, null); m.fogGrid.Unfog(p); m.snowGrid.SetDepth(p, 0f);
                 m.terrainGrid.SetTerrain(p, k == 0 ? TerrainDefOf.Soil : ABDefOf.AB_OpenAir);
             }
@@ -151,7 +153,8 @@ public sealed class OverhangScenario : Rwtf.Scenario
     {
         foreach (var w in Frames(settle)) yield return w;
         ScreenCapture.CaptureScreenshot(P(name));
-        for (int i = 0; i < 240 && !(File.Exists(P(name)) && new FileInfo(P(name)).Length > 0); i++) yield return true;
+        double asked = Time.realtimeSinceStartupAsDouble;
+        while (!StackedPixels.Written(P(name)) && Time.realtimeSinceStartupAsDouble - asked < StackedPixels.WriteSeconds) yield return true;
         foreach (var w in Frames(4)) yield return w;
         shot = StackedPixels.Load(P(name));
     }
@@ -339,7 +342,7 @@ public sealed class OverhangScenario : Rwtf.Scenario
         }
     }
 
-    bool OpenAt(IntVec3 q) => ABBands.ShowsBelow(m.terrainGrid.TerrainAt(q));
+    bool OpenAt(IntVec3 q) => ABBands.SeesThrough(m.terrainGrid.TerrainAt(q));
 
     IEnumerable<bool> Pixels()
     {

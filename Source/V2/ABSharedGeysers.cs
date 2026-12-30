@@ -103,7 +103,7 @@ namespace AsAboveSoBelow
         private static bool OriginalStackedPass(Map map, out bool real)
         {
             real = false;
-            if (map == null || ABBandDressing.Active || ABBandScope.Active
+            if (map == null || ABBandDressing.Active
                 || !ABBandDressing.FeaturesEnabled
                 || !ReferenceEquals(map, MapGenerator.mapBeingGenerated))
             {
@@ -120,7 +120,7 @@ namespace AsAboveSoBelow
 
         private static readonly Func<GenStep_Scatterer, Map, int> CalculateFinalCount =
             AccessTools.MethodDelegate<Func<GenStep_Scatterer, Map, int>>(
-                AccessTools.Method(typeof(GenStep_Scatterer), "CalculateFinalCount"), null, true);
+                AccessTools.Method(typeof(GenStep_Scatterer), "CalculateFinalCount"), virtualCall: true);
 
         /// <summary>True once the count call in <c>GenStep_ScatterThings.Generate</c> is routed
         /// through <see cref="Count"/>. Without it no budget is made, so the ground keeps
@@ -163,7 +163,7 @@ namespace AsAboveSoBelow
         {
             state = -1;
             if (step is GenStep_ScatterGeysers && forcedStep == null && map != null
-                && !ABBandDressing.Active && !ABBandScope.Active
+                && !ABBandDressing.Active
                 && ABBandedGeneration.RealGenerationInFlight(map))
             {
                 state = map.listerThings.ThingsOfDef(step.thingDef).Count;

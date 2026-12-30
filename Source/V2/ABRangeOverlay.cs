@@ -55,8 +55,11 @@ namespace AsAboveSoBelow
         /// ⚠ WHEN THIS BITES THE RING IS INCOMPLETE, NOT WRONG - the in-band half is always
         /// finished first, and `AB2: combat report` says how often it happened. A silent cap
         /// would be the §62k mistake (a filter that can reject everything must say so).
+        ///
+        /// 8000 covers a radius of 50, so every base range in the game and its DLCs. Longer ones
+        /// (Combat Extended) can still be cut short when no cell is on the caster's own floor.
         /// </summary>
-        private const int MaxCrossBandTests = 4000;
+        private const int MaxCrossBandTests = 8000;
 
         /// <summary>Rebuild cadence. The set depends on the caster's cell, the view band and
         /// the map's geometry, none of which change at frame rate - and vanilla recomputes
@@ -97,6 +100,9 @@ namespace AsAboveSoBelow
         private static Verb cachedVerb;
 
         private static Pawn cachedJumper;
+
+        // A click passes over planned work only while targeting (ABBelowClickThrough.ClickedCell).
+        private static bool cachedTargeting;
 
         private static int cachedTick = int.MinValue;
 
@@ -146,9 +152,11 @@ namespace AsAboveSoBelow
         {
             int tick = Find.TickManager != null ? Find.TickManager.TicksGame : 0;
             int frame = Time.frameCount;
+            bool targeting = Find.Targeter.IsTargeting;
             if (cachedMap == map && cachedKind == kind && cachedRoot == root
                 && cachedViewBand == viewBand && cachedRange == range
                 && cachedMinRange == minRange && cachedVerb == verb && cachedJumper == jumper
+                && cachedTargeting == targeting
                 && tick - cachedTick < RefreshTicks && frame - cachedFrame < RefreshFrames)
             {
                 reuses++;
@@ -162,6 +170,7 @@ namespace AsAboveSoBelow
             cachedMinRange = minRange;
             cachedVerb = verb;
             cachedJumper = jumper;
+            cachedTargeting = targeting;
             cachedTick = tick;
             cachedFrame = frame;
             Build(map, bands, viewBand, verb, jumper, root, range, minRange, kind);
@@ -181,10 +190,9 @@ namespace AsAboveSoBelow
             // overlay reports its own work in its own counters instead.
             int sSolves = ABShaft.solves;
             int sCacheHits = ABShaft.cacheHits;
-            int sFastHits = ABShaft.fastHits;
-            int sWalks = ABShaft.walks;
             int sMisses = ABShaft.misses;
             int sOverhead = ABShaft.overheadSolves;
+            int sCrossings = ABShaft.crossings;
             try
             {
                 int rootBand = bands.BandOf(root);
@@ -211,14 +219,11 @@ namespace AsAboveSoBelow
                     }
                     cellsTested++;
 
-                    // WHAT DOES THIS COLUMN ACTUALLY SHOW? The shared see-through resolver,
-                    // the same one the renderer and the click paths use, so the ring cannot
-                    // disagree with the picture underneath it.
-                    IntVec3 shown = v;
-                    if (ABBands.TryResolveVisibleFrom(map, bands, v, requireUnfogged: true,
-                            out IntVec3 seen, out int drop) && drop > 0)
+                    // Judge the cell a click here goes to. Over Space down to the lowest floor that is
+                    // this floor's own cell, and judging the lowest one left a gap beside platforms.
+                    if (!ABCombatAbilities.TryPreviewCell(map, bands, v, out IntVec3 shown))
                     {
-                        shown = seen;
+                        continue;
                     }
 
                     bool ok;
@@ -256,10 +261,9 @@ namespace AsAboveSoBelow
             {
                 ABShaft.solves = sSolves;
                 ABShaft.cacheHits = sCacheHits;
-                ABShaft.fastHits = sFastHits;
-                ABShaft.walks = sWalks;
                 ABShaft.misses = sMisses;
                 ABShaft.overheadSolves = sOverhead;
+                ABShaft.crossings = sCrossings;
             }
         }
 
@@ -358,8 +362,7 @@ namespace AsAboveSoBelow
     /// <c>GenSight.LineOfSight(...) &amp;&amp; ValidJumpTarget(...)</c> and omits the range
     /// test that <c>CanHitTargetFrom</c> applies, because the radial disc already bounds it.
     /// Ours calls <c>CanHitTargetFrom</c> outright, so the ring is bounded by the same
-    /// arithmetic that will judge the click - including the vertical cost per level, which is
-    /// the entire point.
+    /// arithmetic that will judge the click.
     /// </summary>
     public static class ABJumpRing
     {

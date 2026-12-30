@@ -62,8 +62,6 @@ namespace AsAboveSoBelow
 
         internal static int thingsDestroyed;
 
-        internal static int rocksSpawned;
-
         /// <summary>WHAT the carve destroyed, by def.
         ///
         /// "74,584 things" is a magnitude, not a diagnosis. Attributing them to defs is
@@ -126,7 +124,6 @@ namespace AsAboveSoBelow
             entries.Clear();
             carvePhases.Clear();
             thingsDestroyed = 0;
-            rocksSpawned = 0;
             destroyedByDef.Clear();
             ABDoomedBands.Reset();
             finalizeInitMs = -1;
@@ -219,8 +216,7 @@ namespace AsAboveSoBelow
                 sb.AppendLine("  " + carvePhases[i].Value.ToString("0.0").PadLeft(9) + " ms      "
                     + carvePhases[i].Key);
             }
-            sb.AppendLine("              (" + thingsDestroyed.ToString("N0") + " things destroyed, "
-                + rocksSpawned.ToString("N0") + " rocks spawned)");
+            sb.AppendLine("              (" + thingsDestroyed.ToString("N0") + " things destroyed)");
             sb.AppendLine("              SCOPING: skipRockInSkyBands="
                 + ABDoomedBands.SkipRockInSkyBands);
             AppendCensus(sb, "DESTROYED by def", destroyedByDef, 10);

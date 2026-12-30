@@ -8,7 +8,7 @@ internal static class ABAsteroidLayers
 {
     internal static void Generate(Map map, ABBandMap bands)
     {
-        if (map.generatorDef.defName is not ("Asteroid" or "AsteroidBasic"))
+        if (!ABOrbitRules.IsAsteroid(map.Parent))
             return;
 
         // Odyssey lays natural terrain under caves, ore and ruins. The walls
@@ -41,6 +41,8 @@ internal static class ABAsteroidLayers
                 IntVec3 target = bands.Translate(cell, band);
                 map.terrainGrid.SetTerrain(target, ThingDefOf.Vacstone.building.naturalTerrain);
                 GenSpawn.Spawn(ThingDefOf.Vacstone, target, map);
+                // Vanilla roofs all of an asteroid's rock with thin rock.
+                map.roofGrid.SetRoof(target, RoofDefOf.RoofRockThin);
             }
         }
     }

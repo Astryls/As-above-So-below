@@ -1,8 +1,0 @@
-{
-  "name": "orbit-gravship",
-  "note": "The Gravship scenario started in orbit, for roof edges beside Space (D35).",
-  "setup": {
-    "scenario": "TheGravship",
-    "layer": "Orbit"
-  }
-}

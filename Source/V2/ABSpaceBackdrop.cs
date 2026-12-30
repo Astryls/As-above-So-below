@@ -21,7 +21,7 @@ internal static class ABSpaceBackdrop
             return true;
         }
 
-        if (!ABBands.ShowsBelow(terrainDef) || bands == null || !bands.Banded)
+        if (!ABBands.SeesThrough(terrainDef) || bands == null || !bands.Banded)
         {
             return false;
         }
