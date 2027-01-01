@@ -164,7 +164,7 @@ internal static class ABNativePortalKernel
                 int exitZ = LocalZ(exit.z, frame.Slot);
                 if (Octile(entry.x - exit.x, entryZ - exitZ, frame.Cardinal, frame.Diagonal) <= edge.Cost)
                     continue;
-                if (!travelBound || edge.Cost < 0)
+                if (edge.Cost < 0)
                     return;
 
                 tail = Math.Min(tail, edge.Cost + DistanceToGoal(exit.x, exitZ, ref frame));
@@ -175,11 +175,13 @@ internal static class ABNativePortalKernel
         }
 
         frame.Projected = true;
-        if (travelBound)
+        if (count > 0)
         {
             frame.PortalBound = true;
             frame.PortalTail = tail;
-            if (count <= points.Length)
+            // Ordinary offset stairs can also be shortcuts. Use the existing
+            // entrance rectangle for them without allocating a per-path array.
+            if (travelBound && count <= points.Length)
                 frame.Entrances = points[..count].ToArray();
         }
     }
