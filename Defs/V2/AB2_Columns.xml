@@ -295,4 +295,19 @@
     </researchPrerequisites>
   </ThingDef>
 
+  <!-- Yet Another HVAC Mod. Joined across floors by Source/Compat/YahmCompat.cs; ignored when the mod is absent. -->
+  <AsAboveSoBelow.ABColumnAdapterDef>
+    <defName>AB2_YahmAir</defName>
+    <network>YAHM.Air</network>
+    <templateDef>YAHM_Duct</templateDef>
+    <columnType>Climate</columnType>
+  </AsAboveSoBelow.ABColumnAdapterDef>
+
+  <AsAboveSoBelow.ABColumnAdapterDef>
+    <defName>AB2_YahmRefrigerant</defName>
+    <network>YAHM.Refrigerant</network>
+    <templateDef>YAHM_RefrigerantLine</templateDef>
+    <columnType>Climate</columnType>
+  </AsAboveSoBelow.ABColumnAdapterDef>
+
 </Defs>

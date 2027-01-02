@@ -134,6 +134,7 @@ namespace AsAboveSoBelow
                 Notify(map, "PipeSystem", () => Patch_PipeSystem_ABRiserLink.NotifyEdgeChanged(map, lowerCell, up, network));
             }
             Notify(map, "Eccentric", () => EccentricGridCompat.NotifyCarriersChanged(map, carriers));
+            Notify(map, "YAHM", () => Patch_YAHM_ABRiserLink.NotifyCarriersChanged(carriers));
         }
 
         /// <summary>Runs one host's rebuild. A failure is logged and skipped rather than

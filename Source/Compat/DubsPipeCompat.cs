@@ -173,7 +173,7 @@ namespace AsAboveSoBelow
         {
             string[] layerNames = family.name switch
             {
-                DchNamespace => new[] { "Heating" },
+                DchNamespace => new[] { "Air", "Heating" },
                 "DubsBadHygiene" => new[] { "Air", "Sewage", "Heating", "Water" },
                 "Rimefeller" => new[] { "Oil" },
                 "Rimatomics" => new[] { "ColdWater", "Cooling", "Steam", "HighVoltage", "Loom" },
