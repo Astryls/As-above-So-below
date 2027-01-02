@@ -4,33 +4,30 @@ using Verse;
 namespace AsAboveSoBelow
 {
     /// <summary>
-    /// Invalidation for the see-below resolve cache (ABBandMap.seeBelowVersion).
+    /// Invalidate the changed column for terrain and covering building edits.
     ///
-    /// The cached quantity is the GEOMETRIC descent answer of
-    /// <c>ABBands.TryResolveVisibleBelow</c>, whose only mutable input is
-    /// <c>TerrainGrid.TerrainAt</c> (SeesThrough tests the terrain def and nothing else;
-    /// band geometry is fixed for the life of the map). So the cache is valid exactly as
-    /// long as no terrain answer changes.
+    /// The ordinary terrain, foundation, temporary terrain and color writers
+    /// funnel through DoTerrainChangedEffects. Under-terrain and unsafe gravship
+    /// writes bypass it and have their own patches.
     ///
-    /// ⚠ RULE 16: COUNT THE WRITE PATHS. 1.6's TerrainAt consults THREE grids
-    /// (tempGrid, then foundationGrid, then topGrid), written by seven public methods -
-    /// SetTerrain, RemoveTopLayer, SetFoundation, RemoveFoundation, SetTempTerrain,
-    /// RemoveTempTerrain, SetTerrainColor. Every one of them funnels through the private
-    /// <c>DoTerrainChangedEffects</c>, so ONE postfix there covers all seven, present and
-    /// future - patching the writers individually would be seven chances to miss the
-    /// eighth. The single exception is <c>RemoveGravshipTerrainUnsafe</c>, which writes
-    /// grids directly without the funnel; it gets its own postfix below.
-    ///
-    /// The bump is a per-map version increment (O(1)); nothing is cleared. Cells
-    /// re-resolve lazily on next touch. On an unbanded map CompOf returns null and the
-    /// postfix is a null test.
+    /// Other columns remain valid. Bulk rewrites still invalidate the whole map.
     /// </summary>
     [HarmonyPatch(typeof(TerrainGrid), "DoTerrainChangedEffects")]
     public static class Patch_TerrainGrid_ABSeeBelowDirty
     {
-        private static void Postfix(Map ___map)
+        private static void Postfix(Map ___map, IntVec3 c)
         {
-            ABBands.CompOf(___map)?.DirtySeeBelowCache();
+            ABBands.CompOf(___map)?.DirtySeeBelowColumn(c);
+        }
+    }
+
+    // The under-layer can change which terrain is visible over a foundation.
+    [HarmonyPatch(typeof(TerrainGrid), nameof(TerrainGrid.SetUnderTerrain))]
+    public static class Patch_TerrainGrid_ABSeeBelowDirtyUnder
+    {
+        private static void Postfix(Map ___map, IntVec3 __0)
+        {
+            ABBands.CompOf(___map)?.DirtySeeBelowColumn(__0);
         }
     }
 
@@ -56,8 +53,7 @@ namespace AsAboveSoBelow
                 {
                     continue;
                 }
-                bands?.DirtySeeBelowCache();
-                return;
+                bands?.DirtySeeBelowColumn(c);
             }
         }
 
