@@ -23,7 +23,9 @@ using Verse.AI.Group;
 //                            (columns on 0 and 2), B joined and C split. Stack D (x=60): a lone column switched
 //                            off and removed, so both its carriers despawn.
 //   aasb.column-edges.pipes  Needs at least one of Dubs Bad Hygiene (sewage, x=20), Dubs Central Heating
-//                            (heating, x=34), VE Chemfuel (chemfuel, x=48), Rimatomics (steam x=20, cooling x=34),
+//                            (heating, x=34, aircon, x=20), YAHM (ducts, x=48, refrigerant, x=58,
+//                            with Dubs Central Heating),
+//                            VE Chemfuel (chemfuel, x=48), Rimatomics (steam x=20, cooling x=34),
 //                            Rimefeller (oil, x=48) or Eccentric Defense Grid (conduit, x=48). Run each alone: the
 //                            stacks share positions, and DBH with DCH share DubCore and fail rwtf's input identity.
 //                            The column for each stack is the one its network's type asks for. On four floors: columns on 0
@@ -723,6 +725,9 @@ public sealed class ColumnEdgesPipesScenario : Rwtf.Scenario
     {
         (20, "sewagePipeStuff", "AB_ColumnPipe", "DubsBadHygiene.Sewage"),
         (34, "HeatingPipe", "AB_ColumnClimate", "DubsCentralHeating.Heating"),
+        (20, "airPipe", "AB_ColumnClimate", "DubsCentralHeating.Air"),
+        (48, "YAHM_Duct", "AB_ColumnClimate", "YAHM.Air"),
+        (58, "YAHM_RefrigerantLine", "AB_ColumnClimate", "YAHM.Refrigerant"),
         (48, "VCHE_ChemfuelPipe", "AB_ColumnPipe", "VEF.VCHE_ChemfuelNet"),
         (20, "steamPipe", "AB_ColumnPipe", "Rimatomics.Steam"),
         (34, "coolingPipe", "AB_ColumnClimate", "Rimatomics.Cooling"),
@@ -1324,6 +1329,16 @@ public sealed class ColumnEdgesPipesScenario : Rwtf.Scenario
                 : (AccessTools.Field(grid.GetType(), "networks").GetValue(grid) as System.Collections.IList).Cast<object>().ToList();
             int holders = networks.Count(n => (AccessTools.Property(n.GetType(), "Things").GetValue(n) as System.Collections.IList).Contains(pipe));
             return (conduitNet, holders, conduitNet != null && networks.Contains(conduitNet));
+        }
+        var duct = pipe?.AllComps.FirstOrDefault(cp => cp.GetType().FullName == "YAHM.CompHvacPipe");
+        if (duct != null)
+        {
+            var node = Traverse.Create(duct).Property("Node");
+            object segment = node.Property("Segment").GetValue();
+            var segments = ((System.Collections.IEnumerable)node.Field("grid").Property("Segments").GetValue()).Cast<object>().ToList();
+            int holders = segments.Count(s => ((System.Collections.IEnumerable)Traverse.Create(s).Property("Nodes").GetValue())
+                .Cast<object>().Contains(node.GetValue()));
+            return (segment, holders, segments.Contains(segment));
         }
         var resource = pipe?.AllComps.FirstOrDefault(cp => cp.GetType().FullName == "PipeSystem.CompResource");
         if (resource != null)
